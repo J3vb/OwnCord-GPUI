@@ -94,16 +94,16 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOwner, VoiceParticipant, VoiceToken,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective,
+    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::error::ClientError;
-use crate::peer_volumes::ServerVolumes;
+use crate::peer_volumes::{PeerSound, ServerVolumes};
 
 /// Call ownership of every live session.
 pub type OwnershipMap = BTreeMap<SessionId, CallOwnership>;
@@ -123,16 +123,23 @@ pub struct CallMedia {
     pub was_connected: bool,
     /// Round trip to the media server, from the engine's statistics.
     pub rtt_ms: Option<u32>,
+    /// How often the engine's statistics said that sound from someone else
+    /// arrived, in this room (the connection test waits for one more).
+    pub heard: u32,
+    /// Recent audio packet loss in per mille, measured with it.
+    pub loss_permille: u16,
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
+    /// This user is among them.
+    pub own_speaking: bool,
     /// The media server takes no microphone from this user now: they can
     /// only listen.
     pub listen_only: bool,
 }
 
 impl CallMedia {
-    fn note(&mut self, kind: &VoiceOutputKind) {
+    fn note(&mut self, kind: &VoiceOutputKind, me: Option<UserId>) {
         match kind {
             VoiceOutputKind::State(state) => {
                 if matches!(state, EngineState::Connected { .. }) {
@@ -141,11 +148,17 @@ impl CallMedia {
                 } else {
                     // Both were about the room that is gone.
                     self.speaking = Arc::default();
+                    self.own_speaking = false;
                     self.rtt_ms = None;
+                    self.heard = 0;
                 }
                 self.state = Some(state.clone());
             }
-            VoiceOutputKind::Stats(stats) => self.rtt_ms = stats.rtt_ms,
+            VoiceOutputKind::Stats(stats) => {
+                self.rtt_ms = stats.rtt_ms;
+                self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
+                self.loss_permille = stats.packet_loss_permille;
+            }
             VoiceOutputKind::Error(
                 e @ (VoiceError::Connect | VoiceError::E2ee(_) | VoiceError::HeldElsewhere),
             ) => self.error = Some(e.clone()),
@@ -153,6 +166,7 @@ impl CallMedia {
                 if matches!(self.state, Some(EngineState::Connected { .. })) =>
             {
                 self.speaking = users.clone();
+                self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
             _ => {}
@@ -192,6 +206,8 @@ pub enum VoiceNotice {
         channel: ChannelId,
         /// What went wrong.
         error: VoiceError,
+        /// The call was up before.
+        was_connected: bool,
     },
     /// The server moved the call held here to another channel; this client
     /// follows it there.
@@ -1418,18 +1434,18 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// Sets the playback volume of `user` on `session`'s server: the held
+    /// Changes how `user` plays on `session`'s server: the held
     /// call at once when it is that session's, and every later call on that
     /// server from its start.
     ///
     /// # Errors
     ///
     /// [`ClientError::NoSession`].
-    pub fn set_peer_volume(
+    pub fn set_peer_sound(
         &self,
         session: SessionId,
         user: UserId,
-        volume: PeerVolume,
+        change: impl FnOnce(PeerSound) -> PeerSound,
     ) -> Result<(), ClientError> {
         let mut st = self.lock();
         let s = st
@@ -1437,14 +1453,15 @@ impl VoiceOrchestrator {
             .get_mut(&session)
             .filter(|s| s.gate_open)
             .ok_or(ClientError::NoSession)?;
-        s.volumes.set(user, volume);
+        let sound = change(s.volumes.get(user));
+        s.volumes.set(user, sound);
         if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             self.submit(
                 &mut st,
                 VoiceDirective::SetPeerVolume {
                     owner,
                     user,
-                    volume,
+                    volume: sound.heard(),
                 },
             );
         }
@@ -1452,14 +1469,14 @@ impl VoiceOrchestrator {
         Ok(())
     }
 
-    /// The playback volume of `user` on `session`'s server.
-    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
+    /// How `user` plays on `session`'s server.
+    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
         let volumes = self
             .lock()
             .sessions
             .get(&session)
             .map(|s| s.volumes.clone());
-        volumes.map_or(PeerVolume::DEFAULT, |v| v.get(user))
+        volumes.map_or(PeerSound::DEFAULT, |v| v.get(user))
     }
 
     /// Hands the user's mute, deafen and peer volumes to the engine for
@@ -1815,6 +1832,7 @@ impl VoiceOrchestrator {
             session: owner.session_id,
             channel: owner.channel,
             error: st.media.error.clone().unwrap_or(VoiceError::Connect),
+            was_connected: st.media.was_connected,
         });
         let switching = st
             .sessions
@@ -1836,7 +1854,8 @@ impl VoiceOrchestrator {
             st.media_owner = Some(output.owner);
             st.media = CallMedia::default();
         }
-        st.media.note(&output.kind);
+        let me = st.sessions.get(&output.owner.session_id).and_then(|s| s.me);
+        st.media.note(&output.kind, me);
     }
 
     /// Sends a frame of the held call to its session. Dropped (and

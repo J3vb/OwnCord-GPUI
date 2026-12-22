@@ -199,7 +199,8 @@ async fn settled<P: Clone + Send + Sync + 'static>(
     loop {
         match s.get(k) {
             ImageState::Loading => {
-                tokio::time::timeout(Duration::from_secs(5), rx.changed())
+                // Long: a panic under test first prints a backtrace, which reads all debug info.
+                tokio::time::timeout(Duration::from_secs(30), rx.changed())
                     .await
                     .unwrap()
                     .unwrap();
@@ -492,6 +493,34 @@ async fn a_session_ending_mid_external_load_leaves_nothing_for_the_next() {
     let next = external(2, url);
     assert!(matches!(settled(&s, &next).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
+}
+
+/// Taking the consent back drops pictures from other sites, also one whose
+/// bytes arrive later, and leaves the server's own; asked for again, they
+/// load again with a fetch of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgetting_other_sites_drops_late_answers_and_keeps_the_servers() {
+    let fake = Fake::new(png(2, 2));
+    let s = store(&fake, ImageStoreConfig::default());
+    let ours = key(1, "a");
+    assert!(matches!(settled(&s, &ours).await, ImageState::Ready(_)));
+    let shown = external(1, "https://i.example.net/shown.png");
+    assert!(matches!(settled(&s, &shown).await, ImageState::Ready(_)));
+    fake.hold();
+    let late = external(1, "https://i.example.net/late.png");
+    s.get(&late);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 1);
+
+    s.forget_external();
+    // Asked for again while the first fetch still runs.
+    assert_eq!(s.get(&late), ImageState::Loading);
+    fake.release();
+    assert!(matches!(settled(&s, &late).await, ImageState::Ready(_)));
+    let fetches = fake.fetches.load(Ordering::SeqCst);
+    assert_eq!(fetches, 4, "the cancelled fetch answered nobody");
+    assert!(matches!(s.get(&ours), ImageState::Ready(_)));
+    assert_eq!(s.get(&shown), ImageState::Loading, "fetched again");
 }
 
 /// Edge case 2: two views ask for the same picture while it loads, and the

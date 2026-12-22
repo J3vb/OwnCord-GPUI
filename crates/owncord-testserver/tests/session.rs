@@ -94,6 +94,18 @@ impl Harness {
         edit_panes: impl FnOnce(&mut VisiblePanes),
         voice_cap: usize,
     ) -> Self {
+        Self::with_first(server, connector, history, edit_panes, voice_cap, false)
+    }
+
+    /// `first`: the first sign-in, which gives up at its deadline.
+    fn with_first(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+        first: bool,
+    ) -> Self {
         let sid = SessionId::new(1).unwrap();
         let acc = Arc::new(SharedAccumulator::new(|| {}));
         let (voice_tx, voice) = mpsc::channel(voice_cap);
@@ -125,7 +137,7 @@ impl Harness {
             alerts: None,
             voice: voice_tx,
             panes: panes_rx,
-            first_sign_in: false,
+            first_sign_in: first,
             leave_owed: false,
             rng_seed: Some(42),
             parent: CancellationToken::new(),
@@ -160,6 +172,14 @@ impl Harness {
 
     fn state(&self) -> ConnectionState {
         self.handle.state().borrow().clone()
+    }
+
+    /// When an announced restart drops the connection.
+    fn restart_at(&self) -> Option<Instant> {
+        match self.state() {
+            ConnectionState::Connected { restart_at, .. } => restart_at.map(Instant::from_std),
+            _ => None,
+        }
     }
 
     async fn until(&mut self, what: &str, limit: Duration, mut f: impl FnMut(&mut Self) -> bool) {
@@ -458,9 +478,13 @@ async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_
     let notice = Instant::now();
     h.server.restart_notice(5, 2_000);
     h.until("countdown", Duration::from_secs(1), |h| {
-        h.state() == ConnectionState::RestartCountdown { delay_seconds: 5 }
+        h.restart_at().is_some()
     })
     .await;
+    // Everything still works until the drop.
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    let left = h.restart_at().unwrap() - Instant::now();
+    assert!(left <= Duration::from_secs(5), "{left:?}");
     tokio::time::sleep(Duration::from_secs(1)).await;
     h.server.restart_process(100);
     h.until("restart wait", Duration::from_secs(1), |h| {
@@ -499,6 +523,50 @@ async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_
     })
     .await;
     assert_eq!(resumed, [true]);
+    h.finish().await;
+}
+
+/// An announcement ends when it is taken back or when the drop does not
+/// come, and one replayed by a resume is not shown at all.
+#[tokio::test(start_paused = true)]
+async fn an_announced_restart_that_does_not_come_is_forgotten() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.restart_notice(5, 0);
+    h.until("announced", Duration::from_secs(1), |h| {
+        h.restart_at().is_some()
+    })
+    .await;
+    h.server.restart_notice(0, 0);
+    h.until("taken back", Duration::from_secs(1), |h| {
+        h.restart_at().is_none()
+    })
+    .await;
+    h.server.restart_notice(5, 0);
+    h.until("announced again", Duration::from_secs(1), |h| {
+        h.restart_at().is_some()
+    })
+    .await;
+    h.until("given up", Duration::from_secs(40), |h| {
+        h.restart_at().is_none()
+    })
+    .await;
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    assert_eq!(h.conn().dials(), 1);
+
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.server.restart_notice(5, 0);
+    h.until("resumed", Duration::from_secs(60), |h| h.auths().len() >= 2)
+        .await;
+    h.connected().await;
+    assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(h.restart_at(), None);
+        assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    }
     h.finish().await;
 }
 
@@ -867,6 +935,64 @@ async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
     h.finish().await;
 }
 
+/// What was typed offline goes out inside the server's rate limit and slow
+/// mode, in order and without a refusal; also over a connection that drops
+/// halfway.
+#[tokio::test(start_paused = true)]
+async fn messages_typed_offline_go_out_paced() {
+    let slow = server();
+    slow.patch_channel(2, &json!({"slow_mode": 5, "can_bypass_slow_mode": false}));
+    let mut h = Harness::mem(slow);
+    h.connected().await;
+    h.server.cut_all();
+    h.until("offline", Duration::from_secs(5), |h| {
+        !matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.conn().fail_next_dials(1);
+    let mut tickets = Vec::new();
+    for i in 0..30 {
+        let t = h.handle.send_message(ch(1), format!("{i}")).unwrap();
+        tickets.push(t);
+    }
+    for i in 0..3 {
+        let t = h.handle.send_message(ch(2), format!("slow {i}")).unwrap();
+        tickets.push(t);
+    }
+    for t in tickets {
+        t.result.await.unwrap().unwrap();
+    }
+    h.connected().await;
+    h.until("half", Duration::from_secs(10), |h| {
+        h.server.message_ids(1).len() >= 12
+    })
+    .await;
+    h.server.cut_all();
+    h.until("everything", Duration::from_secs(90), |h| {
+        h.server.message_ids(1).len() == 30 && h.server.message_ids(2).len() == 3
+    })
+    .await;
+    // In the order they were typed, each once.
+    let mut texts: Vec<String> = Vec::new();
+    for f in h.server.client_frames("chat_send") {
+        let p = &f["payload"];
+        let text = p["content"].as_str().unwrap().to_owned();
+        if p["channel_id"] == 1 && !texts.contains(&text) {
+            texts.push(text);
+        }
+    }
+    assert_eq!(texts, (0..30).map(|i| i.to_string()).collect::<Vec<_>>());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    h.pump();
+    assert!(
+        h.view.windows[&WindowKey(ch(1))]
+            .iter()
+            .all(|r| r.state == owncord_core::RowState::Delivered),
+        "nothing was refused"
+    );
+    h.finish().await;
+}
+
 /// A refused send stays as a failed row; Retry sends the same message
 /// again, also when pressed offline, and Delete takes the row away.
 #[tokio::test(start_paused = true)]
@@ -988,6 +1114,147 @@ async fn retry_now_cuts_a_backoff_wait_short() {
         "dialled before the wait ended"
     );
     h.connected().await;
+    h.finish().await;
+}
+
+/// Coming back to the PC does not sit out a long wait.
+#[tokio::test(start_paused = true)]
+async fn the_users_return_cuts_a_backoff_wait_short() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.fail_next_dials(4);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), server.history());
+    h.conn = Some(conn);
+    let mut waiting = None;
+    h.until("a long backoff wait", Duration::from_secs(60), |h| {
+        if let ConnectionState::Reconnecting {
+            failures: 3..,
+            retry_at,
+            ..
+        } = h.state()
+        {
+            waiting = Some((retry_at, h.conn().dials()));
+        }
+        waiting.is_some()
+    })
+    .await;
+    let (retry_at, dials) = waiting.unwrap();
+    for away in [false, true] {
+        h.handle.command(SessionCommand::Away(away)).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(h.conn().dials(), dials, "only a return dials");
+    }
+    h.handle.command(SessionCommand::Away(false)).unwrap();
+    h.until("redial", Duration::from_millis(50), |h| {
+        h.conn().dials() > dials
+    })
+    .await;
+    assert!(Instant::now().into_std() < retry_at);
+    h.connected().await;
+    h.finish().await;
+}
+
+/// A full server names its wait: the session shows it as busy, keeps to the
+/// wait and counts no failure, on a first sign-in too.
+#[tokio::test(start_paused = true)]
+async fn a_full_server_is_busy_and_its_wait_is_kept() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.refuse_next_dial_full(Duration::from_secs(30));
+    let dial = Arc::new(conn.clone());
+    let history = server.history();
+    let mut h = Harness::with_first(server, dial, history, |_| {}, 256, true);
+    h.conn = Some(conn);
+    h.until("busy", Duration::from_secs(5), |h| {
+        h.state() == ConnectionState::ServerBusy
+    })
+    .await;
+    h.handle.command(SessionCommand::NetworkUp).unwrap();
+    h.connected().await;
+    let t = h.conn().dial_times();
+    let wait = t[1] - t[0];
+    assert!(
+        (30..=36).contains(&wait.as_secs()),
+        "waited {wait:?}, and Retry now did not cut it short"
+    );
+    h.finish().await;
+}
+
+/// The server replays the voice changes of a room the user cannot read last,
+/// under their old `seq`: they still count, in their own order.
+#[tokio::test(start_paused = true)]
+async fn voice_changes_replayed_last_reach_the_roster() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let row = |user: i64| {
+        serde_json::from_str::<Value>(&voice_state(user, 10)).unwrap()["payload"].clone()
+    };
+    h.server.broadcast("voice_state", row(2));
+    let voices = |h: &mut Harness| -> Vec<i64> {
+        h.pump();
+        h.view.voice.iter().map(|r| r.user_id.get()).collect()
+    };
+    h.until("the first voice", Duration::from_secs(5), |h| {
+        voices(h) == [2]
+    })
+    .await;
+    h.server.script(|s| s.voice_replayed_last = true);
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    h.server
+        .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 2}));
+    h.server.broadcast("voice_state", row(3));
+    let missed = h.server.post(1, 3, "missed");
+    h.window(1, &[missed]).await;
+    h.until("the roster", Duration::from_secs(5), |h| voices(h) == [3])
+        .await;
+    assert_eq!(h.auths().len(), 2);
+    assert_eq!(h.auths()[1]["payload"]["last_seq"], 1, "a resume");
+    // An older change of the same user than the one applied is no news.
+    let mut old: Value = json!({"type": "voice_leave", "seq": 2});
+    old["payload"] = json!({"channel_id": 10, "user_id": 3});
+    h.server.inject(&old.to_string());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(voices(&mut h), [3]);
+    h.finish().await;
+}
+
+/// What the server answers to a focus or a read mark names that frame, so
+/// it is never taken for the answer to a waiting voice join.
+#[tokio::test(start_paused = true)]
+async fn focus_and_read_marks_carry_an_id() {
+    let mut h = Harness::mem_opts(server(), |p| p.thread = Some(ch(2)), 256);
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    for kind in ["channel_focus", "thread_focus", "mark_read"] {
+        h.until(kind, Duration::from_secs(10), |h| {
+            !h.server.client_frames(kind).is_empty()
+        })
+        .await;
+        assert!(h.server.client_frames(kind)[0]["id"].is_string(), "{kind}");
+    }
+    h.finish().await;
+}
+
+/// A server with very many members: its `ready` is over the cap of every
+/// other frame.
+#[tokio::test]
+async fn a_large_ready_signs_in_over_tls() {
+    let s = server();
+    let pad = "x".repeat(owncord_proto::MAX_WS_MESSAGE_BYTES);
+    s.script(|s| s.ready_patches.push_back(json!({ "pad": pad })));
+    let fake = TlsFake::start(s).await.unwrap();
+    let a = fake.server.post(1, 2, "over tls");
+    let (transport, _pins) = fake.transport(&fake.fingerprint()).unwrap();
+    let mut h = Harness::with(
+        fake.server.clone(),
+        Arc::new(TransportConnector::new(transport)),
+        fake.server.history(),
+    );
+    h.connected().await;
+    h.window(1, &[a]).await;
+    assert_eq!(h.auths().len(), 1);
     h.finish().await;
 }
 
@@ -1999,7 +2266,6 @@ fn presence(status: UserStatus, custom: Option<&str>) -> SessionCommand {
     SessionCommand::SetPresence(PresenceChange {
         status: Some(status),
         custom_status: custom.map(str::to_owned),
-        current: UserStatus::Online,
     })
 }
 
@@ -2062,6 +2328,98 @@ async fn presence_changes_wait_for_the_budget_and_survive_a_refusal() {
     let last = &sent(&h)[4]["payload"];
     assert_eq!(last["status"], "invisible");
     assert_eq!(last["custom_status"], "");
+    h.finish().await;
+}
+
+/// A reconnect sends no status the server already has, and a status chosen
+/// on another device meanwhile stays.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_keeps_the_status_another_device_chose() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.handle
+        .command(presence(UserStatus::Online, None))
+        .unwrap();
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == 1)
+        .await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.server.choose_status(ME, "invisible");
+    h.until("reconnect", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    // A custom status goes out with the account's status, not with the one
+    // last chosen here.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(sent(&h), 1, "nothing was put back");
+    h.handle
+        .command(SessionCommand::SetPresence(PresenceChange {
+            status: None,
+            custom_status: Some("brb".to_owned()),
+        }))
+        .unwrap();
+    h.until("text", Duration::from_secs(5), |h| sent(h) == 2)
+        .await;
+    let last = &h.server.client_frames("presence_update")[1]["payload"];
+    assert_eq!(last["status"], "invisible");
+    h.finish().await;
+}
+
+/// An Idle chosen here stays chosen when `ready` shows the viewer Online,
+/// as it does while another device is active.
+#[tokio::test(start_paused = true)]
+async fn a_chosen_idle_survives_a_ready_that_hides_it() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.handle.command(presence(UserStatus::Idle, None)).unwrap();
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == 1)
+        .await;
+    let me = owncord_proto::UserId::new(ME).unwrap();
+    for n in 2..4 {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        h.server.script(|s| {
+            s.force_full = true;
+            s.ready_patches.push_back(json!({"members": [{
+                "id": ME, "username": "me", "role": "member", "status": "online",
+            }]}));
+        });
+        h.server.cut_all();
+        h.until("reconnect", Duration::from_secs(60), |h| {
+            h.auths().len() == n
+        })
+        .await;
+        h.connected().await;
+        h.handle.command(SessionCommand::Away(false)).unwrap();
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!(sent(&h), 1, "no Online goes out");
+        h.pump();
+        assert_eq!(h.view.presence[&me].status, UserStatus::Idle);
+    }
+    h.finish().await;
+}
+
+/// Closed while automatically idle: the next session is Online again once
+/// the app says the user is there.
+#[tokio::test(start_paused = true)]
+async fn an_automatic_idle_of_an_earlier_run_ends() {
+    let s = server();
+    s.choose_status(ME, "idle");
+    let mut h = Harness::mem(s);
+    h.connected().await;
+    h.handle.command(SessionCommand::Away(false)).unwrap();
+    h.until("online", Duration::from_secs(5), |h| {
+        h.server
+            .client_frames("presence_update")
+            .iter()
+            .any(|f| f["payload"]["status"] == "online")
+    })
+    .await;
     h.finish().await;
 }
 
@@ -2197,5 +2555,21 @@ async fn each_ready_reads_the_emoji_and_sticker_lists() {
     .await;
     assert!(h.server.emoji_reads() >= 2);
     assert_eq!(&*h.view.emoji[0].shortcode, "blob");
+    h.finish().await;
+}
+
+/// The measurement server (B3): its whole `ready` is accepted.
+#[tokio::test(start_paused = true)]
+async fn a_populated_server_reaches_the_client() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "owl");
+    server.populate(100, 500);
+    let mut h = Harness::mem(server);
+    h.connected().await;
+    h.until("members and channels", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.members.len() == 500 && h.view.channels.len() == 103
+    })
+    .await;
     h.finish().await;
 }

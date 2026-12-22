@@ -358,7 +358,7 @@ mod tests {
             owner: None,
             icon: "".into(),
             last_message: None,
-            preview: "".into(),
+            preview: owncord_client::types::rich_of(""),
             last_at: "".into(),
         };
         let rev = a.unread_rev();

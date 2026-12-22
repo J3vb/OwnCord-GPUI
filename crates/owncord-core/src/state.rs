@@ -19,7 +19,7 @@ use owncord_proto::{
 use tokio::time::Instant;
 
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
-use crate::dm_requests::{RequestRead, RequestRow, RequestState};
+use crate::dm_requests::{InboxState, RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
@@ -483,6 +483,12 @@ impl DomainState {
         self.read_sync()
     }
 
+    /// Marks every channel of the server as read; DMs keep their counters.
+    pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
+        let read = &mut self.read;
+        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+    }
+
     /// Reads each conversation being read up to the newest row its window
     /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
@@ -692,7 +698,8 @@ impl DomainState {
 
     /// The warm start to save: the tree (at most
     /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
-    /// `last_channel` when it is still in the tree.
+    /// `last_channel` when it is still in the tree. The status part is the
+    /// session's to fill in.
     pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
         let channels: Vec<ChannelRow> = self
             .channel_tree()
@@ -709,6 +716,7 @@ impl DomainState {
             channels,
             unread,
             last_channel,
+            idle_chosen: false,
         }
     }
 
@@ -801,6 +809,7 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+            self.members.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());
@@ -965,8 +974,26 @@ impl DomainState {
 
     /// Starts a `GET /dm-requests` read (every connection: the frame is
     /// not replayed). It supersedes every read begun before it.
-    pub fn begin_request_read(&mut self) -> RequestRead {
-        self.requests.begin_read()
+    pub fn begin_request_read(&mut self) -> (RequestRead, Vec<DeltaKind>) {
+        let was = self.requests.inbox();
+        let read = self.requests.begin_read();
+        (read, self.inbox_delta(was))
+    }
+
+    /// The inbox read failed.
+    pub fn request_read_failed(&mut self, read: RequestRead) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
+        self.requests.read_failed(read);
+        self.inbox_delta(was)
+    }
+
+    fn inbox_delta(&self, was: InboxState) -> Vec<DeltaKind> {
+        let state = self.requests.inbox();
+        if state == was {
+            Vec::new()
+        } else {
+            vec![DeltaKind::DmInboxChanged { state }]
+        }
     }
 
     /// The inbox read finished: see [`RequestState::apply_list`].
@@ -975,8 +1002,11 @@ impl DomainState {
         read: RequestRead,
         list: &DmRequestList,
     ) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
         let changed = self.requests.apply_list(read, &list.requests);
-        self.requests_delta(changed)
+        let mut out = self.requests_delta(changed);
+        out.extend(self.inbox_delta(was));
+        out
     }
 
     /// A `dm_request` frame.
@@ -1131,6 +1161,12 @@ impl DomainState {
             win.anchor = Some(id);
             win.jump_owed = true;
         }
+    }
+
+    /// Drops every window with its rows: another server is on screen. The
+    /// view dropped them too, so there is nothing to tell it.
+    pub fn close_windows(&mut self) {
+        self.windows.clear();
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
@@ -1761,6 +1797,7 @@ impl DomainState {
             content,
             rich,
             reply,
+            files,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1793,7 +1830,11 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: Default::default(),
+            attachments: files
+                .iter()
+                .filter(|f| !ok.skipped_attachment_ids.contains(&f.id))
+                .cloned()
+                .collect(),
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
@@ -1983,6 +2024,21 @@ impl DomainState {
     /// channel the viewer does not see.
     pub fn channel_row(&self, channel: ChannelId) -> Option<&ChannelRow> {
         self.channels.get(&channel).map(|c| &**c)
+    }
+
+    /// The next outbox entry to write and when its turn is: slow mode
+    /// spaces the messages queued for a channel that holds the viewer to it.
+    pub fn outbox_due(
+        &self,
+        now: tokio::time::Instant,
+    ) -> Option<(tokio::time::Instant, ClientMessageId)> {
+        self.outbox.next_due(now, |channel| {
+            let secs = self
+                .channel_row(channel)
+                .filter(|c| c.can_bypass_slow_mode != Some(true))
+                .map_or(0, |c| c.slow_mode);
+            std::time::Duration::from_secs(u64::from(secs))
+        })
     }
 
     /// The channel of an outbox entry.

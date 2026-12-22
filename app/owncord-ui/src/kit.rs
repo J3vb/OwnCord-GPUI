@@ -8,14 +8,17 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, WindowOptions, div, prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, Task, Window, WindowOptions, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::{Key, Text, UserText};
@@ -83,10 +86,21 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         AtSign,
         Megaphone,
+        Ban,
+        MonitorSmartphone,
+        ServerCog,
+        Plus,
+        Link,
+        CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
         ZoomOut,
+        TriangleAlert,
+        CircleCheck,
+        CircleX,
+        CircleDashed,
+        ShieldAlert,
         LogIn,
         Square,
         CheckCheck,
@@ -96,7 +110,9 @@ gpui_kit::assets::icon_assets!(
         Circle,
         CircleDot,
         ChevronUp,
-        ChevronsDownUp
+        ChevronsDownUp,
+        Paperclip,
+        Upload
     ]
 );
 
@@ -169,14 +185,21 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.primary_hover = c.accent_hover;
     k.primary_active = c.accent_active;
     k.primary_foreground = c.on_accent;
-    k.button_primary = c.accent;
-    k.button_primary_hover = c.accent_hover;
-    k.button_primary_active = c.accent_active;
-    k.button_primary_foreground = c.on_accent;
+    let button = t.button();
+    k.button_primary = button.rest;
+    k.button_primary_hover = button.hover;
+    k.button_primary_active = button.active;
+    k.button_primary_foreground = button.text;
     k.secondary = c.bg_input;
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;
     k.secondary_foreground = c.text_normal;
+    // The kit's plain button (`ButtonKind::Secondary`) has its own colours
+    // (G-572).
+    k.button = c.bg_input;
+    k.button_hover = c.bg_active;
+    k.button_active = c.bg_active;
+    k.button_foreground = c.text_normal;
     k.button_secondary = c.bg_input;
     k.button_secondary_hover = c.bg_active;
     k.button_secondary_active = c.bg_active;
@@ -190,6 +213,10 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_danger_active = c.danger_fill_hover;
     k.button_danger_foreground = c.on_fill;
     k.link = c.text_link;
+    k.switch = c.bg_active;
+    k.switch_thumb = c.on_fill;
+    k.slider_bar = c.accent;
+    k.slider_thumb = c.on_fill;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.title_bar = c.bg_tertiary;
     k.title_bar_border = c.bg_tertiary;
@@ -325,6 +352,14 @@ impl TextField {
         });
     }
 
+    /// Moves keyboard focus here with the whole text selected.
+    pub fn focus_all(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
+    }
+
     /// Calls `f` on every change and on Enter.
     pub fn subscribe<T: 'static>(
         &self,
@@ -346,6 +381,19 @@ impl TextField {
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
+    }
+
+    /// The field of a list's search: a magnifier before the text.
+    pub fn render_search(&self, id: ElementId, cx: &App) -> impl IntoElement + use<> {
+        let muted = Theme::of(cx).colors.text_muted;
+        Input::new(&self.state)
+            .id(id)
+            .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
+    }
+
+    /// A masked field with an eye button that shows the text.
+    pub fn render_password(&self, id: ElementId) -> impl IntoElement + use<> {
+        Input::new(&self.state).id(id).large().mask_toggle()
     }
 
     /// The field without its own border and fill, for a box drawn around
@@ -371,65 +419,6 @@ impl TextField {
     }
 }
 
-/// A horizontal slider over whole numbers. Arrow keys, Home and End move it
-/// while it has the focus.
-#[derive(Clone)]
-pub struct SliderField {
-    state: Entity<SliderState>,
-}
-
-impl SliderField {
-    /// A slider from `min` to `max` at `value`; an arrow key moves it by
-    /// `step`.
-    pub fn new(min: i32, max: i32, step: i32, value: i32, cx: &mut App) -> Self {
-        let state = cx.new(|_| {
-            SliderState::new()
-                .min(min as f32)
-                .max(max as f32)
-                .step(step as f32)
-                .default_value(value as f32)
-        });
-        Self { state }
-    }
-
-    /// Where it stands.
-    pub fn value(&self, cx: &App) -> i32 {
-        self.state.read(cx).value().end().round() as i32
-    }
-
-    /// Moves it; [`Self::on_change`] is not told.
-    pub fn set_value(&self, value: i32, window: &mut Window, cx: &mut App) {
-        if self.value(cx) != value {
-            self.state
-                .update(cx, |s, cx| s.set_value(value as f32, window, cx));
-        }
-    }
-
-    /// Calls `f` with every new value the user gives it: also while they
-    /// drag, and once more with `true` when they let go (or after each key).
-    pub fn on_change<T: 'static>(
-        &self,
-        cx: &mut Context<T>,
-        f: impl Fn(&mut T, i32, bool, &mut Context<T>) + 'static,
-    ) -> Subscription {
-        cx.subscribe(&self.state, move |this, _, ev: &SliderEvent, cx| {
-            let (v, done) = match ev {
-                SliderEvent::Change(v) => (v, false),
-                SliderEvent::Release(v) => (v, true),
-            };
-            f(this, v.end().round() as i32, done, cx);
-        })
-    }
-
-    /// The element, as wide as its parent: an accent bar and a light knob.
-    pub fn render(&self, cx: &App) -> impl IntoElement + use<> {
-        let c = Theme::of(cx).colors;
-        Slider::new(&self.state)
-            .bg(c.accent)
-            .text_color(c.header_primary)
-    }
-}
-
 /// What a [`ComposerEditor`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerEvent {
@@ -443,9 +432,6 @@ pub enum ComposerEvent {
 /// Most rows the composer grows to before it scrolls.
 pub const COMPOSER_MAX_ROWS: usize = 10;
 
-/// The width one button takes in the composer.
-const COMPOSER_BUTTON: f32 = 28.;
-
 /// The message composer (section 10.3): multi-line, grows from one row to
 /// [`COMPOSER_MAX_ROWS`], Enter sends, Shift+Enter inserts a newline, IME
 /// through the kit's input handler. Mentions, emoji tokens and caret-anchored
@@ -453,6 +439,8 @@ const COMPOSER_BUTTON: f32 = 28.;
 #[derive(Debug, Clone)]
 pub struct ComposerEditor {
     state: Entity<TextareaState>,
+    /// Read-only ([`Self::set_locked`]).
+    locked: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl ComposerEditor {
@@ -464,7 +452,10 @@ impl ComposerEditor {
                 .submit_on_enter(true)
                 .placeholder(placeholder.resolve())
         });
-        Self { state }
+        Self {
+            state,
+            locked: std::rc::Rc::default(),
+        }
     }
 
     /// A plain multi-line field (About me): `min_rows` to `max_rows` high,
@@ -481,7 +472,26 @@ impl ComposerEditor {
                 .auto_grow(min_rows, max_rows)
                 .placeholder(placeholder.resolve())
         });
-        Self { state }
+        Self {
+            state,
+            locked: std::rc::Rc::default(),
+        }
+    }
+
+    /// Whether it is read-only.
+    pub fn is_locked(&self) -> bool {
+        self.locked.get()
+    }
+
+    /// Makes the field read-only, or lets the user type again. Its text
+    /// stays, can be selected and copied, and can still be set from here. A
+    /// composition under way becomes typed text first.
+    pub fn set_locked(&self, locked: bool, window: &mut Window, cx: &mut App) {
+        if locked {
+            self.end_composition(window, cx);
+        }
+        self.locked.set(locked);
+        self.state.update(cx, |s, cx| s.set_readonly(locked, cx));
     }
 
     /// The current text, including any text an IME is still composing.
@@ -553,8 +563,12 @@ impl ComposerEditor {
     /// with a text to change uses this: `set_value` before the first frame
     /// leaves the caret at the start.
     pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        let locked = self.locked.get();
         self.state.update(cx, |s, cx| {
-            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx)
+            // A read-only field refuses what comes in as typed text.
+            s.set_readonly(false, cx);
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx);
+            s.set_readonly(locked, cx);
         });
     }
 
@@ -580,6 +594,11 @@ impl ComposerEditor {
         self.state.update(cx, |s, cx| {
             s.set_placeholder(placeholder.resolve(), window, cx)
         });
+    }
+
+    /// The placeholder shown while the field is empty.
+    pub fn placeholder(&self, cx: &App) -> SharedString {
+        self.state.read(cx).presentation().placeholder().clone()
     }
 
     /// Moves keyboard focus here.
@@ -638,17 +657,28 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
-        self.render_with(id, Vec::new())
+        self.framed(id, self.field())
     }
 
-    /// [`Self::render`] with `buttons` at the right end of its last line.
+    /// As [`Self::render`], with `end` px kept free at the box's right end
+    /// for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// picture, copied files): `true` takes it, `false` pastes its text.
     pub fn render_with(
         &self,
         id: ElementId,
-        buttons: Vec<gpui::AnyElement>,
-    ) -> impl IntoElement + use<> {
-        let field = self.clone();
-        let room = px(COMPOSER_BUTTON * buttons.len() as f32);
+        end: Pixels,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let field = self.field().on_paste(on_paste).pr(end);
+        self.framed(id, field)
+    }
+
+    fn field(&self) -> Textarea {
+        Textarea::new(&self.state).readonly(self.locked.get())
+    }
+
+    fn framed(&self, id: ElementId, field: Textarea) -> gpui::Stateful<gpui::Div> {
+        let editor = self.clone();
         gpui::div()
             .relative()
             .id(id)
@@ -668,7 +698,7 @@ impl ComposerEditor {
                     && !m.shift
                     && let Some(marker) = owncord_text::format::marker_for(&ev.keystroke.key)
                 {
-                    field.toggle_marker(marker, window, cx);
+                    editor.toggle_marker(marker, window, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -676,17 +706,7 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state).when(!buttons.is_empty(), |t| t.pr(room + px(8.))))
-            .when(!buttons.is_empty(), |d| {
-                d.child(
-                    gpui::div()
-                        .absolute()
-                        .right(px(4.))
-                        .bottom(px(4.))
-                        .flex()
-                        .children(buttons),
-                )
-            })
+            .child(field)
     }
 
     /// The element of a field made with [`Self::area`].
@@ -696,6 +716,128 @@ impl ComposerEditor {
             .w_full()
             .child(Textarea::new(&self.state))
     }
+}
+
+/// A horizontal slider over whole numbers; arrow keys move it one step.
+#[derive(Debug, Clone)]
+pub struct SliderField {
+    state: Entity<SliderState>,
+}
+
+impl SliderField {
+    /// A slider from `min` to `max` in steps of `step`, at `value`.
+    pub fn new(min: i64, max: i64, step: i64, value: i64, cx: &mut App) -> Self {
+        #[expect(clippy::cast_precision_loss, reason = "settings are small numbers")]
+        let f = |v: i64| v as f32;
+        let state = cx.new(|_| {
+            SliderState::new()
+                .min(f(min))
+                .max(f(max))
+                .step(f(step))
+                .default_value(f(value))
+        });
+        Self { state }
+    }
+
+    /// Where the thumb is.
+    pub fn value(&self, cx: &App) -> i64 {
+        whole(self.state.read(cx).value().end())
+    }
+
+    /// Moves the thumb to `value`; raises no change.
+    pub fn set_value(&self, value: i64, window: &mut Window, cx: &mut App) {
+        if self.value(cx) != value {
+            #[expect(clippy::cast_precision_loss, reason = "settings are small numbers")]
+            let value = value as f32;
+            self.state
+                .update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+    }
+
+    /// Calls `f` with each new value while the user moves the thumb.
+    pub fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, i64, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &SliderEvent, w, cx| {
+                if let SliderEvent::Change(v) = ev {
+                    f(this, whole(v.end()), w, cx);
+                }
+            },
+        )
+    }
+
+    /// Calls `f` once with the value the user let go of the thumb at, and
+    /// after each step from the keyboard.
+    pub fn subscribe_released<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, i64, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &SliderEvent, w, cx| match ev {
+                SliderEvent::Release(v) => f(this, whole(v.end()), w, cx),
+                SliderEvent::Change(_) => cx.notify(),
+            },
+        )
+    }
+
+    /// The element; it fills the width it is given.
+    pub fn render(&self) -> impl IntoElement + use<> {
+        Slider::new(&self.state)
+    }
+
+    /// The thumb without a bar, for a slider over a drawn one.
+    pub(crate) fn render_bare(&self) -> impl IntoElement + use<> {
+        Slider::new(&self.state).bg(gpui::transparent_black())
+    }
+}
+
+/// A small button that shows `face` and opens `content` under it; Escape or
+/// a click outside closes it.
+pub(crate) fn swatch_popover<E: IntoElement>(
+    id: impl Into<ElementId>,
+    face: impl IntoElement,
+    label: Text,
+    content: impl Fn(&App) -> E + 'static,
+) -> impl IntoElement {
+    let id = id.into();
+    let button = KitButton::new(id.clone())
+        .ghost()
+        .xsmall()
+        .tooltip(label.resolve())
+        .child(face);
+    Popover::new(ElementId::Name(format!("{id}-popover").into()))
+        .trigger(button)
+        .content(move |_, _, cx| content(cx))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "settings are small numbers"
+)]
+fn whole(v: f32) -> i64 {
+    v.round() as i64
+}
+
+/// Reduces motion always, or as the computer asks (`follow_system`), or
+/// never. The kit reads the computer's own switch (G-580).
+pub fn set_motion(reduce: bool, follow_system: bool, cx: &mut App) {
+    use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+    let preference = match (reduce, follow_system) {
+        (true, _) => ReduceMotionPreference::Reduce,
+        (false, true) => ReduceMotionPreference::System,
+        (false, false) => ReduceMotionPreference::Allow,
+    };
+    set_reduce_motion_preference(preference, cx);
 }
 
 /// How a button looks.
@@ -746,10 +888,30 @@ impl Button {
         )
     }
 
+    /// A quiet button as wide as its parent and `height` high, its top
+    /// corners rounded by `top`, that shows `content` (the server's name over
+    /// the channels).
+    pub fn filled_by(
+        id: impl Into<ElementId>,
+        height: gpui::Pixels,
+        top: gpui::Pixels,
+        content: impl IntoElement,
+    ) -> Self {
+        Self::styled(
+            KitButton::new(id)
+                .w_full()
+                .h(height)
+                .rounded(gpui::px(0.))
+                .rounded_t(top)
+                .child(gpui::div().w_full().child(content)),
+            ButtonKind::Ghost,
+        )
+    }
+
     fn styled(b: KitButton, kind: ButtonKind) -> Self {
         let inner = match kind {
             ButtonKind::Primary => b.primary(),
-            ButtonKind::Secondary => b,
+            ButtonKind::Secondary => b.secondary(),
             ButtonKind::Danger => b.danger(),
             ButtonKind::Ghost => b.ghost(),
         };
@@ -1280,6 +1442,36 @@ impl IntoElement for CheckBox {
     }
 }
 
+/// An on/off switch without a label of its own (the row beside it says
+/// what it does).
+pub struct Toggle {
+    inner: KitSwitch,
+}
+
+impl Toggle {
+    /// A switch.
+    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
+        Self {
+            inner: KitSwitch::new(id).checked(on),
+        }
+    }
+
+    /// Called with the new state on a click or Space.
+    #[must_use]
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.inner = self.inner.on_change(move |on, w, cx| f(*on, w, cx));
+        self
+    }
+}
+
+impl IntoElement for Toggle {
+    type Element = <KitSwitch as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        self.inner.into_element()
+    }
+}
+
 /// The start of `s` up to UTF-16 offset `end` (clamped, on a char edge).
 fn utf16_prefix(s: &str, end: usize) -> &str {
     let mut units = 0;
@@ -1300,4 +1492,22 @@ pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::An
 /// An icon element.
 pub fn icon(name: IconName) -> KitIcon {
     KitIcon::new(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kit's plain button reads fields of its own (G-572).
+    #[gpui::test]
+    fn a_neutral_button_has_the_theme_colours(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            let c = Theme::of(cx).colors;
+            let k = gpui_kit::component::Theme::global(cx);
+            assert_eq!(k.tokens.button, c.bg_input.into());
+            assert_eq!(k.tokens.button_hover, c.bg_active.into());
+            assert_eq!(k.button_foreground, c.text_normal);
+        });
+    }
 }

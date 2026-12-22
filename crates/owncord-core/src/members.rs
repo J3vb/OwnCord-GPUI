@@ -25,6 +25,7 @@ use crate::rows::{
 pub struct Members {
     rows: BTreeMap<UserId, Arc<MemberRow>>,
     presence: BTreeMap<UserId, Arc<PresenceRow>>,
+    clock_offset_ms: i64,
     roles: Arc<[Arc<RoleRow>]>,
     timeouts: Arc<[MemberTimeout]>,
 }
@@ -71,13 +72,17 @@ fn role_from_wire(r: &WireRole) -> RoleRow {
     row
 }
 
-/// Parses timeouts, dropping entries whose time cannot be read. Sorted by
-/// user id.
-fn timeouts_from_wire(list: &[WireTimeout]) -> Arc<[MemberTimeout]> {
+/// Parses timeouts onto this device's clock (`clock_offset_ms`: the server's
+/// minus ours), dropping entries whose time cannot be read. Sorted by user
+/// id.
+fn timeouts_from_wire(list: &[WireTimeout], clock_offset_ms: i64) -> Arc<[MemberTimeout]> {
     let mut out: Vec<MemberTimeout> = list
         .iter()
         .filter_map(|t| match t.expires_at.parse::<jiff::Timestamp>() {
-            Ok(at) => Some(MemberTimeout::new(t.user_id, at.as_millisecond())),
+            Ok(at) => {
+                let at = at.as_millisecond().saturating_sub(clock_offset_ms);
+                Some(MemberTimeout::new(t.user_id, at))
+            }
             Err(_) => {
                 tracing::warn!(
                     user = t.user_id.get(),
@@ -148,6 +153,11 @@ impl Members {
     /// Empty state.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The server's clock minus this device's, for times read from now on.
+    pub fn set_clock_offset(&mut self, ms: i64) {
+        self.clock_offset_ms = ms;
     }
 
     /// The member, if known.
@@ -356,7 +366,7 @@ impl Members {
 
     /// `member_timeouts` (and `ready.member_timeouts`): the whole list.
     pub fn set_timeouts(&mut self, list: &[WireTimeout]) -> Vec<DeltaKind> {
-        let next = timeouts_from_wire(list);
+        let next = timeouts_from_wire(list, self.clock_offset_ms);
         if *next == *self.timeouts {
             return Vec::new();
         }

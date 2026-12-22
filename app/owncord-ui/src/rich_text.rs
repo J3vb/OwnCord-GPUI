@@ -26,6 +26,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
+use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
 use owncord_text::{
     BlockKind, HeadingLevel, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
 };
@@ -57,6 +58,15 @@ pub trait Resolve {
     fn channel_label(&self, id: ChannelId) -> Option<SharedString>;
     /// `<t:unix:style>` in the reader's time zone and region (UI-06).
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString;
+    /// What a pasted invite for the server `host` reads as.
+    fn invite(&self, host: Option<&LinkHost>) -> SharedString {
+        match host {
+            Some(host) => Text::new(Key::InviteJoinServer)
+                .arg("server", host.as_str().to_owned())
+                .resolve(),
+            None => Text::new(Key::InviteJoin).resolve(),
+        }
+    }
     /// The server emoji `:shortcode:` names; `None` when it names none, or
     /// its picture will not load, and the text shows as typed.
     fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
@@ -221,12 +231,7 @@ pub enum RichAction {
         message: MessageId,
     },
     /// A pasted invite link.
-    Invite {
-        /// The invite code.
-        code: SharedString,
-        /// The server it names, if any.
-        host: Option<SharedString>,
-    },
+    Invite(InviteInput),
     /// Reveal a spoiler (its id).
     Spoiler(u32),
 }
@@ -250,6 +255,8 @@ pub enum Chip {
     Channel,
     /// A pasted message link: `#channel` and "Jump".
     MessageLink,
+    /// A pasted invite link: "Join" and its server.
+    Invite,
     /// `<t:...>`.
     Timestamp,
     /// The muted "(edited)" after an edited message's text.
@@ -346,6 +353,17 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
         .collect()
 }
 
+/// `rich` as one line of plain words with its names resolved, spoilers
+/// hidden (a DM's last message in a list).
+pub fn one_line(rich: &RichText, r: &dyn Resolve) -> SharedString {
+    let hidden = Text::new(Key::SpoilerHidden).resolve();
+    let none = Mentions::default();
+    let line = rich.one_line(&hidden, |run| {
+        Some(resolve_run(rich, run, &none, r).0.to_string())
+    });
+    line.into()
+}
+
 fn resolve_run(
     rich: &RichText,
     run: &Run,
@@ -413,14 +431,21 @@ fn resolve_run(
             // A channel the reader cannot see reads as the link it was.
             None => (raw(), None, None),
         },
-        RunKind::InviteLink { code, host } => (
-            raw(),
-            None,
-            Some(RichAction::Invite {
-                code: SharedString::from(code.to_string()),
-                host: host.as_ref().map(|h| SharedString::from(h.to_string())),
-            }),
-        ),
+        RunKind::InviteLink { code, host } => {
+            let host = host.as_deref().map(LinkHost::new);
+            match (InviteCode::new(&code.to_ascii_lowercase()), host) {
+                (Some(code), host) if host != Some(None) => {
+                    let host = host.flatten();
+                    (
+                        user_text(r.invite(host.as_ref()).to_string()),
+                        Some(Chip::Invite),
+                        Some(RichAction::Invite(InviteInput { code, host })),
+                    )
+                }
+                // No server takes such a link: it reads as its text.
+                _ => (raw(), None, None),
+            }
+        }
         RunKind::Timestamp { unix, style } => {
             (r.timestamp(*unix, *style), Some(Chip::Timestamp), None)
         }
@@ -452,6 +477,12 @@ pub struct RichTextView {
 }
 
 impl RichTextView {
+    /// `markup` drawn as a message body that does nothing: a sample.
+    pub fn sample(id: impl Into<ElementId>, markup: &str) -> Self {
+        let rich = owncord_text::parse(markup);
+        Self::new(id, &rich, &Mentions::default(), &NoResolve)
+    }
+
     /// The body of `rich`. `id` must be unique among the visible bodies.
     pub fn new(
         id: impl Into<ElementId>,
@@ -762,7 +793,9 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                 }
                 Some(Chip::Mention { me: false }) => (c.text_link, Some(c.accent.opacity(0.3))),
                 Some(Chip::Channel) => (c.text_link, Some(c.accent.opacity(0.26))),
-                Some(Chip::MessageLink) => (c.text_link, Some(c.accent.opacity(0.18))),
+                Some(Chip::MessageLink | Chip::Invite) => {
+                    (c.text_link, Some(c.accent.opacity(0.18)))
+                }
                 Some(Chip::Role { me, color }) => {
                     let role = color.unwrap_or(if me { c.yellow } else { c.text_link });
                     let bg = if me {
@@ -791,11 +824,13 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                 font,
                 color,
                 background_color: background,
-                underline: s.style.contains(Style::UNDERLINE).then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(color),
-                    wavy: false,
-                }),
+                underline: (s.style.contains(Style::UNDERLINE)
+                    || (s.link && t.adjust.underline_links))
+                    .then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(color),
+                        wavy: false,
+                    }),
                 strikethrough: s.style.contains(Style::STRIKE).then(|| StrikethroughStyle {
                     thickness: px(1.),
                     color: Some(color),
@@ -1171,6 +1206,27 @@ mod tests {
                 .iter()
                 .any(|s| s.chip == Some(Chip::Mention { me: true }))
         );
+    }
+
+    /// A pasted invite reads as what it does; one no server would take stays
+    /// the text it is.
+    #[test]
+    fn an_invite_link_is_a_chip() {
+        let shown = |text: &str| {
+            let rich = owncord_text::parse(text);
+            let b = lay_out(&rich, &Mentions::default(), &Members).remove(0);
+            let action = b.spans.iter().find_map(|s| s.action.clone());
+            (b.text, action)
+        };
+        let (text, action) = shown("owncord://invite/ABC123?host=chat.example");
+        assert_eq!(text, "Join chat.example");
+        let Some(RichAction::Invite(invite)) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(invite.code.as_str(), "abc123");
+        assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
+        assert!(matches!(shown(&odd), (text, None) if text == odd));
     }
 
     /// Only the server's lists ping: a `<@me>`, `<@&role>` or `@name` it did

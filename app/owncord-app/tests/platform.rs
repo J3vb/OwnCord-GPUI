@@ -12,16 +12,18 @@
 
 use std::rc::Rc;
 
+use feat_settings::KeptSecret;
+use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::platform::{
     MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_badge,
     watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
-    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayText, deep_link,
+    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayCommand, TrayText, deep_link,
 };
 use owncord_client::types::{ChannelId, MessageId, SessionId};
-use owncord_viewmodel::{ServerList, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{OnConnect, Route, ServerList, TimeZone, ViewModels, fixtures};
 
 fn loaded(cx: &mut TestAppContext) -> (Entity<ViewModels>, SessionId) {
     let session = SessionId::new(1).unwrap();
@@ -105,6 +107,41 @@ fn a_notification_click_for_an_ended_sign_in_is_dropped(cx: &mut TestAppContext)
     assert_eq!(main_channel(&models, cx), None);
     cx.update(|cx| apply(click(session), &models, cx));
     assert_eq!(main_channel(&models, cx), Some(general()));
+}
+
+/// An invite to a server that is signed in to shows that server; any other
+/// one goes to the sign-in screen, and nobody is signed out.
+#[gpui::test]
+fn an_invite_link_goes_to_the_sign_in_screen_unless_already_in(cx: &mut TestAppContext) {
+    let (models, session) = loaded(cx);
+    let navigator = cx.update(|cx| models.read(cx).navigator.clone());
+    cx.update(|cx| {
+        apply(
+            link("owncord-next://invite/abc?host=new.example"),
+            &models,
+            cx,
+        );
+    });
+    cx.update(|cx| {
+        assert_eq!(navigator.read(cx).main(), Route::Connect);
+        assert_eq!(models.read(cx).servers.read(cx).entries().len(), 1);
+        let wish = navigator.update(cx, |n, _| n.take_on_connect());
+        let Some(OnConnect::Invite(invite)) = wish else {
+            panic!("{wish:?}");
+        };
+        assert_eq!(invite.code.as_str(), "abc");
+        assert_eq!(invite.host.unwrap().as_str(), "new.example");
+        apply(
+            link("owncord-next://invite/abc?host=chat.example:8443"),
+            &models,
+            cx,
+        );
+    });
+    cx.update(|cx| {
+        assert_eq!(navigator.read(cx).session(), Some(session));
+        let wish = navigator.update(cx, |n, _| n.take_on_connect());
+        assert_eq!(wish, None);
+    });
 }
 
 /// The link that started the app arrives before any sign-in: it waits and
@@ -206,6 +243,26 @@ fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
     cx.update(|cx| {
         MainWindow::opened(Some(window.into()), cx);
         apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
+}
+
+/// A new recovery kit that nobody saved yet: Quit opens the window with it
+/// and keeps the tray; the next Quit goes through.
+#[gpui::test]
+fn quit_shows_a_kept_secret_first(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let quit = || PlatformEvent::Tray(TrayCommand::Quit);
+    cx.update(|cx| {
+        let _shelf = KeptSecret::install(cx);
+        set_tray_present(cx);
+        keep(SecretKind::Kit, "nora".into(), "kit".into(), cx);
+        apply(quit(), &models, cx);
+        assert!(tray_live(cx), "not quitting");
+        assert_eq!(reopened.get(), 1);
+        apply(quit(), &models, cx);
+        assert!(!tray_live(cx), "asked once");
     });
     assert_eq!(reopened.get(), 1);
 }

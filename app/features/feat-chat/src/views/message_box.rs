@@ -1,7 +1,7 @@
 //! What every message box shares (the main pane's, the thread panel's and
 //! the DM popup's): the autocomplete list (UI-30), the reply bar (UI-26)
 //! and how its text becomes a message. The composer itself is drawn by the
-//! pane that owns it, under this view.
+//! pane's [`UploadTray`], under this view.
 
 use std::rc::Rc;
 
@@ -21,6 +21,7 @@ use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 use super::autocomplete::{Autocomplete, autocomplete_list};
 use super::message_actions::Replying;
 use super::messages::Names;
+use super::upload_tray::{FileSend, UploadTray};
 use crate::ChatActions;
 
 /// The list, the reply and the sending of one message box.
@@ -132,6 +133,12 @@ impl MessageBox {
             let draft = self.draft(cx).into();
             self.chat.keep_draft(session, channel, draft, cx);
         }
+    }
+
+    /// Closes the list: the box was locked under it.
+    pub(crate) fn close_list(&mut self, cx: &mut Context<Self>) {
+        self.autocomplete_reset();
+        cx.notify();
     }
 
     /// Leaves the conversation: its text, picked mentions and reply become
@@ -251,9 +258,15 @@ impl MessageBox {
 
     /// Sends the composer's text (Enter): typed shortcodes as their emoji,
     /// picked mentions as id tokens. Only a message of nothing but
-    /// whitespace is not sent; one that is too long, or was not queued,
-    /// stays in the composer. Returns whether it went out.
-    pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// whitespace is not sent, unless `tray` has files for it; one that is
+    /// too long, or was not queued, stays in the composer. Returns whether
+    /// it went out.
+    pub(crate) fn send(
+        &mut self,
+        tray: &Entity<UploadTray>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // An Enter the input method did not take while the composer still
         // holds marked text means the input method dropped its composition
         // without saying so (G-240): keep the text as typed, send next time.
@@ -267,18 +280,24 @@ impl MessageBox {
         let typed = self.composer.value(cx);
         let typed = self.models.read(cx).with_emoji(session, &typed, cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
-        if text.trim().is_empty() || message_too_long(&text) {
+        if message_too_long(&text) {
             return false;
         }
         let reply = self.replying.as_ref().map(|r| ReplyTo {
             id: r.message,
             ping: r.ping,
         });
-        let sent = match reply {
-            Some(to) => self.chat.send_reply(session, channel, text, to, cx),
-            None => self.chat.send_message(session, channel, text, cx),
+        let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
+        let sent = match (files, reply) {
+            (FileSend::Sent, _) => true,
+            (FileSend::Kept, _) => false,
+            (FileSend::NoFiles, _) if text.trim().is_empty() => false,
+            (FileSend::NoFiles, Some(to)) => {
+                (self.chat.send_reply(session, channel, text, to, cx)).is_ok()
+            }
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx).is_ok(),
         };
-        if sent.is_err() {
+        if !sent {
             return false;
         }
         self.composer.set_value("", window, cx);

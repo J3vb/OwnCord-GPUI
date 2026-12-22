@@ -19,13 +19,14 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
-use owncord_ui::kit::{IconName, SliderField, icon, tooltip};
+use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
 use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, row, section};
+use crate::search::marked;
 
 /// The silence between two sounds of one preview.
 pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
@@ -67,11 +68,31 @@ const STYLES: &[(&str, Key)] = &[
     ("classic", Key::SettingsSoundClassic),
 ];
 
+/// The headings and notes the settings search finds beside those.
+pub const SEARCH_NOTES: &[Key] = &[
+    Key::SettingsNotificationsHeading,
+    Key::SettingsLevelDesc,
+    Key::SettingsServerLevelDesc,
+    Key::SettingsChannelsHeading,
+    Key::SettingsMutedChannelsDesc,
+    Key::SettingsChannelLevelsDesc,
+    Key::SettingsDesktopNotificationsDesc,
+    Key::SettingsFlashTaskbarDesc,
+    Key::SettingsSuppressEveryoneDesc,
+    Key::SettingsUnreadBadgeDesc,
+    Key::SettingsSoundsHeading,
+    Key::SettingsSoundTiles,
+    Key::SettingsSoundTilesDesc,
+];
+
 /// What the settings search finds on this page.
 pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
     ("", Key::SettingsMutedChannels),
     ("", Key::SettingsChannelLevels),
+    // Only this system has the row.
+    #[cfg(windows)]
+    ("", Key::SettingsPermission),
     (
         registry::DESKTOP_NOTIFICATIONS,
         Key::SettingsDesktopNotifications,
@@ -79,7 +100,6 @@ pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
     (registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
     (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
-    ("", Key::SettingsSoundsHeading),
     (registry::SOUND_VOLUME, Key::SettingsSoundVolume),
     (registry::SOUND_STYLE, Key::SettingsSoundStyle),
     (registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
@@ -130,6 +150,9 @@ pub struct NotificationsPage {
     /// Each tile, and its arrow.
     tile_focus: Vec<[FocusHandle; 2]>,
     preview: Option<Preview>,
+    /// Whether the system shows our notifications, once it said so.
+    allowed: Option<bool>,
+    asking: Option<Task<()>>,
     pub(crate) lists: Lists,
     _subscriptions: Vec<Subscription>,
 }
@@ -146,23 +169,30 @@ impl NotificationsPage {
             std::array::from_fn::<_, 2, _>(|_| cx.focus_handle().tab_stop(true))
         };
         let volume = SliderField::new(0, 100, 5, 100, cx);
-        let changed = volume.on_change(cx, |this, value, done, cx| {
-            this.set(registry::SOUND_VOLUME, SettingValue::Int(value.into()), cx);
-            if done {
-                // Lets the user hear how loud that is.
-                this.stop_preview(cx);
-                this.play_from(SoundSwitch::Message, 0, cx);
-            }
+        let changed = volume.subscribe(window, cx, |this: &mut Self, value, _, cx| {
+            this.set(registry::SOUND_VOLUME, SettingValue::Int(value), cx);
+        });
+        let let_go = volume.subscribe_released(window, cx, |this: &mut Self, _, _, cx| {
+            // Lets the user hear how loud that is.
+            this.stop_preview(cx);
+            this.play_from(SoundSwitch::Message, 0, cx);
         });
         let m = models.read(cx);
         let (levels, servers) = (m.notify_levels.clone(), m.servers.clone());
         let (tree, direct) = (m.tree.clone(), m.direct.clone());
         let subs = vec![
             changed,
+            let_go,
             cx.observe_in(&levels, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&servers, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&tree, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&direct, window, |this, _, w, cx| this.sync_lists(w, cx)),
+            // The user may come back from the system's settings.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.ask_permission(cx);
+                }
+            }),
         ];
         Self {
             models,
@@ -174,6 +204,8 @@ impl NotificationsPage {
             style_focus: pair(cx),
             tile_focus: SoundSwitch::ALL.iter().map(|_| pair(cx)).collect(),
             preview: None,
+            allowed: None,
+            asking: None,
             _subscriptions: subs,
         }
     }
@@ -185,10 +217,62 @@ impl NotificationsPage {
             .store()
             .get(registry::SOUND_VOLUME)
             .and_then(|v| v.as_int())
-            .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(100);
         self.volume.set_value(saved, window, cx);
         self.sync_lists(window, cx);
+        self.ask_permission(cx);
+    }
+
+    fn ask_permission(&mut self, cx: &mut Context<Self>) {
+        let answer = self.actions.notifications_allowed(cx);
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let allowed = answer.await;
+            this.update(cx, |this, cx| {
+                if this.allowed != allowed {
+                    this.allowed = allowed;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// What the system says about our notifications, where it says so.
+    fn permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let allowed = self.allowed?;
+        let t = *Theme::of(cx);
+        let (label, color, desc) = if allowed {
+            (Key::SettingsPermissionAllowed, t.colors.text_muted, None)
+        } else {
+            let desc = Text::new(Key::SettingsPermissionBlockedDesc).resolve();
+            (Key::SettingsPermissionBlocked, t.colors.red, Some(desc))
+        };
+        let actions = Rc::clone(&self.actions);
+        let control = div()
+            .debug_selector(|| "settings-permission".into())
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .child(
+                div()
+                    .text_size(t.text.sm)
+                    .text_color(color)
+                    .child(Text::new(label).resolve()),
+            )
+            .when(!allowed, |d| {
+                let allow = Button::new(
+                    "settings-permission-allow",
+                    ButtonKind::Secondary,
+                    Text::new(Key::SettingsPermissionAllow),
+                )
+                .on_click(move |_, cx| actions.open_notification_settings(cx));
+                d.child(
+                    div()
+                        .debug_selector(|| "settings-permission-allow".into())
+                        .child(allow),
+                )
+            });
+        Some(row(Key::SettingsPermission, desc, control, cx))
     }
 
     fn set(&mut self, key: &'static str, value: SettingValue, cx: &mut Context<Self>) {
@@ -275,11 +359,18 @@ impl NotificationsPage {
                 let chosen = usize::from(!self.is_on(key));
                 let control =
                     pages::segments(short(key), ON_OFF, focus, chosen, true, set, window, cx);
+                let blocked = key == registry::DESKTOP_NOTIFICATIONS && self.allowed == Some(false);
+                let desc = if blocked {
+                    Key::SettingsDesktopNotificationsBlocked
+                } else {
+                    desc
+                };
                 row(label, Some(Text::new(desc).resolve()), control, cx)
             })
             .collect();
         let rows = std::iter::once(self.global_level(window, cx))
             .chain(self.server_level(cx))
+            .chain(self.permission(cx))
             .chain(rows);
         section(Key::SettingsNotificationsHeading, rows, cx)
     }
@@ -323,7 +414,7 @@ impl NotificationsPage {
                 div()
                     .debug_selector(|| "settings-sound-volume".into())
                     .w(px(180.))
-                    .child(self.volume.render(cx)),
+                    .child(self.volume.render()),
             )
             .child(
                 div()
@@ -492,7 +583,7 @@ impl NotificationsPage {
                     .text_size(t.text.sm)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if on { c.text_normal } else { c.text_muted })
-                    .child(Text::new(label).resolve()),
+                    .child(marked(Text::new(label).resolve(), cx)),
             )
             .child(play)
             .child(div().size(px(16.)).flex_none().when(on, |d| {

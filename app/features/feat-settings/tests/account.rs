@@ -1,0 +1,524 @@
+//! Account > Security (UI-41): each form, the secrets that are shown once
+//! and what a late answer may still do.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+mod common;
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use common::{Fake, bounds, click, open_now, open_tab};
+use feat_settings::account::Hold;
+use feat_settings::{KeptSecret, SettingsWindow};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use owncord_client::account::AccountError;
+use owncord_viewmodel::{SettingsTab, ViewModels};
+
+struct Page {
+    view: Entity<SettingsWindow>,
+    fake: Rc<Fake>,
+    vcx: VisualTestContext,
+    models: Entity<ViewModels>,
+}
+
+impl Page {
+    /// The Account tab, on an account `set` has prepared.
+    fn open(cx: &mut TestAppContext, set: impl Fn(&Fake)) -> Self {
+        let (view, fake, mut vcx, models) = common::open(cx);
+        set(&fake);
+        open_tab(&mut vcx, &models, SettingsTab::Account);
+        Self {
+            view,
+            fake,
+            vcx,
+            models,
+        }
+    }
+
+    /// Clicks `name`, scrolled into sight first as a user would.
+    fn click(&mut self, name: &'static str) {
+        let view = bounds(&mut self.vcx, "settings-page");
+        let at = bounds(&mut self.vcx, name);
+        if name.starts_with("account-") && (at.bottom() > view.bottom() || at.top() < view.top()) {
+            self.vcx.simulate_event(gpui::ScrollEvent {
+                position: view.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(
+                    px(0.),
+                    view.center().y - at.center().y,
+                )),
+                ..Default::default()
+            });
+            self.vcx.run_until_parked();
+        }
+        click(&mut self.vcx, name);
+    }
+
+    fn type_in(&mut self, name: &'static str, text: &str) {
+        self.click(name);
+        self.vcx.simulate_input(text);
+        self.vcx.run_until_parked();
+    }
+
+    fn drawn(&mut self, name: &'static str) -> bool {
+        self.vcx.debug_bounds(name).is_some()
+    }
+
+    fn hold(&mut self) -> Hold {
+        let view = &self.view;
+        self.vcx
+            .update(|_, cx| view.read(cx).account().read(cx).hold())
+    }
+
+    fn steps(&mut self) -> Option<usize> {
+        let view = &self.view;
+        self.vcx
+            .update(|_, cx| view.read(cx).account().read(cx).steps())
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.fake.account.calls()
+    }
+
+    fn tab(&mut self) -> Option<SettingsTab> {
+        open_now(&mut self.vcx, &self.models)
+    }
+}
+
+#[gpui::test]
+fn two_factor_turns_on_with_the_first_code(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    assert_eq!(p.steps(), Some(2));
+    p.click("account-two-factor");
+    // Without a password nothing is sent.
+    p.click("account-send");
+    assert!(p.drawn("account-problem"));
+    p.type_in("account-field-password", "hunter22");
+    p.vcx.simulate_keystrokes("enter");
+    p.vcx.run_until_parked();
+    for part in ["account-qr", "account-key", "account-secret"] {
+        bounds(&mut p.vcx, part);
+    }
+    assert!(!p.drawn("account-link"));
+    p.click("account-copy-key");
+    let copied = p.vcx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+
+    p.type_in("account-field-code", "12 34");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"), "four digits");
+    // A wrong code keeps the setup open for the next one.
+    p.fake.account.fail(AccountError::WrongCode);
+    p.type_in("account-field-code", "56");
+    p.click("account-send");
+    assert!(p.drawn("account-problem") && p.drawn("account-qr"));
+    p.type_in("account-field-code", "654321");
+    p.click("account-send");
+    assert!(p.drawn("account-done") && !p.drawn("account-qr"));
+    assert_eq!(p.steps(), Some(1));
+    assert_eq!(
+        p.calls(),
+        [
+            "start hunter22",
+            "confirm hunter22 123456",
+            "confirm hunter22 654321"
+        ]
+    );
+    p.vcx.executor().advance_clock(Duration::from_secs(4));
+    p.vcx.run_until_parked();
+    assert!(!p.drawn("account-done"), "the line fades");
+}
+
+/// The kit's secret is the only copy: the window waits for it, then asks
+/// before it is left behind.
+#[gpui::test]
+fn a_recovery_secret_holds_the_window(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.hold());
+    p.click("account-kit");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    assert_eq!(p.hold(), Hold::Waiting);
+    p.vcx.simulate_keystrokes("escape");
+    p.click("settings-tab-about");
+    assert_eq!(p.tab(), Some(SettingsTab::Account));
+
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    bounds(&mut p.vcx, "account-secret");
+    p.click("account-password");
+    assert!(p.drawn("account-secret"), "other rows are off");
+    p.click("settings-close");
+    p.click("settings-secret-cancel");
+    assert!(p.drawn("account-secret"));
+    p.click("settings-tab-about");
+    p.click("settings-secret-confirm");
+    assert_eq!(p.tab(), Some(SettingsTab::About));
+    p.click("settings-tab-account");
+    assert!(!p.drawn("account-secret"), "gone for good");
+    assert_eq!(p.steps(), Some(1), "the kit exists now");
+}
+
+#[gpui::test]
+fn new_recovery_codes_show_once(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.two_factor(true));
+    p.click("account-two-factor");
+    p.click("account-new-codes");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    p.click("account-copy");
+    let copied = p.vcx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("CCCC-3333"));
+    p.click("account-secret-done");
+    assert_eq!(p.hold(), Hold::Free);
+    assert!(!p.drawn("account-secret"));
+
+    p.click("account-two-factor");
+    p.click("account-two-factor-off");
+    p.click("account-back");
+    p.click("account-two-factor-off");
+    p.fake.account.fail(AccountError::TotpRequired);
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"));
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    assert_eq!(p.steps(), Some(2));
+    assert_eq!(
+        p.calls(),
+        ["codes hunter22", "disable hunter22", "disable hunter22"]
+    );
+}
+
+#[gpui::test]
+fn a_new_password_is_checked_before_it_is_sent(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.token(4, "backup bot"));
+    p.click("account-password");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"), "no old password");
+    p.type_in("account-field-password", "hunter22");
+    p.type_in("account-field-new", "short");
+    p.type_in("account-field-confirm", "short");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"), "too short");
+    p.type_in("account-field-new", "er-than-this");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"), "no match");
+    assert!(p.calls().is_empty());
+    p.type_in("account-field-confirm", "er-than-this");
+    // Revoking the API tokens is on until it is turned off.
+    p.click("account-revoke-tokens");
+    p.fake.account.others_stay();
+    p.click("account-send");
+    assert_eq!(p.calls(), ["password hunter22 shorter-than-this false"]);
+    assert!(!p.drawn("account-field-new"));
+    assert!(p.drawn("account-others-stay"), "stays until it is read");
+    p.vcx.executor().advance_clock(Duration::from_secs(10));
+    p.vcx.run_until_parked();
+    assert!(p.drawn("account-others-stay"));
+}
+
+#[gpui::test]
+fn a_device_goes_at_once_and_comes_back_when_refused(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.device(2, "OwnCord-Client/3.0.0", false);
+        f.account.token(9, "bot");
+    });
+    p.click("account-devices");
+    assert!(!p.drawn("account-device-1"), "this device has no button");
+    p.fake.account.hold();
+    p.fake.account.fail(AccountError::Failed);
+    p.click("account-device-2");
+    assert!(!p.drawn("account-device-2"));
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    assert!(p.drawn("account-device-2") && p.drawn("account-problem"));
+
+    // Already gone elsewhere: it stays away.
+    p.fake.account.fail(AccountError::NotFound);
+    p.click("account-device-2");
+    assert!(!p.drawn("account-device-2") && !p.drawn("account-problem"));
+
+    p.click("account-token-9");
+    assert!(!p.drawn("account-tokens"), "none are left");
+    p.click("account-end-all");
+    p.click("account-back");
+    assert!(!p.drawn("account-end-all-warning"));
+    p.click("account-end-all");
+    p.click("account-send");
+    assert_eq!(p.calls(), ["end 2", "end 2", "revoke 9", "end all"]);
+}
+
+/// The name changed on the server whatever the window shows by then, so
+/// the app takes it over even after the page was left.
+#[gpui::test]
+fn a_username_change_lands_after_the_page_is_left(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.hold());
+    p.click("account-name");
+    p.vcx.simulate_keystrokes("ctrl-a");
+    p.vcx.simulate_input("-owl");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"), "starts with a dash");
+    p.vcx.simulate_keystrokes("ctrl-a");
+    p.type_in("account-field-name", "");
+    p.vcx.simulate_keystrokes("ctrl-a");
+    p.vcx.simulate_input("night.owl");
+    p.click("account-send");
+    assert_eq!(p.calls(), ["name night.owl"]);
+    p.click("settings-tab-about");
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    let models = p.models.clone();
+    let name = p.vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.read(cx);
+        servers.active().and_then(|e| e.user_name.clone())
+    });
+    assert_eq!(name.as_deref(), Some("night.owl"));
+}
+
+#[gpui::test]
+fn deleting_asks_for_the_password_and_says_why_it_cannot(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.fail(AccountError::LastAdmin));
+    p.click("account-delete");
+    // The form opens at the end of the page and comes into view by itself.
+    let (page, send) = (
+        bounds(&mut p.vcx, "settings-page"),
+        bounds(&mut p.vcx, "account-send"),
+    );
+    assert!(send.bottom() <= page.bottom(), "{send:?} in {page:?}");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"));
+    p.click("account-delete");
+    assert!(!p.drawn("account-field-password"), "Close");
+    assert_eq!(p.calls(), ["delete hunter22"]);
+}
+
+/// A window that draws what outlives the settings window.
+fn beside<V: gpui::Render>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut gpui::App) -> Entity<V> + 'static,
+) -> VisualTestContext {
+    let size = gpui::size(px(800.), px(600.));
+    owncord_ui::testing::open_window(cx, size, move |_, cx| build(cx)).2
+}
+
+fn kept_text(kept: &mut VisualTestContext) -> Option<String> {
+    kept.run_until_parked();
+    kept.debug_bounds("kept-secret")?;
+    click(kept, "kept-secret-copy");
+    kept.read_from_clipboard().and_then(|c| c.text())
+}
+
+/// The window closes with a new kit on screen, and once more with one on
+/// its way: neither is lost, and each waits until the user saved it.
+#[gpui::test]
+fn a_secret_outlives_its_window(cx: &mut TestAppContext) {
+    for in_flight in [false, true] {
+        let mut p = Page::open(cx, |_| {});
+        let mut kept = beside(cx, KeptSecret::install);
+        if in_flight {
+            p.fake.account.hold();
+        }
+        p.click("account-kit");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        let waits = if in_flight {
+            Hold::Waiting
+        } else {
+            Hold::Secret
+        };
+        assert_eq!(p.hold(), waits);
+        assert!(kept.debug_bounds("kept-secret").is_none());
+        // Quit from the tray asks first while it is on the page, too.
+        assert!(kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+
+        let Page {
+            view,
+            fake,
+            mut vcx,
+            models,
+        } = p;
+        drop(view);
+        vcx.update(|window, _| window.remove_window());
+        kept.run_until_parked();
+        fake.account.release();
+        kept.run_until_parked();
+        // Others may look on: the text and Done come after Show or Copy.
+        assert!(kept.debug_bounds("kept-secret").is_some());
+        assert!(kept.debug_bounds("kept-secret-done").is_none());
+        click(&mut kept, "kept-secret-show");
+        assert!(kept.debug_bounds("kept-secret-text").is_some());
+        assert_eq!(kept_text(&mut kept).as_deref(), Some("kit-secret"));
+        // Quit shows it first, once.
+        assert!(kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        click(&mut kept, "kept-secret-done");
+        assert!(kept.debug_bounds("kept-secret").is_none());
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        drop(models);
+    }
+}
+
+fn other() -> owncord_client::types::SessionId {
+    owncord_client::types::SessionId::new(9).unwrap()
+}
+
+/// Another server comes to the front, or `session()` again.
+fn front(
+    vcx: &mut VisualTestContext,
+    models: &Entity<ViewModels>,
+    session: owncord_client::types::SessionId,
+) {
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("other.example", "other.example", other());
+            let state = owncord_client::types::ConnectionState::Connected {
+                attempt: owncord_client::types::AttemptId(1),
+                restart_at: None,
+            };
+            s.set_state(other(), &state);
+            s.activate(session);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// A switch to another server takes the page away under new codes, on
+/// screen or on their way.
+#[gpui::test]
+fn a_secret_outlives_a_server_switch(cx: &mut TestAppContext) {
+    for in_flight in [false, true] {
+        let mut p = Page::open(cx, |f| f.account.two_factor(true));
+        let mut kept = beside(cx, KeptSecret::install);
+        if in_flight {
+            p.fake.account.hold();
+        }
+        p.click("account-two-factor");
+        p.click("account-new-codes");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        front(&mut p.vcx, &p.models, other());
+        assert_eq!(p.hold(), Hold::Free, "the other server's page");
+        p.fake.account.release();
+        assert_eq!(kept_text(&mut kept).as_deref(), Some("CCCC-3333"));
+    }
+}
+
+/// The page's own listing takes the server's mark away too: the notice
+/// still comes, the row says so, and closing the list ends it.
+#[gpui::test]
+fn the_page_tells_about_a_new_sign_in_it_listed_first(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    let (m, a) = (
+        p.models.clone(),
+        Rc::new(common::Actions(Rc::clone(&p.fake))),
+    );
+    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    let account = &p.fake.account;
+    account.device(1, "owncord-native/0.1.0", true);
+    account.device(2, "OwnCord-Client/3.0.0", false);
+    account.unseen(2);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::About);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::Account);
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+
+    click(&mut notice, "sign-in-notice-review");
+    p.vcx.run_until_parked();
+    assert!(
+        p.drawn("account-device-new-2"),
+        "listed again, without the mark"
+    );
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    p.click("account-devices");
+    p.click("account-devices");
+    assert!(p.drawn("account-end-all") && !p.drawn("account-device-new-2"));
+}
+
+/// A listing that answers after a switch waits for its own server.
+#[gpui::test]
+fn a_notice_waits_for_its_own_server(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.device(2, "OwnCord-Client/3.0.0", false);
+    });
+    let (m, a) = (
+        p.models.clone(),
+        Rc::new(common::Actions(Rc::clone(&p.fake))),
+    );
+    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    p.fake.account.unseen(2);
+    p.fake.account.hold();
+    open_tab(&mut p.vcx, &p.models, SettingsTab::About);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::Account);
+    front(&mut p.vcx, &p.models, other());
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    front(&mut p.vcx, &p.models, common::session());
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+}
+
+/// The notice comes from the listing that still carries the mark, once per
+/// return to the window, and its button opens the devices list.
+#[gpui::test]
+fn an_unreviewed_sign_in_is_told_and_leads_to_the_devices(cx: &mut TestAppContext) {
+    use feat_settings::sign_in_notice::{MIN_INTERVAL, SHOWN, SignInNotice};
+
+    let (_, fake, mut vcx, models) = common::open(cx);
+    let actions = Rc::new(common::Actions(Rc::clone(&fake)));
+    let (m, a) = (models.clone(), Rc::clone(&actions));
+    let (_, _, mut notice) =
+        owncord_ui::testing::open_window(cx, gpui::size(px(800.), px(600.)), move |_, cx| {
+            SignInNotice::start(m, a, cx)
+        });
+    let focus = |vcx: &mut VisualTestContext, on: bool| {
+        vcx.update(|_, cx| {
+            let navigator = models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                n.set_window_focused(on);
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    fake.account.device(1, "owncord-native/0.1.0", true);
+    fake.account.device(2, "OwnCord-Client/3.0.0", false);
+    fake.account.unseen(2);
+    vcx.run_until_parked();
+    assert_eq!(fake.account.listings(), 0, "nobody is looking");
+
+    focus(&mut vcx, true);
+    assert_eq!(fake.account.listings(), 1);
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    // Alt-tab does not ask again, and the notice waits to be read.
+    focus(&mut vcx, false);
+    vcx.executor().advance_clock(SHOWN);
+    vcx.run_until_parked();
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    focus(&mut vcx, true);
+    assert_eq!(fake.account.listings(), 1);
+    vcx.executor().advance_clock(SHOWN);
+    vcx.run_until_parked();
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+
+    // The next one comes from another device.
+    fake.account.device(3, "OwnCord-Client/3.0.0", false);
+    fake.account.unseen(3);
+    focus(&mut vcx, false);
+    vcx.executor().advance_clock(MIN_INTERVAL);
+    focus(&mut vcx, true);
+    assert_eq!(fake.account.listings(), 2);
+    common::click(&mut notice, "sign-in-notice-review");
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+    bounds(&mut vcx, "account-end-all");
+}

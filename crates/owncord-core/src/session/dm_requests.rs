@@ -46,11 +46,12 @@ fn is_gone(e: &ApiError) -> bool {
 
 impl Task {
     /// Reads the inbox. `dm_request` is unsequenced and never replayed, so
-    /// this runs at every connection: a `ready`, and a resumed `auth_ok`
-    /// that gets none. A read a newer one or a frame overtook does not
-    /// undo them ([`crate::dm_requests::RequestState`]).
+    /// this runs at every connection (a `ready`, and a resumed `auth_ok`
+    /// that gets none) and on the viewer's Retry. A read a newer one or a
+    /// frame overtook does not undo them ([`crate::dm_requests::RequestState`]).
     pub(super) fn start_request_read(&mut self) {
-        let read = self.domain.begin_request_read();
+        let (read, d) = self.domain.begin_request_read();
+        self.emit(d);
         let dms = Arc::clone(&self.dms);
         let tx = self.dm_tx.clone();
         self.aux.spawn(async move {
@@ -68,7 +69,11 @@ impl Task {
                 let d = self.domain.apply_request_list(done.read, list);
                 self.emit(d);
             }
-            Err(e) => tracing::debug!(error = %e, "the message requests were not read"),
+            Err(e) => {
+                tracing::debug!(error = %e, "the message requests were not read");
+                let d = self.domain.request_read_failed(done.read);
+                self.emit(d);
+            }
         }
     }
 

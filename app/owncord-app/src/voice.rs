@@ -10,10 +10,12 @@
 //! first call or device list (section 9.2).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
+use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
-use owncord_voice::audio::SystemAudio;
+use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
 use owncord_voice::{LiveKitEngine, SessionServers};
 
 /// The client's [`ServerMap`] as the engine reads it.
@@ -87,5 +89,20 @@ impl owncord_client::clips::AudioOut for ClipDevice {
         fill: owncord_client::clips::Fill,
     ) -> Box<dyn owncord_client::clips::AudioStream> {
         Box::new(ClipStream(owncord_voice::audio::ClipOutput::start(fill)))
+    }
+}
+
+/// The microphone check of the connection test, through the voice crate.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Microphone;
+
+impl MicrophoneProbe for Microphone {
+    fn probe(&self, chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound {
+        match probe_microphone(chosen, stop) {
+            MicProbe::Heard { default_instead } => MicrophoneFound::Heard { default_instead },
+            MicProbe::Silent => MicrophoneFound::Silent,
+            MicProbe::Missing => MicrophoneFound::Missing,
+            MicProbe::Failed => MicrophoneFound::Failed,
+        }
     }
 }

@@ -571,6 +571,30 @@ impl RichText {
             .unwrap_or_default()
     }
 
+    /// The message as one line of plain words (a list preview, a notice):
+    /// each spoiler is `spoiler_label` (once per spoiler), any other run is
+    /// what `shown` says or else its own text, blocks are joined by a space
+    /// and whitespace is collapsed.
+    pub fn one_line(&self, spoiler_label: &str, shown: impl Fn(&Run) -> Option<String>) -> String {
+        let mut out = String::new();
+        for block in self.blocks() {
+            let mut spoiler = None;
+            for run in self.block_runs(block) {
+                if run.spoiler.is_none() {
+                    match shown(run) {
+                        Some(s) => out.push_str(&s),
+                        None => out.push_str(self.run_text(run)),
+                    }
+                } else if spoiler != run.spoiler {
+                    out.push_str(spoiler_label);
+                }
+                spoiler = run.spoiler;
+            }
+            out.push(' ');
+        }
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     /// The runs of one block (empty for a block of another value).
     pub fn block_runs(&self, block: &Block) -> &[Run] {
         self.0

@@ -134,6 +134,8 @@ impl ServerState {
             // Only `ready` says; a reconnect keeps the last answer until then.
             link_cards: self.policies.link_cards,
             threads: self.policies.threads,
+            sidebar_pins: self.policies.sidebar_pins,
+            new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
         };
         if let Some(s) = &ok.server_settings {
             apply_settings(&mut p, s);
@@ -153,6 +155,21 @@ impl ServerState {
     pub fn apply_threads(&mut self, on: bool) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
         p.threads = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.sidebar_pins`: whether the server keeps them.
+    pub fn apply_pins_supported(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.sidebar_pins = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.new_member_wait_until` as Unix ms on this device's clock;
+    /// absent once the wait is over.
+    pub fn apply_new_member_wait(&mut self, until_ms: Option<i64>) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.new_member_wait_until_ms = until_ms;
         self.set_policies(p)
     }
 

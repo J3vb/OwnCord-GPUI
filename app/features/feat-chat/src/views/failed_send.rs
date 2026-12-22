@@ -1,16 +1,21 @@
 //! The line under a message that was not sent (UI-50): why, Retry, Delete.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, div, px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, div, px,
 };
 use owncord_client::types::{
     ClientMessageId, FailReason, MessageKey, MessageRow, RowState, SessionId, WsErrorCode,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::ViewModels;
 
 use super::shell::ServerShell;
+use super::upload_strip::files_failure;
+use crate::uploads::UploadDesk;
 
 /// Why the message was not sent, in the reader's words.
 fn why(reason: FailReason) -> Key {
@@ -18,6 +23,8 @@ fn why(reason: FailReason) -> Key {
         FailReason::Timeout => Key::SendFailUnconfirmed,
         FailReason::Recovered => Key::SendFailRecovered,
         FailReason::Expired => Key::SendFailExpired,
+        FailReason::UploadFailed => Key::UploadFailed,
+        FailReason::UploadCancelled => Key::UploadCancelled,
         FailReason::Refused(code) => match code {
             Some(WsErrorCode::SlowMode) => Key::SendFailSlowMode,
             Some(WsErrorCode::RateLimited) => Key::SendFailRateLimited,
@@ -35,12 +42,19 @@ fn can_retry(reason: FailReason) -> bool {
     reason != FailReason::Expired
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Act {
+    Retry,
+    Delete,
+}
+
 /// The line of `row`, the list's row `ix`; `None` unless it failed.
 pub(crate) fn failed_line(
     row: &MessageRow,
     ix: usize,
     session: SessionId,
     shell: &WeakEntity<ServerShell>,
+    models: &Entity<ViewModels>,
     cx: &App,
 ) -> Option<AnyElement> {
     let (RowState::Failed(reason), MessageKey::Local(id)) = (row.state, row.key) else {
@@ -48,8 +62,17 @@ pub(crate) fn failed_line(
     };
     let t = Theme::of(cx);
     let c = t.colors;
-    let link = |name: &'static str, key: Key, act: fn(&mut ServerShell, _, _, &mut App)| {
-        let shell = shell.clone();
+    // A message with files is sent again and dropped with them.
+    let desk = (!row.attachments.is_empty())
+        .then(|| UploadDesk::get(cx))
+        .flatten();
+    let (text, again) = desk
+        .is_some()
+        .then(|| files_failure(row, reason, session, models, cx))
+        .flatten()
+        .unwrap_or_else(|| (Text::new(why(reason)), can_retry(reason)));
+    let link = |name: &'static str, key: Key, act: Act| {
+        let (shell, desk) = (shell.clone(), desk.as_ref().map(|d| Arc::clone(&d.actions)));
         div()
             .id((name, ix))
             .debug_selector(move || format!("{name}-{ix}"))
@@ -58,8 +81,15 @@ pub(crate) fn failed_line(
             .font_weight(FontWeight::SEMIBOLD)
             .underline()
             .child(Text::new(key).resolve())
-            .on_click(move |_, _, cx| {
-                drop(shell.update(cx, |s, cx| act(s, session, id, cx)));
+            .on_click(move |_, _, cx| match (&desk, act) {
+                (Some(files), Act::Retry) => files.resend(session, id),
+                (Some(files), Act::Delete) => files.discard_send(session, id),
+                (None, Act::Retry) => {
+                    drop(shell.update(cx, |s, cx| s.retry_message(session, id, cx)));
+                }
+                (None, Act::Delete) => {
+                    drop(shell.update(cx, |s, cx| s.discard_message(session, id, cx)));
+                }
             })
     };
     Some(
@@ -80,18 +110,15 @@ pub(crate) fn failed_line(
             )
             .child(
                 Text::new(Key::SendNotSent)
-                    .arg("why", Text::new(why(reason)).resolve())
+                    .arg("why", text.resolve())
                     .resolve(),
             )
-            .children(can_retry(reason).then(|| {
-                link("send-retry", Key::SendRetry, ServerShell::retry_message)
-                    .text_color(c.accent_text)
-            }))
-            .child(link(
-                "send-delete",
-                Key::SendDelete,
-                ServerShell::discard_message,
-            ))
+            .children(
+                again.then(|| {
+                    link("send-retry", Key::SendRetry, Act::Retry).text_color(c.accent_text)
+                }),
+            )
+            .child(link("send-delete", Key::SendDelete, Act::Delete))
             .into_any_element(),
     )
 }

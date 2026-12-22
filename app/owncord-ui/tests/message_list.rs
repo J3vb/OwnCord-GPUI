@@ -21,7 +21,9 @@ use gpui::{
 use owncord_client::types::{
     ChannelId, Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
 };
-use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow};
+use owncord_ui::message_row::RowLook;
+use owncord_ui::theme::{Adjust, Density};
+use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow, Theme, ThemeTokens};
 use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
 const CH: i64 = 1;
@@ -48,6 +50,8 @@ fn id_of(key: MessageKey) -> i64 {
 thread_local! {
     /// Added to every row's height: a rename that rewraps the rows.
     static GROWTH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    /// The look the list settles on; the Log looks add to a row's height.
+    static LOOK: Rc<std::cell::Cell<RowLook>> = Rc::default();
 }
 
 /// Rows of different heights, so a wrong anchor shows as a moved row.
@@ -55,6 +59,12 @@ fn render_row() -> RenderRow {
     Rc::new(|r, _, _, _| {
         let id = id_of(r.row.key);
         let extra = f32::from(u8::try_from(id % 4).unwrap()) * 7. + GROWTH.get();
+        let extra = extra
+            + match LOOK.with(|l| l.get()) {
+                RowLook::Log => 13.,
+                RowLook::LogTight => 5.,
+                _ => 0.,
+            };
         div()
             .debug_selector(move || format!("row-{id}"))
             .h(px(20. + extra))
@@ -236,6 +246,46 @@ fn remeasuring_every_row_keeps_the_reader_in_place(cx: &mut TestAppContext) {
     // The rows did grow: the next row moved down by the growth.
     assert_eq!(o.bounds(below).origin.y - y, gap + px(11.));
     GROWTH.set(0.);
+}
+
+/// Another density, or a width that has room for another look, measures every
+/// row again and the reader's row stays where it was; the new look shows in
+/// the first frame at the new width.
+#[gpui::test]
+fn another_density_or_width_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let look = LOOK.with(Rc::clone);
+    o.vcx.update(|_, cx| {
+        let look = Rc::clone(&look);
+        o.list.update(cx, |l, cx| l.follow_density(look, true, cx));
+    });
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let below = o.rows[usize::try_from(id_of(anchor.key)).unwrap()].key;
+    let gap = o.bounds(below).origin.y - y;
+    o.vcx.update(|w, cx| {
+        let log = ThemeTokens::gunmetal().adjusted(Adjust {
+            density: Density::Log,
+            ..Adjust::default()
+        });
+        Theme::install(log, cx);
+        w.refresh();
+    });
+    o.vcx.run_until_parked();
+    for (width, expected, more) in [
+        (400., RowLook::LogTight, 5.),
+        (600., RowLook::Log, 13.),
+        (300., RowLook::Cosy, 0.),
+    ] {
+        o.vcx.simulate_resize(size(px(width), px(300.)));
+        o.vcx.run_until_parked();
+        assert_eq!(look.get(), expected, "{width}");
+        assert_eq!(o.anchor(), anchor, "{width}");
+        assert_eq!(o.bounds(anchor.key).origin.y, y, "{width}");
+        let now = o.bounds(below).origin.y - y;
+        assert_eq!(now, gap + px(more), "{width}");
+    }
 }
 
 /// A revalidation snapshot resets the list; the reader comes back to the

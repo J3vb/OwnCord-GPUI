@@ -11,7 +11,9 @@
 # G-080), so the numbers are a trend, not the GPU number.
 #
 # Environment:
-#   MEASURE_SECS   run length in seconds (default 600, the B2 mark)
+#   MEASURE_SECS     run length in seconds (default 600, the B2 mark)
+#   MEASURE_SERVERS  passed to the binary: that many populated servers signed
+#                    in (B3, scripts/measure-b3.sh compares the runs)
 set -euo pipefail
 
 bin="${1:?usage: scripts/measure.sh <measure binary> <output dir>}"
@@ -87,8 +89,15 @@ if grep -q '^ERROR' "$log"; then
   exit 1
 fi
 
+live=$(sed -n 's/^SERVERS live=\([0-9]*\).*/\1/p' "$log" | head -n1)
+if [ -n "${MEASURE_SERVERS:-}" ] && [ "$live" != "$MEASURE_SERVERS" ]; then
+  echo "measure: ${live:-no} of $MEASURE_SERVERS servers were connected" >&2
+  cat "$log" >&2
+  exit 1
+fi
+
 cat >"$out/result.json" <<JSON
-{"os":"linux","renderer":"$renderer","secs":$secs,"b1_ms":$(num "$b1"),"b1c_ms":$(num "$b1c"),"b7_frames":$(num "$b7"),"b2_rss_30s_mb":$(mb "$rss30"),"b2_rss_end_mb":$(mb "$rss_end"),"b2_peak_mb":$(mb "$hwm")}
+{"os":"linux","renderer":"$renderer","secs":$secs,"servers":$(num "$live"),"b1_ms":$(num "$b1"),"b1c_ms":$(num "$b1c"),"b7_frames":$(num "$b7"),"b2_rss_30s_mb":$(mb "$rss30"),"b2_rss_end_mb":$(mb "$rss_end"),"b2_peak_mb":$(mb "$hwm")}
 JSON
 
 cat >"$out/summary.md" <<MD

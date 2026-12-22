@@ -17,7 +17,7 @@ use owncord_client::types::{ChannelId, MessageAction, MessageId, MessageRow, Ses
 use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, full_date_time, local_time, now_unix, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, local_time, now_unix, parse_rfc3339};
 
 use super::messages::EMOJI_DECODE;
 use super::rich::{ChatResolve, physical};
@@ -430,16 +430,18 @@ fn card(
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let tz = shell.models.read(cx).tz().clone();
+    let m = shell.models.read(cx);
+    let (tz, times) = (m.tz().clone(), m.times.read(cx));
     let date = parse_rfc3339(&row.timestamp)
         .and_then(|unix| local_time(unix, &tz))
-        .map(full_date_time)
+        .map(|local| times.full_date_time(local))
         .unwrap_or_default();
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
     let resolve = ChatResolve {
         index: &index,
         tz: &tz,
+        times: shell.models.read(cx).times.read(cx),
         now: now_unix(),
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
     };

@@ -13,8 +13,8 @@ use gpui::{
     div, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
-use owncord_ui::components::day_divider;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::message_row::{RowLook, day_divider};
 use owncord_ui::{Key, Text, Theme};
 
 /// What a kind row says: its icon and its sentence, and the parts of a pin
@@ -210,13 +210,14 @@ fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Draws one kind row `ix` of a list: an optional day divider, then the
-/// icon, the sentence and the time.
+/// Draws one kind row `ix` of a list: an optional day divider in the
+/// list's look, then the icon, the sentence and the time (the same in
+/// every look).
 pub(crate) fn kind_row(
     ix: usize,
     line: KindLine,
     time: SharedString,
-    day: Option<SharedString>,
+    (day, look): (Option<SharedString>, RowLook),
     opens: Opens,
     cx: &App,
 ) -> AnyElement {
@@ -246,7 +247,7 @@ pub(crate) fn kind_row(
         .child(div().flex_none().text_size(t.text.xs).child(time));
     match day {
         Some(label) => div()
-            .child(day_divider(label, t))
+            .child(day_divider(label, look, t))
             .child(row)
             .into_any_element(),
         None => row.into_any_element(),

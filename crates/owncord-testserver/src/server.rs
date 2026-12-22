@@ -31,9 +31,14 @@ use crate::shape::Shapes;
 
 mod actions;
 mod groups;
+mod pins;
+mod populate;
 mod requests;
 mod rows;
 mod threads;
+mod uploads;
+
+pub use uploads::UploadFault;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -88,8 +93,14 @@ pub struct Script {
     pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
+    /// Store the next `chat_send` and cut its connection before anything
+    /// about it goes out.
+    pub cut_before_ack: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
+    /// Replay voice changes last, under their own `seq`, as the server does
+    /// for a voice room the user cannot read.
+    pub voice_replayed_last: bool,
     /// Refuse every `chat_send` with this error code (nothing is stored).
     pub refuse_sends: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
@@ -139,6 +150,8 @@ struct Conn {
     tx: mpsc::Sender<Out>,
     account: Option<Account>,
     token: Option<String>,
+    /// The status this connection shows for its account.
+    status: String,
     focus: Option<i64>,
     cseq: u64,
     call: Option<i64>,
@@ -162,6 +175,12 @@ struct State {
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
+    /// The status stored per user, when not Online.
+    statuses: HashMap<i64, String>,
+    /// When each user's `chat_send`s of the last second came (10 a second).
+    sends_at: HashMap<i64, VecDeque<tokio::time::Instant>>,
+    /// Each user's last new message per slow-mode channel.
+    slow_at: HashMap<(i64, i64), tokio::time::Instant>,
     /// Open DM summaries by channel id (one viewer's seat; every account
     /// sees the same list).
     /// The shapes of the REST replies given, by route.
@@ -183,6 +202,8 @@ struct State {
     next_request: i64,
     /// Inbox reads still to park on the hold.
     request_hold: u32,
+    /// How many of the next inbox reads fail.
+    request_fail: u32,
     /// Inbox reads parked on the hold now.
     request_parked: u32,
     /// Inbox reads so far.
@@ -217,12 +238,17 @@ struct State {
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
     follows: threads::Follows,
+    /// Sidebar pins per user.
+    pins: pins::Pins,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
     stickers: Vec<Value>,
+    /// What [`FakeServer::populate`] added.
+    population: populate::Population,
     /// Emoji list reads so far.
     emoji_reads: u32,
+    uploads: uploads::Uploads,
 }
 
 #[derive(Debug)]
@@ -234,6 +260,8 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// Counts the releases of held uploads.
+    upload_gate: tokio::sync::watch::Sender<u64>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -303,6 +331,9 @@ impl FakeServer {
                     held_tokens: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
+                    statuses: HashMap::new(),
+                    sends_at: HashMap::new(),
+                    slow_at: HashMap::new(),
                     replies: Shapes::default(),
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
@@ -313,6 +344,7 @@ impl FakeServer {
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
                     request_hold: 0,
+                    request_fail: 0,
                     request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),
@@ -333,14 +365,18 @@ impl FakeServer {
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
+                    pins: pins::Pins::default(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
+                    population: populate::Population::default(),
                     emoji_reads: 0,
+                    uploads: uploads::Uploads::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
     }
@@ -398,6 +434,7 @@ impl FakeServer {
                     tx,
                     account: None,
                     token: None,
+                    status: String::new(),
                     focus: None,
                     cseq: 0,
                     call: None,
@@ -429,6 +466,7 @@ impl FakeServer {
                 tx,
                 account,
                 token: Some(token.to_owned()),
+                status: "online".to_owned(),
                 focus: None,
                 cseq: 0,
                 call: None,
@@ -658,6 +696,12 @@ impl FakeServer {
         self.touched();
     }
 
+    /// `user` chose `status` on another device.
+    pub fn choose_status(&self, user: i64, status: &str) {
+        self.lock().set_status(user, None, status, None);
+        self.touched();
+    }
+
     /// Spends `user`'s `presence_update` budget, as another of their
     /// clients would.
     pub fn spend_presence_budget(&self, user: i64) {
@@ -728,6 +772,17 @@ impl FakeServer {
     /// while this one was away).
     pub fn drop_dm(&self, channel: i64) {
         self.lock().dms.remove(&channel);
+    }
+
+    /// Changes fields of a channel, as the next `ready` lists it.
+    pub fn patch_channel(&self, channel: i64, patch: &Value) {
+        let mut st = self.lock();
+        let row = st.channels.iter_mut().find(|c| c["id"] == channel);
+        if let (Some(row), Some(patch)) = (row, patch.as_object()) {
+            for (k, v) in patch {
+                row[k] = v.clone();
+            }
+        }
     }
 
     /// Sends `dm_channel_open` for a held DM to every authenticated
@@ -953,6 +1008,8 @@ impl State {
             .collect();
         let mut ready = rows::ready();
         ready["channels"] = json!(self.channels);
+        ready["members"] = json!(self.population.members);
+        ready["roles"] = json!(self.population.roles);
         ready["voice_states"] = json!(voice);
         ready["dm_channels"] = self
             .dms
@@ -998,17 +1055,20 @@ impl State {
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
+            "sidebar_pin" => self.sidebar_pin(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),
-            "presence_update" => self.presence_update(conn, id),
+            "presence_update" => self.presence_update(conn, p, id),
             _ => {}
         }
     }
 
     /// As the server's limiter: one a user every 10 s, the rest refused
-    /// with `RATE_LIMITED`. Accepted ones are only logged (no echo).
-    fn presence_update(&mut self, conn: u64, id: Option<&str>) {
+    /// with `RATE_LIMITED`. An accepted one is stored and answered with a
+    /// `presence` broadcast, except an Idle hidden by another connection of
+    /// the user that is active.
+    fn presence_update(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         let Some(user) = self
             .conns
             .get(&conn)
@@ -1036,6 +1096,36 @@ impl State {
             return;
         }
         self.presence_at.insert(user, now);
+        let status = p["status"].as_str().unwrap_or("online");
+        self.set_status(user, Some(conn), status, p.get("custom_status"));
+    }
+
+    /// Stores `status` for `user`, as chosen on `conn` (`None`: on a device
+    /// that is not connected here). A chosen status counts for all of the
+    /// user's connections, an Idle only for its own.
+    fn set_status(&mut self, user: i64, conn: Option<u64>, status: &str, custom: Option<&Value>) {
+        self.statuses.insert(user, status.to_owned());
+        let mut hidden = false;
+        for (id, c) in &mut self.conns {
+            if c.account.as_ref().is_some_and(|a| a.id == user) {
+                if status != "idle" || conn == Some(*id) {
+                    status.clone_into(&mut c.status);
+                } else {
+                    hidden |= c.status != "idle";
+                }
+            }
+        }
+        if hidden {
+            return;
+        }
+        let mut frame =
+            json!({"user_id": user, "status": status, "activity": null, "listening": null});
+        if let Some(text) = custom {
+            frame["custom_status"] = text.clone();
+        }
+        // Sent to everyone as is; the real server tells others "offline"
+        // for an invisible user.
+        self.broadcast("presence", frame, None);
     }
 
     fn auth(&mut self, conn: u64, p: &Value) {
@@ -1129,24 +1219,42 @@ impl State {
             || std::mem::take(&mut self.script.force_full);
         let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
         let replay = last_seq > 0 && !full && last_seq <= self.seq && last_seq + 1 >= oldest;
-        let user = rows::member(account.id, &account.name);
+        let status = self
+            .statuses
+            .get(&account.id)
+            .cloned()
+            .unwrap_or_else(|| "online".to_owned());
+        if let Some(c) = self.conns.get_mut(&conn) {
+            c.status.clone_from(&status);
+        }
+        let mut user = rows::member(account.id, &account.name);
+        user["status"] = json!(status);
         let source = if replay { "buffer" } else { "none" };
         let patch = self.script.auth_ok_patch.take();
         let ok = patched(rows::auth_ok(&user, source), patch);
         self.push(conn, frame("auth_ok", ok, None, None, None));
         if replay {
-            let missed: Vec<(u64, String, Value)> = self
+            let mut missed: Vec<(u64, String, Value)> = self
                 .ring
                 .iter()
                 .filter(|(s, _, _)| *s > last_seq)
                 .cloned()
                 .collect();
+            if self.script.voice_replayed_last {
+                missed.sort_by_key(|(_, kind, _)| kind.starts_with("voice_"));
+            }
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }
+            self.resumed_pins(conn);
         } else {
             let patch = self.script.ready_patches.pop_front();
-            let ready = patched(self.ready(self.author(conn)), patch);
+            let viewer = self.author(conn);
+            let mut ready = self.ready(viewer);
+            if let Some(user) = viewer {
+                self.ready_pins(user, &mut ready);
+            }
+            let ready = patched(ready, patch);
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
@@ -1173,14 +1281,38 @@ impl State {
         };
         let channel = p["channel_id"].as_i64().unwrap_or(0);
         let cmid = p["client_message_id"].as_str().map(str::to_owned);
+        let refuse = |st: &mut Self, code: &str| {
+            let e = json!({"code": code, "message": "not sent"});
+            st.push(conn, frame("error", e, None, None, id));
+        };
+        // As the server's limiters: the rate counts retries too, slow mode
+        // only a message that is new.
+        let now = tokio::time::Instant::now();
+        let recent = self.sends_at.entry(account.id).or_default();
+        recent.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(1));
+        if recent.len() >= 10 {
+            return refuse(self, "RATE_LIMITED");
+        }
+        recent.push_back(now);
         if let Some(c) = &cmid
             && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
         {
+            let mut ok = json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true});
+            // The answer to a retry names the files left out as well.
+            let skipped = self.replay_skipped(mid, &p["attachments"]);
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
+            }
+            self.push(conn, frame("chat_send_ok", ok, None, None, id));
+            return;
+        }
+        let (files, skipped) = self.attach(&p["attachments"]);
+        if files.is_empty() && !skipped.is_empty() && p["content"] == "" {
             self.push(
                 conn,
                 frame(
-                    "chat_send_ok",
-                    json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true}),
+                    "error",
+                    json!({"code": "ATTACHMENTS_UNAVAILABLE", "message": "no file is available"}),
                     None,
                     None,
                     id,
@@ -1188,11 +1320,27 @@ impl State {
             );
             return;
         }
+        let held = self
+            .channels
+            .iter()
+            .find(|c| c["id"] == channel && c["can_bypass_slow_mode"] == false)
+            .and_then(|c| c["slow_mode"].as_u64())
+            .unwrap_or(0);
+        let key = (account.id, channel);
+        if self
+            .slow_at
+            .get(&key)
+            .is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_secs(held))
+        {
+            return refuse(self, "SLOW_MODE");
+        }
+        self.slow_at.insert(key, now);
         let mid = self.next_msg;
         self.next_msg += 1;
         let ts = rows::WRITTEN.to_owned();
         let text = p["content"].as_str().unwrap_or_default();
         let mut msg = rows::message(mid, channel, account.id, &account.name, text);
+        msg["attachments"] = json!(files);
         if let Some(parent) = p["reply_to"].as_i64() {
             msg["reply_to"] = json!(parent);
             if let Some((_, m)) = self.find(parent) {
@@ -1217,10 +1365,18 @@ impl State {
                 .insert((account.id, c.clone()), (mid, ts.clone()));
             msg["client_message_id"] = json!(c);
         }
+        if std::mem::take(&mut self.script.cut_before_ack)
+            && let Some(c) = self.conns.remove(&conn)
+        {
+            let _ = c.tx.try_send(Out::Cut);
+        }
         if !self.script.drop_send_ok {
             let mut ok = json!({"message_id": mid, "timestamp": ts});
             if let Some(c) = &cmid {
                 ok["client_message_id"] = json!(c);
+            }
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
             }
             self.push(conn, frame("chat_send_ok", ok, None, None, id));
         }

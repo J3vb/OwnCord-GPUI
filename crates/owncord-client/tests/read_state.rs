@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{ConnectionState, DeltaView, SessionConfig, VisiblePanes};
+use owncord_core::{ConnectionState, DeltaView, SessionConfig, VisiblePanes, WindowKey};
 use owncord_proto::{ChannelId, MessageId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
@@ -44,6 +44,7 @@ fn params(server: &FakeServer) -> ConnectParams {
         search: server.search(),
         profile_source: server.profile(),
         privacy_source: server.privacy(),
+        uploads: server.uploads(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,
@@ -137,10 +138,9 @@ async fn reading_a_hinted_channel_clears_it_and_marks_it_read() {
         !server.client_frames("mark_read").is_empty()
     })
     .await;
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": 2, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": 2, "message_id": id})]);
     assert_eq!(view.unread[&cid(2)].last_read, MessageId::new(id));
     h.shutdown().await;
 }
@@ -170,10 +170,9 @@ async fn a_channel_is_marked_read_from_its_menu() {
         !server.client_frames("mark_read").is_empty()
     })
     .await;
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": 2, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": 2, "message_id": id})]);
     h.shutdown().await;
 }
 
@@ -214,10 +213,9 @@ async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
         assert_eq!(view.unread[&cid(dm)].unread, 0);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": dm, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": dm, "message_id": id})]);
     h.shutdown().await;
 }
 
@@ -313,5 +311,86 @@ async fn a_followed_thread_counts_and_is_read_when_open() {
         v.unread[&cid(50)].last_read.is_none()
     })
     .await;
+    h.shutdown().await;
+}
+
+/// While another server is on screen this one holds no messages, but what
+/// arrives still counts; shown again, it sends the open channel whole.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_is_not_shown_counts_and_comes_back_whole() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    server.post(1, 9, "first");
+    let (_client, h, sid) = connect(&server).await;
+    let panes = |session, visit| VisiblePanes {
+        session_id: SessionId::new(session),
+        visit,
+        main_channel: Some(cid(1)),
+        window_focused: true,
+        main_at_bottom: true,
+        ..VisiblePanes::default()
+    };
+    let rows = |v: &DeltaView| {
+        let window = v.windows.get(&WindowKey(cid(1)));
+        window.map_or(0, Vec::len)
+    };
+    let mut view = DeltaView::default();
+    h.navigate(panes(sid.get(), 1));
+    view_until(&h, &mut view, "the channel", |v| rows(v) == 1).await;
+
+    h.navigate(panes(sid.get() + 1, 2));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // What the app does when it shows another server.
+    view.windows.clear();
+    server.post(1, 9, "second");
+    view_until(&h, &mut view, "the badge", |v| {
+        v.unread.get(&cid(1)).is_some_and(|u| u.unread == 1)
+    })
+    .await;
+    assert!(rows(&view) <= 1, "nothing older is kept or sent");
+
+    h.navigate(panes(sid.get(), 3));
+    view_until(&h, &mut view, "both messages", |v| rows(v) == 2).await;
+    h.shutdown().await;
+}
+
+/// Marking the server as read clears every channel's badge at once and tells
+/// the server; a channel with nothing new is left alone.
+#[tokio::test(start_paused = true)]
+async fn marking_the_server_as_read_clears_every_channel() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    view_until(&h, &mut view, "ready counters", |v| {
+        v.unread.contains_key(&cid(2))
+    })
+    .await;
+    let id = server.post(2, 9, "hi @me");
+    server.broadcast("mention_count", json!({"channel_id": 2, "count": 1}));
+    server.broadcast(
+        "channel_activity",
+        json!({"channels": [{"channel_id": 2, "message_id": id, "author_id": 9,
+                             "mentions_you": true, "mentions_everyone": false}]}),
+    );
+    view_until(&h, &mut view, "badge", |v| {
+        v.unread[&cid(2)].unread == 1 && v.unread[&cid(2)].mentions == 1
+    })
+    .await;
+    h.mark_server_read(sid).unwrap();
+    view_until(&h, &mut view, "cleared", |v| {
+        v.unread[&cid(2)].unread == 0 && v.unread[&cid(2)].mentions == 0
+    })
+    .await;
+    until("mark_read", || {
+        !server.client_frames("mark_read").is_empty()
+    })
+    .await;
+    let marks = server.client_frames("mark_read");
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(
+        marks[0]["payload"],
+        json!({"channel_id": 2, "message_id": id})
+    );
     h.shutdown().await;
 }

@@ -15,7 +15,7 @@ use owncord_client::platform::{DeepLink, LinkHost};
 use owncord_client::types::{ChannelId, ChannelKind, SessionId};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{Key, Text, UserText};
-use owncord_viewmodel::{ChannelTree, GroupKey, NotifyLevels, ViewModels, time_and_day};
+use owncord_viewmodel::{ChannelTree, GroupKey, NotifyLevels, ViewModels};
 
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -46,8 +46,8 @@ fn length_label(minutes: u64) -> Text {
 }
 
 /// "Until 15:30", with the date when that is not today.
-fn until(models: &ViewModels, end: i64) -> Option<SharedString> {
-    let (time, date) = time_and_day(end, models.tz())?;
+fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
+    let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
         None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
         Some(date) => Text::new(Key::NotifyMutedUntilDate)
@@ -104,7 +104,7 @@ impl MenuSource {
                     l.unmute(key, channel, cx);
                 })
                 .icon(IconName::Bell)
-                .detail(mute.until.and_then(|end| until(m, end)));
+                .detail(mute.until.and_then(|end| until(m, end, cx)));
         }
         let timed = MUTE_LENGTHS.into_iter().map(|length| {
             self.choice(length_label(length.as_secs() / 60), move |l, key, cx| {

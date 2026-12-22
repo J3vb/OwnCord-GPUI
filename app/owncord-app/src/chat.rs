@@ -3,13 +3,15 @@
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
+use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, PendingCert,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
@@ -96,6 +98,12 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.mark_read(session, channels) {
@@ -163,6 +171,24 @@ impl ChatActions for ClientChat {
         cx.background_executor().spawn(async move { rx.await.ok() })
     }
 
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "sidebar pin not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
     fn load_reaction_users(
         &self,
         session: SessionId,
@@ -220,6 +246,36 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        self.0
+            .join_voice_with_password(session, channel, password)
+            .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
+            .is_ok()
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
+        self.0.peer_sound(session, user)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _cx: &mut App) {
+        let volume = PeerVolume::new(percent);
+        if let Err(e) = self.0.set_peer_volume(session, user, volume) {
+            tracing::debug!(error = %e, "volume not set");
+        }
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _cx: &mut App) {
+        if let Err(e) = self.0.set_peer_muted(session, user, muted) {
+            tracing::debug!(error = %e, "mute not set");
+        }
+    }
+
     fn leave_voice(&self, session: SessionId, _cx: &mut App) {
         self.0.leave_voice(session);
     }
@@ -268,16 +324,37 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         _cx: &mut App,
     ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.1.saved_servers()
+    }
+
+    fn mark_server_read(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.mark_server_read(session) {
+            tracing::warn!(error = %e, "server not marked as read");
+        }
+    }
+
+    fn close_server(&self, session: SessionId, cx: &mut App) {
+        self.1.close_server(session, cx);
+    }
+
+    fn remove_server(&self, session: SessionId, cx: &mut App) {
+        self.1.remove_server(session, cx);
+    }
+
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App) {
+        self.1.trust_for_session(session, pending, cx);
     }
 
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {

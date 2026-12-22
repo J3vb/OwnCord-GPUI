@@ -7,17 +7,22 @@
 //!
 //! ```text
 //! capture:  device callback (mono, device rate) ─► rtrb ring ─► oc-audio-send
-//!           thread ─► resampler to 48 kHz ─► framer ─► CaptureStage (APM, RNNoise, gate: hook) ─► FrameSink (the track)
+//!           thread ─► resampler to 48 kHz ─► framer ─► Processor (APM, RNNoise, volume, gate) ─► FrameSink (the track)
 //! playout:  remote track ─► reader task (engine) ─► PeerFeed ─► rtrb ring per track
 //!           ─► mixer (gain, deafen) in the output callback ─► device
+//! echo:     output callback ─► rtrb ring (what was played) ─► Processor
 //! ```
 
 mod backend;
 mod capture;
 mod clip;
 mod frames;
+mod gate;
 mod host;
 mod mixer;
+mod noise_floor;
+mod probe;
+mod process;
 mod resample;
 mod sounds;
 mod system;
@@ -28,15 +33,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::UserId;
-use owncord_voice_api::{DeviceInfo, DeviceReport, DeviceSelection, PeerVolume};
+use owncord_voice_api::{
+    AudioProcessing, DeviceInfo, DeviceReport, DeviceSelection, MicLevel, PeerVolume,
+};
 use tokio::sync::mpsc;
 
-pub use capture::{CaptureStage, FrameSink, PassThrough};
+pub use capture::{CaptureStage, FrameSink};
 pub use clip::{ClipFill, ClipOutput};
 pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey};
+pub use probe::{MicProbe, probe_microphone};
 pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
 pub use system::SystemAudio;
 
@@ -54,7 +62,12 @@ pub enum AudioEvent {
     /// failed one is tried again as devices are listed anew, 15 s later,
     /// when the selection changes or when the next call starts. When the
     /// device thread is gone, both kinds are sent as failed.
-    Device(DeviceReport),
+    Device {
+        /// The call it is about, as [`AudioIo::start_call`] named it.
+        call: u64,
+        /// What changed.
+        report: DeviceReport,
+    },
 }
 
 /// What the engine learned about remote media: diagnostics and tests, never
@@ -93,6 +106,15 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn devices(&self) -> Vec<DeviceInfo>;
     /// The devices to use from now on (also between calls).
     fn select(&self, devices: &DeviceSelection);
+    /// How the microphone is processed and how loud the call plays, from now
+    /// on (also between calls).
+    fn set_processing(&self, _processing: &AudioProcessing) {}
+    /// Keeps the microphone open outside a call, for its level only.
+    fn watch_microphone(&self, _on: bool) {}
+    /// The open microphone's level since the last call.
+    fn mic_level(&self) -> Option<MicLevel> {
+        None
+    }
     /// Mutes or unmutes the microphone: muted, no frame is sent and the
     /// capture device is closed.
     fn set_muted(&self, muted: bool);
@@ -108,7 +130,8 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     }
     /// A call started: open playout; mute and deafen start off here, and
     /// the engine then mutes and deafens until the client's controls come.
-    fn start_call(&self) {}
+    /// `call` names it in [`AudioEvent::Device`]; no two calls share one.
+    fn start_call(&self, _call: u64) {}
     /// The call ended: close capture and playout, forget its volumes.
     fn end_call(&self) {}
     /// Where captured frames go from now on (`None`: nowhere). The engine

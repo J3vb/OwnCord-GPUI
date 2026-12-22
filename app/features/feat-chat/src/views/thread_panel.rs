@@ -19,18 +19,21 @@ use owncord_client::types::{
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
     Theme, UserText,
 };
-use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
+use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
+use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
 /// The panel's width.
@@ -53,6 +56,9 @@ pub struct ThreadPanel {
     composer: ComposerEditor,
     message_box: Entity<MessageBox>,
     own_typing: OwnTyping,
+    /// Its box with its files (UI-23).
+    tray: Entity<UploadTray>,
+    posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -88,11 +94,12 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
-        let (navigator, threads, members, tree) = (
+        let (navigator, threads, members, tree, times) = (
             m.navigator.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -108,16 +115,33 @@ impl ThreadPanel {
                 cx.notify();
             }),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            let shell = shell.clone();
+            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
+        };
         Self {
             models,
+            tray,
             chat,
             shell,
             composer,
             message_box,
             own_typing: OwnTyping::default(),
+            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -147,6 +171,11 @@ impl ThreadPanel {
             message_box: self.message_box.clone(),
             list: open.list.clone(),
         })
+    }
+
+    /// The thread's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -181,7 +210,8 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed.
+    /// Measures the rows again when a name they may show changed, or how
+    /// times are written.
     fn names_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
@@ -200,6 +230,7 @@ impl ThreadPanel {
                 drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
             });
         }
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
@@ -238,6 +269,7 @@ impl ThreadPanel {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(thread), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -245,12 +277,14 @@ impl ThreadPanel {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
             pressed_link: Rc::default(),
         });
         let padding = Theme::of(cx).space.s3;
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l
         });
@@ -290,6 +324,7 @@ impl ThreadPanel {
         }
         // A new list opens at the live edge.
         self.set_at_bottom(true, cx);
+        media.extend(crate::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -297,6 +332,11 @@ impl ThreadPanel {
             _events: events,
             _media: media,
         });
+        let key = DraftKey {
+            session,
+            channel: thread,
+        };
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
@@ -315,20 +355,39 @@ impl ThreadPanel {
 
     /// "Message <thread>".
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.row(cx) else {
-            return;
-        };
-        self.composer.set_placeholder(
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string()),
+        let target = self.open.as_ref().map(|o| (o.session, o.thread));
+        let was_locked = self.posting.locked();
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
             window,
             cx,
         );
+        if let Some(reason) = reason {
+            if !was_locked {
+                self.message_box.update(cx, MessageBox::close_list);
+            }
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
+        let Some(row) = self.row(cx) else {
+            return;
+        };
+        let text = Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string());
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text to the thread (Enter), where the viewer
     /// may write in it.
     pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.may_write(cx) && self.message_box.update(cx, |b, cx| b.send(window, cx)) {
+        if self.posting.locked() || !self.may_write(cx) {
+            return;
+        }
+        let tray = self.tray.clone();
+        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
             self.own_typing.put("");
         }
     }
@@ -680,6 +739,7 @@ impl Render for ThreadPanel {
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
+            .relative()
             .w(px(PANEL_WIDTH))
             .h_full()
             .flex_none()
@@ -731,12 +791,9 @@ impl Render for ThreadPanel {
             )
             .child(starter_view(&self.models, row.as_deref(), cx))
             .child(div().flex_1().min_h_0().child(open.list.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .px(t.space.s3)
-                    .pb(t.space.s3)
-                    .when(archived && writable, |d| {
+            .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
+                if writable {
+                    d.when(archived, |d| {
                         d.child(
                             div()
                                 .debug_selector(|| "thread-archived-note".into())
@@ -746,20 +803,11 @@ impl Render for ThreadPanel {
                                 .child(Text::new(Key::ThreadComposerArchived).resolve()),
                         )
                     })
-                    .when(writable, |d| d.child(self.message_box.clone()))
-                    .child(if writable {
-                        self.composer
-                            .render_with(
-                                "thread-composer".into(),
-                                vec![super::reaction_picker::emoji_button(
-                                    &self.shell,
-                                    &self.composer,
-                                    open.session,
-                                    "thread-emoji-button",
-                                )],
-                            )
-                            .into_any_element()
-                    } else {
+                    .child(self.message_box.clone())
+                    .children(self.posting.line(&self.composer, cx))
+                    .child(self.tray.clone())
+                } else {
+                    d.child(
                         div()
                             .debug_selector(|| "thread-locked".into())
                             .px(t.space.s3)
@@ -767,10 +815,11 @@ impl Render for ThreadPanel {
                             .rounded(t.radius.md)
                             .bg(c.bg_secondary)
                             .text_color(c.text_muted)
-                            .child(Text::new(Key::ThreadComposerLocked).resolve())
-                            .into_any_element()
-                    }),
-            )
+                            .child(Text::new(Key::ThreadComposerLocked).resolve()),
+                    )
+                }
+            }))
+            .when(writable, |d| d.child(self.tray.read(cx).zone()))
             .into_any_element()
     }
 }

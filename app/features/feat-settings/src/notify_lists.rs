@@ -18,7 +18,7 @@ use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{Button, ButtonKind, MenuItem};
 use owncord_ui::text::UserText;
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{ViewModels, time_and_day, title_of};
+use owncord_viewmodel::{ViewModels, title_of};
 
 use crate::notifications::NotificationsPage;
 use crate::pages::{row, section};
@@ -112,8 +112,8 @@ fn channel_name(
 }
 
 /// "Until 15:30", with the date when that is not today.
-fn until(models: &ViewModels, end: i64) -> Option<SharedString> {
-    let (time, date) = time_and_day(end, models.tz())?;
+fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
+    let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
         None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
         Some(date) => Text::new(Key::NotifyMutedUntilDate)
@@ -157,7 +157,7 @@ impl NotificationsPage {
                 .mutes(&s.key)
                 .into_iter()
                 .map(|(channel, mute)| {
-                    let detail = mute.until.and_then(|end| until(models, end));
+                    let detail = mute.until.and_then(|end| until(models, end, cx));
                     row(List::Muted, channel, detail)
                 })
                 .collect();

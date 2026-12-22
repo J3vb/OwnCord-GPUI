@@ -29,6 +29,7 @@ mod rich;
 mod sanitize;
 pub mod search;
 pub mod shortcodes;
+pub mod username_input;
 
 pub use markup::{MAX_INBOUND_UNITS, parse, try_parse};
 pub use rich::{

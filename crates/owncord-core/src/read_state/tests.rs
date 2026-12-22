@@ -419,3 +419,16 @@ fn the_open_thread_is_read_to_its_newest_reply() {
         [(c(50), MessageId::new(20).unwrap())]
     );
 }
+
+/// Marking as read clears counts that stayed behind too, and tells the
+/// server only about channels with something newer than what was read.
+#[test]
+fn marking_as_read_clears_what_was_read_already() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 1, 5, 5), channel(2, 3, 0, 5, 8)]);
+    assert!(t.mark(c(1)).is_some() && t.mark(c(2)).is_some());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (0, 0));
+    assert_eq!(row(&t, 2).unread, 0);
+    let marks = t.take_marks(Instant::now());
+    assert_eq!(marks.len(), 1);
+}

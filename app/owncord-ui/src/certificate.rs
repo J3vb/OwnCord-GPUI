@@ -8,14 +8,24 @@
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_ui::kit::{IconName, icon};
-use owncord_ui::theme::MONO_FONT;
-use owncord_ui::{Button, ButtonKind, CheckBox, Key, Text, TextField, Theme};
 
-use crate::backend::CertPrompt;
-use crate::view::ConnectView;
+use crate::confirm::OnChoice;
+use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
+use crate::text::{Key, Text};
+use crate::theme::{MONO_FONT, Theme};
+
+/// A certificate waiting for the user's decision (TLS-2, TLS-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertPrompt {
+    /// The server (`host:port`).
+    pub host: SharedString,
+    /// The presented certificate's fingerprint.
+    pub fingerprint: SharedString,
+    /// The pinned fingerprint it replaces, for a changed certificate.
+    pub previous: Option<SharedString>,
+}
 
 /// Characters per fingerprint group.
 pub const GROUP_LEN: usize = 4;
@@ -55,7 +65,8 @@ pub fn compare_fingerprint(shown: &str, pasted: &str) -> Option<bool> {
 /// The prompt's card.
 pub struct CertificateCard {
     prompt: CertPrompt,
-    screen: WeakEntity<ConnectView>,
+    on_accept: OnChoice,
+    on_reject: OnChoice,
     compare: TextField,
     checked: bool,
     copied: bool,
@@ -64,10 +75,13 @@ pub struct CertificateCard {
 }
 
 impl CertificateCard {
-    /// A card for `prompt`, answering to `screen`.
+    /// A card for `prompt`. `on_accept` runs once the user trusts it (for a
+    /// change only with the box ticked), `on_reject` on Cancel, Disconnect
+    /// and Close.
     pub fn new(
         prompt: CertPrompt,
-        screen: WeakEntity<ConnectView>,
+        on_accept: OnChoice,
+        on_reject: OnChoice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -75,7 +89,8 @@ impl CertificateCard {
         let subscription = compare.subscribe(window, cx, |_, _, _, cx| cx.notify());
         Self {
             prompt,
-            screen,
+            on_accept,
+            on_reject,
             compare,
             checked: false,
             copied: false,
@@ -130,19 +145,13 @@ impl CertificateCard {
             return;
         }
         // After this update: the screen reads this card to check the tick.
-        let screen = self.screen.clone();
-        window.defer(cx, move |window, cx| {
-            screen
-                .update(cx, |v, cx| v.trust_certificate(window, cx))
-                .ok();
-        });
+        let f = OnChoice::clone(&self.on_accept);
+        window.defer(cx, move |window, cx| f(window, cx));
     }
 
     /// Cancel, Disconnect or Close.
     pub fn reject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.screen
-            .update(cx, |v, cx| v.reject_certificate(window, cx))
-            .ok();
+        OnChoice::clone(&self.on_reject)(window, cx);
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {

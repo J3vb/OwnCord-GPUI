@@ -17,6 +17,10 @@ use crate::delta::WindowKey;
 pub struct VisiblePanes {
     /// The session the panes belong to; other sessions ignore them.
     pub session_id: Option<SessionId>,
+    /// Counts the times another session came on screen. The view drops its
+    /// windows then, so a session shown again sends them again, also when
+    /// it never saw that it was away.
+    pub visit: u64,
     /// The main pane's channel.
     pub main_channel: Option<ChannelId>,
     /// The thread open in the side panel.
@@ -100,7 +104,10 @@ impl Subscriptions {
             }
         }
         let was = |c: ChannelId| {
-            prev.main_channel == Some(c) || prev.thread == Some(c) || prev.open_dm == Some(c)
+            next.visit == prev.visit
+                && (prev.main_channel == Some(c)
+                    || prev.thread == Some(c)
+                    || prev.open_dm == Some(c))
         };
         for (c, dm) in [
             (next.main_channel, false),
@@ -183,6 +190,27 @@ mod tests {
         assert!(d.contains(&SubAction::MarkStale(WindowKey(c(1)))));
         assert!(s.is_live(WindowKey(c(2))));
         assert!(!s.is_live(WindowKey(c(1))));
+    }
+
+    #[test]
+    fn a_new_visit_opens_the_same_panes_again_without_a_second_focus() {
+        let mut s = Subscriptions::new();
+        let panes = |visit| VisiblePanes {
+            visit,
+            main_channel: Some(c(1)),
+            open_dm: Some(c(5)),
+            ..VisiblePanes::default()
+        };
+        assert_eq!(s.update(panes(1), true).len(), 3);
+        assert!(s.update(panes(1), true).is_empty());
+        let open = |channel, dm| SubAction::Revalidate {
+            window: WindowKey(c(channel)),
+            dm,
+        };
+        assert_eq!(
+            s.update(panes(2), true),
+            vec![open(1, false), open(5, true)]
+        );
     }
 
     #[test]

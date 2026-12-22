@@ -23,6 +23,9 @@ pub enum PlatformEvent {
     Activate,
     /// Open a deep link (another launch, or this launch's own command line).
     OpenLink(DeepLink),
+    /// The desktop's leave to take the focus, for the event that follows
+    /// (Wayland's `xdg_activation_v1` token).
+    FocusToken(String),
     /// A tray click or menu item.
     Tray(TrayCommand),
     /// The user clicked a notification.

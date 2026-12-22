@@ -5,29 +5,50 @@
 //!
 //! Tabs appear only once their page works (no dead UI).
 
+pub mod accessibility;
+pub mod account;
 pub mod actions;
 pub mod advanced;
+pub mod appearance;
+pub mod diagnostics;
+pub mod kept_secret;
 pub mod keybinds;
+pub mod microphone;
+pub mod my_uploads;
 pub mod notifications;
 mod notify_lists;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
+pub mod search;
+pub mod sign_in_notice;
+pub mod text_images;
 pub mod window;
 
+use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
+use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
+use owncord_client::connection_test::StageResult;
+use owncord_client::logs::LogRing;
+use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
+pub use kept_secret::KeptSecret;
+pub use microphone::MicMeter;
+pub use sign_in_notice::SignInNotice;
 pub use window::SettingsWindow;
+
+/// Hears the steps of a connection test, on any thread.
+pub type StepHeard = Box<dyn Fn(StageResult) + Send + Sync>;
 
 /// What the settings window asks of the app.
 pub trait SettingsActions: 'static {
@@ -36,6 +57,19 @@ pub trait SettingsActions: 'static {
 
     /// The audio devices the OS offers now (asked off the UI thread).
     fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>>;
+
+    /// Opens the microphone for its level until the result is dropped, in a
+    /// call or not; `None` where there is none to watch.
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        None
+    }
+
+    /// Forgets what the user let load from other sites, on every server, so
+    /// each asks again.
+    fn reset_external_content(&self, cx: &mut App);
+
+    /// Shows the user as `status` on `session`'s server.
+    fn set_status(&self, session: SessionId, status: UserStatus, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);
@@ -76,6 +110,13 @@ pub trait SettingsActions: 'static {
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
 
+    /// Whether the system lets the app show notifications; `None` where it
+    /// has no such switch.
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Opens the system's own notification settings.
+    fn open_notification_settings(&self, cx: &mut App);
+
     /// Plays `sound` as it is set up now, whatever its switch says: its id
     /// and how long it sounds. `None` when it would not be heard.
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)>;
@@ -96,8 +137,89 @@ pub trait SettingsActions: 'static {
     /// when a file could not be removed.
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool>;
 
+    /// The account calls of the user signed in on `session`.
+    fn account(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn AccountApi>>;
+
+    /// The calls about the files of the user signed in on `session`.
+    fn my_uploads(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn UploadsApi>>;
+
+    /// The picture file `id` of `session` for a box of `size` physical
+    /// pixels; `None` while it loads or when it cannot be shown.
+    fn picture(
+        &self,
+        session: SessionId,
+        id: &str,
+        size: (u32, u32),
+        cx: &App,
+    ) -> Option<Arc<RenderImage>>;
+
+    /// Calls `redraw` when a picture finished loading, while the
+    /// subscription lives.
+    fn watch_pictures(&self, redraw: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<Subscription>;
+
+    /// Runs `work` where the account calls can reach the network.
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
+
+    /// The newest lines of the app's log.
+    fn log(&self) -> Arc<LogRing>;
+
+    /// Shows the log folder in the system's file manager; `false` when
+    /// there is none to show.
+    fn open_log_folder(&self, cx: &mut App) -> bool;
+
+    /// One connection test of `session`'s server, for [`Self::run`]; it ends
+    /// when dropped. `heard` gets each step when it starts and ends.
+    fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: bool,
+        heard: StepHeard,
+    ) -> BoxFuture<'static, ()>;
+
+    /// The voice engine's state now, as JSON.
+    fn voice_state(&self) -> String;
+
+    /// The report for asking for help, as JSON, with the results of the
+    /// last connection test.
+    fn diagnostics_report(&self, tests: &[StageResult]) -> String;
+
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
+}
+
+/// Runs an account call through [`SettingsActions::run`] and brings its
+/// answer back to the UI thread; the call goes on when the task is dropped
+/// only if it is detached.
+pub(crate) fn ask<T: Send + 'static>(
+    actions: &dyn SettingsActions,
+    call: impl Future<Output = AccountResult<T>> + Send + 'static,
+    cx: &mut App,
+) -> Task<AccountResult<T>> {
+    ask_or(actions, AccountError::Failed, call, cx)
+}
+
+/// [`ask`] for a call with its own error; `lost` stands in when the app is
+/// closing and no answer comes.
+pub(crate) fn ask_or<T: Send + 'static, E: Send + 'static>(
+    actions: &dyn SettingsActions,
+    lost: E,
+    call: impl Future<Output = Result<T, E>> + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<T, E>> {
+    let slot = Arc::new(Mutex::new(None));
+    let put = Arc::clone(&slot);
+    let work = actions.run(
+        Box::pin(async move {
+            let answer = call.await;
+            *put.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+        }),
+        cx,
+    );
+    cx.spawn(async move |_| {
+        work.await;
+        let answer = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        answer.unwrap_or(Err(lost))
+    })
 }
 
 /// Registers the settings window as the `Settings` destination.
@@ -114,6 +236,3 @@ pub fn register(
             .into()
     });
 }
-
-// The bridge arrives in this crate with pages that follow live values.
-use owncord_bridge as _;

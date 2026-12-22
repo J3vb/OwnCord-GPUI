@@ -50,6 +50,15 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         gpui::Task::ready(None)
     }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
     fn load_reaction_users(
         &self,
         _: SessionId,
@@ -91,6 +100,7 @@ impl ChatActions for NoChat {
     ) {
     }
     fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+    fn read_requests(&self, _: SessionId, _: &mut gpui::App) {}
     fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
     fn message_action(
         &self,
@@ -110,7 +120,6 @@ impl ChatActions for NoChat {
         _: SessionId,
         _: Option<owncord_client::types::UserStatus>,
         _: Option<String>,
-        _: owncord_client::types::UserStatus,
         _: &mut App,
     ) {
     }
@@ -119,6 +128,13 @@ impl ChatActions for NoChat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
     fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut App) {}
     fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
     fn create_group_dm(
