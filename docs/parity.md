@@ -136,9 +136,9 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves |
+| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the current one does nothing), the voice panel's red button leaves; a join is given up after 15 s without an answer; channel passwords are sent, the prompt is not started |
 | LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
-| Mute / deafen | partial: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
+| Mute / deafen | partial (a microphone the server took away is sent again once allowed): the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
 | Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
 | Input processing | not started |
 | Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
@@ -146,7 +146,7 @@ Settings rows are the settings tabs of the current client.
 | Push-to-talk, global mute/deafen keys | not started |
 | Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
-| Token refresh and reconnect (media) | partial: a lost room is joined again with the latest token (four tries), a call comes back after a server restart |
+| Token refresh and reconnect (media) | done: the token is refreshed every four minutes; a lost room is joined again for five minutes; a call the server dropped while the connection was away, or for a restart, is joined again |
 | Connection stats / diagnostics | partial: ping, audio loss and audio bitrate measured every 2 s, the ping shown in the voice panel; the statistics screen not started |
 | Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
 | Voice channel moderation | not started |
@@ -203,8 +203,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Upload | partial: everything under the UI (D-213): streamed uploads with progress, cancel, retry and typed refusals, the server's size and type rules, ten files on a message, a draft per channel, DM and thread, the spoiler mark, sending while files upload, and withdrawing what is not sent. No screen yet: nothing in the app attaches a file; no drop zone, paste or upload tray |
-| Attachment TTL | partial: an upload older than five sixths of the server's limit goes up again before it is sent (D-213); no screen yet |
+| Upload | not started |
+| Attachment TTL | not started |
 | Download / save | not started |
 | Voice-message recording | not started |
 
