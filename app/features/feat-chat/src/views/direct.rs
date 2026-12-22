@@ -261,6 +261,17 @@ impl DirectDock {
         self.popup.as_ref().map(|p| p.channel)
     }
 
+    /// The box a letter typed with the popup focused goes to.
+    pub(super) fn typing_box(&self, window: &Window) -> Option<owncord_ui::ComposerEditor> {
+        let writes = self.popup.is_some() && !self.posting.locked();
+        (self.popup_focus.is_focused(window) && writes).then(|| self.composer.clone())
+    }
+
+    /// Whether the popup itself has the focus.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.popup_focus.is_focused(window)
+    }
+
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
         &self.composer

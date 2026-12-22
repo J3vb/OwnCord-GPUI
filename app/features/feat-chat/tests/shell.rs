@@ -7156,3 +7156,24 @@ fn a_pick_shuts_the_list_until_the_text_there_changes(cx: &mut TestAppContext) {
     let last = sent.0.borrow().last().map(|(_, _, t)| t.clone());
     assert_eq!(last.as_deref(), Some("hey <@2> "));
 }
+
+/// Typing after a press in the thread is for the thread, not the channel.
+#[gpui::test]
+fn typing_after_a_press_in_the_thread_goes_to_its_box(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    click(&mut vcx, "thread-title");
+    vcx.simulate_input("sure");
+    vcx.run_until_parked();
+    assert_eq!(box_text(&shell, &mut vcx), "");
+    let (thread, typed) = vcx.read_entity(&shell, |s, cx| {
+        let panel = s.thread_panel().read(cx);
+        (panel.thread(), panel.composer().value(cx).to_string())
+    });
+    assert_eq!(typed, "sure");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let last = sent.0.borrow().last().map(|(_, c, t)| (*c, t.clone()));
+    assert_eq!(last, thread.map(|c| (c, "sure".to_owned())));
+}

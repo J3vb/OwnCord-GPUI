@@ -33,7 +33,10 @@ impl ServerShell {
             _ => return false,
         };
         let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
-        if !(in_composer || self.focus.is_focused(window)) || self.overlay.read(cx).depth() > 0 {
+        let on_pane = self.focus.is_focused(window)
+            || self.thread_panel.read(cx).is_focused(window)
+            || self.dock.read(cx).is_focused(window);
+        if !(in_composer || on_pane) || self.overlay.read(cx).depth() > 0 {
             return false;
         }
         let Some(open) = &self.open else {
@@ -45,29 +48,35 @@ impl ServerShell {
         true
     }
 
-    /// A letter typed while nothing has the focus goes to the message box,
-    /// and so does what follows it.
+    /// A letter typed while no field has the focus goes to the message box of
+    /// the pane last pressed, and so does what follows it.
     fn start_typing(
         &mut self,
         ev: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus.is_focused(window)
-            || self.open.is_none()
-            || self.posting.locked()
-            || self.overlay.read(cx).depth() > 0
-        {
+        if self.overlay.read(cx).depth() > 0 {
             return;
         }
+        let main = self.focus.is_focused(window) && self.open.is_some() && !self.posting.locked();
+        let composer = if main {
+            Some(self.composer.clone())
+        } else {
+            (self.thread_panel.read(cx).typing_box(window, cx))
+                .or_else(|| self.dock.read(cx).typing_box(window))
+        };
+        let Some(composer) = composer else {
+            return;
+        };
         match typed(ev) {
             Typed::No => return,
             Typed::Text(text) => {
-                self.composer.focus(window, cx);
-                self.composer.insert(text, window, cx);
+                composer.focus(window, cx);
+                composer.insert(text, window, cx);
             }
             // The system adds the accent to the next letter.
-            Typed::DeadKey => self.composer.focus(window, cx),
+            Typed::DeadKey => composer.focus(window, cx),
         }
         // Handled here: the platform would type the letter a second time.
         cx.stop_propagation();

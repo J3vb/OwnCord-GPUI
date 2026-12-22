@@ -1286,3 +1286,21 @@ fn a_menu_item_past_the_popup_runs_and_keeps_it(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-popup"));
     assert!(r.drawn("delete-message-confirm"), "Delete ran");
 }
+
+/// Typing after a press in the popup is for the popup's conversation.
+#[gpui::test]
+fn typing_after_a_press_in_the_popup_goes_to_its_box(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.click("dm-popup-header");
+    r.vcx.simulate_input("hello");
+    r.vcx.run_until_parked();
+    let shell = r.shell.clone();
+    let (main, popup) = r.vcx.read_entity(&shell, |s, cx| {
+        (
+            s.composer().value(cx).to_string(),
+            s.dock().read(cx).composer().value(cx).to_string(),
+        )
+    });
+    assert_eq!((main.as_str(), popup.as_str()), ("", "hello"));
+}
