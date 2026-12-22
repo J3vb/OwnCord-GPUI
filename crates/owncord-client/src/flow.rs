@@ -510,7 +510,9 @@ impl SignInFlow {
                     keychain: keychain.clone(),
                     user,
                     host: key.clone(),
-                    blobs: dirs.get(1).map(|cache| cache.join("blobs")),
+                    blobs: dirs
+                        .get(1)
+                        .map(|cache| cache.join(owncord_persist::BLOBS_DIR)),
                     dirs,
                     warm,
                 });

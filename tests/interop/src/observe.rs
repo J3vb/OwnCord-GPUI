@@ -116,7 +116,7 @@ mod tests {
         })))
         .await
         .unwrap();
-        tx.send(out(VoiceOutputKind::Error(VoiceError::Device)))
+        tx.send(out(VoiceOutputKind::Error(VoiceError::Microphone)))
             .await
             .unwrap();
         for _ in 0..3 {
@@ -125,6 +125,6 @@ mod tests {
         let log = seen.snapshot();
         assert_eq!(log.states.len(), 2);
         assert_eq!(log.secured_connects, 1);
-        assert_eq!(log.errors, vec!["Device".to_owned()]);
+        assert_eq!(log.errors, vec!["Microphone".to_owned()]);
     }
 }

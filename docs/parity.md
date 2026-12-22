@@ -137,18 +137,18 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves |
-| LiveKit transport | not started |
+| LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
 | Mute / deafen | partial: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; the user's own speaking ring; other participants' rings, and the participants' mute and deafen icons in the tree (a later PR), not started |
+| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
 | Input processing | not started |
-| Output processing | not started |
-| Device selection | not started |
+| Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
+| Device selection | partial: input and output pickers in Settings, the default followed, another device taken when the one in use goes away; what went wrong is reported to the app, not shown yet |
 | Push-to-talk, global mute/deafen keys | not started |
-| Voice E2EE | not started |
+| Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
-| Token refresh and reconnect (media) | not started |
-| Connection stats / diagnostics | not started |
-| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping when reported, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
+| Token refresh and reconnect (media) | partial: a lost room is joined again with the latest token (four tries), a call comes back after a server restart |
+| Connection stats / diagnostics | partial: ping, audio loss and audio bitrate measured every 2 s, the ping shown in the voice panel; the statistics screen not started |
+| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
 | Voice channel moderation | not started |
 | Listen-only / watch subscriptions | not started |
 
@@ -186,7 +186,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
 | Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |

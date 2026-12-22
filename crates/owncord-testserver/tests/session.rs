@@ -1240,6 +1240,46 @@ async fn a_voice_token_waits_for_room_in_a_full_voice_queue() {
     h.finish().await;
 }
 
+/// A member's own ring reaches the voice side; while the queue is full it
+/// is dropped, and nothing is rebuilt for it.
+#[tokio::test(start_paused = true)]
+async fn a_peers_ring_is_passed_on_or_dropped_never_rebuilt() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    let ring = |h: &Harness, speaking: serde_json::Value| {
+        h.server.inject(
+            &json!({"type": "voice_speaking", "payload": {"user_id": 5, "speaking": speaking}})
+                .to_string(),
+        );
+    };
+    let dropped = |h: &Harness| h.handle.counters().voice_dropped.load(Ordering::SeqCst);
+    // `ready` filled the queue.
+    for _ in 0..20 {
+        ring(&h, json!(true));
+    }
+    h.until("dropped", Duration::from_secs(5), |h| dropped(h) >= 20)
+        .await;
+    while let Ok(sig) = tokio::time::timeout(Duration::from_secs(1), h.voice.recv()).await {
+        assert!(
+            matches!(
+                sig,
+                Some(VoiceSignal::Ready { .. } | VoiceSignal::Resumed { .. })
+            ),
+            "{sig:?}"
+        );
+    }
+    ring(&h, json!(null));
+    let next = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+        .await
+        .expect("a voice signal")
+        .unwrap();
+    assert!(
+        matches!(next, VoiceSignal::Speaking { user, speaking: None } if user.get() == 5),
+        "no resync before it: {next:?}"
+    );
+    h.finish().await;
+}
+
 /// More call signals arrive than the session can park while the voice queue
 /// is full: the resync that follows says signals were lost, so the call
 /// state is reconciled against the roster.
