@@ -506,3 +506,51 @@ fn a_hint_newer_than_the_window_asks_for_one_read() {
     s.finish_fetch(t, &[page((1..=100).rev(), false)], true, true, Rev(2));
     assert!(s.take_behind(w()), "the read did not bring it");
 }
+
+#[test]
+fn an_emptied_conversation_keeps_no_ghost() {
+    let mut s = opened(3, 3);
+    s.mark_stale(w(), &[]);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([], false)], true, true, Rev(2));
+    assert_eq!(ids(&s), Vec::<i64>::new());
+    assert_eq!(edges(&s).0, HistoryEdge::End);
+}
+
+#[test]
+fn history_written_while_away_from_an_empty_channel_can_be_loaded() {
+    let mut s = DomainState::new();
+    s.open_window(w(), false);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([], false)], true, true, Rev(1));
+    s.mark_stale(w(), &[]);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page((51..=150).rev(), true)], true, true, Rev(2));
+    assert_eq!(edges(&s).0, HistoryEdge::More);
+}
+
+#[test]
+fn a_hinted_message_below_a_newer_live_row_is_still_missed() {
+    let mut s = opened(100, 100);
+    s.apply_chat_message(&wire(102), Rev(2));
+    s.hint_activity(w(), MessageId::new(101).unwrap());
+    assert!(s.take_behind(w()));
+    s.connection_lost();
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(t.gap_from.map(MessageId::get), Some(100));
+}
+
+#[test]
+fn a_resume_makes_a_whole_dm_window_whole_again() {
+    let mut s = DomainState::new();
+    s.open_window(w(), true);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([2, 1], false)], true, true, Rev(1));
+    s.connection_lost();
+    s.dms_replayed();
+    s.apply_chat_message(&wire(3), Rev(2));
+    assert_eq!(
+        s.begin_fetch(w()).unwrap().gap_from.map(MessageId::get),
+        Some(3)
+    );
+}

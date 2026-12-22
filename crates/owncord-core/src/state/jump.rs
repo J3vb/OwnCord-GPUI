@@ -179,7 +179,9 @@ impl DomainState {
                 revalidate = true;
             } else {
                 let held = std::mem::take(&mut win.held_live);
-                let kept = std::mem::take(&mut win.rows);
+                let mut kept = std::mem::take(&mut win.rows);
+                // A row held before the read and past its end was deleted.
+                kept.retain(|id, _| ticket.held_to.is_none_or(|at| *id > at));
                 newer = kept
                     .into_iter()
                     .chain(held)
@@ -218,6 +220,7 @@ impl DomainState {
         win.stale = !live;
         win.unseen_changes = !live;
         win.coverage = match win.newest() {
+            _ if revalidate => newest_fetched.map_or(Coverage::Never, Coverage::Through),
             _ if live => Coverage::Whole,
             Some(n) => Coverage::Through(n),
             None => Coverage::Never,

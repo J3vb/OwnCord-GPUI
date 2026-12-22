@@ -5,7 +5,7 @@
 //! through the reducer functions here, which return the deltas the change
 //! produced. Nothing here does I/O or awaits.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
@@ -56,6 +56,8 @@ pub const CACHED_ROWS: usize = 100;
 pub const CACHED_WINDOWS: usize = 8;
 /// Deletes remembered while a revalidation fetch is in flight.
 const MAX_DELETES_DURING_FETCH: usize = 1_024;
+/// Activity hints kept until the window can judge them.
+const MAX_HINTS: usize = 16;
 
 /// How far a window's rows are known to have no hole.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -134,11 +136,13 @@ pub struct Window {
     /// A jump the view has not been answered for yet.
     jump_owed: bool,
     coverage: Coverage,
+    /// The window was whole when the connection dropped.
+    whole_at_drop: bool,
     /// Edits and deletes may have been missed: the next revalidation reads
     /// back to the oldest held row, and rows it does not reach are dropped.
     unseen_changes: bool,
-    /// The newest message an activity hint named for this window.
-    hinted: Option<MessageId>,
+    /// Messages activity hints named for this window, not judged yet.
+    hinted: BTreeSet<MessageId>,
 }
 
 /// Which end of a window a history page extends.
@@ -347,6 +351,20 @@ impl Window {
         }
     }
 
+    /// Rows above `id` are known to be missing: the window is complete only
+    /// up to it until a read lands.
+    fn broken_above(&mut self, id: Option<MessageId>) {
+        let at = id.map_or(Coverage::Never, Coverage::Through);
+        let known = match self.coverage {
+            Coverage::Whole => true,
+            Coverage::Through(held) => id.is_none_or(|i| i < held),
+            Coverage::Never => false,
+        };
+        if known {
+            self.coverage = at;
+        }
+    }
+
     /// Where a revalidation starts filling the gap to the newest page.
     fn gap_from(&self) -> Option<MessageId> {
         match self.coverage {
@@ -381,9 +399,11 @@ pub struct FetchTicket {
     /// The newest message the window is complete up to: the fetch reads on
     /// from it until it meets the newest page.
     pub gap_from: Option<MessageId>,
-    /// Read older pages down to this message too: changes to the held rows
-    /// may have been missed.
+    /// Read older pages down to this message instead of filling the gap:
+    /// changes to the held rows may have been missed.
     pub recheck_from: Option<MessageId>,
+    /// How many rows are held, for how far such a read may go.
+    pub held: usize,
     /// The newest row held when the fetch started: one the fetched pages
     /// end below was deleted.
     pub held_to: Option<MessageId>,
@@ -1356,6 +1376,7 @@ impl DomainState {
     /// The connection is gone: each window is complete up to what it holds.
     pub fn connection_lost(&mut self) {
         for win in self.windows.values_mut() {
+            win.whole_at_drop |= win.coverage == Coverage::Whole;
             win.interrupt();
         }
     }
@@ -1364,20 +1385,35 @@ impl DomainState {
     /// missed messages, edits and deletes.
     pub fn frames_lost(&mut self) {
         for win in self.windows.values_mut() {
+            win.whole_at_drop = false;
             win.interrupt();
             win.unseen_changes = true;
         }
     }
 
-    /// Records an activity hint for an open window.
-    pub fn hint_activity(&mut self, w: WindowKey, newest: MessageId) {
-        if let Some(win) = self.windows.get_mut(&w) {
-            win.hinted = win.hinted.max(Some(newest));
+    /// A resume replays every DM frame: DM windows that were whole when the
+    /// connection dropped are whole again.
+    pub fn dms_replayed(&mut self) {
+        for win in self.windows.values_mut() {
+            if win.dm && std::mem::take(&mut win.whole_at_drop) {
+                win.coverage = Coverage::Whole;
+            }
         }
     }
 
-    /// Whether a hint named a message `w` does not hold and nothing is
-    /// reading: the window needs a revalidation. Answers once per hint.
+    /// Records an activity hint for an open window.
+    pub fn hint_activity(&mut self, w: WindowKey, message: MessageId) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.hinted.insert(message);
+            while win.hinted.len() > MAX_HINTS {
+                win.hinted.pop_first();
+            }
+        }
+    }
+
+    /// Whether a hint named a message `w` should hold and does not, while
+    /// nothing is reading: the window needs a revalidation. Answers once per
+    /// hint.
     pub fn take_behind(&mut self, w: WindowKey) -> bool {
         let Some(win) = self.windows.get_mut(&w) else {
             return false;
@@ -1385,9 +1421,18 @@ impl DomainState {
         if win.fetching || win.detached() {
             return false;
         }
-        let behind = win.hinted > win.newest();
-        win.hinted = None;
-        behind
+        let oldest = win.rows.keys().next().copied();
+        let hinted = std::mem::take(&mut win.hinted);
+        let missing = hinted.iter().copied().find(|id| {
+            oldest.is_none_or(|o| *id > o)
+                && !win.rows.contains_key(id)
+                && !win.recent_deletes.contains(id)
+        });
+        let Some(id) = missing else {
+            return false;
+        };
+        win.broken_above(win.rows.range(..id).next_back().map(|(k, _)| *k));
+        true
     }
 
     /// Starts a revalidation of `w`: bumps its generation. `None` when the
@@ -1413,16 +1458,20 @@ impl DomainState {
         if win.newer == HistoryEdge::Loading {
             win.newer = HistoryEdge::More;
         }
+        // A detached window without a jump is replaced by the newest page.
+        let replaced = win.detached() && win.anchor.is_none();
         Some(FetchTicket {
             window: w,
             generation: win.fetch_gen,
             anchor: win.anchor,
             threads_from: self.threads.mark(),
-            gap_from: win.gap_from(),
+            gap_from: win.gap_from().filter(|_| !replaced),
             recheck_from: win
                 .unseen_changes
                 .then(|| win.rows.keys().next().copied())
-                .flatten(),
+                .flatten()
+                .filter(|_| !replaced),
+            held: win.rows.len(),
             held_to: win.newest(),
         })
     }
@@ -1502,7 +1551,7 @@ impl DomainState {
             .flat_map(|p| p.messages.iter())
             .filter(|m| m.channel_id == ticket.window.0)
             .collect();
-        let mut below_dropped = false;
+        let mut reread = false;
         if let (Some(lo), Some(hi)) = (
             fetched.iter().map(|m| m.id).min(),
             fetched.iter().map(|m| m.id).max(),
@@ -1513,17 +1562,20 @@ impl DomainState {
             // and so are older rows when nothing vouches for them. Rows
             // above the pages stay when they arrived during the read.
             let keep_below = contiguous && !win.unseen_changes && win.coverage != Coverage::Never;
-            let before = win.rows.len();
+            reread = contiguous && !keep_below;
             win.rows.retain(|id, _| {
                 (keep_below && *id < lo)
                     || (*id > hi && ticket.held_to.is_none_or(|held| *id > held))
                     || listed.contains(id)
             });
-            if contiguous && !keep_below && win.rows.len() < before {
-                below_dropped = win.rows.keys().next().is_none_or(|first| *first >= lo);
-            }
         } else if !contiguous {
             win.rows.clear();
+        } else if pages.first().is_some_and(|p| !p.has_more) {
+            // The conversation is empty: only rows that arrived during the
+            // read are left.
+            win.rows
+                .retain(|id, _| ticket.held_to.is_none_or(|held| *id > held));
+            win.older = HistoryEdge::End;
         }
         let newest_fetched = fetched.iter().map(|m| m.id).max();
         let from = win.fetch_edits_from;
@@ -1557,13 +1609,10 @@ impl DomainState {
             } else {
                 HistoryEdge::End
             };
-        } else if below_dropped {
-            // The oldest page read says what is above the rows now.
-            let oldest = pages
-                .iter()
-                .filter(|p| !p.messages.is_empty())
-                .min_by_key(|p| p.messages.iter().map(|m| m.id).min());
-            win.older = if oldest.is_none_or(|p| p.has_more) {
+        } else if reread {
+            // Nothing below the pages is kept, and such a read pages only
+            // downwards: its last page says what is above the rows.
+            win.older = if pages.last().is_none_or(|p| p.has_more) {
                 HistoryEdge::More
             } else {
                 HistoryEdge::End
@@ -1592,7 +1641,7 @@ impl DomainState {
         win.stale = !live;
         win.unseen_changes = !live;
         win.coverage = match newest_fetched {
-            _ if live => Coverage::Whole,
+            _ if live && !lost_above => Coverage::Whole,
             Some(n) => Coverage::Through(n),
             None => Coverage::Never,
         };
@@ -1791,6 +1840,7 @@ impl DomainState {
                     let held = std::mem::take(&mut win.held_live);
                     let dropped = win.held_dropped.take();
                     if dropped.is_some_and(|d| last.is_none_or(|l| d > l)) {
+                        win.broken_above(last);
                         revalidate = true;
                     } else {
                         for (id, r) in held {

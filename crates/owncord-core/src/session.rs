@@ -54,7 +54,7 @@ use crate::members::ReadyMembers;
 use crate::outbox::{Delivery, MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
 use crate::rows::{FailReason, MessageKey, MessageRow};
-use crate::state::{DomainState, FetchTicket, HISTORY_ROWS, JumpStart, Me, PageDir, PageTicket};
+use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 mod msg_actions;
@@ -68,8 +68,6 @@ pub const VOICE_QUEUE: usize = 256;
 const HISTORY_QUEUE: usize = 64;
 /// At most this many `after` pages fill a gap during one revalidation.
 const MAX_GAP_PAGES: usize = 5;
-/// The most older pages one revalidation reads again: a full history window.
-const MAX_RECHECK_PAGES: usize = HISTORY_ROWS / PAGE_LIMIT as usize;
 /// Waits before each new try of a revalidation that failed in transport or
 /// with a 5xx (then the window stays stale until the next `auth_ok`); any
 /// other failure is not tried again.
@@ -2757,6 +2755,8 @@ impl Task {
     fn revalidate_all(&mut self, full: bool) {
         if full {
             self.domain.frames_lost();
+        } else {
+            self.domain.dms_replayed();
         }
         for w in self.domain.window_keys() {
             if full
@@ -4013,12 +4013,15 @@ impl Task {
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
         let anchor = ticket.anchor;
-        let (gap_from, recheck_from) = (ticket.gap_from, ticket.recheck_from);
+        let gap_from = ticket.gap_from;
+        let recheck = ticket
+            .recheck_from
+            .map(|floor| (floor, ticket.held.div_ceil(PAGE_LIMIT as usize)));
         let task = self.aux.spawn(async move {
             let read = || async {
                 match anchor {
                     Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
-                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck_from)
+                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck)
                         .await
                         .map(FetchReply::Tail),
                 }
@@ -4138,6 +4141,8 @@ impl Task {
                 self.start_rechecks();
                 if !online {
                     self.domain.connection_lost();
+                } else if self.domain.take_behind(ticket.window) {
+                    self.start_fetch(ticket.window);
                 }
             }
             Err(_) if ticket.anchor.is_some() && !online => {
@@ -4214,21 +4219,53 @@ async fn fetch_window(
     history: &dyn HistorySource,
     channel: ChannelId,
     newest: Option<owncord_proto::MessageId>,
-    recheck_from: Option<owncord_proto::MessageId>,
+    recheck: Option<(owncord_proto::MessageId, usize)>,
 ) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
     let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
     let has_more = latest.has_more;
     let mut pages = vec![latest];
-    // Fill a gap between what we hold and the newest page, at most
-    // MAX_GAP_PAGES pages.
     let Some(oldest) = oldest_in_page else {
         return Ok(Fetched {
             pages,
             contiguous: true,
         });
     };
-    let mut after = newest.unwrap_or(oldest);
+    if let Some((floor, held_pages)) = recheck {
+        // Read down through the held rows, so that edits and deletes reach
+        // them. Rows the read does not get to are dropped, so it never
+        // leaves a hole, and a failed older page keeps what was read. Rows
+        // further down than the limit are given up: the newest page alone.
+        let (mut before, mut more) = (oldest, has_more);
+        let mut left = held_pages + MAX_GAP_PAGES;
+        while before > floor && more {
+            if left == 0 {
+                pages.truncate(1);
+                break;
+            }
+            left -= 1;
+            let Ok(page) = history.fetch(channel, HistoryQuery::Before(before)).await else {
+                break;
+            };
+            let Some(min) = page.messages.iter().map(|m| m.id).min() else {
+                break;
+            };
+            (before, more) = (min, page.has_more);
+            pages.push(page);
+        }
+        return Ok(Fetched {
+            pages,
+            contiguous: true,
+        });
+    }
+    // Fill a gap between what we hold and the newest page, at most
+    // MAX_GAP_PAGES pages.
+    let Some(mut after) = newest else {
+        return Ok(Fetched {
+            pages,
+            contiguous: true,
+        });
+    };
     let mut closed = after >= oldest;
     for _ in 0..MAX_GAP_PAGES {
         if closed {
@@ -4247,21 +4284,6 @@ async fn fetch_window(
         // More is missing than one revalidation reads: show the newest page
         // alone rather than a window with a hole in it.
         pages.truncate(1);
-    } else if let Some(floor) = recheck_from {
-        // Read the older held rows again, so that edits and deletes reach
-        // them.
-        let (mut before, mut more) = (oldest, has_more);
-        for _ in 0..MAX_RECHECK_PAGES {
-            if before <= floor || !more {
-                break;
-            }
-            let page = history.fetch(channel, HistoryQuery::Before(before)).await?;
-            let Some(min) = page.messages.iter().map(|m| m.id).min() else {
-                break;
-            };
-            (before, more) = (min, page.has_more);
-            pages.push(page);
-        }
     }
     Ok(Fetched {
         pages,

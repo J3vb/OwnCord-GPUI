@@ -727,9 +727,10 @@ reach participants whatever they focus.
 - The `after` pages start at the newest row the window was complete up to,
   noted when frames stop (a dropped connection, a lost subscription), not at
   the newest row held: live rows can arrive above a gap (G-760).
-- After a lost subscription or a full resync, the revalidation also reads
-  `before` pages down to the oldest held row, so missed edits and deletes
-  reach it; rows it does not read again are dropped.
+- After a lost subscription or a full resync, the revalidation reads
+  `before` pages down to the oldest held row instead (at most the pages
+  those rows need plus five), so missed edits and deletes reach it; rows it
+  does not read again are dropped.
 - A `channel_activity` hint for the channel on screen that names a message
   the window does not hold starts a revalidation: the message was stored
   before the focus took hold.
