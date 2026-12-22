@@ -57,12 +57,15 @@ pub(crate) enum RoomSignal {
     Reconnecting,
     /// The SDK restored it.
     Reconnected,
-    /// The connection ended and the SDK gave up: the room may be joined
-    /// again with a new room.
+    /// The connection ended, whoever ended it: the call may be joined again
+    /// with a new room. A user who is out of the channel hears that from
+    /// the OwnCord server.
     Lost,
-    /// The media server removed this participant (another join with the
-    /// same identity, removed, room deleted): no rejoin.
-    Removed,
+    /// Whether the media server takes a microphone from this user changed.
+    MicPermission(bool),
+    /// The microphone's publication was withdrawn by the room: the SDK
+    /// published it again after a reconnect and it was not encrypted.
+    MicWithdrawn,
     /// A remote microphone track to play.
     RemoteAudio(RemoteAudio),
     /// A remote microphone track whose publication is not frame-encrypted
@@ -108,6 +111,12 @@ pub(crate) trait LocalMic: Send + Sync + 'static {
     fn sink(&self) -> Arc<dyn crate::audio::FrameSink>;
     /// Mutes the track in place (the publication stays, no renegotiation).
     fn set_muted(&self, muted: bool);
+    /// Whether the room still holds its publication. The SDK publishes the
+    /// track again after a full reconnect, which can fail.
+    fn is_published(&self) -> bool;
+    /// Ends the publication, whether or not the media server did already.
+    /// Bounded in time.
+    fn withdraw(self: Box<Self>) -> BoxFuture<()>;
 }
 
 /// The microphone was not published (no publish grant, a timeout, or the
@@ -134,6 +143,9 @@ pub(crate) struct RoomRequest {
 pub(crate) struct Joined {
     pub(crate) room: Box<dyn MediaRoom>,
     pub(crate) events: mpsc::Receiver<RoomSignal>,
+    /// Whether the media server takes a microphone from this user at the
+    /// join; a change comes as [`RoomSignal::MicPermission`].
+    pub(crate) mic_allowed: bool,
 }
 
 /// A join that did not complete (the detail stays out: SDK errors can carry
@@ -171,11 +183,15 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// later.
     fn send_with(&self, slot: KeySlot);
 
-    /// Publishes a microphone track. The future sets the send key slot on
+    /// Publishes a microphone track, sent with `bitrate` bit/s when the
+    /// server gave one. The future sets the send key slot on
     /// the track's new sender right after the publish returns and checks
     /// the track is encrypted, before it hands the track back: no frame is
     /// fed before that (E2E-5, G-057). Bounded in time.
-    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
+    fn publish_microphone(
+        &self,
+        bitrate: Option<u32>,
+    ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
 
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.

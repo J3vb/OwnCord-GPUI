@@ -392,7 +392,7 @@ pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
     engine_retry: JoinHandle<()>,
-    self_pacer: JoinHandle<()>,
+    voice_timers: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -405,7 +405,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
         self.engine_retry.abort();
-        self.self_pacer.abort();
+        self.voice_timers.abort();
     }
 }
 
@@ -482,7 +482,7 @@ impl Client {
             after_removal: Mutex::new(None),
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
-        let self_pacer = rt.spawn(pace_self_frames(Arc::clone(&voice), root.clone()));
+        let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
@@ -491,7 +491,7 @@ impl Client {
             handle: ClientHandle { inner },
             output_router,
             engine_retry,
-            self_pacer,
+            voice_timers,
         })
     }
 
@@ -533,24 +533,24 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     }
 }
 
-/// Sends the user's own mute and deafen frames that the server's budget
-/// held back, once it allows them.
-async fn pace_self_frames(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+/// Runs the voice orchestrator's timers: own mute and deafen frames the
+/// server's budget held back, token refreshes, joins nobody answered.
+async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     loop {
-        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        let next = voice.next_timer();
+        let due = async {
+            match next {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        // Cancel safety: `cancelled`, `Notify::notified` and `sleep_until`
+        // lose nothing.
         tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            () = voice.self_frames_wanted() => {}
-        }
-        while let Some(at) = voice.self_frames_due() {
-            // Cancel safety: `cancelled` and `sleep_until` lose nothing.
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                () = tokio::time::sleep_until(at) => {}
-            }
-            voice.send_due_self_frames();
+            () = voice.timers_changed() => {}
+            () = due => voice.run_timers(),
         }
     }
 }
@@ -1632,7 +1632,22 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<RequestId, ClientError> {
-        self.inner.voice.join(session, channel, true)
+        self.inner.voice.join(session, channel, None)
+    }
+
+    /// [`ClientHandle::join_voice`] with the channel's password: the answer
+    /// to a [`VoiceNotice::JoinRefused`] for a missing or wrong one.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::join_voice`].
+    pub fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+    ) -> Result<RequestId, ClientError> {
+        self.inner.voice.join(session, channel, Some(password))
     }
 
     /// Sets the voice identity and pins `session`'s calls use; joins are
