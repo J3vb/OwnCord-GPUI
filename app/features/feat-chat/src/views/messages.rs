@@ -312,12 +312,7 @@ fn row(
             tz: ctx.models.read(cx).tz(),
             now: now_unix(),
         };
-        let view = RichTextView::new(
-            ElementId::NamedInteger("message-body".into(), ix as u64),
-            &r.row.rich,
-            &r.row.mentions,
-            &resolve,
-        );
+        let view = RichTextView::new("message-body", &r.row.rich, &r.row.mentions, &resolve);
         if r.row.edited_at.is_some() && !r.only_emoji {
             view.edited(Text::new(Key::MessageEdited).resolve())
         } else {
@@ -329,6 +324,7 @@ fn row(
     let body = body
         .revealed(revealed)
         .text_color(color)
+        .selectable(place_in_text(key, ix))
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
     let flash = r
         .row
@@ -406,6 +402,7 @@ fn row(
     };
     let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
     let body = div()
+        .debug_selector(move || format!("message-body-{ix}"))
         .flex()
         .flex_col()
         .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
@@ -421,7 +418,7 @@ fn row(
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
     let el = div()
-        .id(ElementId::NamedInteger("message-row".into(), ix as u64))
+        .id(row_element(key))
         .debug_selector(move || format!("message-row-{ix}"))
         .when(flash, |d| {
             d.relative().bg(yellow.opacity(0.12)).child(
@@ -460,6 +457,28 @@ fn row(
             }),
         );
     owncord_ui::kit::context_menu(el, menu).into_any_element()
+}
+
+/// The element of a row. By message and not by place: what its elements
+/// keep between frames (a text's selection) stays with the message when
+/// rows come and go around it.
+fn row_element(key: MessageKey) -> ElementId {
+    match key {
+        MessageKey::Server(id) => {
+            ElementId::NamedInteger("message-row".into(), id.get().unsigned_abs())
+        }
+        MessageKey::Local(id) => ElementId::Name(format!("message-row-{id}").into()),
+    }
+}
+
+/// A row's place among the texts a selection covers: messages by id, then
+/// the echoes that have none yet by row.
+fn place_in_text(key: MessageKey, ix: usize) -> u64 {
+    const ECHOES: u64 = 1 << 54;
+    match key {
+        MessageKey::Server(id) => id.get().unsigned_abs().min(ECHOES),
+        MessageKey::Local(_) => ECHOES + ix as u64 + 1,
+    }
 }
 
 fn on_action(

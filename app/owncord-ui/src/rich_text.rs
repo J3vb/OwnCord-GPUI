@@ -21,13 +21,14 @@ use gpui::{
     AnyElement, App, ClipboardItem, ElementId, FontStyle, FontWeight, Hsla,
     InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px, relative,
+    TextLayout, TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::{
     BlockKind, HeadingLevel, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
 };
 
+use crate::selectable::{Selectable, ends_a_selection};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{MONO_FONT, Theme};
 
@@ -346,6 +347,7 @@ pub struct RichTextView {
     blocks: Rc<[LaidBlock]>,
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
+    order: Option<u64>,
     on_action: Option<OnAction>,
 }
 
@@ -362,6 +364,7 @@ impl RichTextView {
             blocks: lay_out(rich, mentions, resolve).into(),
             revealed: Rc::default(),
             color: None,
+            order: None,
             on_action: None,
         }
     }
@@ -386,6 +389,14 @@ impl RichTextView {
         self
     }
 
+    /// Lets the mouse select the text, also across bodies: `order` is this
+    /// one's place among them. The id must then stay the body's own while
+    /// rows come and go around it.
+    pub fn selectable(mut self, order: u64) -> Self {
+        self.order = Some(order);
+        self
+    }
+
     /// What a click on a link, mention, channel or spoiler does.
     pub fn on_action(mut self, f: impl Fn(RichAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_action = Some(Rc::new(f));
@@ -399,6 +410,7 @@ impl RenderOnce for RichTextView {
             id: self.id.clone(),
             revealed: self.revealed,
             color: self.color,
+            order: self.order,
             on_action: self.on_action,
         };
         let blocks = self.blocks;
@@ -413,7 +425,41 @@ struct Ctx {
     id: ElementId,
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
+    order: Option<u64>,
     on_action: Option<OnAction>,
+}
+
+/// The block orders one body can use; blocks past them share the last.
+const BLOCK_ORDERS: u64 = 256;
+
+impl Ctx {
+    /// `child`, which draws `text` of block `ix` with `layout`, as a part
+    /// of what the mouse can select.
+    fn selectable(
+        &self,
+        ix: usize,
+        text: &str,
+        layout: TextLayout,
+        child: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(order) = self.order else {
+            return child.into_any_element();
+        };
+        let block = u64::try_from(ix).map_or(BLOCK_ORDERS, |ix| ix.min(BLOCK_ORDERS - 1));
+        Selectable::new(
+            ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("select-{ix}").into(),
+            ),
+            order.saturating_mul(BLOCK_ORDERS).saturating_add(block),
+            text.to_owned(),
+            layout,
+            Theme::of(cx).colors.accent.opacity(0.35),
+            child,
+        )
+        .into_any_element()
+    }
 }
 
 /// Draws `blocks` (all at `depth` or deeper): a run of deeper blocks goes in
@@ -529,6 +575,9 @@ fn code_block(
     let c = t.colors;
     let group: SharedString = format!("code-{ix}").into();
     let copy_text = b.text.clone();
+    let code = StyledText::new(b.text.clone());
+    let layout = code.layout().clone();
+    let code = ctx.selectable(ix, &b.text, layout, code, cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -554,7 +603,7 @@ fn code_block(
                 .line_height(relative(1.5))
                 .whitespace_nowrap()
                 .overflow_x_scroll()
-                .child(b.text.clone()),
+                .child(code),
         )
         .when_some(language, |d, lang| {
             d.child(
@@ -668,16 +717,18 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         })
         .collect();
     let text = StyledText::new(b.text.clone()).with_runs(runs);
+    let layout = text.layout().clone();
     let clickable: Vec<(Range<usize>, RichAction)> = b
         .spans
         .iter()
         .filter_map(|s| s.click(&ctx.revealed).map(|a| (s.range.clone(), a)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return text.into_any_element();
+        return ctx.selectable(ix, &b.text, layout, text, cx);
     };
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
-    InteractiveText::new(
+    let selectable = ctx.order.is_some();
+    let text = InteractiveText::new(
         ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
             format!("text-{ix}").into(),
@@ -685,11 +736,14 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         text,
     )
     .on_click(ranges, move |i, window, cx| {
+        if selectable && ends_a_selection(window, cx) {
+            return;
+        }
         if let Some(a) = actions.get(i) {
             on_action(a.clone(), window, cx);
         }
-    })
-    .into_any_element()
+    });
+    ctx.selectable(ix, &b.text, layout, text, cx)
 }
 
 /// `blocks` with `label` appended as an [`Chip::Edited`] span.

@@ -18,6 +18,7 @@ pub mod logo;
 pub mod message_list;
 pub mod overlay;
 pub mod rich_text;
+mod selectable;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod text;

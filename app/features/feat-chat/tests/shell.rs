@@ -3971,3 +3971,6 @@ mod kinds;
 
 #[path = "shell/keys.rs"]
 mod keys;
+
+#[path = "shell/select.rs"]
+mod select;
