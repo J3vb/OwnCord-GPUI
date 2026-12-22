@@ -60,9 +60,9 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 - A wrong code keeps the step. When the server dropped the sign-in the code
   belongs to (too late, or too many wrong codes), the form comes back and says
   so.
-- After a recovery code is used, a line above the bottom bar says how many are
-  left, until it is closed. The same line says when a password that was to be
-  remembered could not be saved.
+- After a recovery code is used, a toast says how many are left, until it is
+  closed. Another says when a password that was to be remembered could not be
+  saved.
 
 ## UI-03 Certificate prompts
 
