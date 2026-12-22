@@ -9,22 +9,23 @@ use owncord_crypto::KeySlot;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::{AddrPolicy, ServerAddr};
 use owncord_voice_api::{
-    DeviceSelection, DisconnectReason, EngineBusy, EngineState, JoinAttempt, KeyRole,
-    OutboundSignal, PeerAnnounce, PeerOffer, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine,
-    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputReceiver, VoiceOwner,
-    VoiceParticipant, VoiceToken, test_security,
+    DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, EngineBusy,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
+    VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::task::{MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, STABLE_AFTER, retry_delay};
+use super::speakers::SPEAKER_HOLD;
+use super::task::{MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, STABLE_AFTER, STATS_EVERY, retry_delay};
 use super::{LiveKitEngine, SessionServers};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
-    RemoteAudio, RoomConnector, RoomRequest, RoomSignal,
+    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
 };
 
 // ── Scripted room ───────────────────────────────────────────────────────────
@@ -107,6 +108,8 @@ struct Script {
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
     publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
     events: Mutex<HashMap<u64, mpsc::Sender<RoomSignal>>>,
+    /// What the next readings of a room's counters answer.
+    counters: Mutex<VecDeque<RoomCounters>>,
 }
 
 impl Script {
@@ -257,6 +260,11 @@ impl MediaRoom for FakeRoom {
             script.push(Log::Published { room });
             Ok(Box::new(FakeMic { room, script }) as Box<dyn LocalMic>)
         })
+    }
+
+    fn counters(&self) -> BoxFuture<Option<RoomCounters>> {
+        let next = self.script.counters.lock().unwrap().pop_front();
+        Box::pin(async move { next })
     }
 
     fn close(&self) -> BoxFuture<()> {
@@ -576,6 +584,12 @@ fn describe(kind: &VoiceOutputKind) -> String {
         VoiceOutputKind::State(EngineState::Disconnected(r)) => format!("disconnected:{r:?}"),
         VoiceOutputKind::State(s) => format!("{s:?}").to_lowercase(),
         VoiceOutputKind::Error(e) => format!("error:{e:?}"),
+        VoiceOutputKind::Speaking(users) => {
+            format!(
+                "speaking:{:?}",
+                users.iter().map(|u| u.get()).collect::<Vec<_>>()
+            )
+        }
         VoiceOutputKind::Peer(p) => format!("peer:{}:{:?}", p.user.get(), p.trust),
         other => format!("{other:?}"),
     }
@@ -1425,7 +1439,12 @@ mod audio {
         h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
-            ["connecting", "announce", "connected:true", "error:Device"]
+            [
+                "connecting",
+                "announce",
+                "connected:true",
+                "error:Microphone"
+            ]
         );
         assert_eq!(publishes(&h), 1);
         for (n, wait) in [(2, 1), (3, 2), (4, 4)] {
@@ -1474,7 +1493,12 @@ mod audio {
         h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
-            ["connecting", "announce", "connected:true", "error:Device"]
+            [
+                "connecting",
+                "announce",
+                "connected:true",
+                "error:Microphone"
+            ]
         );
         h.submit(VoiceDirective::SetMuted {
             owner: a,
@@ -1721,7 +1745,7 @@ mod audio {
         let a = owner(1);
         h.start(a, KeyRole::Holder);
         h.settle().await;
-        let speak = |on: bool| format!("frame:{:?}", OutboundSignal::Speak(on));
+        let speak = |on: bool| format!("frame:{:?}", OutboundSignal::Speak(Some(on)));
         // No gate: no verdict, nothing sent.
         audio.events_tx.send(AudioEvent::Ring(None)).await.unwrap();
         audio
@@ -1738,7 +1762,8 @@ mod audio {
             .send(AudioEvent::Ring(Some(true)))
             .await
             .unwrap();
-        assert_eq!(h.outputs(a).await, [speak(true)]);
+        let lit = format!("speaking:[{ME}]");
+        assert_eq!(h.outputs(a).await, [speak(true), lit]);
         // Repeated every second while lit.
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!(h.outputs(a).await, [speak(true)]);
@@ -1747,18 +1772,133 @@ mod audio {
             owner: a,
             muted: true,
         });
-        assert_eq!(h.outputs(a).await, [speak(false)]);
+        assert_eq!(h.outputs(a).await, [speak(false), "speaking:[]".to_owned()]);
         tokio::time::advance(Duration::from_secs(3)).await;
         assert!(h.outputs(a).await.is_empty(), "silence is not repeated");
         // A device that cannot open is reported to the call.
         audio
             .events_tx
-            .send(AudioEvent::DeviceFailed(
-                owncord_voice_api::DeviceKind::AudioInput,
-            ))
+            .send(AudioEvent::Device(DeviceReport {
+                kind: DeviceKind::AudioInput,
+                status: DeviceStatus::Missing,
+            }))
             .await
             .unwrap();
-        assert_eq!(h.outputs(a).await, ["error:Device"]);
+        assert_eq!(
+            h.outputs(a).await,
+            ["Device(DeviceReport { kind: AudioInput, status: Missing })"]
+        );
+        h.engine.close().await;
+    }
+    /// Headline edge case 1: the room is lost while someone speaks. The ring
+    /// does not stay lit from before, and the same speaker is told again in
+    /// the new room.
+    #[tokio::test(start_paused = true)]
+    async fn others_speaking_is_told_while_in_the_room_and_again_after_a_rejoin() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: vec![participant(ME), participant(7), participant(8)],
+            },
+        ));
+        h.settle().await;
+        h.outputs(a).await;
+        h.script
+            .signal(1, RoomSignal::Speakers(vec![uid(7), uid(99)]))
+            .await;
+        assert_eq!(h.outputs(a).await, ["speaking:[7]"], "99 is not in it");
+        // A member's own report replaces the detection.
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Speaking {
+                user: uid(8),
+                speaking: Some(true),
+            },
+        ));
+        assert_eq!(h.outputs(a).await, ["speaking:[7, 8]"]);
+        // Muted: dark at once.
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::State(VoiceParticipant {
+                server_muted: true,
+                ..participant(8)
+            }),
+        ));
+        assert_eq!(h.outputs(a).await, ["speaking:[7]"]);
+        // Silent: dark after the hold, by the timer alone.
+        h.script.signal(1, RoomSignal::Speakers(vec![])).await;
+        assert!(h.outputs(a).await.is_empty(), "held");
+        tokio::time::advance(SPEAKER_HOLD).await;
+        assert_eq!(h.outputs(a).await, ["speaking:[]"]);
+
+        h.script.signal(1, RoomSignal::Speakers(vec![uid(7)])).await;
+        assert_eq!(h.outputs(a).await, ["speaking:[7]"]);
+        h.script.signal(1, RoomSignal::Lost).await;
+        assert_eq!(h.outputs(a).await, ["reconnecting"]);
+        tokio::time::advance(retry_delay(1)).await;
+        assert_eq!(h.outputs(a).await, ["connected:true"]);
+        h.script.signal(2, RoomSignal::Speakers(vec![uid(7)])).await;
+        assert_eq!(h.outputs(a).await, ["speaking:[7]"]);
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn statistics_are_read_every_two_seconds_in_the_live_room_only() {
+        let mut h = Harness::new();
+        h.script.counters.lock().unwrap().extend([
+            RoomCounters {
+                rtt_ms: Some(23),
+                audio_bytes_sent: 8_000,
+                ..RoomCounters::default()
+            },
+            RoomCounters::default(),
+        ]);
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.settle().await;
+        h.outputs(a).await;
+        tokio::time::advance(STATS_EVERY).await;
+        h.settle().await;
+        let (_, VoiceOutputKind::Stats(stats)) = h.next(a).await else {
+            panic!("no statistics");
+        };
+        assert_eq!(stats.rtt_ms, Some(23));
+        assert_eq!(stats.audio_send_bps, 32_000);
+        // The room is gone: no more readings.
+        h.script.signal(1, RoomSignal::Lost).await;
+        h.script.hold();
+        assert_eq!(h.outputs(a).await, ["reconnecting"]);
+        tokio::time::advance(STATS_EVERY).await;
+        h.outputs(a).await;
+        assert_eq!(h.script.counters.lock().unwrap().len(), 1, "not read");
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn saved_volumes_of_many_people_count_for_who_joins_later() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let h = Harness::with_script(script, audio.clone());
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.submit(VoiceDirective::SetPeerVolumes {
+            owner: a,
+            volumes: (2..2_000)
+                .map(|u| (uid(u), PeerVolume::new(if u == 7 { 50 } else { 0 })))
+                .collect(),
+        });
+        h.settle().await;
+        let (track, pcm) = remote_track("TR_a", 7);
+        h.script.signal(1, track).await;
+        h.settle().await;
+        pcm.send(vec![10_000; 1_440]).await.unwrap();
+        h.settle().await;
+        let want = 10_000.0 / 32768.0 * 0.5;
+        assert!(audio.play().iter().all(|s| (*s - want).abs() < 1e-6));
         h.engine.close().await;
     }
 }

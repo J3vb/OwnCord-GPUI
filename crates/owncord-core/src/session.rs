@@ -22,7 +22,8 @@ use owncord_proto::payloads::{
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
+    VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -197,6 +198,10 @@ pub enum VoiceSignal {
     Moved {
         /// The new channel.
         to: ChannelId,
+        /// The moderator who moved the user, when there was one.
+        by: Option<UserId>,
+        /// Moved to the AFK channel for being idle.
+        afk: bool,
     },
     /// `voice_disconnected`.
     Disconnected {
@@ -220,6 +225,15 @@ pub enum VoiceSignal {
     Announce(Arc<VoiceE2eeAnnounceIn>),
     /// `voice_e2ee_offer` relayed to this user.
     Offer(VoiceE2eeOfferIn),
+    /// `voice_speaking`: the ring a member of this user's voice channel
+    /// reports for itself (`None`: no verdict). Dropped when the queue is
+    /// full: a lit ring is repeated every second.
+    Speaking {
+        /// The member.
+        user: UserId,
+        /// Lit, dark or no verdict.
+        speaking: Option<bool>,
+    },
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -270,7 +284,12 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("channel", channel)
                 .field("user", user)
                 .finish(),
-            Self::Moved { to } => f.debug_struct("Moved").field("to", to).finish(),
+            Self::Moved { to, by, afk } => f
+                .debug_struct("Moved")
+                .field("to", to)
+                .field("by", by)
+                .field("afk", afk)
+                .finish(),
             Self::Disconnected {
                 channel,
                 moved_to_other_device,
@@ -292,6 +311,11 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Offer")
                 .field("from", &o.from_user_id)
                 .finish_non_exhaustive(),
+            Self::Speaking { user, speaking } => f
+                .debug_struct("Speaking")
+                .field("user", user)
+                .field("speaking", speaking)
+                .finish(),
             Self::Resync {
                 roster,
                 announces,
@@ -314,6 +338,12 @@ impl VoiceSignal {
             self,
             Self::State(_) | Self::Left { .. } | Self::Announce(_) | Self::Resync { .. }
         )
+    }
+
+    /// Worth nothing late: dropped, with no resync, when the queue has no
+    /// room.
+    fn is_passing(&self) -> bool {
+        matches!(self, Self::Speaking { .. })
     }
 }
 
@@ -1449,7 +1479,8 @@ impl Task {
     }
 
     /// Never waits. When the queue is full, a signal a roster can rebuild
-    /// is dropped and a resync is owed; any other signal is parked and sent,
+    /// is dropped and a resync is owed, one worth nothing late
+    /// ([`VoiceSignal::Speaking`]) is dropped; any other is parked and sent,
     /// in order, once there is room. Nothing overtakes a waiting signal.
     fn voice(&mut self, sig: VoiceSignal) {
         if self.stop.is_cancelled() {
@@ -1470,6 +1501,10 @@ impl Task {
     }
 
     fn park_voice(&mut self, sig: VoiceSignal) {
+        if sig.is_passing() {
+            bump(&self.counters.voice_dropped);
+            return;
+        }
         if sig.rebuilt_by_resync() || self.voice_parked.len() >= VOICE_PARKED {
             bump(&self.counters.voice_dropped);
             let lost = !sig.rebuilt_by_resync();
@@ -2558,6 +2593,14 @@ impl Task {
             ServerMsgType::VoiceMoved => decode(env).map(|m: VoiceMoved| {
                 self.voice(VoiceSignal::Moved {
                     to: m.to_channel_id,
+                    by: m.by_user_id,
+                    afk: m.reason.as_deref() == Some("afk"),
+                });
+            }),
+            ServerMsgType::VoiceSpeaking => decode(env).map(|s: VoiceSpeaking| {
+                self.voice(VoiceSignal::Speaking {
+                    user: s.user_id,
+                    speaking: s.speaking,
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {

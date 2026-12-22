@@ -20,6 +20,7 @@ use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
+use owncord_proto::UserId;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
-    RemoteAudio, RoomConnector, RoomRequest, RoomSignal, identity_user,
+    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal, identity_user, stats,
 };
 use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
@@ -39,6 +40,9 @@ pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The longest publishing the microphone may take.
 pub(crate) const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The longest reading the room's counters may take.
+pub(crate) const COUNTERS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Joins LiveKit rooms through the pinned signalling clients.
 #[derive(Debug, Default, Clone, Copy)]
@@ -258,6 +262,9 @@ async fn forward(
                     })
                 }
             }
+            // The event lists only the speakers of the update at hand, not
+            // everyone still speaking (G-610): the participants know.
+            RoomEvent::ActiveSpeakersChanged { .. } => RoomSignal::Speakers(speakers(&room)),
             RoomEvent::E2eeStateChanged { participant, state } => {
                 let (ok, name) = e2ee_state(state);
                 RoomSignal::E2ee {
@@ -275,6 +282,21 @@ async fn forward(
             return;
         }
     }
+}
+
+/// The users of every participant the media server hears speak.
+fn speakers(room: &Room) -> Vec<UserId> {
+    let local = room.local_participant();
+    let me = local
+        .is_speaking()
+        .then(|| identity_user(local.identity().as_str()));
+    room.remote_participants()
+        .values()
+        .filter(|p| p.is_speaking())
+        .map(|p| identity_user(p.identity().as_str()))
+        .chain(me)
+        .flatten()
+        .collect()
 }
 
 /// What to do with a subscribed remote microphone track.
@@ -394,6 +416,19 @@ impl MediaRoom for LiveKitRoom {
                 track,
                 sink: Arc::new(SourceSink(source)),
             }) as Box<dyn LocalMic>)
+        })
+    }
+
+    fn counters(&self) -> BoxFuture<Option<RoomCounters>> {
+        let room = self.room.clone();
+        Box::pin(async move {
+            let reports = tokio::time::timeout(COUNTERS_TIMEOUT, room.get_stats())
+                .await
+                .ok()?
+                .ok()?;
+            let mut all = reports.publisher_stats;
+            all.extend(reports.subscriber_stats);
+            Some(stats::read(&all))
         })
     }
 
