@@ -1710,3 +1710,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: call every `env_remove` before the `env` calls that set the variables.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-600 An error that carries server text trips `clippy::result_large_err`
+- Symptom: `TotpChallenge::verify` returns `Result<_, (Self, SignInError)>`; after `SignInError` gained the server's words, clippy said "the `Err`-variant is at least 152 bytes" and failed the build.
+- Cause: `TransportError` is already large (a pending certificate), and the two strings pushed the tuple over the 128-byte limit.
+- Fix: the rarely filled part is boxed (`SignInError::refusal: Box<Refusal>`), so callers and the tuple stay as they were.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `crates/owncord-transport/src/error.rs`, `crates/owncord-client/src/signin.rs`.

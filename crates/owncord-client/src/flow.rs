@@ -16,17 +16,21 @@ use owncord_core::Warm;
 use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
-use owncord_proto::payloads::HealthReply;
-use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_proto::payloads::{HealthReply, ServerInfo};
+use owncord_proto::{ChannelId, RestErrorCode, SessionId, UserId};
+use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
-    AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
-    TransportError, TransportOptions,
+    AddrError, AddrPolicy, PendingCert, PinError, PinStore, Refusal, ServerAddr, ServerKey,
+    Transport, TransportError, TransportOptions,
 };
 use secrecy::SecretString;
 
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
-use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
+use crate::signin::{
+    RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge, recover, register,
+    sign_in,
+};
 use crate::warm::WarmFiles;
 
 /// Why a step of the flow failed.
@@ -43,12 +47,68 @@ pub enum FlowError {
     /// The request failed or the server refused it.
     #[error(transparent)]
     Transport(TransportError),
+    /// The server refused a sign-in step and said why.
+    #[error("{error}")]
+    Refused {
+        /// The refusal.
+        error: TransportError,
+        /// What the server said, ready to show.
+        said: RefusalText,
+    },
+    /// A registration or recovery was sent but its answer never arrived:
+    /// the server may have carried it out.
+    #[error("no answer to a request that may have been carried out: {0}")]
+    Unconfirmed(TransportError),
     /// Pinning the confirmed certificate failed.
     #[error(transparent)]
     Pin(#[from] PinError),
     /// The client refused the session.
     #[error(transparent)]
     Client(#[from] ClientError),
+}
+
+/// Most characters of a refusal shown, as in the current client.
+const MAX_REFUSAL_CHARS: usize = 200;
+
+/// What a server said when it refused a sign-in step, sanitised for display
+/// as plain text on one line. `Debug` gives sizes only (LOG-3).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RefusalText {
+    /// The refusal; `None` when the server sent no text.
+    pub message: Option<String>,
+    /// With a ban: where the owner takes appeals.
+    pub appeal_contact: Option<String>,
+}
+
+impl std::fmt::Debug for RefusalText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefusalText")
+            .field("message_len", &self.message.as_ref().map(String::len))
+            .field(
+                "appeal_contact_len",
+                &self.appeal_contact.as_ref().map(String::len),
+            )
+            .finish()
+    }
+}
+
+impl From<Refusal> for RefusalText {
+    fn from(r: Refusal) -> Self {
+        let shown = |text: &str, max_chars| {
+            let limits = PlainTextLimits {
+                max_chars,
+                ..PlainTextLimits::NOTICE
+            };
+            let text = sanitize_plain(text.trim(), limits);
+            (!owncord_text::is_blank(&text)).then(|| text.into_owned())
+        };
+        Self {
+            message: shown(&r.message, MAX_REFUSAL_CHARS),
+            appeal_contact: r
+                .appeal_contact
+                .and_then(|c| shown(&c, PlainTextLimits::NOTICE.max_chars)),
+        }
+    }
 }
 
 /// A saved server's health line (UI-01): `GET /api/v1/health`.
@@ -81,6 +141,25 @@ pub enum FailureKind {
     InvalidCredentials,
     /// The server asked us to slow down.
     RateLimited,
+    /// The server has no room for another password check now: the same
+    /// request can be sent again after a short wait.
+    Busy,
+    /// The server does not let this account or person in (banned, waiting
+    /// for approval, registration closed): [`FlowError::said`] has its words.
+    Refused,
+    /// The server took a field as invalid, such as a weak password.
+    InvalidInput,
+    /// The invite is not valid, or the username is taken (one answer for
+    /// both, by design).
+    RegistrationRejected,
+    /// The server accepts no new accounts for now.
+    RegistrationPaused,
+    /// The recovery worked but no session started: sign in with the new
+    /// password. The recovery secret is spent.
+    RecoveredSignInRequired,
+    /// The answer to a registration or recovery was lost; it may have
+    /// worked. Signing in tells.
+    Unconfirmed,
     /// No connection to the server.
     Unreachable,
     /// The server failed the request.
@@ -112,17 +191,35 @@ impl FlowError {
         match self {
             Self::Address(_) => FailureKind::Address,
             Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
-            Self::Transport(t) => transport_kind(t),
+            Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
+            Self::Unconfirmed(_) => FailureKind::Unconfirmed,
             Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
             Self::Client(_) => FailureKind::Session,
+        }
+    }
+
+    /// What the server said, when it refused a sign-in step with words.
+    pub fn said(&self) -> Option<&RefusalText> {
+        match self {
+            Self::Refused { said, .. } => Some(said),
+            _ => None,
+        }
+    }
+
+    /// The failure of a call that changes the account: a lost answer is not
+    /// "no connection", as the server may have carried the call out.
+    fn of_change(e: SignInError) -> Self {
+        if e.error.may_have_been_carried_out() {
+            Self::Unconfirmed(e.error)
+        } else {
+            e.into()
         }
     }
 }
 
 fn transport_kind(e: &TransportError) -> FailureKind {
     match e {
-        TransportError::Http { status: 401, .. } => FailureKind::InvalidCredentials,
-        TransportError::Http { status: 429, .. } => FailureKind::RateLimited,
+        TransportError::Http { status, api_code } => http_kind(*status, *api_code),
         TransportError::Address(_) => FailureKind::Address,
         TransportError::PinRejected(_) => FailureKind::Certificate,
         TransportError::Dns
@@ -132,6 +229,20 @@ fn transport_kind(e: &TransportError) -> FailureKind {
         | TransportError::Proxy
         | TransportError::Io(_)
         | TransportError::Closed => FailureKind::Unreachable,
+        _ => FailureKind::Server,
+    }
+}
+
+fn http_kind(status: u16, code: Option<RestErrorCode>) -> FailureKind {
+    match (status, code) {
+        (_, Some(RestErrorCode::RecoveredSignInRequired)) => FailureKind::RecoveredSignInRequired,
+        (400, Some(RestErrorCode::InvalidCredentials)) => FailureKind::RegistrationRejected,
+        (400, _) => FailureKind::InvalidInput,
+        (401, _) => FailureKind::InvalidCredentials,
+        (403, Some(RestErrorCode::RegistrationPaused)) => FailureKind::RegistrationPaused,
+        (403, _) => FailureKind::Refused,
+        (429, Some(RestErrorCode::AuthBusy)) => FailureKind::Busy,
+        (429, _) => FailureKind::RateLimited,
         _ => FailureKind::Server,
     }
 }
@@ -147,8 +258,12 @@ impl From<TransportError> for FlowError {
 
 impl From<SignInError> for FlowError {
     fn from(e: SignInError) -> Self {
-        match e {
-            SignInError::Transport(t) => t.into(),
+        let said = RefusalText::from(*e.refusal);
+        match e.error {
+            error @ TransportError::Http { .. } if said != RefusalText::default() => {
+                Self::Refused { error, said }
+            }
+            error => error.into(),
         }
     }
 }
@@ -173,6 +288,10 @@ impl Target {
     /// The server's key (TLS-3).
     pub fn key(&self) -> &ServerKey {
         self.transport.addr().key()
+    }
+
+    fn api(&self) -> Arc<dyn SignInApi> {
+        Arc::clone(&self.transport) as _
     }
 }
 
@@ -414,8 +533,54 @@ impl SignInFlow {
         username: String,
         password: SecretString,
     ) -> Result<SignInStep, FlowError> {
-        let api = Arc::clone(&target.transport) as Arc<dyn crate::signin::SignInApi>;
-        Ok(sign_in(api, username, password).await?)
+        Ok(sign_in(target.api(), username, password).await?)
+    }
+
+    /// Creates an account at `target`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::password`], and [`FlowError::Unconfirmed`] when the
+    /// answer was lost.
+    pub async fn register(
+        &self,
+        target: &Target,
+        registration: Registration,
+    ) -> Result<RegisterStep, FlowError> {
+        register(target.api(), registration)
+            .await
+            .map_err(FlowError::of_change)
+    }
+
+    /// Recovers an account at `target` with a recovery kit secret or an
+    /// owner-issued credential, giving it `new_password`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::register`].
+    pub async fn recover(
+        &self,
+        target: &Target,
+        username: String,
+        secret: SecretString,
+        new_password: SecretString,
+    ) -> Result<SignedIn, FlowError> {
+        recover(target.api(), username, secret, new_password)
+            .await
+            .map_err(FlowError::of_change)
+    }
+
+    /// What `target` says about itself before sign-in, its name sanitised.
+    /// No token is sent.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Certificate`] when the certificate is not trusted yet
+    /// (nothing was asked), otherwise the transport failure.
+    pub async fn server_info(&self, target: &Target) -> Result<ServerInfo, FlowError> {
+        let mut info = target.transport.server_info().await?;
+        info.name = sanitize_plain(info.name.trim(), PlainTextLimits::NAME).into_owned();
+        Ok(info)
     }
 
     /// The TOTP step. A refused code keeps the challenge for another try.
@@ -664,6 +829,29 @@ mod tests {
         assert_eq!(http(401).kind(), FailureKind::InvalidCredentials);
         assert_eq!(http(429).kind(), FailureKind::RateLimited);
         assert_eq!(http(500).kind(), FailureKind::Server);
+        let coded = |status, code| http_kind(status, Some(code));
+        use RestErrorCode as C;
+        for (status, code, kind) in [
+            (
+                400,
+                C::InvalidCredentials,
+                FailureKind::RegistrationRejected,
+            ),
+            (400, C::InvalidInput, FailureKind::InvalidInput),
+            (401, C::Unauthorized, FailureKind::InvalidCredentials),
+            (403, C::RegistrationPaused, FailureKind::RegistrationPaused),
+            (403, C::Forbidden, FailureKind::Refused),
+            (429, C::AuthBusy, FailureKind::Busy),
+            (429, C::RateLimited, FailureKind::RateLimited),
+            (
+                500,
+                C::RecoveredSignInRequired,
+                FailureKind::RecoveredSignInRequired,
+            ),
+            (500, C::InternalError, FailureKind::Server),
+        ] {
+            assert_eq!(coded(status, code), kind, "{status} {code:?}");
+        }
         assert_eq!(
             FlowError::from(TransportError::Connect).kind(),
             FailureKind::Unreachable
@@ -675,6 +863,72 @@ mod tests {
         assert_eq!(
             FlowError::from(ClientError::ProfileLive).kind(),
             FailureKind::Session
+        );
+    }
+
+    fn refused(status: u16, message: &str, appeal: Option<&str>) -> FlowError {
+        FlowError::from(SignInError {
+            error: TransportError::Http {
+                status,
+                api_code: None,
+            },
+            refusal: Box::new(Refusal {
+                message: message.to_owned(),
+                appeal_contact: appeal.map(str::to_owned),
+            }),
+        })
+    }
+
+    #[test]
+    fn a_refusal_shows_the_servers_words_on_one_clean_line() {
+        let e = refused(
+            403,
+            " your account\nhas been \u{202E}suspended ",
+            Some("mail mods@example.org"),
+        );
+        assert_eq!(e.kind(), FailureKind::Refused);
+        let said = e.said().unwrap();
+        assert_eq!(
+            said.message.as_deref(),
+            Some("your account has been suspended")
+        );
+        assert_eq!(
+            said.appeal_contact.as_deref(),
+            Some("mail mods@example.org")
+        );
+        assert!(!format!("{e:?} {e}").contains("suspended"), "LOG-3");
+
+        let long = refused(400, &"x".repeat(5000), Some(" \u{200B}"));
+        let said = long.said().unwrap();
+        assert_eq!(
+            said.message.as_ref().unwrap().chars().count(),
+            MAX_REFUSAL_CHARS
+        );
+        assert_eq!(said.appeal_contact, None, "blank text is no text");
+        assert!(refused(403, "", None).said().is_none());
+    }
+
+    /// Edge case: the connection drops after a registration or recovery was
+    /// sent. That is not "no connection": the account may exist, or the
+    /// recovery secret may be spent.
+    #[test]
+    fn a_lost_answer_to_a_change_is_unconfirmed() {
+        let lost = |e: TransportError| FlowError::of_change(e.into()).kind();
+        assert_eq!(
+            lost(TransportError::Timeout(owncord_transport::Phase::Request)),
+            FailureKind::Unconfirmed
+        );
+        assert_eq!(
+            lost(TransportError::Io(std::io::ErrorKind::ConnectionReset)),
+            FailureKind::Unconfirmed
+        );
+        assert_eq!(lost(TransportError::Connect), FailureKind::Unreachable);
+        assert_eq!(
+            lost(TransportError::Http {
+                status: 401,
+                api_code: None
+            }),
+            FailureKind::InvalidCredentials
         );
     }
 

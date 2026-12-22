@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use owncord_proto::RestErrorCode;
-use owncord_proto::payloads::{LoginOutcome, LoginRequest};
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RegistrationMode,
+};
 use owncord_transport::{
     AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
     WsEvent, fingerprint_hex,
@@ -209,7 +211,7 @@ async fn first_use_pauses_before_any_byte_then_confirm_connects() {
     let pins = Arc::new(PinStore::new(None));
     let t = transport(&server.addr.to_string(), &pins, AddrPolicy::default());
 
-    let err = t.login(&login()).await.unwrap_err();
+    let err = t.login(&login()).await.unwrap_err().error;
     let TransportError::PinRejected(pending) = err else {
         panic!("expected a pin prompt, got {err:?}");
     };
@@ -269,7 +271,7 @@ async fn changed_certificate_pauses_and_keeps_the_old_pin() {
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
     let t = Transport::new(addr.clone(), Arc::clone(&pins), TransportOptions::default()).unwrap();
 
-    let err = t.login(&login()).await.unwrap_err();
+    let err = t.login(&login()).await.unwrap_err().error;
     let TransportError::PinRejected(pending) = err else {
         panic!("expected a pin prompt, got {err:?}");
     };
@@ -320,8 +322,8 @@ async fn redirects_are_errors_not_followed() {
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
     let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
     assert!(matches!(
-        t.login(&login()).await,
-        Err(TransportError::Redirect)
+        t.login(&login()).await.unwrap_err().error,
+        TransportError::Redirect
     ));
 }
 
@@ -357,22 +359,88 @@ async fn oversize_bodies_are_refused() {
 }
 
 #[tokio::test]
-async fn api_errors_carry_the_code_not_the_text() {
+async fn sign_in_refusals_keep_the_text_apart_from_the_error() {
     let (_s, t) = pinned(http(
         "401 Unauthorized",
         "",
-        r#"{"error":"INVALID_CREDENTIALS","message":"canary-server-text"}"#,
+        r#"{"error":"INVALID_CREDENTIALS","message":"canary-server-text","appeal_contact":"canary-contact"}"#,
     ))
     .await;
     let err = t.login(&login()).await.unwrap_err();
     assert!(matches!(
-        err,
+        err.error,
         TransportError::Http {
             status: 401,
             api_code: Some(RestErrorCode::InvalidCredentials)
         }
     ));
+    assert_eq!(err.refusal.message, "canary-server-text");
+    assert_eq!(
+        err.refusal.appeal_contact.as_deref(),
+        Some("canary-contact")
+    );
     assert!(!format!("{err} {err:?}").contains("canary"));
+
+    // Any other call gives the code only.
+    let (_s, t) = pinned(http(
+        "403 Forbidden",
+        "",
+        r#"{"error":"FORBIDDEN","message":"canary-server-text"}"#,
+    ))
+    .await;
+    let err = t.get("/api/v1/channels", None, None).await.unwrap_err();
+    assert!(!format!("{err} {err:?}").contains("canary"));
+}
+
+#[tokio::test]
+async fn register_recover_and_server_info_use_their_routes_without_a_token() {
+    let (s, t) = pinned(http("202 Accepted", "", r#"{"status":"pending_approval"}"#)).await;
+    let outcome = t
+        .register(&RegisterRequest {
+            username: "nora".to_owned(),
+            password: SecretString::from("pw"),
+            invite_code: SecretString::from("code"),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(outcome, RegisterOutcome::PendingApproval));
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("POST /api/v1/auth/register HTTP/1.1"),
+        "{seen}"
+    );
+    assert!(!seen.to_ascii_lowercase().contains("authorization"));
+
+    let (s, t) = pinned(login_ok()).await;
+    let outcome = t
+        .recover(&RecoverRequest {
+            username: "nora".to_owned(),
+            kit_secret: SecretString::from("kit"),
+            new_password: SecretString::from("pw"),
+        })
+        .await
+        .unwrap();
+    assert_eq!(signed_in(outcome), "tok-123");
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("POST /api/v1/auth/recover HTTP/1.1"),
+        "{seen}"
+    );
+
+    let (s, t) = pinned(http(
+        "200 OK",
+        "",
+        r#"{"name":"Friends","protocol_epoch":2,"registration_mode":"closed"}"#,
+    ))
+    .await;
+    let info = t.server_info().await.unwrap();
+    assert_eq!(info.protocol_epoch, Some(2));
+    assert_eq!(info.registration_mode, RegistrationMode::Closed);
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("GET /api/v1/server-info HTTP/1.1"),
+        "{seen}"
+    );
 }
 
 #[tokio::test]

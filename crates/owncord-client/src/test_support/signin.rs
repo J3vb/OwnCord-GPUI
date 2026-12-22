@@ -6,11 +6,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::{SignInApi, SignInError, SignInStep, sign_in};
-use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest};
-use owncord_transport::TransportError;
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, VerifyTotpRequest,
+};
 use secrecy::SecretString;
 
-type Reply<'a> = Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + 'a>>;
+type Reply<'a, T = LoginOutcome> =
+    Pin<Box<dyn Future<Output = Result<T, SignInError>> + Send + 'a>>;
 
 /// A sign-in endpoint that accepts every password and every code; with
 /// `totp` the password step asks for a code first.
@@ -60,6 +62,19 @@ impl SignInApi for FakeSignIn {
     }
 
     fn verify_totp(&self, _partial: SecretString, _request: VerifyTotpRequest) -> Reply<'_> {
+        Box::pin(async { Ok(Self::signed_in()) })
+    }
+
+    fn register(&self, _request: RegisterRequest) -> Reply<'_, RegisterOutcome> {
+        Box::pin(async {
+            Ok(RegisterOutcome::SignedIn {
+                token: SecretString::from(FAKE_TOKEN),
+                user: None,
+            })
+        })
+    }
+
+    fn recover(&self, _request: RecoverRequest) -> Reply<'_> {
         Box::pin(async { Ok(Self::signed_in()) })
     }
 }

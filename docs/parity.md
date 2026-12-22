@@ -18,8 +18,8 @@ Settings rows are the settings tabs of the current client.
 | Connect page, saved server profiles | partial: saved server list with add, remove and pick (UI-01), online count and response time per server, Remember password and Auto connect |
 | Login form (password) | partial: server address, username and password; no saved-server panel or remember-me yet |
 | TOTP second step | partial: six-digit code step with Escape back to the form; look needs a mockup pick |
-| Register by invite | not started |
-| Account recovery | not started |
+| Register by invite | in progress: the calls and checks without a screen (D-240) |
+| Account recovery | in progress: the call without a screen (D-240) |
 | Auto-login / saved credentials | partial: Remember password (OS keychain) and Auto connect per saved server (UI-01); no notice yet when the OS has no keychain |
 | Certificate trust (TOFU) | partial: trust/refuse prompt for a new certificate at sign-in; pins kept in memory only, prompt look needs a mockup pick |
 | Reopen the last channel | done: each account's warm start keeps the channel tree, unread counters and last channel, shown at sign-in before the server answers (D-194) |

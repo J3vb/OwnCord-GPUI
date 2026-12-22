@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    LoginOutcome, LoginReply, LoginRequest, RestError, VerifyTotpRequest,
+    LoginOutcome, LoginReply, LoginRequest, RecoverRequest, RegisterOutcome, RegisterReply,
+    RegisterRequest, RestError, ServerInfo, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
@@ -16,7 +17,7 @@ use serde::Serialize;
 use url::Url;
 
 use crate::addr::ServerAddr;
-use crate::error::{Phase, TransportError};
+use crate::error::{Phase, Refusal, SignInError, TransportError};
 use crate::provider::install_crypto_provider;
 use crate::tls::{PinStore, pinned_config};
 
@@ -210,15 +211,36 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
+        let request = self.json_request(method, path, body)?;
+        self.execute(request, bearer, cap).await
+    }
+
+    fn json_request<B: Serialize + ?Sized>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<reqwest::RequestBuilder, TransportError> {
         let url: Url = self.addr.resolve(path)?;
         let bytes = serde_json::to_vec(body)
             .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
-        let request = self
+        Ok(self
             .http
             .request(method, url)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .body(bytes);
-        self.execute(request, bearer, cap).await
+            .body(bytes))
+    }
+
+    /// `POST`s a sign-in call, keeping what the server says when it refuses.
+    async fn post_sign_in<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+    ) -> Result<Vec<u8>, SignInError> {
+        let request = self.json_request(reqwest::Method::POST, path, body)?;
+        self.execute_with_refusal(request, bearer, Some(MAX_ERROR_BODY_BYTES))
+            .await
     }
 
     /// `DELETE` a server-relative path; returns the reply body.
@@ -241,18 +263,58 @@ impl Transport {
     ///
     /// # Errors
     ///
-    /// Any [`TransportError`]; a reply with neither a token nor a TOTP
-    /// challenge is [`TransportError::Decode`].
-    pub async fn login(&self, request: &LoginRequest) -> Result<LoginOutcome, TransportError> {
+    /// [`SignInError`], with what the server said when it refused; a reply
+    /// with neither a token nor a TOTP challenge is
+    /// [`TransportError::Decode`].
+    pub async fn login(&self, request: &LoginRequest) -> Result<LoginOutcome, SignInError> {
         let body = self
-            .post_json(
-                "/api/v1/auth/login",
-                request,
-                None,
-                Some(MAX_ERROR_BODY_BYTES),
-            )
+            .post_sign_in("/api/v1/auth/login", request, None)
             .await?;
         login_outcome(&body)
+    }
+
+    /// `POST /api/v1/auth/register`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::login`]; a reply with neither a token nor the pending
+    /// status is [`TransportError::Decode`].
+    pub async fn register(
+        &self,
+        request: &RegisterRequest,
+    ) -> Result<RegisterOutcome, SignInError> {
+        let body = self
+            .post_sign_in("/api/v1/auth/register", request, None)
+            .await?;
+        let reply: RegisterReply = decode_json("register reply", utf8("register reply", &body)?)?;
+        reply
+            .into_outcome()
+            .ok_or_else(|| DecodeError::new("register reply", DecodeErrorKind::Shape, "").into())
+    }
+
+    /// `POST /api/v1/auth/recover`: sets a new password and signs in
+    /// without the second factor.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::login`].
+    pub async fn recover(&self, request: &RecoverRequest) -> Result<LoginOutcome, SignInError> {
+        let body = self
+            .post_sign_in("/api/v1/auth/recover", request, None)
+            .await?;
+        login_outcome(&body)
+    }
+
+    /// `GET /api/v1/server-info`, sent without a token.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn server_info(&self) -> Result<ServerInfo, TransportError> {
+        let body = self
+            .get("/api/v1/server-info", None, Some(MAX_ERROR_BODY_BYTES))
+            .await?;
+        Ok(decode_json("server info", utf8("server info", &body)?)?)
     }
 
     /// `POST /api/v1/auth/logout`: the server invalidates `token`.
@@ -280,24 +342,30 @@ impl Transport {
         &self,
         partial_token: &SecretString,
         request: &VerifyTotpRequest,
-    ) -> Result<LoginOutcome, TransportError> {
+    ) -> Result<LoginOutcome, SignInError> {
         let body = self
-            .post_json(
-                "/api/v1/auth/verify-totp",
-                request,
-                Some(partial_token),
-                Some(MAX_ERROR_BODY_BYTES),
-            )
+            .post_sign_in("/api/v1/auth/verify-totp", request, Some(partial_token))
             .await?;
         login_outcome(&body)
     }
 
     async fn execute(
         &self,
-        mut request: reqwest::RequestBuilder,
+        request: reqwest::RequestBuilder,
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
+        self.execute_with_refusal(request, bearer, cap)
+            .await
+            .map_err(|e| e.error)
+    }
+
+    async fn execute_with_refusal(
+        &self,
+        mut request: reqwest::RequestBuilder,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, SignInError> {
         request = request.header(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = bearer {
             let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
@@ -311,21 +379,26 @@ impl Transport {
             .map_err(|e| TransportError::from_reqwest(&e, Phase::Request))?;
         let status = response.status();
         if status.is_redirection() {
-            return Err(TransportError::Redirect);
+            return Err(TransportError::Redirect.into());
         }
         if !status.is_success() {
-            let api_code = read_capped(&mut response, MAX_ERROR_BODY_BYTES)
+            let said = read_capped(&mut response, MAX_ERROR_BODY_BYTES)
                 .await
                 .ok()
                 .and_then(|body| std::str::from_utf8(&body).ok().map(str::to_owned))
-                .and_then(|text| decode_json::<RestError>("rest error", &text).ok())
-                .and_then(|e| e.code());
-            return Err(TransportError::Http {
-                status: status.as_u16(),
-                api_code,
+                .and_then(|text| decode_json::<RestError>("rest error", &text).ok());
+            return Err(SignInError {
+                error: TransportError::Http {
+                    status: status.as_u16(),
+                    api_code: said.as_ref().and_then(RestError::code),
+                },
+                refusal: Box::new(said.map_or_else(Refusal::default, |e| Refusal {
+                    message: e.message,
+                    appeal_contact: e.appeal_contact,
+                })),
             });
         }
-        read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await
+        Ok(read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await?)
     }
 }
 
@@ -353,10 +426,12 @@ pub(crate) async fn read_capped(
     Ok(body)
 }
 
-fn login_outcome(body: &[u8]) -> Result<LoginOutcome, TransportError> {
-    let text = std::str::from_utf8(body)
-        .map_err(|_| DecodeError::new("login reply", DecodeErrorKind::Syntax, ""))?;
-    let reply: LoginReply = decode_json("login reply", text)?;
+fn utf8<'a>(what: &'static str, body: &'a [u8]) -> Result<&'a str, DecodeError> {
+    std::str::from_utf8(body).map_err(|_| DecodeError::new(what, DecodeErrorKind::Syntax, ""))
+}
+
+fn login_outcome(body: &[u8]) -> Result<LoginOutcome, SignInError> {
+    let reply: LoginReply = decode_json("login reply", utf8("login reply", body)?)?;
     reply
         .into_outcome()
         .ok_or_else(|| DecodeError::new("login reply", DecodeErrorKind::Shape, "").into())

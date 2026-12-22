@@ -27,7 +27,7 @@ mod ws;
 
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey};
 pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
-pub use error::{Phase, TransportError};
+pub use error::{Phase, Refusal, SignInError, TransportError};
 pub use livekit::{
     LIVEKIT_MAX_HTTP_BODY_BYTES, LIVEKIT_MAX_WS_MESSAGE_BYTES, LiveKitClients,
     livekit_clients_ready, register_livekit_clients,

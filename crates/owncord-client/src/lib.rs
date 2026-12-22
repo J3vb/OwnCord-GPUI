@@ -42,13 +42,15 @@ pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };
 pub use flow::{
-    Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
+    Connected, FlowError, RefusalText, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::profile_input;
+/// The check of a new account's name.
+pub use owncord_text::username_input;
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,
@@ -58,7 +60,10 @@ pub use settings::{
     GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
     SettingsStore,
 };
-pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
+pub use signin::{
+    RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge,
+    recover, register, sign_in,
+};
 pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
 pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,

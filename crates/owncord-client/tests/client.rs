@@ -24,12 +24,15 @@ use std::time::Duration;
 
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
-    ConnectParams, PeerPinStore, SignInApi, SignInStep, SignOutApi, TeardownKind,
-    connect_then_remember, load_identity, sign_in,
+    ConnectParams, PeerPinStore, RegisterStep, Registration, SignInApi, SignInError, SignInStep,
+    SignOutApi, TeardownKind, connect_then_remember, load_identity, recover, register, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
-use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest, VoiceStateRow};
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest,
+    VerifyTotpRequest, VoiceStateRow,
+};
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
@@ -1190,6 +1193,8 @@ const CANARY_PASSWORD: &str = "canary-pw-5b1f0e";
 const CANARY_PARTIAL: &str = "canary-partial-9d2c41";
 const CANARY_CODE: &str = "731905";
 const CANARY_TOKEN: &str = "canary-token-e47a03";
+const CANARY_INVITE: &str = "canary-invite-51be07";
+const CANARY_KIT: &str = "canary-kit-c60f1d";
 
 struct FakeApi;
 
@@ -1197,7 +1202,7 @@ impl SignInApi for FakeApi {
     fn login(
         &self,
         request: LoginRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + '_>>
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
     {
         Box::pin(async move {
             if request.password.expose_secret() == CANARY_PASSWORD {
@@ -1205,7 +1210,7 @@ impl SignInApi for FakeApi {
                     partial_token: SecretString::from(CANARY_PARTIAL),
                 })
             } else {
-                Err(TransportError::Connect)
+                Err(TransportError::Connect.into())
             }
         })
     }
@@ -1214,7 +1219,7 @@ impl SignInApi for FakeApi {
         &self,
         partial_token: SecretString,
         request: VerifyTotpRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + '_>>
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
     {
         Box::pin(async move {
             if partial_token.expose_secret() == CANARY_PARTIAL
@@ -1226,10 +1231,91 @@ impl SignInApi for FakeApi {
                     recovery_codes_remaining: None,
                 })
             } else {
-                Err(TransportError::Connect)
+                Err(TransportError::Connect.into())
             }
         })
     }
+
+    fn register(
+        &self,
+        request: RegisterRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<RegisterOutcome, SignInError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if request.invite_code.expose_secret() == CANARY_INVITE {
+                Ok(RegisterOutcome::SignedIn {
+                    token: SecretString::from(CANARY_TOKEN),
+                    user: None,
+                })
+            } else {
+                Ok(RegisterOutcome::PendingApproval)
+            }
+        })
+    }
+
+    fn recover(
+        &self,
+        request: RecoverRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if request.kit_secret.expose_secret() == CANARY_KIT {
+                Ok(LoginOutcome::SignedIn {
+                    token: SecretString::from(CANARY_TOKEN),
+                    user: None,
+                    recovery_codes_remaining: None,
+                })
+            } else {
+                // Never a real answer: a recovery skips the second factor.
+                Ok(LoginOutcome::NeedsTotp {
+                    partial_token: SecretString::from(CANARY_PARTIAL),
+                })
+            }
+        })
+    }
+}
+
+/// Registration and recovery: a session or a wait for approval, a recovery
+/// answer that asks for a code is refused, and no secret shows in `Debug`.
+#[tokio::test]
+async fn registration_and_recovery_steps() {
+    let api: Arc<dyn SignInApi> = Arc::new(FakeApi);
+    let registration = |invite: Option<&str>| Registration {
+        username: "me".to_owned(),
+        password: SecretString::from(CANARY_PASSWORD),
+        invite: invite.map(SecretString::from),
+    };
+    let mut debug = format!("{:?}", registration(Some(CANARY_INVITE)));
+    let step = register(Arc::clone(&api), registration(Some(CANARY_INVITE)))
+        .await
+        .unwrap();
+    debug.push_str(&format!("{step:?}"));
+    let RegisterStep::SignedIn(signed) = step else {
+        panic!("signed in expected")
+    };
+    assert_eq!(signed.token.expose_secret(), CANARY_TOKEN);
+    assert!(matches!(
+        register(Arc::clone(&api), registration(None))
+            .await
+            .unwrap(),
+        RegisterStep::PendingApproval
+    ));
+
+    let recover_with = |secret: &'static str| {
+        recover(
+            Arc::clone(&api),
+            "me".to_owned(),
+            SecretString::from(secret),
+            SecretString::from(CANARY_PASSWORD),
+        )
+    };
+    let signed = recover_with(CANARY_KIT).await.unwrap();
+    debug.push_str(&format!("{signed:?}"));
+    assert_eq!(signed.token.expose_secret(), CANARY_TOKEN);
+    let err = recover_with("other").await.unwrap_err();
+    debug.push_str(&format!("{err:?}"));
+    assert!(matches!(err.error, TransportError::Decode(_)), "{err:?}");
+    assert!(!debug.contains("canary"), "{debug}");
 }
 
 #[derive(Clone, Default)]

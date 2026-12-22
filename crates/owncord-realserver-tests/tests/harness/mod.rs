@@ -340,14 +340,12 @@ impl Server {
         Arc::new(t)
     }
 
-    /// Seeds the server: the owner through first-run setup (which also
-    /// creates the default `general` text and `General` voice channels and
-    /// an invite), then `alice` and `bob` with the invite, and `carol` with
-    /// TOTP enrolled.
-    pub async fn seed(&self) -> Seeded {
-        let t = self.transport(self.port).await;
+    /// Sets the owner up (first-run setup, which also creates the default
+    /// `general` text and `General` voice channels and an invite). Returns
+    /// the owner's token and the invite code.
+    pub async fn set_up_owner(&self, t: &Transport) -> (SecretString, String) {
         let setup = post(
-            &t,
+            t,
             "/admin/api/setup",
             &json!({
                 "setup_token": self.setup_token,
@@ -359,7 +357,14 @@ impl Server {
         )
         .await;
         let owner = SecretString::from(setup["token"].as_str().unwrap().to_owned());
-        let invite = setup["invite_code"].as_str().unwrap().to_owned();
+        (owner, setup["invite_code"].as_str().unwrap().to_owned())
+    }
+
+    /// Seeds the server: the owner, then `alice` and `bob` with the invite,
+    /// and `carol` with TOTP enrolled.
+    pub async fn seed(&self) -> Seeded {
+        let t = self.transport(self.port).await;
+        let (owner, invite) = self.set_up_owner(&t).await;
         for name in ["alice", "bob", "carol"] {
             post(
                 &t,
@@ -438,7 +443,8 @@ pub struct Seeded {
     pub totp_used_step: u64,
 }
 
-async fn post(t: &Transport, path: &str, body: &Value, bearer: Option<&SecretString>) -> Value {
+/// `POST`s `body` and returns the reply, which must be a success.
+pub async fn post(t: &Transport, path: &str, body: &Value, bearer: Option<&SecretString>) -> Value {
     let reply = t
         .post_json(path, body, bearer, None)
         .await

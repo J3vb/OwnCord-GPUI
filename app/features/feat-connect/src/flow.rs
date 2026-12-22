@@ -83,7 +83,7 @@ fn failure_text(kind: FailureKind, in_totp: bool) -> Key {
         FailureKind::Certificate => Key::CertNotAccepted,
         FailureKind::InvalidCredentials if in_totp => Key::TotpFailed,
         FailureKind::InvalidCredentials => Key::ErrorInvalidCredentials,
-        FailureKind::RateLimited => Key::ErrorRateLimited,
+        FailureKind::RateLimited | FailureKind::Busy => Key::ErrorRateLimited,
         FailureKind::Unreachable => Key::ErrorUnreachable,
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
