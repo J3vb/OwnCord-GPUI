@@ -1266,8 +1266,7 @@ mod tests {
     fn the_places_of_every_block_fit() {
         let id = owncord_client::types::MessageId::new(i64::MAX).unwrap();
         let far = super::place_in_text(super::MessageKey::Server(id), 0);
-        // Room for the 4,096 block places of one body.
-        assert!(far.checked_mul(4096).is_some());
+        assert!(far.checked_mul(owncord_ui::BLOCK_ORDERS).is_some());
     }
 
     /// A rename shows on what the member sent before; a webhook and someone

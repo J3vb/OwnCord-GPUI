@@ -631,7 +631,7 @@ struct Ctx {
 }
 
 /// The block orders one body can use: one for each block it may have.
-const BLOCK_ORDERS: u64 = (MAX_BLOCKS as u64).next_power_of_two();
+pub const BLOCK_ORDERS: u64 = (MAX_BLOCKS as u64).next_power_of_two();
 
 /// The text the mouse selected, when all of it is in the body drawn with
 /// [`RichTextView::selectable`]`(order)`.

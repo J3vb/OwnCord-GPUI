@@ -438,7 +438,12 @@ impl ReplyRef {
                     author: member.filter(|_| byline == Byline::Member).map(|u| u.id),
                     author_name: clean_name(name),
                     byline,
-                    text: Arc::from(r.content.as_str()),
+                    text: Arc::from(
+                        r.content
+                            .chars()
+                            .take(REPLY_SNIPPET_CHARS)
+                            .collect::<String>(),
+                    ),
                     has_attachments: r.has_attachments,
                 }
             });
@@ -842,8 +847,9 @@ pub struct ListeningActivity {
 impl GameActivity {
     /// A game; `None` for a blank name (no game).
     pub fn new(name: &str, started_at_ms: i64) -> Option<Self> {
-        (!is_blank(name)).then(|| Self {
-            name: clean_name(name),
+        let name = clean_name(name);
+        (!is_blank(&name)).then_some(Self {
+            name,
             started_at_ms,
         })
     }
@@ -867,10 +873,11 @@ impl ListeningActivity {
         started_at_ms: i64,
         duration_ms: u64,
     ) -> Option<Self> {
-        (!is_blank(title) && !is_blank(player)).then(|| Self {
-            title: clean_name(title),
+        let (title, player) = (clean_name(title), clean_name(player));
+        (!is_blank(&title) && !is_blank(&player)).then(|| Self {
+            title,
             artist: clean_name(artist),
-            player: clean_name(player),
+            player,
             started_at_ms,
             duration_ms,
         })
