@@ -19,8 +19,8 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure, SearchPage,
-    SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure,
+    SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -61,6 +61,10 @@ struct Sent(
     RefCell<VecDeque<(Duration, Result<SearchPage, SearchFailure>)>>,
     /// Jumps asked, in order.
     RefCell<Vec<(SessionId, WindowKey, MessageId)>>,
+    /// Retry and Delete presses on failed messages, in order.
+    RefCell<Vec<(&'static str, ClientMessageId)>>,
+    /// Drafts handed over to keep, in order.
+    RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,21 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.20.borrow_mut().push(("retry", id));
+    }
+    fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.20.borrow_mut().push(("delete", id));
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        draft: owncord_client::types::SavedDraft,
+        _: &mut App,
+    ) {
+        self.0.21.borrow_mut().push((channel, draft));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -344,7 +363,14 @@ fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
     assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
 
+    let kept = |sent: &Sent| {
+        let all = sent.21.borrow();
+        all.last().map(|(c, d)| (*c, d.text.clone()))
+    };
+    assert_eq!(sent.21.borrow().len(), 4, "a, ab, sent, c");
+    assert_eq!(kept(&sent), Some((ch(1), "c".into())), "a switch keeps it");
     vcx.simulate_keystrokes("backspace");
+    assert_eq!(kept(&sent), Some((ch(1), String::new())));
     assert_eq!(composer_text(&shell, &mut vcx), "");
     assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
@@ -1307,6 +1333,49 @@ fn a_draft_stays_with_its_channel(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("alt-up");
     assert_eq!(composer_text(&shell, &mut vcx), "half a thought");
     assert!(sent.0.borrow().is_empty());
+}
+
+/// A draft keeps its picked mention and its reply through a channel switch,
+/// each change is handed over to be kept, and the send hands over nothing.
+#[gpui::test]
+fn a_draft_keeps_its_mention_and_reply_until_it_is_sent(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let reply = ReplyTo {
+        id: row_id(9),
+        ping: true,
+    };
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    {
+        let kept = sent.21.borrow();
+        let (channel, draft) = kept.last().expect("handed over");
+        assert_eq!((*channel, draft.text.as_str()), (ch(1), "hey @fox "));
+        assert_eq!(draft.mentions, [("@fox".to_owned(), "<@2>".to_owned())]);
+        assert_eq!(draft.reply.as_ref().map(|r| r.0), Some(reply));
+    }
+    let handed = sent.21.borrow().len();
+    vcx.simulate_keystrokes("alt-down");
+    assert!(
+        vcx.debug_bounds("reply-bar").is_none(),
+        "not in this channel"
+    );
+    vcx.simulate_keystrokes("alt-up");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(sent.21.borrow().len(), handed, "a switch changes nothing");
+
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.9.borrow().as_slice(),
+        [(ch(1), "hey <@2> ".to_owned(), reply)]
+    );
+    let last = sent.21.borrow().last().cloned();
+    assert_eq!(last, Some((ch(1), Default::default())), "nothing left");
 }
 
 /// An input method composes, then commits; the composed text is sent with
@@ -3957,3 +4026,71 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
         Some("https://i.example.net/cat.png")
     );
 }
+
+/// A message that was not sent says why under it, with Retry and Delete;
+/// one too old to send again has only Delete (UI-50).
+#[gpui::test]
+fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppContext) {
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, FailReason, MessageKey, Rev, RowState, WindowKey, WsErrorCode,
+    };
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let id = |n: u8| ClientMessageId::new(1_800_000_000_000, [n; 16]).expect("a valid message id");
+    let echo = |n: u8, state: RowState| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+        row.key = MessageKey::Local(id(n));
+        row.client_message_id = Some(id(n));
+        row.state = state;
+        Arc::new(row)
+    };
+    let apply = |vcx: &mut VisualTestContext, rev: u64, kind: DeltaKind| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let slow = RowState::Failed(FailReason::Refused(Some(WsErrorCode::SlowMode)));
+    apply(
+        &mut vcx,
+        2,
+        DeltaKind::MessagesAppended {
+            window,
+            rows: vec![
+                echo(1, slow),
+                echo(2, RowState::Failed(FailReason::Expired)),
+            ],
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-11").is_none(), "a sent one");
+    let (first, second) = (
+        bounds(&mut vcx, "message-row-12"),
+        bounds(&mut vcx, "message-row-13"),
+    );
+    assert!(bounds(&mut vcx, "send-failed-12").bottom() <= first.bottom());
+    assert!(
+        first.bottom() <= second.top(),
+        "the taller row was measured"
+    );
+
+    click(&mut vcx, "send-retry-12");
+    assert_eq!(sent.20.borrow().as_slice(), [("retry", id(1))]);
+    apply(
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced {
+            window,
+            row: echo(1, RowState::Pending),
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-12").is_none(), "on its way");
+
+    assert!(vcx.debug_bounds("send-retry-13").is_none(), "too old");
+    click(&mut vcx, "send-delete-13");
+    assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
+}
+
+#[path = "shell/rows.rs"]
+mod rows;

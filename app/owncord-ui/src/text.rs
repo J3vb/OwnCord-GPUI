@@ -827,6 +827,40 @@ pub enum Key {
     ThreadPlaceholder,
     /// After an edited message's text.
     MessageEdited,
+    /// The line under a message that was not sent: "Not sent. {why}".
+    SendNotSent,
+    /// Not sent: slow mode.
+    SendFailSlowMode,
+    /// Not sent: too many at once.
+    SendFailRateLimited,
+    /// Not sent: no right to post here.
+    SendFailForbidden,
+    /// Not sent: a moderator's timeout runs.
+    SendFailTimedOut,
+    /// Not sent: the server's wait for new members runs.
+    SendFailNewMember,
+    /// Not sent: too many mentions.
+    SendFailMentions,
+    /// Not sent: refused for another reason.
+    SendFailRejected,
+    /// Not sent, as far as known: the server never answered.
+    SendFailUnconfirmed,
+    /// Not sent before the app closed.
+    SendFailRecovered,
+    /// Not sent, and too old to send again.
+    SendFailExpired,
+    /// Sends the message again.
+    SendRetry,
+    /// The label beside a webhook's name.
+    TagWebhook,
+    /// Its tooltip.
+    TagWebhookTitle,
+    /// The label beside the name of an imported message's author.
+    TagImported,
+    /// Its tooltip.
+    TagImportedTitle,
+    /// Drops the message that was not sent.
+    SendDelete,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -1650,6 +1684,23 @@ fn english(key: Key) -> &'static str {
         Key::ThreadLast => "last {when}",
         Key::ThreadPlaceholder => "Message {name}",
         Key::MessageEdited => "(edited)",
+        Key::SendNotSent => "Not sent. {why}",
+        Key::SendFailSlowMode => "Slow mode: wait before sending again",
+        Key::SendFailRateLimited => "You're sending too fast: try again in a moment",
+        Key::SendFailForbidden => "You don't have permission to post here",
+        Key::SendFailTimedOut => "You're timed out and can't post right now",
+        Key::SendFailNewMember => "New members wait a few minutes before they can post",
+        Key::SendFailMentions => "Too many mentions: wait a moment",
+        Key::SendFailRejected => "The server rejected this message",
+        Key::SendFailUnconfirmed => "Connection problem: delivery not confirmed",
+        Key::SendFailRecovered => "Kept from last time: retry when you're ready",
+        Key::SendFailExpired => "Too old to send again: copy the text to a new message",
+        Key::SendRetry => "Retry",
+        Key::TagWebhook => "BOT",
+        Key::TagWebhookTitle => "Posted by a webhook",
+        Key::TagImported => "IMPORTED",
+        Key::TagImportedTitle => "Imported from Discord",
+        Key::SendDelete => "Delete",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",
