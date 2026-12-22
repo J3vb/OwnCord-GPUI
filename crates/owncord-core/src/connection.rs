@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use owncord_proto::MAX_SIGN_IN_BYTES;
 use owncord_transport::{Transport, TransportError, WsEvent, WsReader, WsWriter};
 
 /// A boxed `Send` future.
@@ -71,6 +72,9 @@ impl Default for SessionConfig {
 
 /// Capacity of the reader -> reducer queue per attempt (section 3.3).
 pub const READER_QUEUE: usize = 1024;
+/// Bytes of frames that queue may hold: three of the largest the protocol
+/// allows.
+pub const READER_QUEUE_BYTES: usize = 3 * MAX_SIGN_IN_BYTES;
 /// Capacity of the writer queue per attempt (section 3.3).
 pub const WRITER_QUEUE: usize = 256;
 

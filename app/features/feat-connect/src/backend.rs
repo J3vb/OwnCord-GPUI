@@ -169,6 +169,9 @@ pub enum BackendStep {
 pub enum SavedFileNotice {
     /// The certificate pins could not be read: sign-in is off this run.
     PinsUnreadable(SharedString),
+    /// A folder of saved files can't be used, so none was loaded: sign-in
+    /// is off this run.
+    FolderUnusable(SharedString),
     /// The saved servers could not be read: the list starts empty and is
     /// not saved.
     ServersUnreadable(SharedString),
@@ -185,7 +188,7 @@ impl SavedFileNotice {
     /// Whether sign-in must not run.
     #[must_use]
     pub fn blocks_sign_in(&self) -> bool {
-        matches!(self, Self::PinsUnreadable(_))
+        matches!(self, Self::PinsUnreadable(_) | Self::FolderUnusable(_))
     }
 }
 

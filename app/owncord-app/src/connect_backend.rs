@@ -352,6 +352,7 @@ enum Keep {
 fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
     let path = SharedString::from(p.path.display().to_string());
     match (p.doc, p.issue) {
+        (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
         (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
         (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
         (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),

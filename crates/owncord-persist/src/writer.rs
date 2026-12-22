@@ -5,13 +5,14 @@
 //!
 //! A failed write keeps its bytes and is retried with exponential backoff
 //! (and on every later batch) until it succeeds or a newer write for the
-//! same file replaces it; every flush reports a file that is still failing.
+//! same file replaces it; every flush reports a file that is still failing,
+//! and [`WriterHandle::unsaved`] says whether any is.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::atomic::write_atomic;
 use crate::error::{PersistError, file_name};
@@ -20,7 +21,8 @@ use crate::error::{PersistError, file_name};
 pub const WRITER_QUEUE_CAPACITY: usize = 64;
 
 /// Files whose failed bytes are kept for retry; past this, a failure is
-/// reported once and its bytes dropped.
+/// reported once and its bytes dropped, and [`WriterHandle::unsaved`] no
+/// longer counts it. The app saves far fewer files than this.
 const MAX_RETRY_FILES: usize = 256;
 
 /// First retry delay after a failed write; doubles up to [`RETRY_MAX`].
@@ -52,6 +54,7 @@ enum Command {
 #[derive(Debug, Clone)]
 pub struct WriterHandle {
     tx: mpsc::Sender<Command>,
+    unsaved: watch::Receiver<bool>,
 }
 
 impl std::fmt::Debug for Command {
@@ -78,12 +81,19 @@ impl PersistWriter {
     #[must_use]
     pub fn spawn() -> (WriterHandle, tokio::task::JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(WRITER_QUEUE_CAPACITY);
-        let task = tokio::spawn(run(rx));
-        (WriterHandle { tx }, task)
+        let (failing, unsaved) = watch::channel(false);
+        let task = tokio::spawn(run(rx, failing));
+        (WriterHandle { tx, unsaved }, task)
     }
 }
 
 impl WriterHandle {
+    /// `true` while a file waits to be written again after a failure.
+    #[must_use]
+    pub fn unsaved(&self) -> watch::Receiver<bool> {
+        self.unsaved.clone()
+    }
+
     /// Queues `bytes` to replace `path` atomically. A later write to the
     /// same path that is still queued replaces this one. Waits while the
     /// queue is full.
@@ -145,7 +155,7 @@ enum Wake {
     Closed,
 }
 
-async fn run(mut rx: mpsc::Receiver<Command>) {
+async fn run(mut rx: mpsc::Receiver<Command>, failing: watch::Sender<bool>) {
     let mut retry: BTreeMap<PathBuf, Failed> = BTreeMap::new();
     let mut lost: Vec<PersistError> = Vec::new();
     let mut backoff = RETRY_FIRST;
@@ -205,6 +215,9 @@ async fn run(mut rx: mpsc::Receiver<Command>) {
                 },
             };
             failed_now = true;
+            if attempts == 0 {
+                tracing::warn!(error = %error, "a saved file could not be written");
+            }
             if retry.len() < MAX_RETRY_FILES {
                 let attempts = attempts.saturating_add(1);
                 retry.insert(path, Failed { bytes, attempts });
@@ -219,6 +232,9 @@ async fn run(mut rx: mpsc::Receiver<Command>) {
         } else {
             backoff
         };
+
+        failing
+            .send_if_modified(|now| std::mem::replace(now, !retry.is_empty()) == retry.is_empty());
 
         for reply in waiters {
             let _ = reply.send(status(&retry, &mut lost));
@@ -288,7 +304,9 @@ mod tests {
         let (handle, _task) = PersistWriter::spawn();
         handle.write(file.clone(), b"v1".to_vec()).await.unwrap();
         handle.write(good.clone(), b"ok".to_vec()).await.unwrap();
+        let unsaved = handle.unsaved();
         let first = handle.flush().await;
+        assert!(*unsaved.borrow());
         assert!(matches!(
             first,
             Err(WriterError::Write(PersistError::WriteFailing {
@@ -311,6 +329,7 @@ mod tests {
         }
         assert_eq!(std::fs::read(&file).unwrap(), b"v2");
         handle.flush().await.unwrap();
+        assert!(!*unsaved.borrow());
         handle.stop().await.unwrap();
     }
 
