@@ -1503,8 +1503,20 @@ pub fn context_menu(
     el: gpui::Stateful<gpui::Div>,
     items: impl Fn(&App) -> Vec<MenuItem> + 'static,
 ) -> impl IntoElement {
+    context_menu_in(el, move |_, cx| items(cx))
+}
+
+/// A [`context_menu`] whose items follow something of the window, such as
+/// the selected text.
+pub fn context_menu_in(
+    el: gpui::Stateful<gpui::Div>,
+    items: impl Fn(&mut Window, &mut App) -> Vec<MenuItem> + 'static,
+) -> impl IntoElement {
     use gpui_kit::component::menu::ContextMenuExt as _;
-    el.context_menu(move |menu, window, cx| fill_menu(menu, &items(cx), window, cx))
+    el.context_menu(move |menu, window, cx| {
+        let items = items(window, cx);
+        fill_menu(menu, &items, window, cx)
+    })
 }
 
 /// A tick box with a label.

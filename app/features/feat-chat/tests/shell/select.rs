@@ -71,6 +71,55 @@ fn a_drag_selects_across_messages_and_ctrl_c_copies(cx: &mut TestAppContext) {
     assert_eq!(r.copy().as_deref(), Some("one two\nthree"));
 }
 
+/// A right click on a message with part of it selected offers Copy, over
+/// Copy Text. A selection that reaches into another message, or is in
+/// another one, is not this message's to copy.
+#[gpui::test]
+fn the_menu_copies_the_selected_part(cx: &mut TestAppContext) {
+    let (shell, _, vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut r = Rig { vcx, models };
+    let rows = fixtures::messages_with(fixtures::GENERAL, &["one two", "three", "four"]);
+    r.snapshot(9, Arc::clone(&rows));
+    // Picks what stands where Copy Text does without a selection.
+    let pick = |r: &mut Rig, from: Point<Pixels>, to: Point<Pixels>, on: usize| {
+        r.vcx.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        });
+        r.drag(from, to);
+        let weak = shell.downgrade();
+        let row = &rows[on];
+        let menu = (r.vcx).read_entity(&shell, |s, cx| s.message_menu(&weak, row, cx));
+        let downs = menu
+            .iter()
+            .take_while(|i| i.label() != "Copy Text")
+            .filter(|i| !i.is_separator())
+            .count();
+        right_click(
+            &mut r.vcx,
+            ["message-row-0", "message-row-1", "message-row-2"][on],
+        );
+        for _ in 0..=downs {
+            r.vcx.simulate_keystrokes("down");
+        }
+        r.vcx.simulate_keystrokes("enter");
+        r.vcx.run_until_parked();
+        r.vcx
+            .update(|_, cx| cx.read_from_clipboard())
+            .and_then(|c| c.text())
+            .unwrap()
+    };
+    let (start, end) = r.ends(0);
+    let part = pick(&mut r, start, point(start.x + px(30.), start.y), 0);
+    assert!(
+        !part.is_empty() && part != "one two" && "one two".starts_with(&part),
+        "{part:?}"
+    );
+    let other = r.ends(1);
+    assert_eq!(pick(&mut r, start, end, 1), "three", "selected elsewhere");
+    assert_eq!(pick(&mut r, start, other.1, 1), "three", "two messages");
+    assert_eq!(pick(&mut r, start, other.1, 0), "one two");
+}
+
 /// Rows that go above move the others up; the selection stays with its text.
 #[gpui::test]
 fn a_selection_stays_with_its_message(cx: &mut TestAppContext) {

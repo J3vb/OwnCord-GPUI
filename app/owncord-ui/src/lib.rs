@@ -48,7 +48,7 @@ pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
     EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve, RichAction,
-    RichTextView, is_jumbo, link_to_open, one_line,
+    RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{Key, Text, UserText, device_text, retention_text, time_text};

@@ -632,6 +632,14 @@ struct Ctx {
 /// The block orders one body can use; blocks past them share the last.
 const BLOCK_ORDERS: u64 = 256;
 
+/// The text the mouse selected, when all of it is in the body drawn with
+/// [`RichTextView::selectable`]`(order)`.
+pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<String> {
+    let first = order.saturating_mul(BLOCK_ORDERS);
+    let blocks = first..first.saturating_add(BLOCK_ORDERS);
+    crate::selectable::selected_in(&blocks, window, cx)
+}
+
 /// How long a code block's button says "Copied!".
 const COPIED_FOR: Duration = Duration::from_secs(2);
 

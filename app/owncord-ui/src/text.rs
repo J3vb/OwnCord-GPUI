@@ -2792,6 +2792,8 @@ pub enum Key {
     MenuCopyId,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// Message menu: copies the selected part.
+    MenuCopySelection,
     /// The emoji picker's skin tone button.
     EmojiSkinTone,
     /// A message box's emoji button.
@@ -4886,6 +4888,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyId => "Copy Message ID",
         Key::MenuCopyText => "Copy Text",
+        Key::MenuCopySelection => "Copy",
         Key::EmojiSkinTone => "Skin tone",
         Key::ComposerEmoji => "Emoji",
         Key::MenuMarkUnread => "Mark Unread",
