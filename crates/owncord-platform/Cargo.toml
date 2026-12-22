@@ -11,7 +11,7 @@ owncord-proto.workspace = true
 keyring-core.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros", "signal"] }
 tracing.workspace = true
 
 # One real keychain backend per target (KEY-1, D-16); a target without one

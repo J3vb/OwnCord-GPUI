@@ -177,13 +177,14 @@ impl std::fmt::Debug for LinuxTray {
 }
 
 impl LinuxTray {
-    /// Registers the icon with the desktop's tray host.
+    /// Registers the icon with the desktop's tray host. Without one yet, the
+    /// icon reports [`TrayEvent::Shown`]`(false)` and registers when a host
+    /// appears.
     ///
     /// # Errors
     ///
-    /// When there is no session bus or no tray host, or the icon is
-    /// malformed. The app then runs without a tray (closing the window
-    /// quits, D-42).
+    /// When there is no session bus, or the icon is malformed. The app then
+    /// runs without a tray (closing the window quits, D-42).
     pub async fn spawn(
         id: &str,
         title: &str,
@@ -201,6 +202,7 @@ impl LinuxTray {
             handler,
         };
         let handle = item
+            .assume_sni_available(true)
             .spawn()
             .await
             .map_err(|e| TrayError::Unavailable(e.to_string()))?;

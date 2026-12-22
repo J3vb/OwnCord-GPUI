@@ -20,7 +20,7 @@ use owncord_client::AlertQueue;
 use owncord_client::notify::{
     ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
 };
-use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
+use owncord_client::platform::{NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
     CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
@@ -96,6 +96,11 @@ pub fn set_notifier(notifier: Arc<dyn Notifier>, cx: &mut App) {
     if cx.has_global::<Alerts>() {
         cx.update_global::<Alerts, _>(|a, _| a.notifier = notifier);
     }
+}
+
+/// The target of the live notice whose link carried `token`.
+pub(crate) fn clicked(token: &str, cx: &App) -> Option<NoticeTarget> {
+    cx.try_global::<Alerts>()?.notifier.clicked(token)
 }
 
 /// Sessions that have a policy now.
@@ -326,6 +331,13 @@ impl<'a> ModelView<'a> {
     fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
         self.models.navigator.read(self.cx)
     }
+
+    /// This session's navigator while nothing covers its chat: under the
+    /// Settings window no conversation is open to the reader.
+    fn uncovered(&self) -> Option<&'a owncord_viewmodel::Navigator> {
+        let nav = self.navigator();
+        (nav.session() == Some(self.session) && nav.settings().is_none()).then_some(nav)
+    }
 }
 
 impl AlertView for ModelView<'_> {
@@ -361,18 +373,18 @@ impl AlertView for ModelView<'_> {
             .threads
             .read(self.cx)
             .get(self.session, channel)?;
-        let nav = self.navigator();
         Some(PlaceInfo::Thread {
             parent: thread.parent,
             parent_name: name(thread.parent)?,
             name: thread.name.to_string(),
-            watching: nav.session() == Some(self.session) && nav.thread_panel() == Some(channel),
+            watching: self
+                .uncovered()
+                .is_some_and(|nav| nav.thread_panel() == Some(channel)),
         })
     }
 
-    // Not known here yet.
-    fn blocked(&self, _user: UserId) -> bool {
-        false
+    fn blocked(&self, user: UserId) -> bool {
+        (self.models.blocks.read(self.cx)).is_blocked(self.session, user)
     }
 
     fn user_name(&self, user: UserId) -> Option<String> {
@@ -400,12 +412,8 @@ impl AlertView for ModelView<'_> {
     }
 
     fn main_channel(&self) -> Option<ChannelId> {
-        let nav = self.navigator();
-        if nav.session() == Some(self.session) {
-            nav.main_channel()
-        } else {
-            None
-        }
+        // Not a chat hidden beside a call, which nobody reads.
+        self.uncovered()?.visible_panes().main_channel
     }
 
     fn main_at_live_tail(&self) -> bool {
@@ -413,11 +421,8 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dm_popup(&self) -> Option<(ChannelId, bool)> {
-        let nav = self.navigator();
-        let shown = nav
-            .open_dm()
-            .filter(|_| nav.session() == Some(self.session))?;
-        Some((shown, nav.dm_at_bottom()))
+        let nav = self.uncovered()?;
+        Some((nav.open_dm()?, nav.dm_at_bottom()))
     }
 
     fn watermark(&self, channel: ChannelId) -> Option<MessageId> {

@@ -159,6 +159,20 @@ impl DeepLink {
     }
 }
 
+/// The query key a notice's own link carries, so that the running app can
+/// tell a click on its notice from a link somebody else wrote.
+pub const NOTICE_PARAM: &str = "notice";
+
+/// The notice token of `link`, if it carries one. A parsed link ignores it.
+pub fn notice_token(link: &str) -> Option<&str> {
+    let (_, query) = link.split_once('?')?;
+    query.split('&').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(key, value)| *key == NOTICE_PARAM && !value.is_empty())
+            .map(|(_, value)| value)
+    })
+}
+
 /// Why a link was refused. Carries no part of the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
