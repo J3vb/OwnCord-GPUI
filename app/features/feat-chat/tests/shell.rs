@@ -7170,3 +7170,51 @@ fn the_viewer_decodes_pictures_that_do_not_all_fit_only_once(cx: &mut TestAppCon
     run_for(&mut vcx, 100);
     assert_eq!(large.each_ref().map(|p| decodes(p)), [1, 1, 1]);
 }
+
+/// Close to tray drops the window and keeps the app: the closed window's
+/// shell goes with it, so the next window's list hears of new messages.
+#[gpui::test]
+fn a_closed_windows_shell_is_let_go(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, Rev};
+
+    let size = size(px(1280.), px(720.));
+    let (shell, _, mut vcx, models) = open_with_models(cx, size);
+    assert!(vcx.debug_bounds("message-row-11").is_some());
+    let closed = shell.downgrade();
+    let (panel, dock, tray) = vcx.update(|_, cx| {
+        let s = shell.read(cx);
+        (
+            s.thread_panel().downgrade(),
+            s.dock().downgrade(),
+            s.tray().downgrade(),
+        )
+    });
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    assert!(closed.upgrade().is_none(), "the closed shell is still held");
+    assert!(panel.upgrade().is_none());
+    assert!(dock.upgrade().is_none());
+    assert!(tray.upgrade().is_none());
+
+    let m = models.clone();
+    let chat = Chat(Rc::new(Sent::default()));
+    let (_shell, _, mut vcx) = owncord_ui::testing::open_window(cx, size, move |w, cx| {
+        cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
+    });
+    vcx.run_until_parked();
+    let rows = fixtures::messages_with(fixtures::GENERAL, &["hello"; 13]);
+    apply(
+        &models,
+        &mut vcx,
+        Rev(2).0,
+        DeltaKind::MessagesAppended {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            rows: vec![Arc::clone(&rows[12])],
+        },
+    );
+    assert!(
+        vcx.debug_bounds("message-row-12").is_some(),
+        "the new row is not shown"
+    );
+}
