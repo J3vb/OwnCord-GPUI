@@ -18,6 +18,7 @@ use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
 use owncord_proto::payloads::{HealthReply, ServerInfo};
 use owncord_proto::{ChannelId, RestErrorCode, SessionId, UserId};
+use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, Refusal, ServerAddr, ServerKey,
@@ -59,6 +60,9 @@ pub enum FlowError {
     /// the server may have carried it out.
     #[error("no answer to a request that may have been carried out: {0}")]
     Unconfirmed(TransportError),
+    /// The username of a new account breaks a rule; nothing was sent.
+    #[error(transparent)]
+    Username(#[from] UsernameError),
     /// Pinning the confirmed certificate failed.
     #[error(transparent)]
     Pin(#[from] PinError),
@@ -193,12 +197,15 @@ impl FlowError {
             Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
             Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
             Self::Unconfirmed(_) => FailureKind::Unconfirmed,
+            Self::Username(_) => FailureKind::InvalidInput,
             Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
             Self::Client(_) => FailureKind::Session,
         }
     }
 
-    /// What the server said, when it refused a sign-in step with words.
+    /// What the server said, when it refused a sign-in step with words. Kinds
+    /// with a text of their own (a wrong password, a rate limit) have words
+    /// too: show these for a refusal only the server can explain.
     pub fn said(&self) -> Option<&RefusalText> {
         match self {
             Self::Refused { said, .. } => Some(said),
@@ -536,17 +543,20 @@ impl SignInFlow {
         Ok(sign_in(target.api(), username, password).await?)
     }
 
-    /// Creates an account at `target`.
+    /// Creates an account at `target`, once its username passes
+    /// [`check_new_username`].
     ///
     /// # Errors
     ///
-    /// As [`SignInFlow::password`], and [`FlowError::Unconfirmed`] when the
+    /// [`FlowError::Username`] before anything is sent, otherwise as
+    /// [`SignInFlow::password`], and [`FlowError::Unconfirmed`] when the
     /// answer was lost.
     pub async fn register(
         &self,
         target: &Target,
-        registration: Registration,
+        mut registration: Registration,
     ) -> Result<RegisterStep, FlowError> {
+        registration.username = check_new_username(&registration.username)?;
         register(target.api(), registration)
             .await
             .map_err(FlowError::of_change)
@@ -930,6 +940,22 @@ mod tests {
             }),
             FailureKind::InvalidCredentials
         );
+    }
+
+    /// A name that breaks a rule never reaches the server.
+    #[tokio::test]
+    #[allow(clippy::disallowed_methods, reason = "G-070")]
+    async fn a_new_username_is_checked_before_anything_is_sent() {
+        let flow = SignInFlow::in_memory();
+        let target = flow.target("127.0.0.1:1").unwrap();
+        let registration = Registration {
+            username: "everyone".to_owned(),
+            password: SecretString::from("password"),
+            invite: None,
+        };
+        let e = flow.register(&target, registration).await.unwrap_err();
+        assert!(matches!(e, FlowError::Username(UsernameError::Reserved)));
+        assert_eq!(e.kind(), FailureKind::InvalidInput);
     }
 
     #[test]

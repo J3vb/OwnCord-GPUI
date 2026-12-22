@@ -145,11 +145,13 @@ impl TransportError {
     /// usable answer came back. `false` when nothing can have reached it, or
     /// when it answered with a refusal. A server error counts as `true`: a
     /// proxy may have given up waiting, or the server failed after the change.
+    /// So does a request timeout (408).
     #[must_use]
     pub fn may_have_been_carried_out(&self) -> bool {
         match self {
             Self::Http { status, api_code } => {
-                *status >= 500 && *api_code != Some(RestErrorCode::RecoveredSignInRequired)
+                (*status >= 500 || *status == 408)
+                    && *api_code != Some(RestErrorCode::RecoveredSignInRequired)
             }
             Self::Dns
             | Self::Connect
@@ -186,12 +188,15 @@ impl TransportError {
         if err.is_dns() {
             return Self::Dns;
         }
-        if chain_has_tls_error(err) {
-            return Self::Tls;
-        }
         if err.is_connect() {
-            return Self::Connect;
+            return if chain_has_tls_error(err) {
+                Self::Tls
+            } else {
+                Self::Connect
+            };
         }
+        // After the handshake a TLS failure is a broken connection like any
+        // other: the request may have arrived.
         Self::Io(find_io_kind(err).unwrap_or(io::ErrorKind::Other))
     }
 
@@ -325,6 +330,10 @@ mod tests {
                 api_code: None,
             },
             TransportError::Http {
+                status: 408,
+                api_code: None,
+            },
+            TransportError::Http {
                 status: 500,
                 api_code: Some(RestErrorCode::InternalError),
             },
@@ -334,6 +343,7 @@ mod tests {
         for not in [
             TransportError::Dns,
             TransportError::Connect,
+            TransportError::Tls,
             TransportError::Timeout(Phase::Connect),
             TransportError::PinRejected(pending()),
             TransportError::Http {

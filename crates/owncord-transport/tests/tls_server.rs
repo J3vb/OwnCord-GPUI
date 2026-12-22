@@ -40,6 +40,10 @@ use tokio_tungstenite::tungstenite::Message;
 enum Reply {
     /// Raw HTTP response bytes.
     Http(Vec<u8>),
+    /// Read the request, then close without an answer.
+    Hangup,
+    /// Read the request, then send bytes that are no TLS record.
+    BadRecord,
     /// Echo WebSocket text frames.
     WsEcho,
     /// Complete the upgrade, then drop the connection without a close frame.
@@ -114,6 +118,10 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
             let _ = stream.write_all(&bytes).await;
             let _ = stream.shutdown().await;
         }
+        Reply::Hangup | Reply::BadRecord => {
+            let request = read_request(&mut stream).await;
+            app.fetch_add(request.len(), Ordering::SeqCst);
+        }
         Reply::WsEcho => {
             let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                 return;
@@ -169,7 +177,14 @@ async fn start_tls(reply: Reply) -> Server {
             );
             tokio::spawn(async move {
                 match acceptor.accept(tcp).await {
-                    Ok(tls) => serve_one(tls, reply, &app, &last).await,
+                    Ok(mut tls) => {
+                        let garble = matches!(reply, Reply::BadRecord);
+                        serve_one(&mut tls, reply, &app, &last).await;
+                        if garble {
+                            let _ = tls.get_mut().0.write_all(b"not a TLS record").await;
+                            let _ = tls.get_mut().0.shutdown().await;
+                        }
+                    }
                     Err(_) => {
                         bad.fetch_add(1, Ordering::SeqCst);
                     }
@@ -390,6 +405,59 @@ async fn sign_in_refusals_keep_the_text_apart_from_the_error() {
     .await;
     let err = t.get("/api/v1/channels", None, None).await.unwrap_err();
     assert!(!format!("{err} {err:?}").contains("canary"));
+}
+
+/// The connection dies after a recovery was sent, with a plain close or a
+/// broken TLS record: the server may have carried it out.
+#[tokio::test]
+async fn a_connection_lost_after_the_request_is_not_a_failed_connection() {
+    let request = RecoverRequest {
+        username: "nora".to_owned(),
+        kit_secret: SecretString::from("kit"),
+        new_password: SecretString::from("pw"),
+    };
+    for reply in [Reply::Hangup, Reply::BadRecord] {
+        let (s, t) = pinned(reply).await;
+        let err = t.recover(&request).await.unwrap_err();
+        assert!(
+            s.app_bytes.load(Ordering::SeqCst) > 0,
+            "the request arrived"
+        );
+        assert!(err.error.may_have_been_carried_out(), "{:?}", err.error);
+    }
+}
+
+/// Nothing of a registration or recovery leaves before the certificate is
+/// trusted.
+#[tokio::test]
+async fn register_and_recover_send_nothing_before_trust() {
+    let s = start_tls(login_ok()).await;
+    let t = transport(
+        &s.addr.to_string(),
+        &Arc::new(PinStore::new(None)),
+        AddrPolicy::default(),
+    );
+    let register = t
+        .register(&RegisterRequest {
+            username: "nora".to_owned(),
+            password: SecretString::from("pw"),
+            invite_code: SecretString::from("code"),
+        })
+        .await
+        .unwrap_err();
+    let recover = t
+        .recover(&RecoverRequest {
+            username: "nora".to_owned(),
+            kit_secret: SecretString::from("kit"),
+            new_password: SecretString::from("pw"),
+        })
+        .await
+        .unwrap_err();
+    for e in [register, recover] {
+        assert!(matches!(e.error, TransportError::PinRejected(_)));
+        assert!(!e.error.may_have_been_carried_out());
+    }
+    assert_eq!(s.app_bytes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

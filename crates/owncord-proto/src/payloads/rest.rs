@@ -289,7 +289,8 @@ impl RegistrationMode {
 }
 
 /// `GET /api/v1/server-info` (public): what a client needs before sign-in.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+/// `Debug` gives the name's length only (LOG-3).
+#[derive(Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct ServerInfo {
     /// The operator's server name; shown only after sanitising.
     #[serde(default)]
@@ -315,6 +316,18 @@ pub struct ServerRetention {
     /// Days messages are kept; `0` keeps them for good.
     #[serde(default)]
     pub messages_days: u32,
+}
+
+impl std::fmt::Debug for ServerInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerInfo")
+            .field("name_len", &self.name.len())
+            .field("protocol_epoch", &self.protocol_epoch)
+            .field("registration_mode", &self.registration_mode)
+            .field("retention", &self.retention)
+            .field("icon", &self.icon_hash())
+            .finish()
+    }
 }
 
 impl ServerInfo {
@@ -484,6 +497,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(info.protocol_epoch, Some(2));
+        assert!(!format!("{info:?}").contains("Friends"), "LOG-3");
         assert_eq!(info.registration_mode, RegistrationMode::Open);
         assert!(!info.registration_mode.needs_invite());
         assert_eq!(info.retention.messages_days, 30);
