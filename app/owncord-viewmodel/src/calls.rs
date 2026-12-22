@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use owncord_client::types::{
-    CallLog, CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, RingPhase,
-    SessionId, UserId,
+    CallLog, CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, OutgoingCall,
+    RingPhase, SessionId, UserId,
 };
 
 use crate::voice::VoiceRoster;
@@ -129,6 +129,13 @@ impl DmCalls {
             .max_by_key(|(s, c)| (c.until, *s))
     }
 
+    /// The user's own ring in each session that has one.
+    pub fn outgoing(&self) -> impl Iterator<Item = (SessionId, &OutgoingCall)> {
+        self.sessions
+            .iter()
+            .filter_map(|(s, c)| Some((*s, c.outgoing.as_ref()?)))
+    }
+
     /// Whether `channel`'s other person still has to accept the user's
     /// message request before a call reaches them, as far as the server
     /// told. A hint: a call may be tried all the same.
@@ -204,9 +211,7 @@ impl DmCalls {
 mod tests {
     use std::time::Instant;
 
-    use owncord_client::types::{
-        AnsweredCall, DmPeer, OutgoingCall, Rev, UserStatus, VoiceStateRow,
-    };
+    use owncord_client::types::{AnsweredCall, DmPeer, Rev, UserStatus, VoiceStateRow};
 
     use super::*;
 

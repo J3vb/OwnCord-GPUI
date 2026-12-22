@@ -55,7 +55,9 @@ impl Collect {
             .iter()
             .filter_map(|a| match a {
                 LiveAlert::Call(CallEvent::Ringing(c)) => Some((true, c.channel.get())),
-                LiveAlert::Call(CallEvent::Missed(c)) => Some((false, c.channel.get())),
+                LiveAlert::Call(CallEvent::Missed(c) | CallEvent::Replaced(c)) => {
+                    Some((false, c.channel.get()))
+                }
                 _ => None,
             })
             .collect()

@@ -1,0 +1,422 @@
+//! What a DM call does outside its card (D-307): the ring, the notice and
+//! the toasts, over the sample session. A recording output and a recording
+//! notifier stand in for the system.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
+use owncord_app::{alerts, call_alerts, notifications, sounds};
+use owncord_client::platform::{Notice, NoticeTag, Notifier};
+use owncord_client::settings::registry;
+use owncord_client::sounds::{AppSound, Playback, SoundOut};
+use owncord_client::types::{
+    AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, IncomingCall,
+    LiveAlert, OutgoingCall, PresenceRow, Rev, RingPhase, SessionId, UserId, UserStatus,
+    VoiceRoomWarning,
+};
+use owncord_client::{AlertQueue, SettingValue, SettingsStore};
+use owncord_ui::ToastKind;
+use owncord_ui::toast::{clear, shown};
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+
+#[derive(Default)]
+struct Recorder {
+    played: Mutex<Vec<AppSound>>,
+    stopped: Mutex<Vec<AppSound>>,
+    all: Mutex<Vec<AppSound>>,
+    notices: Mutex<Vec<Notice>>,
+    withdrawn: Mutex<Vec<NoticeTag>>,
+}
+
+impl SoundOut for Recorder {
+    fn play(&self, playback: Playback, _: &str) -> u64 {
+        self.played.lock().unwrap().push(playback.sound);
+        let mut all = self.all.lock().unwrap();
+        all.push(playback.sound);
+        all.len() as u64
+    }
+    fn stop(&self, id: u64) {
+        let sound = self.all.lock().unwrap()[usize::try_from(id).unwrap() - 1];
+        self.stopped.lock().unwrap().push(sound);
+    }
+}
+
+impl Notifier for Recorder {
+    fn show(&self, notice: Notice) {
+        self.notices.lock().unwrap().push(notice);
+    }
+    fn withdraw(&self, tag: &NoticeTag) {
+        self.withdrawn.lock().unwrap().push(tag.clone());
+    }
+}
+
+/// `ann` (user 5) in a 1:1, and a group.
+const DM: i64 = 50;
+const GROUP: i64 = 51;
+
+struct Rig {
+    models: Entity<ViewModels>,
+    out: Arc<Recorder>,
+    store: Arc<SettingsStore>,
+    queue: AlertQueue,
+    _follows: Vec<Subscription>,
+}
+
+fn session() -> SessionId {
+    SessionId::new(1).unwrap()
+}
+
+fn channel(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+fn incoming(dm: i64) -> IncomingCall {
+    IncomingCall {
+        channel: channel(dm),
+        from: UserId::new(5).unwrap(),
+        username: "ann".into(),
+        until: Instant::now() + Duration::from_secs(30),
+    }
+}
+
+fn rings(dm: i64) -> CallsView {
+    CallsView {
+        incoming: Some(incoming(dm)),
+        ..CallsView::default()
+    }
+}
+
+fn own(dm: i64, phase: RingPhase) -> CallsView {
+    CallsView {
+        outgoing: Some(OutgoingCall {
+            channel: channel(dm),
+            phase,
+            pending: Arc::from([UserId::new(5).unwrap()]),
+        }),
+        ..CallsView::default()
+    }
+}
+
+fn ringing() -> RingPhase {
+    RingPhase::Ringing {
+        until: Instant::now() + Duration::from_secs(30),
+    }
+}
+
+fn rig(cx: &mut TestAppContext) -> Rig {
+    let out = Arc::new(Recorder::default());
+    let store = Arc::new(SettingsStore::new());
+    let (models, follows) = cx.update(|cx| {
+        owncord_ui::init(cx);
+        alerts::install(Arc::clone(&out) as _, cx);
+        notifications::follow(Arc::clone(&store), cx);
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        fixtures::load(&m, session(), 5, cx);
+        let dms = vec![
+            fixtures::dm(DM, "ann", 5, "hi"),
+            fixtures::group(GROUP, "Raid", None, &[2, 5], "hi"),
+        ];
+        fixtures::set_dms(&m, session(), dms, cx);
+        m.update(cx, |m, cx| {
+            m.servers
+                .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
+        });
+        let mut follows = vec![sounds::install(
+            Arc::clone(&out) as _,
+            Arc::clone(&store),
+            Rc::new(|_| true),
+            &m,
+            cx,
+        )];
+        follows.extend(call_alerts::install(&store, &m, cx));
+        (m, follows)
+    });
+    cx.run_until_parked();
+    let rig = Rig {
+        models,
+        out,
+        store,
+        queue: AlertQueue::new(|| {}),
+        _follows: follows,
+    };
+    rig.look(false, None, cx);
+    rig
+}
+
+impl Rig {
+    /// The calls changed and `events` came with it, as the pump hands them
+    /// over.
+    fn turn(&self, calls: CallsView, events: Vec<CallEvent>, cx: &mut TestAppContext) {
+        for e in events {
+            self.queue.offer(session(), LiveAlert::Call(e));
+        }
+        cx.update(|cx| {
+            fixtures::set_calls(&self.models, session(), calls, cx);
+            alerts::drain(&self.queue, &self.models, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn ring(&self, dm: i64, cx: &mut TestAppContext) {
+        self.turn(rings(dm), vec![CallEvent::Ringing(incoming(dm))], cx);
+    }
+
+    fn look(&self, focused: bool, dm: Option<i64>, cx: &mut TestAppContext) {
+        self.models.update(cx, |m, cx| {
+            m.navigator.update(cx, |n, _| {
+                n.open_channel(session(), channel(dm.unwrap_or(1)));
+                n.set_window_focused(focused);
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    fn pass(&self, time: Duration, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    }
+
+    fn set(&self, key: &str, on: bool, cx: &mut TestAppContext) {
+        self.store.set(key, SettingValue::Bool(on)).unwrap();
+        cx.run_until_parked();
+    }
+
+    fn status(&self, status: UserStatus, cx: &mut TestAppContext) {
+        let presence = DeltaKind::PresenceChanged {
+            user: UserId::new(1).unwrap(),
+            presence: Arc::new(PresenceRow::new(status)),
+        };
+        let group = DeltaGroup::new(session(), Rev(90), vec![presence]);
+        self.models.update(cx, |m, cx| m.apply_group(group, cx));
+        cx.run_until_parked();
+    }
+
+    fn heard(&self) -> Vec<AppSound> {
+        std::mem::take(&mut *self.out.played.lock().unwrap())
+    }
+
+    fn cut(&self) -> Vec<AppSound> {
+        std::mem::take(&mut *self.out.stopped.lock().unwrap())
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let notices = std::mem::take(&mut *self.out.notices.lock().unwrap());
+        notices.into_iter().map(|n| n.title).collect()
+    }
+
+    fn withdrawn(&self) -> usize {
+        std::mem::take(&mut *self.out.withdrawn.lock().unwrap()).len()
+    }
+}
+
+fn said(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        let texts = shown(cx).into_iter().map(|t| t.message).collect();
+        clear(cx);
+        texts
+    })
+}
+
+const RING: Duration = Duration::from_millis(2_800);
+const RINGBACK: Duration = Duration::from_secs(3);
+
+#[gpui::test]
+fn a_call_rings_until_it_is_over_and_its_notice_goes_with_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.ring(DM, cx);
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+    rig.pass(RING * 2, cx);
+    assert_eq!(rig.heard().len(), 2, "again and again");
+    let notice = rig.out.notices.lock().unwrap()[0].clone();
+    assert_eq!(notice.title, "ann is calling you");
+    assert_eq!(notice.body, "Voice call");
+    assert_eq!(notice.target.channel, channel(DM));
+    assert!(notice.tag.call, "a message in the DM leaves it alone");
+    assert_eq!(rig.withdrawn(), 0);
+
+    rig.cut();
+    rig.titles();
+    rig.turn(CallsView::default(), vec![], cx);
+    assert_eq!(rig.cut(), [AppSound::Ring], "cut, not left to end");
+    assert_eq!(rig.withdrawn(), 1);
+    rig.pass(RING * 3, cx);
+    assert!(rig.heard().is_empty());
+    assert!(said(cx).is_empty(), "answered or declined: nothing to say");
+}
+
+#[gpui::test]
+fn a_missed_call_is_said_and_a_replaced_one_only_here(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.ring(DM, cx);
+    rig.titles();
+    let missed = vec![CallEvent::Missed(incoming(DM))];
+    rig.turn(CallsView::default(), missed, cx);
+    assert_eq!(rig.withdrawn(), 1, "before the missed one takes its place");
+    assert_eq!(rig.titles(), ["Missed call from ann"]);
+    assert_eq!(said(cx), ["Missed call from ann"]);
+
+    rig.ring(GROUP, cx);
+    rig.titles();
+    let events = vec![
+        CallEvent::Replaced(incoming(GROUP)),
+        CallEvent::Ringing(incoming(DM)),
+    ];
+    rig.turn(rings(DM), events, cx);
+    assert_eq!(rig.titles(), ["ann is calling you"]);
+    assert_eq!(said(cx), ["Missed call in Raid"]);
+    rig.turn(rings(GROUP), vec![CallEvent::Replaced(incoming(DM))], cx);
+    assert_eq!(said(cx), ["Missed call from ann"]);
+}
+
+/// Edge case: a call that ends in the turn it began in leaves no notice.
+#[gpui::test]
+fn a_call_that_is_over_at_once_shows_no_ringing_notice(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let events = vec![
+        CallEvent::Ringing(incoming(DM)),
+        CallEvent::Missed(incoming(DM)),
+    ];
+    rig.turn(CallsView::default(), events, cx);
+    assert_eq!(rig.titles(), ["Missed call from ann"]);
+    assert!(rig.heard().is_empty());
+}
+
+#[gpui::test]
+fn focus_do_not_disturb_and_the_switches_are_heeded(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look(true, None, cx);
+    rig.ring(DM, cx);
+    assert!(rig.titles().is_empty(), "the card is in view");
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+
+    // In the middle of a ring: off cuts it, on brings it back.
+    rig.set(registry::SOUND_RING, false, cx);
+    assert_eq!(rig.cut(), [AppSound::Ring]);
+    rig.pass(RING * 2, cx);
+    assert!(rig.heard().is_empty());
+    rig.set(registry::SOUND_RING, true, cx);
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+    rig.status(UserStatus::Dnd, cx);
+    assert_eq!(rig.cut(), [AppSound::Ring]);
+    rig.turn(CallsView::default(), vec![], cx);
+
+    rig.look(false, None, cx);
+    rig.ring(DM, cx);
+    assert!(rig.titles().is_empty() && rig.heard().is_empty());
+    let missed = vec![CallEvent::Missed(incoming(DM))];
+    rig.turn(CallsView::default(), missed, cx);
+    assert!(rig.titles().is_empty());
+    assert_eq!(said(cx), ["Missed call from ann"], "it stays in the app");
+
+    rig.status(UserStatus::Online, cx);
+    rig.set(registry::DESKTOP_NOTIFICATIONS, false, cx);
+    rig.ring(DM, cx);
+    assert!(rig.titles().is_empty());
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+}
+
+/// Edge case: a call comes in while the user's own rings: it takes the
+/// ringback's place until it ends.
+#[gpui::test]
+fn the_ringback_gives_way_to_a_call_and_comes_back(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.turn(own(DM, ringing()), vec![], cx);
+    rig.pass(RINGBACK, cx);
+    assert_eq!(rig.heard(), [AppSound::Ringback; 2]);
+    let both = CallsView {
+        incoming: Some(incoming(GROUP)),
+        ..own(DM, ringing())
+    };
+    rig.turn(both.clone(), vec![], cx);
+    assert_eq!(rig.cut(), [AppSound::Ringback]);
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+    // A ring that makes no sound takes no other's place.
+    rig.set(registry::SOUND_RING, false, cx);
+    assert_eq!(rig.heard(), [AppSound::Ringback]);
+    rig.set(registry::SOUND_RING, true, cx);
+    rig.heard();
+    rig.turn(own(DM, ringing()), vec![], cx);
+    assert_eq!(rig.heard(), [AppSound::Ringback]);
+}
+
+#[gpui::test]
+fn a_call_nobody_takes_ends_with_a_tone_and_says_why(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    for (phase, text) in [
+        (RingPhase::Declined, "ann declined"),
+        (RingPhase::NoAnswer, "No answer"),
+        (RingPhase::Offline, "ann is offline"),
+    ] {
+        rig.turn(own(DM, ringing()), vec![], cx);
+        rig.heard();
+        rig.turn(own(DM, phase), vec![], cx);
+        assert_eq!(rig.heard(), [AppSound::CallEnded], "{phase:?}");
+        assert_eq!(said(cx), [text]);
+        // Said once.
+        let mut again = own(DM, phase);
+        again.waiting = Arc::from([channel(GROUP)]);
+        rig.turn(again, vec![], cx);
+        assert!(rig.heard().is_empty() && said(cx).is_empty());
+    }
+    // The panel in the DM says it there.
+    rig.look(true, Some(DM), cx);
+    rig.turn(own(DM, ringing()), vec![], cx);
+    rig.heard();
+    rig.turn(own(DM, RingPhase::Declined), vec![], cx);
+    assert_eq!(rig.heard(), [AppSound::CallEnded]);
+    assert!(said(cx).is_empty());
+    // An answered call ends without a word.
+    rig.turn(own(DM, ringing()), vec![], cx);
+    rig.heard();
+    rig.turn(CallsView::default(), vec![], cx);
+    assert!(rig.heard().is_empty() && said(cx).is_empty());
+}
+
+#[gpui::test]
+fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let refused = |dm, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            call_alerts::needs_acceptance(&rig.models, session(), channel(dm), cx);
+        });
+        said(cx)
+    };
+    assert_eq!(
+        refused(DM, cx),
+        ["Calls work once ann accepts your message request"]
+    );
+    assert_eq!(
+        refused(999, cx),
+        ["Calls work once the other person accepts your message request"]
+    );
+    let room = |id, limit| VoiceRoomWarning {
+        channel_id: channel(id),
+        users: 45,
+        limit,
+        measured: 40,
+    };
+    for (warning, text) in [
+        (
+            room(fixtures::LOUNGE, 50),
+            "Lounge has 45 people in voice. Its limit is 50; you can change it in the admin panel.",
+        ),
+        (
+            room(999, 0),
+            "A voice room has 45 people in voice. Rooms above 40 were not tested on a small server.",
+        ),
+    ] {
+        rig.queue
+            .offer(session(), LiveAlert::VoiceRoomWarning(warning));
+        cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
+        let toast = cx.update(|cx| shown(cx).pop().unwrap());
+        assert_eq!((toast.kind, &*toast.message), (ToastKind::Warning, text));
+        said(cx);
+    }
+}

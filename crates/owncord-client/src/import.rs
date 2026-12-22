@@ -624,6 +624,11 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "notifications.sound_mention",
             sound("notificationSounds", "soundMention"),
         ),
+        ("notifications.sound_ring", sound("callSounds", "soundRing")),
+        (
+            "notifications.sound_ringback",
+            sound("callSounds", "soundRingback"),
+        ),
         (
             "notifications.sound_join_leave",
             sound("voiceSounds", "soundJoinLeave"),

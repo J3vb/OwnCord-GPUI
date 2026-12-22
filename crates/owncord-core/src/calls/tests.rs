@@ -34,7 +34,7 @@ fn missed(events: &[CallEvent]) -> Vec<ChannelId> {
         .iter()
         .filter_map(|e| match e {
             CallEvent::Missed(c) => Some(c.channel),
-            CallEvent::Ringing(_) => None,
+            CallEvent::Ringing(_) | CallEvent::Replaced(_) => None,
         })
         .collect()
 }
@@ -71,13 +71,16 @@ fn a_repeated_ring_starts_the_window_over_without_a_second_notice() {
 }
 
 #[test]
-fn a_second_call_replaces_the_first_which_is_missed() {
+fn a_second_call_replaces_the_first() {
     let now = Instant::now();
     let there = Roster(vec![(100, 2), (101, 3)]);
     let mut c = Calls::default();
     c.ring(&frame(100, 2), &there, now);
     let events = c.ring(&frame(101, 3), &there, now);
-    assert_eq!(missed(&events), [ch(100)]);
+    assert!(
+        matches!(&events[..], [CallEvent::Replaced(old), CallEvent::Ringing(new)]
+        if old.channel == ch(100) && new.channel == ch(101))
+    );
     assert_eq!(c.view().incoming.unwrap().channel, ch(101));
 }
 

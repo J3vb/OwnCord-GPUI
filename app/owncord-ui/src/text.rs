@@ -937,6 +937,10 @@ pub enum Key {
     SettingsSoundMessage,
     /// The mention sound's tile.
     SettingsSoundMention,
+    /// The tile of a call that rings.
+    SettingsSoundRing,
+    /// The tile of the user's own call ringing at the others.
+    SettingsSoundRingback,
     /// The tile of joins, leaves and moves.
     SettingsSoundJoinLeave,
     /// The tile of mute and deafen.
@@ -1749,6 +1753,30 @@ pub enum Key {
     NoticeWebhookTagged,
     /// "Webhook": the byline of a webhook whose name is empty.
     NoticeWebhookUnknown,
+    /// "{name} is calling you": the notification of a call that rings.
+    NoticeCalling,
+    /// "Missed call from {name}": a notification, and a toast.
+    NoticeMissedCall,
+    /// A call from a group that a newer call replaced: `{name}`.
+    CallMissedGroup,
+    /// A call before the other person accepted the message request:
+    /// `{name}`.
+    CallNeedsAcceptance,
+    /// The person of [`Self::CallNeedsAcceptance`] when their name is
+    /// unknown.
+    CallOtherPerson,
+    /// A voice room is close to the server's limit: `{name}`, `{users}`,
+    /// `{limit}`.
+    VoiceRoomNearLimit,
+    /// A voice room is large and the server has no limit: `{name}`,
+    /// `{users}`, `{measured}`.
+    VoiceRoomNoLimit,
+    /// A voice room whose name is unknown.
+    VoiceRoomUnnamed,
+    /// A moderator's action or a status line the server refused.
+    VoiceActionForbidden,
+    /// A moderator's action or a status line that did not go through.
+    VoiceActionFailed,
     /// "Open" (the click action of a notification).
     NoticeOpen,
     /// "Back to sign in" (code step, UI-02).
@@ -2942,6 +2970,8 @@ fn english(key: Key) -> &'static str {
         Key::SettingsSoundTilesDesc => "Click to turn one on or off, the arrow plays it",
         Key::SettingsSoundMessage => "Messages",
         Key::SettingsSoundMention => "Mentions",
+        Key::SettingsSoundRing => "Someone calls you",
+        Key::SettingsSoundRingback => "Calling someone",
         Key::SettingsSoundJoinLeave => "Join and leave",
         Key::SettingsSoundMuteDeafen => "Mute and deafen",
         Key::SettingsSoundConnection => "Connection",
@@ -3427,6 +3457,20 @@ fn english(key: Key) -> &'static str {
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
+        Key::NoticeCalling => "{name} is calling you",
+        Key::NoticeMissedCall => "Missed call from {name}",
+        Key::CallMissedGroup => "Missed call in {name}",
+        Key::CallNeedsAcceptance => "Calls work once {name} accepts your message request",
+        Key::CallOtherPerson => "the other person",
+        Key::VoiceRoomNearLimit => {
+            "{name} has {users} people in voice. Its limit is {limit}; you can change it in the admin panel."
+        }
+        Key::VoiceRoomNoLimit => {
+            "{name} has {users} people in voice. Rooms above {measured} were not tested on a small server."
+        }
+        Key::VoiceRoomUnnamed => "A voice room",
+        Key::VoiceActionForbidden => "You don't have permission to do that",
+        Key::VoiceActionFailed => "That did not work. Try again.",
         Key::NoticeOpen => "Open",
         Key::TotpBack => "Back to sign in",
         Key::CertCopy => "Copy",

@@ -119,6 +119,8 @@ pub enum CallEvent {
     Ringing(IncomingCall),
     /// A call rang and nobody here answered it.
     Missed(IncomingCall),
+    /// A call from another DM took the place of this one while it rang.
+    Replaced(IncomingCall),
 }
 
 /// Who is where in voice, as far as DM calls need it.
@@ -149,8 +151,7 @@ impl Calls {
         }
     }
 
-    /// `call_incoming`. A second call replaces the first, which counts as
-    /// missed; a repeated ring of the same call starts its window over. A
+    /// `call_incoming`. A second call replaces the first; a repeated ring of the same call starts its window over. A
     /// call the user is in already does not ring.
     pub fn ring(&mut self, f: &CallIncoming, rooms: &impl Rooms, now: Instant) -> Vec<CallEvent> {
         if rooms.mine() == Some(f.channel_id) {
@@ -165,7 +166,7 @@ impl Calls {
         let mut out = Vec::new();
         match self.incoming.replace(call.clone()) {
             Some(old) if old.channel == call.channel => return out,
-            Some(old) => out.push(CallEvent::Missed(old)),
+            Some(old) => out.push(CallEvent::Replaced(old)),
             None => {}
         }
         out.push(CallEvent::Ringing(call));

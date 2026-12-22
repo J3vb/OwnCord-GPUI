@@ -34,14 +34,17 @@ const VALUE: PlainTextLimits = PlainTextLimits {
     max_combining_run: 2,
 };
 
-/// One notice per channel per server: a newer notice replaces the
-/// channel's previous one, so live notices are bounded by the channels.
+/// One notice per channel per server, and one more for a call in it: a newer
+/// notice replaces the previous one with the same tag, so live notices are
+/// bounded by the channels.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NoticeTag {
     /// The server key.
     pub server: Arc<str>,
     /// The channel.
     pub channel: ChannelId,
+    /// It is about a call there, not a message.
+    pub call: bool,
 }
 
 /// A notice ready to show: plain, bounded text and where a click leads.
@@ -126,6 +129,12 @@ pub struct NoticeWords {
     pub webhook_tagged: String,
     /// "Webhook", the byline of a webhook whose name is empty.
     pub webhook_unknown: String,
+    /// "{name} is calling you".
+    pub calling: String,
+    /// "Missed call from {name}".
+    pub missed_call: String,
+    /// "Voice call", the body of a call's notice.
+    pub voice_call: String,
 }
 
 impl Default for NoticeWords {
@@ -145,6 +154,9 @@ impl Default for NoticeWords {
             streamer_body: "New message".into(),
             webhook_tagged: "{name} (BOT)".into(),
             webhook_unknown: "Webhook".into(),
+            calling: "{name} is calling you".into(),
+            missed_call: "Missed call from {name}".into(),
+            voice_call: "Voice call".into(),
         }
     }
 }
@@ -280,10 +292,43 @@ impl NoticeWords {
             tag: NoticeTag {
                 server: Arc::clone(&target.server),
                 channel: target.channel,
+                call: false,
             },
             target,
             title: cut(&title, MAX_TITLE_CHARS),
             body: cut(&body, MAX_BODY_CHARS),
+        }
+    }
+
+    /// Builds the notice of a call in the DM of `target`, treated as
+    /// [`Self::notice`] treats a message's: `name` rings, or rang when it
+    /// was `missed`.
+    pub fn call(
+        &self,
+        name: &str,
+        missed: bool,
+        server_label: Option<&str>,
+        target: NoticeTarget,
+    ) -> Notice {
+        let template = if missed {
+            &self.missed_call
+        } else {
+            &self.calling
+        };
+        let title = fill(template, &[("name", &clean(name))]);
+        let title = match server_label {
+            Some(server) => format!("{title} \u{b7} {}", clean(server)),
+            None => title,
+        };
+        Notice {
+            tag: NoticeTag {
+                server: Arc::clone(&target.server),
+                channel: target.channel,
+                call: true,
+            },
+            target,
+            title: cut(&title, MAX_TITLE_CHARS),
+            body: self.voice_call.clone(),
         }
     }
 }
@@ -381,10 +426,11 @@ impl Notifier for NoNotifier {
 /// How many notice targets a click can still reach, newest kept.
 pub const REMEMBERED_TARGETS: usize = owncord_platform::notify::REMEMBERED_NOTICES;
 
-/// The OS key of a tag: server key and channel id. A server key holds no
-/// control characters, so the separator cannot be forged.
+/// The OS key of a tag: server key, channel id and what it is about. A
+/// server key holds no control characters, so the separator cannot be forged.
 fn tag_key(tag: &NoticeTag) -> Arc<str> {
-    format!("{}\u{1f}{}", tag.server, tag.channel.get()).into()
+    let about = if tag.call { "\u{1f}call" } else { "" };
+    format!("{}\u{1f}{}{about}", tag.server, tag.channel.get()).into()
 }
 
 /// Where a click on each live notice leads, newest last.
@@ -676,9 +722,16 @@ mod tests {
         let tag = NoticeTag {
             server: Arc::clone(&t.server),
             channel: t.channel,
+            call: false,
         };
         let key = tag_key(&tag);
         assert_eq!(&*key, format!("{}\u{1f}{}", t.server, t.channel.get()));
+        let call = NoticeWords::default().call("Ana", false, None, t.clone());
+        assert_ne!(
+            tag_key(&call.tag),
+            key,
+            "a message leaves the call's notice"
+        );
         let targets = Targets::default();
         targets.remember(Arc::clone(&key), t.clone());
         let newer = NoticeTarget {

@@ -308,6 +308,11 @@ pub const SOUND_STYLE: &str = "notifications.sound_style";
 pub const SOUND_MESSAGE: &str = "notifications.sound_message";
 /// `notifications.sound_mention`: the chime of a mention.
 pub const SOUND_MENTION: &str = "notifications.sound_mention";
+/// `notifications.sound_ring`: somebody calls the user.
+pub const SOUND_RING: &str = "notifications.sound_ring";
+/// `notifications.sound_ringback`: the user's own call rings at the others,
+/// or ends without an answer.
+pub const SOUND_RINGBACK: &str = "notifications.sound_ringback";
 /// `notifications.sound_join_leave`: joins, leaves and moves in a call.
 pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
 /// `notifications.sound_mute_deafen`: the user's own mute and deafen.
@@ -711,6 +716,22 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.sound_mention",
                 &["ping", "chime"],
+            ),
+            def(
+                SOUND_RING,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ring",
+                &["call", "ringtone", "phone"],
+            ),
+            def(
+                SOUND_RINGBACK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ringback",
+                &["call", "calling", "phone"],
             ),
             def(
                 SOUND_JOIN_LEAVE,

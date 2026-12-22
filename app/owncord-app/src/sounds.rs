@@ -125,6 +125,8 @@ fn switch_of(sound: AppSound) -> SoundSwitch {
             SoundSwitch::MuteDeafen
         }
         AppSound::ConnectionLost => SoundSwitch::Connection,
+        AppSound::Ring => SoundSwitch::Ring,
+        AppSound::Ringback | AppSound::CallEnded => SoundSwitch::Ringback,
     }
 }
 
@@ -158,18 +160,37 @@ fn start(out: &dyn SoundOut, store: &SettingsStore, sound: AppSound) -> Option<(
 /// Plays a message's chime; the alert policy already asked its switch and
 /// Do Not Disturb. Silent while the user is deafened in a call.
 pub fn chime(sound: AppSound, models: &ViewModels, cx: &App) {
-    let voice = models.voice.read(cx);
-    if voice.controls().deafened() && *voice.status() != CallStatus::Idle {
-        return;
-    }
-    if let Some(s) = cx.try_global::<Sounds>() {
-        start(s.out.as_ref(), &s.store, sound);
+    if !deafened(models, cx) {
+        play(sound, cx);
     }
 }
 
-/// Plays `sound` for Settings, whatever the switches say: its id and how
-/// long it sounds. `None` when it would not be heard.
-pub fn preview(sound: AppSound, cx: &App) -> Option<(u64, Duration)> {
+/// The user is deafened in a call.
+pub(crate) fn deafened(models: &ViewModels, cx: &App) -> bool {
+    let voice = models.voice.read(cx);
+    voice.controls().deafened() && *voice.status() != CallStatus::Idle
+}
+
+/// Whether the user left `switch` on; off without [`install`].
+pub(crate) fn switched_on(switch: SoundSwitch, cx: &App) -> bool {
+    cx.try_global::<Sounds>().is_some_and(|s| {
+        let set = s.store.group(SettingGroup::Notifications);
+        set.bool(switch.key())
+    })
+}
+
+/// The style the user picked.
+pub(crate) fn style(cx: &App) -> SoundStyle {
+    cx.try_global::<Sounds>()
+        .map_or_else(SoundStyle::default, |s| {
+            let set = s.store.group(SettingGroup::Notifications);
+            SoundStyle::from_setting(set.text(registry::SOUND_STYLE))
+        })
+}
+
+/// Plays `sound`, whatever the switches say: its id and how long it sounds.
+/// `None` when it would not be heard.
+pub fn play(sound: AppSound, cx: &App) -> Option<(u64, Duration)> {
     let s = cx.try_global::<Sounds>()?;
     start(s.out.as_ref(), &s.store, sound)
 }

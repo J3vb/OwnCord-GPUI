@@ -96,6 +96,12 @@ impl Toast {
         self
     }
 
+    /// Shows the toast for `time` instead.
+    pub fn lasting(mut self, time: Duration) -> Self {
+        self.duration = Some(time);
+        self
+    }
+
     /// Keeps the toast until it is closed.
     pub fn sticky(mut self) -> Self {
         self.duration = None;

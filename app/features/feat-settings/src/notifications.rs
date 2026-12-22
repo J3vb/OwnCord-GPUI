@@ -101,6 +101,8 @@ pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::SOUND_STYLE, Key::SettingsSoundStyle),
     (registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
     (registry::SOUND_MENTION, Key::SettingsSoundMention),
+    (registry::SOUND_RING, Key::SettingsSoundRing),
+    (registry::SOUND_RINGBACK, Key::SettingsSoundRingback),
     (registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
     (registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
     (registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
@@ -111,6 +113,8 @@ fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
     match switch {
         SoundSwitch::Message => (IconName::MessageSquare, Key::SettingsSoundMessage),
         SoundSwitch::Mention => (IconName::AtSign, Key::SettingsSoundMention),
+        SoundSwitch::Ring => (IconName::PhoneIncoming, Key::SettingsSoundRing),
+        SoundSwitch::Ringback => (IconName::Phone, Key::SettingsSoundRingback),
         SoundSwitch::JoinLeave => (IconName::LogIn, Key::SettingsSoundJoinLeave),
         SoundSwitch::MuteDeafen => (IconName::MicOff, Key::SettingsSoundMuteDeafen),
         SoundSwitch::Connection => (IconName::WifiOff, Key::SettingsSoundConnection),

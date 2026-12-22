@@ -6,9 +6,9 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    CallAction, ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId,
-    PeerVolume, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
-    SessionId, TrustedKey, UserId, UserStatus, WindowKey,
+    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
+    MessageAction, MessageId, PeerVolume, ReplyTo, SavedDraft, SearchFailure, SearchPage,
+    SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey, WsErrorCode,
 };
 use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
 use owncord_ui::{Key, Text, Toast, ToastKind};
@@ -25,6 +25,43 @@ pub struct ClientChat(
     pub ClientConnect,
     pub WeakEntity<ViewModels>,
 );
+
+fn failed(key: Key, cx: &mut App) {
+    Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+}
+
+/// What to say about a refused moderator's action or status line; `None`
+/// when it went through, or may have.
+fn action_error(outcome: Option<ActionOutcome>) -> Option<Key> {
+    match outcome {
+        Some(ActionOutcome::Done | ActionOutcome::Unconfirmed) => None,
+        Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))) => {
+            Some(Key::VoiceActionForbidden)
+        }
+        Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => Some(Key::ErrorRateLimited),
+        Some(ActionOutcome::Refused(Some(WsErrorCode::ChannelFull))) => Some(Key::VoiceChannelFull),
+        Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent) | None => {
+            Some(Key::VoiceActionFailed)
+        }
+    }
+}
+
+/// Says why the server did not ring in `dm`.
+fn ring_refused(
+    models: &WeakEntity<ViewModels>,
+    session: SessionId,
+    dm: ChannelId,
+    code: Option<WsErrorCode>,
+    cx: &mut App,
+) {
+    if code == Some(WsErrorCode::CallRequiresAcceptance) {
+        if let Some(models) = models.upgrade() {
+            crate::call_alerts::needs_acceptance(&models, session, dm, cx);
+        }
+    } else if let Some(key) = action_error(Some(ActionOutcome::Refused(code))) {
+        failed(key, cx);
+    }
+}
 
 impl ChatActions for ClientChat {
     fn send_message(
@@ -238,15 +275,17 @@ impl ChatActions for ClientChat {
         }
     }
 
-    fn join_voice(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+    fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
             tracing::warn!(error = %e, "voice join not sent");
+            failed(Key::VoiceJoinRefused, cx);
         }
     }
 
-    fn answer_call(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+    fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.answer_dm_call(session, channel) {
             tracing::warn!(error = %e, "call join not sent");
+            failed(Key::VoiceJoinRefused, cx);
         }
     }
 
@@ -288,23 +327,40 @@ impl ChatActions for ClientChat {
 
     fn start_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         let client = self.0.clone();
-        spawn_tokio(cx, async move {
-            match client.start_dm_call(session, channel).await {
-                Ok(outcome) => tracing::debug!(?outcome, "DM call started"),
-                Err(e) => tracing::warn!(error = %e, "DM call not started"),
+        let call = spawn_tokio(
+            cx,
+            async move { client.start_dm_call(session, channel).await },
+        );
+        let models = self.2.clone();
+        cx.spawn(async move |cx| match call.await {
+            Ok(Ok(outcome)) => {
+                tracing::debug!(?outcome, "DM call started");
+                if let DmCallOutcome::Refused { code, .. } = outcome {
+                    cx.update(|cx| ring_refused(&models, session, channel, code, cx));
+                }
             }
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "DM call not started");
+                cx.update(|cx| failed(Key::VoiceJoinRefused, cx));
+            }
+            Err(_) => {}
         })
         .detach();
     }
 
     fn ring_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
-        let client = self.0.clone();
-        spawn_tokio(cx, async move {
-            // Dropping the receiver would give up a ring that waits for the
-            // server's limit.
-            match client.call_action(session, CallAction::Ring { channel }) {
-                Ok(answer) => drop(answer.await),
-                Err(e) => tracing::warn!(error = %e, "ring not sent"),
+        let answer = match (self.0).call_action(session, CallAction::Ring { channel }) {
+            Ok(answer) => answer,
+            Err(e) => {
+                tracing::warn!(error = %e, "ring not sent");
+                return;
+            }
+        };
+        let models = self.2.clone();
+        // Waiting also keeps a ring that is held back for the server's limit.
+        cx.spawn(async move |cx| {
+            if let Ok(ActionOutcome::Refused(code)) = answer.await {
+                cx.update(|cx| ring_refused(&models, session, channel, code, cx));
             }
         })
         .detach();
@@ -315,13 +371,15 @@ impl ChatActions for ClientChat {
             Ok(answer) => answer,
             Err(e) => {
                 tracing::warn!(error = %e, "voice action not sent");
+                failed(Key::VoiceActionFailed, cx);
                 return;
             }
         };
-        spawn_tokio(cx, async move {
-            match answer.await {
-                Ok(outcome) => tracing::debug!(?outcome, "voice action answered"),
-                Err(_) => tracing::debug!("voice action without an answer"),
+        cx.spawn(async move |cx| {
+            let outcome = answer.await;
+            tracing::debug!(?outcome, "voice action answered");
+            if let Some(key) = action_error(outcome.ok()) {
+                cx.update(|cx| failed(key, cx));
             }
         })
         .detach();

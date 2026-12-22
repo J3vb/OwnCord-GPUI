@@ -123,7 +123,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
-        crate::sounds::preview(sound, cx)
+        crate::sounds::play(sound, cx)
     }
 
     fn stop_sound(&self, id: u64, cx: &mut App) {
