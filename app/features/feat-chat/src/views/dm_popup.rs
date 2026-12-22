@@ -174,8 +174,12 @@ impl DirectDock {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            // Jumps open in the main pane.
-            MessageListEvent::Jumped { .. } => {}
+            MessageListEvent::Jumped { message, found } => {
+                let done = self
+                    .shell
+                    .update(cx, |s, cx| s.jumped(channel, message, found, cx));
+                drop(done);
+            }
         }
     }
 

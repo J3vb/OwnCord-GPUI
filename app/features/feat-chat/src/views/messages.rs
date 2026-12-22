@@ -109,6 +109,35 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
     })
 }
 
+/// The quote above `row`; a click on it shows the original, unless that is
+/// deleted.
+fn reply_line(
+    quote: ReplyQuote,
+    row: &MessageRow,
+    ix: usize,
+    shell: &WeakEntity<ServerShell>,
+) -> AnyElement {
+    let original = row
+        .reply
+        .as_ref()
+        .filter(|_| matches!(quote, ReplyQuote::Live { .. }))
+        .map(|r| r.id);
+    let line = ReplyLine::new(quote);
+    let Some(original) = original else {
+        return line.into_any_element();
+    };
+    let (channel, shell) = (row.channel, shell.clone());
+    line.on_click(
+        ElementId::NamedInteger("reply-line".into(), ix as u64),
+        move |_, cx| {
+            shell
+                .update(cx, |s, cx| s.jump_to(channel, original, cx))
+                .ok();
+        },
+    )
+    .into_any_element()
+}
+
 /// The reaction chips under `row`; a click toggles the viewer's reaction,
 /// and the + chip (when the viewer may react) opens the picker.
 fn reactions(
@@ -236,15 +265,31 @@ fn row(
         .filter(|_| r.starts_day)
         .map(|local| day_text(day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
-        // The pins panel is the main channel's; a DM popup's row has no link.
+        // The pins panel is the main channel's; a DM popup's row has no link
+        // to it.
         let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
         let shell = ctx.shell.clone();
-        let open_pins = main.then(|| -> super::kind_row::OpenPins {
+        let pins = main.then(|| -> super::kind_row::Open {
             Rc::new(move |_, cx| {
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        let el = super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        let message = r.row.reply.as_ref().map(|p| p.id).map(|message| {
+            let (channel, shell) = (r.row.channel, ctx.shell.clone());
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |s, cx| s.jump_to(channel, message, cx))
+                    .ok();
+            }) as super::kind_row::Open
+        });
+        let el = super::kind_row::kind_row(
+            ix,
+            line,
+            time,
+            day,
+            super::kind_row::Opens { message, pins },
+            cx,
+        );
         let gates = ctx
             .shell
             .upgrade()
@@ -404,7 +449,7 @@ fn row(
             .day(day)
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| ReplyLine::new(q).into_any_element()),
+                    .map(|q| reply_line(q, &r.row, ix, &ctx.shell)),
             )
             .toolbar(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
@@ -451,8 +496,13 @@ fn on_action(
             // screen; until then such a link stays shut.
             LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
         },
-        RichAction::Channel(channel) | RichAction::Message { channel, .. } => {
-            // The jump to the message itself comes with history jumps.
+        RichAction::Message { channel, message } => {
+            drop(
+                ctx.shell
+                    .update(cx, |shell, cx| shell.jump_to(channel, message, cx)),
+            );
+        }
+        RichAction::Channel(channel) => {
             drop(
                 ctx.shell
                     .update(cx, |shell, cx| shell.select_channel(channel, cx)),

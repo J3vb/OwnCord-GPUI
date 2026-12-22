@@ -763,6 +763,8 @@ pub enum Key {
     PinsClose,
     /// A pin card's Unpin.
     PinsUnpin,
+    /// A pinned message's Jump button.
+    PinsJump,
     /// The thread panel's Follow button (UI-31).
     ThreadFollow,
     /// The same button while the viewer follows the thread.
@@ -1593,6 +1595,7 @@ fn english(key: Key) -> &'static str {
         Key::ThreadCreateOffline => "Not connected",
         Key::ThreadCreateFailed => "Couldn't create the thread",
         Key::PinsUnpin => "Unpin message",
+        Key::PinsJump => "Jump",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",
         Key::ActionReact => "React",

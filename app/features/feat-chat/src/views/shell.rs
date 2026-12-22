@@ -670,10 +670,7 @@ impl ServerShell {
                 return;
             }
             MessageListEvent::Jumped { message, found } => {
-                // A message the list does not show is not marked, so it
-                // is not marked later when it loads.
-                let delay = if found { JUMP_FLASH } else { Duration::ZERO };
-                self.end_flash(channel, message, delay, cx);
+                self.jumped(channel, message, found, cx);
                 return;
             }
             _ => {}
@@ -688,6 +685,19 @@ impl ServerShell {
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
             MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
         }
+    }
+
+    /// A list answered a jump. A message it does not show is not marked, so
+    /// it is not marked later when it loads.
+    pub(crate) fn jumped(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        found: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let delay = if found { JUMP_FLASH } else { Duration::ZERO };
+        self.end_flash(channel, message, delay, cx);
     }
 
     /// Ends the flash on a jumped-to message after `delay` ([`JUMP_FLASH`],
@@ -872,6 +882,39 @@ impl ServerShell {
                 cx.notify();
             }
         });
+    }
+
+    /// Shows `message` (a reply's original, a pin, a message link). A
+    /// conversation on screen scrolls where it is, a DM popup and a thread
+    /// panel included; any other opens first, a thread beside its parent
+    /// channel. A channel the viewer does not see is left alone.
+    pub fn jump_to(&mut self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let navigator = m.navigator.clone();
+        let nav = navigator.read(cx);
+        let Some(session) = nav.session() else {
+            return;
+        };
+        let shown = [nav.main_channel(), nav.open_dm(), nav.thread_panel()];
+        if !shown.contains(&Some(channel)) {
+            let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
+            let main = parent.unwrap_or(channel);
+            let seen =
+                m.tree.read(cx).channel(main).is_some() || m.direct.read(cx).is_dm(session, main);
+            if !seen {
+                return;
+            }
+            self.select_channel(main, cx);
+            if parent.is_some() {
+                navigator.update(cx, |n, cx| {
+                    if n.open_thread(channel) {
+                        cx.notify();
+                    }
+                });
+            }
+        }
+        self.chat
+            .jump_to_message(session, WindowKey(channel), message, cx);
     }
 
     /// A click on voice channel `channel`'s row: joins it, unless the

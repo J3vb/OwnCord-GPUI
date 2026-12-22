@@ -61,7 +61,6 @@ impl ChatActions for Chat {
     {
         gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
     }
-    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn send_message(
         &self,
         session: SessionId,
@@ -72,6 +71,7 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
+    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}

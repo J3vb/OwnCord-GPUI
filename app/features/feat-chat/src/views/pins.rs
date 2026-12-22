@@ -12,15 +12,15 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelId, MessageAction, MessageRow, SessionId};
+use owncord_client::types::{ChannelId, MessageAction, MessageId, MessageRow, SessionId};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
-use owncord_ui::{Button, Key, RichTextView, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, full_date_time, local_time, now_unix, parse_rfc3339};
 
 use super::messages::EMOJI_DECODE;
 use super::rich::{ChatResolve, physical};
-use super::shell::ServerShell;
+use super::shell::{Fold, ServerShell};
 
 /// The pins list the panel shows.
 pub(crate) struct PinsList {
@@ -57,6 +57,21 @@ impl ServerShell {
         if navigator.read(cx).pins_channel().is_none() {
             self.toggle_pins(cx);
         }
+    }
+
+    /// A pin card's Jump: shows the message. In a folded window the panel
+    /// covers the chat, so it closes.
+    fn jump_to_pin(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        folded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if folded {
+            self.close_pins(cx);
+        }
+        self.jump_to(channel, message, cx);
     }
 
     /// Closes the pins panel. Returns whether it was open.
@@ -298,6 +313,24 @@ fn card(
         &row.mentions,
         &resolve,
     );
+    let jump = row.server_id().map(|message| {
+        let (me, channel) = (cx.entity().downgrade(), row.channel);
+        div()
+            .flex_none()
+            .debug_selector(move || format!("pin-jump-{ix}"))
+            .child(
+                Button::new(
+                    ElementId::NamedInteger("pin-jump".into(), ix as u64),
+                    ButtonKind::Secondary,
+                    Text::new(Key::PinsJump),
+                )
+                .small()
+                .on_click(move |window, cx| {
+                    let folded = ServerShell::fold(window) != Fold::Wide;
+                    drop(me.update(cx, |s, cx| s.jump_to_pin(channel, message, folded, cx)));
+                }),
+            )
+    });
     let unpin = can_unpin.then(|| {
         let (me, row) = (cx.entity().downgrade(), Arc::clone(row));
         div()
@@ -355,6 +388,7 @@ fn card(
                                 .child(date),
                         ),
                 )
+                .children(jump)
                 .children(unpin),
         )
         .child(text)

@@ -761,12 +761,26 @@ pub enum ReplyQuote {
 #[derive(IntoElement)]
 pub struct ReplyLine {
     quote: ReplyQuote,
+    on_click: Option<(ElementId, ClickHandler)>,
 }
 
 impl ReplyLine {
     /// The quote of `quote`.
     pub fn new(quote: ReplyQuote) -> Self {
-        Self { quote }
+        Self {
+            quote,
+            on_click: None,
+        }
+    }
+
+    /// A click on the quote runs `f` (show the original).
+    pub fn on_click(
+        mut self,
+        id: impl Into<ElementId>,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some((id.into(), Box::new(f)));
+        self
     }
 }
 
@@ -802,7 +816,7 @@ impl RenderOnce for ReplyLine {
             .text_size(t.text.sm)
             .text_color(c.text_muted)
             .child(connector);
-        match self.quote {
+        let line = match self.quote {
             ReplyQuote::Live { author, text } => {
                 let text = match text {
                     Some(text) => div().truncate().child(text.0),
@@ -823,6 +837,15 @@ impl RenderOnce for ReplyLine {
             ReplyQuote::Deleted => {
                 line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
             }
+        };
+        match self.on_click {
+            Some((id, f)) => line
+                .id(id)
+                .cursor_pointer()
+                .hover(|s| s.text_color(c.text_normal))
+                .on_click(move |_, window, cx| f(window, cx))
+                .into_any_element(),
+            None => line.into_any_element(),
         }
     }
 }
