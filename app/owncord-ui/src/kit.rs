@@ -21,7 +21,7 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
-use crate::text::{Text, UserText};
+use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
 pub use gpui_kit::assets::IconName;
@@ -31,6 +31,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Hash,
+        ExternalLink,
         Volume2,
         Headphones,
         Users,
@@ -42,6 +43,7 @@ gpui_kit::assets::icon_assets!(
         Wifi,
         MicOff,
         HeadphoneOff,
+        Mail,
         Lock,
         Video,
         Monitor,
@@ -75,6 +77,10 @@ gpui_kit::assets::icon_assets!(
         Gamepad2,
         Lightbulb,
         Flag,
+        Link,
+        MessagesSquare,
+        Archive,
+        LockOpen,
         Play,
         Pause,
         VolumeX,
@@ -472,6 +478,11 @@ impl ComposerEditor {
         }
     }
 
+    /// Whether it is read-only.
+    pub fn is_locked(&self) -> bool {
+        self.locked.get()
+    }
+
     /// Makes the field read-only, or lets the user type again. Its text
     /// stays, can be selected and copied, and can still be set from here. A
     /// composition under way becomes typed text first.
@@ -561,6 +572,23 @@ impl ComposerEditor {
         });
     }
 
+    /// Wraps the selection in `marker`, or takes it off again.
+    fn toggle_marker(&self, marker: &str, window: &mut Window, cx: &mut App) {
+        if self.is_composing(cx) {
+            return;
+        }
+        self.state.update(cx, |s, cx| {
+            let value = s.value();
+            let Some(w) = owncord_text::format::wrap(&value, s.selected_range(), marker) else {
+                return;
+            };
+            let units = |to: usize| value[..to].encode_utf16().count();
+            let range = units(w.range.start)..units(w.range.end);
+            gpui::EntityInputHandler::replace_text_in_range(s, Some(range), &w.with, window, cx);
+            s.set_selected_range(w.select, cx);
+        });
+    }
+
     /// Replaces the placeholder.
     pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |s, cx| {
@@ -629,7 +657,7 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
-        Self::framed(id, self.field())
+        self.framed(id, self.field())
     }
 
     /// As [`Self::render`], with `end` px kept free at the box's right end
@@ -642,24 +670,38 @@ impl ComposerEditor {
         on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
     ) -> gpui::Stateful<gpui::Div> {
         let field = self.field().on_paste(on_paste).pr(end);
-        Self::framed(id, field)
+        self.framed(id, field)
     }
 
     fn field(&self) -> Textarea {
         Textarea::new(&self.state).readonly(self.locked.get())
     }
 
-    fn framed(id: ElementId, field: Textarea) -> gpui::Stateful<gpui::Div> {
+    fn framed(&self, id: ElementId, field: Textarea) -> gpui::Stateful<gpui::Div> {
+        let editor = self.clone();
         gpui::div()
+            .relative()
             .id(id)
             .w_full()
+            // Ctrl+B, Ctrl+I and Ctrl+U put markdown markers around the
+            // selection.
+            //
             // The kit's submit-on-Enter raises its event and lets the key go
             // on, and a key nothing takes is typed: the Enter would land as a
             // newline after the send (G-246). Key listeners run after the
             // bindings, so stopping it here keeps the submit and drops the
             // newline. Shift+Enter is the editor's own newline.
-            .capture_key_down(|ev, _, cx| {
+            .capture_key_down(move |ev, window, cx| {
                 let m = &ev.keystroke.modifiers;
+                if m.secondary(cx)
+                    && !m.alt
+                    && !m.shift
+                    && let Some(marker) = owncord_text::format::marker_for(&ev.keystroke.key)
+                {
+                    editor.toggle_marker(marker, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "enter" && !m.shift && !m.alt {
                     cx.stop_propagation();
                 }
@@ -904,6 +946,13 @@ impl Button {
         self
     }
 
+    /// Stays lit while what it opens is open.
+    #[must_use]
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.inner = gpui_kit::component::Selectable::selected(self.inner, selected);
+        self
+    }
+
     /// The small size (a message's hover bar).
     #[must_use]
     pub fn small(mut self) -> Self {
@@ -958,6 +1007,7 @@ pub struct MenuItem {
     label: SharedString,
     kind: EntryKind,
     icon: Option<IconName>,
+    key: Option<MenuKey>,
     /// A radio entry: whether it is the one picked.
     picked: Option<bool>,
     detail: Option<SharedString>,
@@ -1003,6 +1053,7 @@ impl MenuItem {
             label,
             kind,
             icon: None,
+            key: None,
             picked: None,
             detail: None,
             danger: false,
@@ -1026,6 +1077,13 @@ impl MenuItem {
     #[must_use]
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Runs the entry when `key` is pressed in the open menu, and shows it.
+    #[must_use]
+    pub fn key(mut self, key: MenuKey) -> Self {
+        self.key = Some(key);
         self
     }
 
@@ -1097,9 +1155,79 @@ impl MenuItem {
         match self.picked {
             Some(true) => Some(icon(IconName::CircleDot).text_color(accent)),
             Some(false) => Some(icon(IconName::Circle)),
-            None => self.icon.map(icon),
+            None => self.icon.map(|name| {
+                let glyph = icon(name);
+                if self.danger {
+                    glyph.text_color(Theme::of(cx).colors.red)
+                } else {
+                    glyph
+                }
+            }),
         }
     }
+}
+
+/// A key that runs a menu entry while its menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKey {
+    /// A letter, upper case.
+    Letter(char),
+    /// Delete.
+    Delete,
+}
+
+impl MenuKey {
+    /// What the entry shows at its end.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Letter(c) => c.to_string().into(),
+            Self::Delete => Text::new(Key::MenuKeyDelete).resolve(),
+        }
+    }
+
+    /// Whether `k` is this key, pressed alone.
+    fn matches(self, k: &gpui::Keystroke) -> bool {
+        if k.modifiers.modified() {
+            return false;
+        }
+        match self {
+            Self::Letter(c) => k.key.chars().eq(c.to_lowercase()),
+            Self::Delete => k.key == "delete",
+        }
+    }
+}
+
+/// An entry with its key at the end; the kit draws only keys that are
+/// bound everywhere, and these work in the open menu alone.
+fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
+    let (label, danger) = (item.label.clone(), item.danger);
+    PopupMenuItem::element(move |_, cx| {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.space.s4)
+            .child(
+                div()
+                    .when(danger, |d| d.text_color(c.red))
+                    .child(label.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("menu-key-{}", key.label()))
+                    .px(px(5.))
+                    .rounded(t.radius.sm)
+                    .border_1()
+                    .border_color(c.border_strong)
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(key.label()),
+            )
+    })
+    .accessibility_label(item.label.clone())
 }
 
 /// The room the kit keeps for icons, which a heading does not use.
@@ -1167,9 +1295,10 @@ fn fill_menu(
                 })
             }
             EntryKind::Action(f) => {
-                let mut entry = match item.detail.clone() {
-                    None => PopupMenuItem::new(label),
-                    Some(detail) => PopupMenuItem::element(move |_, cx| {
+                let mut entry = match (item.key, item.detail.clone()) {
+                    (Some(key), _) => keyed_entry(item, key),
+                    (None, None) => PopupMenuItem::new(label),
+                    (None, Some(detail)) => PopupMenuItem::element(move |_, cx| {
                         detailed_row(label.clone(), detail.clone(), cx)
                     }),
                 };
@@ -1188,7 +1317,53 @@ fn fill_menu(
             }
         };
     }
+    menu_keys(items, window, cx);
     menu
+}
+
+/// Runs the entry whose key is pressed while the menu has the focus, then
+/// closes the menu as a click on the entry does.
+fn menu_keys(items: &[MenuItem], window: &Window, cx: &mut gpui::Context<PopupMenu>) {
+    use gpui::Focusable as _;
+    let keyed: Vec<(MenuKey, MenuHandler)> = items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            EntryKind::Action(f) if !i.disabled => Some((i.key?, Rc::clone(f))),
+            _ => None,
+        })
+        .collect();
+    if keyed.is_empty() {
+        return;
+    }
+    let (menu, opened_in) = (cx.entity().downgrade(), window.window_handle());
+    let before = window.focused(cx);
+    let keys = cx.intercept_keystrokes(move |ev, window, cx| {
+        let Some(menu) = menu
+            .upgrade()
+            .filter(|_| window.window_handle() == opened_in)
+        else {
+            return;
+        };
+        let focus = menu.focus_handle(cx);
+        if !focus.contains_focused(window, cx) {
+            return;
+        }
+        let Some((_, run)) = keyed.iter().find(|(key, _)| key.matches(&ev.keystroke)) else {
+            return;
+        };
+        cx.stop_propagation();
+        run(window, cx);
+        // An entry that moved the focus (a dialog, the composer) keeps it;
+        // else closing gives it back, as Escape does.
+        if let Some(before) = before
+            .as_ref()
+            .filter(|_| focus.contains_focused(window, cx))
+        {
+            window.focus(before, cx);
+        }
+        menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+    });
+    cx.on_release(move |_, _| drop(keys)).detach();
 }
 
 impl Button {

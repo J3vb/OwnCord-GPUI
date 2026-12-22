@@ -1047,6 +1047,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),

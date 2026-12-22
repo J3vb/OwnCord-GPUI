@@ -36,7 +36,7 @@ pub use confirm::{ConfirmDialog, OnChoice};
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, SliderField, TextField, Toggle,
+    MenuItem, MenuKey, SliderField, TextField, Toggle,
 };
 pub use logo::OcLogo;
 pub use message_list::{
@@ -45,7 +45,8 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
-    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open, one_line,
+    EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve, RichAction,
+    RichTextView, is_jumbo, link_to_open, one_line,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{Key, Text, UserText, device_text, retention_text, time_text};

@@ -1858,8 +1858,66 @@ pub enum Key {
     PinsTitle,
     /// The pins panel's close button.
     PinsClose,
+    /// The thread header's menu button.
+    ThreadMore,
+    /// "in #general", under a thread's name.
+    ThreadIn,
+    /// A thread's state words.
+    ThreadArchived,
+    /// Locked by a moderator.
+    ThreadLocked,
+    /// The thread menu's entries.
+    ThreadRename,
+    /// The thread menu's entry that opens the hide times.
+    ThreadHideAfter,
+    /// A hide time: an hour.
+    ThreadHideHour,
+    /// A hide time: a day.
+    ThreadHideDay,
+    /// A hide time: three days.
+    ThreadHideDays,
+    /// A hide time: a week.
+    ThreadHideWeek,
+    /// The thread menu's Unfollow in the sidebar.
+    ThreadUnfollow,
+    /// The rest of a channel's followed threads: `{n}` more.
+    ThreadMoreFollowed,
+    /// Folds that rest again.
+    ThreadFewerFollowed,
+    /// A thread's pin button.
+    ThreadPins,
+    /// Archive.
+    ThreadArchive,
+    /// Unarchive.
+    ThreadUnarchive,
+    /// Lock.
+    ThreadLock,
+    /// Unlock.
+    ThreadUnlock,
+    /// Delete.
+    ThreadDelete,
+    /// The delete dialog.
+    ThreadDeleteTitle,
+    /// Its text.
+    ThreadDeleteBody,
+    /// Its button.
+    ThreadDeleteConfirm,
+    /// In place of the composer of a locked thread.
+    ThreadComposerLocked,
+    /// Above the composer of an archived thread.
+    ThreadComposerArchived,
+    /// In place of a deleted starter message.
+    ThreadStarterDeleted,
+    /// Why a thread change did not go through.
+    ThreadEditForbidden,
+    /// The thread is gone.
+    ThreadEditGone,
+    /// Anything else.
+    ThreadEditFailed,
     /// A pin card's Unpin.
     PinsUnpin,
+    /// A pinned message's Jump button.
+    PinsJump,
     /// The thread panel's Follow button (UI-31).
     ThreadFollow,
     /// The same button while the viewer follows the thread.
@@ -1974,6 +2032,8 @@ pub enum Key {
     EmojiSymbols,
     /// Picker category "Flags".
     EmojiFlags,
+    /// "Server": the heading of the server's own emoji.
+    EmojiServer,
     /// Who reacted: "{names} reacted with {emoji}".
     Reacted,
     /// Who reacted, past the names shown: "{names} and 1 other reacted with {emoji}".
@@ -2040,6 +2100,8 @@ pub enum Key {
     EditSave,
     /// An edit over the length limit: "{max}".
     EditTooLong,
+    /// Under the edit field: the server did not take the edit.
+    EditFailed,
     /// The hover bar's Pin.
     ActionPin,
     /// The hover bar's Unpin.
@@ -2052,6 +2114,20 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// The emoji picker's skin tone button.
+    EmojiSkinTone,
+    /// A message box's emoji button.
+    ComposerEmoji,
+    /// Message menu: makes it and later messages unread again.
+    MenuMarkUnread,
+    /// Message menu: copies the message's link.
+    MenuCopyMessageLink,
+    /// The menu entry that copies the link under the pointer.
+    MenuCopyWebLink,
+    /// The menu entry that opens the link under the pointer.
+    MenuOpenLink,
+    /// The Delete key's name on a menu entry.
+    MenuKeyDelete,
     /// The channel menu's heading, before the channel's name.
     MenuChannel,
     /// The channel menu's entry that reads the channel.
@@ -3592,7 +3668,38 @@ fn english(key: Key) -> &'static str {
         }
         Key::ThreadCreateOffline => "Not connected",
         Key::ThreadCreateFailed => "Couldn't create the thread",
+        Key::ThreadMore => "Thread actions",
+        Key::ThreadIn => "in #{channel}",
+        Key::ThreadArchived => "Archived",
+        Key::ThreadLocked => "Locked",
+        Key::ThreadRename => "Rename thread",
+        Key::ThreadHideAfter => "Hide after inactivity",
+        Key::ThreadHideHour => "1 hour",
+        Key::ThreadHideDay => "24 hours",
+        Key::ThreadHideDays => "3 days",
+        Key::ThreadHideWeek => "1 week",
+        Key::ThreadUnfollow => "Unfollow Thread",
+        Key::ThreadMoreFollowed => "{n} more",
+        Key::ThreadFewerFollowed => "Show fewer",
+        Key::ThreadPins => "Pinned messages",
+        Key::ThreadArchive => "Archive thread",
+        Key::ThreadUnarchive => "Unarchive thread",
+        Key::ThreadLock => "Lock thread",
+        Key::ThreadUnlock => "Unlock thread",
+        Key::ThreadDelete => "Delete thread",
+        Key::ThreadDeleteTitle => "Delete thread?",
+        Key::ThreadDeleteBody => {
+            "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone."
+        }
+        Key::ThreadDeleteConfirm => "Delete Thread",
+        Key::ThreadComposerLocked => "Thread locked",
+        Key::ThreadComposerArchived => "Archived. Sending reopens it.",
+        Key::ThreadStarterDeleted => "The original message was deleted",
+        Key::ThreadEditForbidden => "You can't change this thread",
+        Key::ThreadEditGone => "This thread no longer exists",
+        Key::ThreadEditFailed => "Couldn't change the thread",
         Key::PinsUnpin => "Unpin message",
+        Key::PinsJump => "Jump",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",
         Key::ActionReact => "React",
@@ -3609,6 +3716,7 @@ fn english(key: Key) -> &'static str {
         Key::EmojiObjects => "Objects",
         Key::EmojiSymbols => "Symbols",
         Key::EmojiFlags => "Flags",
+        Key::EmojiServer => "Server",
         Key::Reacted => "{names} reacted with {emoji}",
         Key::ReactedOthersOne => "{names} and 1 other reacted with {emoji}",
         Key::ReactedOthers => "{names} and {n} others reacted with {emoji}",
@@ -3641,6 +3749,7 @@ fn english(key: Key) -> &'static str {
         Key::EditSeparator => "\u{2022}",
         Key::EditEnterTo => "enter to",
         Key::EditSave => "save",
+        Key::EditFailed => "Couldn't edit the message. Your text is still here.",
         Key::EditTooLong => "Messages are limited to {max} characters",
         Key::ActionPin => "Pin",
         Key::ActionUnpin => "Unpin",
@@ -3648,6 +3757,13 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::EmojiSkinTone => "Skin tone",
+        Key::ComposerEmoji => "Emoji",
+        Key::MenuMarkUnread => "Mark Unread",
+        Key::MenuCopyMessageLink => "Copy Message Link",
+        Key::MenuCopyWebLink => "Copy Link",
+        Key::MenuOpenLink => "Open Link",
+        Key::MenuKeyDelete => "Del",
         Key::MenuChannel => "Channel",
         Key::MenuMarkRead => "Mark as Read",
         Key::MenuMute => "Mute Channel",

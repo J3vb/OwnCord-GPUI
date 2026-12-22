@@ -31,7 +31,9 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
+pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
+pub use views::thread_panel::ThreadPanel;
 
 /// Why a message was not taken for sending. The composer keeps its text
 /// in every case, so nothing typed is lost.
@@ -161,7 +163,8 @@ pub trait ChatActions: 'static {
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
-    /// leaves the row as the server has it.
+    /// leaves the row as the server has it. The task answers how it ended,
+    /// `None` when the session is gone; dropping it cancels nothing.
     fn message_action(
         &self,
         session: SessionId,
@@ -169,7 +172,7 @@ pub trait ChatActions: 'static {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    );
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
     /// Reads the pinned messages of `channel`, most recently pinned first
     /// (the pins panel, UI-29). `None` when the read failed.

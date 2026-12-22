@@ -15,8 +15,8 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
-    SessionId, SharedAccumulator, UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
+    ServerPolicies, SessionId, SharedAccumulator, UserId, WindowKey,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
@@ -114,6 +114,8 @@ pub struct ViewModels {
     channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
+    /// Each session's custom emoji.
+    emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
     /// The message windows of [`ViewModels::held`] only: a server that is
     /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -175,6 +177,7 @@ impl ViewModels {
             rosters: HashMap::new(),
             channels: HashMap::new(),
             policies: HashMap::new(),
+            emoji: HashMap::new(),
             windows: HashMap::new(),
             held: None,
             shown: None,
@@ -359,6 +362,34 @@ impl ViewModels {
         self.policies.get(&session).is_some_and(|p| p.link_cards)
     }
 
+    /// The custom emoji of `session`'s server; empty until they are read.
+    pub fn emoji(&self, session: SessionId) -> &[Arc<EmojiRow>] {
+        self.emoji.get(&session).map_or(&[], |e| &**e)
+    }
+
+    /// Whether the server's own emoji are known: before, a `:shortcode:`
+    /// may be one of them.
+    pub fn emoji_known(&self, session: SessionId) -> bool {
+        self.emoji.contains_key(&session)
+    }
+
+    /// `text` as it is sent to `session`: typed `:joy:` shortcodes become
+    /// their emoji in the chosen skin tone, except the server's own, which are sent as typed.
+    pub fn with_emoji(&self, session: SessionId, text: &str, cx: &App) -> String {
+        if !self.emoji_known(session) {
+            return text.to_owned();
+        }
+        let own = self.emoji(session);
+        let catalog = crate::EmojiCatalog::get();
+        let tone = self.recent_emoji.read(cx).tone();
+        owncord_text::shortcodes::replace_shortcodes(text, |name| {
+            if own.iter().any(|e| *e.shortcode == *name) {
+                return None;
+            }
+            catalog.by_name(name).map(|ch| tone.apply(ch))
+        })
+    }
+
     /// Another server is shown: its channels and members take the place of
     /// the ones held so far, and the message windows go.
     fn follow_navigator(&mut self, cx: &mut App) {
@@ -528,6 +559,7 @@ impl ViewModels {
         let mut voice = false;
         let mut names = false;
         let mut pins = false;
+        let mut emoji_set = false;
         let mut sidebar = false;
         for delta in &group.deltas {
             match &delta.kind {
@@ -582,6 +614,7 @@ impl ViewModels {
                         t.set(session, Arc::clone(threads));
                         cx.notify();
                     });
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
@@ -610,6 +643,18 @@ impl ViewModels {
                         }
                     }
                 }
+                DeltaKind::EmojiChanged { emoji } => {
+                    self.emoji.insert(session, Arc::clone(emoji));
+                    emoji_set = true;
+                    // A shortcode in a message or a reaction turns into its
+                    // picture, or back into text.
+                    for (key, w) in &self.windows {
+                        w.update(cx, |w, _| w.redraw_all());
+                        if !touched.contains(key) {
+                            touched.push(*key);
+                        }
+                    }
+                }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                 }
@@ -626,6 +671,7 @@ impl ViewModels {
                         cx.notify();
                     });
                     self.policies.remove(&session);
+                    self.emoji.remove(&session);
                     self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
@@ -691,7 +737,8 @@ impl ViewModels {
             out.tree |= self.refresh_voice(cx);
             self.refresh_call(cx);
         }
-        if out.tree {
+        // The tree's observers index the names rows show, emoji included.
+        if out.tree || emoji_set {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         if out.members {

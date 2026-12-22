@@ -4,7 +4,7 @@ use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
 use feat_connect::ConnectBackend as _;
-use gpui::{App, WeakEntity};
+use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, PendingCert,
@@ -118,11 +118,14 @@ impl ChatActions for ClientChat {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::idle::note_activity(&self.0, cx);
-        // The outcome shows through the deltas (a refusal puts the row back).
-        if let Err(e) = self.0.message_action(session, channel, message, action) {
-            tracing::warn!(error = %e, "message action not sent");
+        match self.0.message_action(session, channel, message, action) {
+            Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+            Err(e) => {
+                tracing::warn!(error = %e, "message action not sent");
+                gpui::Task::ready(Some(owncord_client::types::ActionOutcome::NotSent))
+            }
         }
     }
 

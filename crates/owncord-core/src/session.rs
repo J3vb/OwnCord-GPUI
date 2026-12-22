@@ -84,6 +84,8 @@ const MAX_PINGS: usize = 4;
 /// After the graceful deadline of [`ServerSession::finish`], how long the
 /// task has to abort and join the tasks it owns.
 const KILL_GRACE: Duration = Duration::from_millis(250);
+/// The longest wait before a refused `thread_focus` goes out again.
+const MAX_THREAD_FOCUS_WAIT: Duration = Duration::from_secs(10);
 /// Room for the `auth` frame around its token and identity key, so it is
 /// serialised into one buffer without reallocating.
 const AUTH_FRAME_ROOM: usize = 4096;
@@ -1465,6 +1467,10 @@ struct Task {
     unreadable: bool,
     wake_next_dial: bool,
     leave_owed: bool,
+    /// The request of the newest `thread_focus`, and when to send it again
+    /// after the server had no budget for it.
+    thread_focus_sent: Option<RequestId>,
+    thread_focus_at: Option<Instant>,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
     restart: Option<RestartPlan>,
@@ -1612,6 +1618,8 @@ impl Task {
             unreadable: false,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
+            thread_focus_sent: None,
+            thread_focus_at: None,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
             restart_recovery: false,
@@ -2105,6 +2113,7 @@ impl Task {
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let presence_at = self.presence.due_at(Instant::now());
+            let focus_at = self.thread_focus_at;
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
             let outbox_at = connected
                 .then(|| self.domain.outbox_due(Instant::now()))
@@ -2196,6 +2205,11 @@ impl Task {
                 // The viewer's waiting status change, once the budget allows.
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
+                }
+                // A `thread_focus` the server had no budget for.
+                () = sleep_until(focus_at.unwrap_or(far)), if connected && focus_at.is_some() => {
+                    let thread = self.subs.panes().thread;
+                    self.sub_action(SubAction::FocusThread(thread), Some(&live));
                 }
                 // The announced drop did not come.
                 () = sleep_until(restart_ends.unwrap_or(far)), if restart_ends.is_some() => {
@@ -2751,8 +2765,10 @@ impl Task {
                 }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
-                let d = self.domain.apply_read_state(&r);
-                self.emit(d);
+                if self.actions.read_moved(r.channel_id, r.last_read()) {
+                    let d = self.domain.apply_read_state(&r);
+                    self.emit(d);
+                }
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
                 let c = m.channel_id;
@@ -3076,6 +3092,15 @@ impl Task {
         if let Some(req) = request {
             if self.presence.refused(req, code, Instant::now()) {
                 self.show_own_status();
+                return None;
+            }
+            if self.thread_focus_sent == Some(req) {
+                // Threads opened faster than the server allows: without the
+                // focus the newest one gets no messages, so it asks again.
+                if code == Some(WsErrorCode::RateLimited) {
+                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
+                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
+                }
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -3584,7 +3609,7 @@ impl Task {
             self.domain.close_windows();
             let p = self.subs.panes();
             let read = ReadPanes {
-                reading: [None, None],
+                reading: [None, None, None],
                 live: [p.main_channel, p.thread, p.open_dm],
             };
             let d = self.domain.set_read_panes(read);
@@ -3601,6 +3626,7 @@ impl Task {
             reading: [
                 panes.main_channel.filter(|_| panes.main_at_bottom),
                 panes.open_dm.filter(|_| panes.dm_at_bottom),
+                panes.thread.filter(|_| panes.thread_at_bottom),
             ]
             .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],
@@ -3647,8 +3673,11 @@ impl Task {
                 }
             }
             SubAction::FocusThread(t) => {
+                self.thread_focus_at = None;
                 if let Some(l) = live {
-                    let _ = write(l, Some(new_request_id()), &ThreadFocus { thread_id: t });
+                    let id = new_request_id();
+                    self.thread_focus_sent = Some(id);
+                    let _ = write(l, Some(id), &ThreadFocus { thread_id: t });
                 }
             }
             SubAction::MarkStale(w) => {

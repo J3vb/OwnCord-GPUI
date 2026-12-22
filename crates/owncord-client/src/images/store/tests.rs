@@ -244,6 +244,9 @@ fn sources_build_their_paths_from_checked_parts() {
         ImageSource::LinkCard(hash).path(),
         Some(format!("/api/v1/link-previews/images/{}", "0f".repeat(32)))
     );
+    let emoji = ImageSource::Emoji(3);
+    assert_eq!(emoji.path().as_deref(), Some("/api/v1/emoji/3/image"));
+    assert_eq!(emoji.blob_key().as_deref(), Some("e-3"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -34,14 +34,18 @@ use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserTe
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
+use super::reaction_picker::emoji_button;
+use super::shell::ServerShell;
 use crate::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
 const TILE: f32 = 96.;
 const PICTURE: f32 = 64.;
 
-/// The room the attach button takes at the message box's right end.
-const BUTTON_ROOM: f32 = 40.;
+/// The room each button takes at the message box's right end, and the room
+/// beside them.
+const BUTTON: f32 = 28.;
+const BUTTONS_MARGIN: f32 = 12.;
 
 /// Which message box it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,15 @@ impl Pane {
             Self::Main => "composer",
             Self::Dm => "dm-composer",
             Self::Thread => "thread-composer",
+        }
+    }
+
+    /// The id of its emoji button.
+    fn emoji(self) -> &'static str {
+        match self {
+            Self::Main => "emoji-button",
+            Self::Dm => "dm-emoji-button",
+            Self::Thread => "thread-emoji-button",
         }
     }
 
@@ -247,6 +260,8 @@ fn error(
 pub struct UploadTray {
     models: Entity<ViewModels>,
     composer: ComposerEditor,
+    /// Where the emoji picker opens.
+    shell: WeakEntity<ServerShell>,
     pane: Pane,
     /// The conversation shown.
     at: Option<DraftKey>,
@@ -263,6 +278,7 @@ impl UploadTray {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         composer: ComposerEditor,
+        shell: WeakEntity<ServerShell>,
         pane: Pane,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -296,6 +312,7 @@ impl UploadTray {
         Self {
             models,
             composer,
+            shell,
             pane,
             at: None,
             placeholder: Text::new(Key::ComposerPlaceholder),
@@ -629,9 +646,6 @@ impl UploadTray {
         let name = self.name("attach");
         let selector = name.clone();
         let el = div()
-            .absolute()
-            .right(px(4.))
-            .bottom(px(5.))
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .debug_selector(move || selector.clone());
         if let Some(why) = gate.refused {
@@ -966,15 +980,23 @@ impl UploadTray {
 impl Render for UploadTray {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = ElementId::from(self.pane.composer());
-        let Some((at, desk)) = self.at.zip(UploadDesk::get(cx)) else {
+        let Some(at) = self.at else {
             return div().w_full().child(self.composer.render(id));
         };
-        let files = desk.actions.draft(at);
+        let desk = UploadDesk::get(cx);
         let gate = gate(&self.models, at, cx);
+        let attach = desk.is_some().then(|| self.attach_button(&gate, cx));
+        let emoji = (!self.composer.is_locked())
+            .then(|| emoji_button(&self.shell, &self.composer, at.session, self.pane.emoji()));
+        let buttons: Vec<_> = attach.into_iter().chain(emoji).collect();
+        let room = match buttons.len() {
+            0 => 0.,
+            n => BUTTON * n as f32 + BUTTONS_MARGIN,
+        };
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let field = self
             .composer
-            .render_with(id, px(BUTTON_ROOM), move |item, window, cx| {
+            .render_with(id, px(room), move |item, window, cx| {
                 me.update(cx, |t, cx| t.paste(item, window, cx))
                     .unwrap_or(false)
             });
@@ -982,19 +1004,24 @@ impl Render for UploadTray {
             .w_full()
             .flex()
             .flex_col()
-            .child(
+            .children(desk.map(|desk| {
+                let files = desk.actions.draft(at);
                 // A press on a control leaves the focus in the message box.
                 div()
                     .w_full()
                     .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .children(self.error_bar(at, &desk, &files, &gate, cx))
-                    .children(self.tray(at, &desk, &files, &gate, cx)),
-            )
+                    .children(self.tray(at, &desk, &files, &gate, cx))
+            }))
             .child(
-                div()
-                    .relative()
-                    .child(field)
-                    .child(self.attach_button(&gate, cx)),
+                div().relative().child(field).child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .bottom(px(5.))
+                        .flex()
+                        .children(buttons),
+                ),
             )
     }
 }

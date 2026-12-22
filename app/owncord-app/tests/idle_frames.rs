@@ -109,7 +109,8 @@ impl ChatActions for NoChat {
         _: owncord_client::types::MessageId,
         _: owncord_client::types::MessageAction,
         _: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
     }
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
