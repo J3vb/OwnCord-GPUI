@@ -179,3 +179,63 @@ async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
     assert_eq!(view.unread[&cid(1)].mentions, 0);
     h.shutdown().await;
 }
+
+/// A followed thread counts the replies it is not open for; opening it at
+/// the bottom reads it, and unfollowing it drops its counters.
+#[tokio::test(start_paused = true)]
+async fn a_followed_thread_counts_and_is_read_when_open() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    view_until(&h, &mut view, "ready counters", |v| {
+        v.unread.contains_key(&cid(1))
+    })
+    .await;
+    let follow = |following: bool| {
+        let mut p = json!({"thread_id": 50, "following": following});
+        if following {
+            p["thread"] = json!({
+                "id": 50, "parent_id": 1, "name": "t", "owner_id": 9,
+                "starter_message_id": null, "archived": false, "locked": false,
+                "auto_archive_minutes": 1440, "message_count": 1,
+                "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+            });
+        }
+        server.broadcast("thread_follow_update", p);
+    };
+    follow(true);
+    let id = server.post(50, 9, "a reply");
+    server.broadcast(
+        "channel_activity",
+        json!({"channels": [{"channel_id": 50, "message_id": id, "author_id": 9,
+                             "mentions_you": false, "mentions_everyone": false}]}),
+    );
+    view_until(&h, &mut view, "badge", |v| {
+        v.unread.get(&cid(50)).is_some_and(|u| u.unread == 1)
+    })
+    .await;
+
+    h.navigate(VisiblePanes {
+        session_id: Some(sid),
+        main_channel: Some(cid(1)),
+        thread: Some(cid(50)),
+        window_focused: true,
+        thread_at_bottom: true,
+        ..VisiblePanes::default()
+    });
+    view_until(&h, &mut view, "read", |v| v.unread[&cid(50)].unread == 0).await;
+    until("mark_read", || {
+        server
+            .client_frames("mark_read")
+            .iter()
+            .any(|f| f["payload"] == json!({"channel_id": 50, "message_id": id}))
+    })
+    .await;
+    follow(false);
+    view_until(&h, &mut view, "dropped", |v| {
+        v.unread[&cid(50)].last_read.is_none()
+    })
+    .await;
+    h.shutdown().await;
+}

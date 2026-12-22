@@ -3199,7 +3199,7 @@ impl Task {
             // but nothing of it is being read.
             let p = self.subs.panes();
             let read = ReadPanes {
-                reading: [None, None],
+                reading: [None, None, None],
                 live: [p.main_channel, p.thread, p.open_dm],
             };
             let d = self.domain.set_read_panes(read);
@@ -3216,6 +3216,7 @@ impl Task {
             reading: [
                 panes.main_channel.filter(|_| panes.main_at_bottom),
                 panes.open_dm.filter(|_| panes.dm_at_bottom),
+                panes.thread.filter(|_| panes.thread_at_bottom),
             ]
             .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],

@@ -91,6 +91,7 @@ pub struct Navigator {
     window_focused: bool,
     main_at_bottom: bool,
     dm_at_bottom: bool,
+    thread_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
 }
@@ -108,6 +109,7 @@ impl Default for Navigator {
             window_focused: false,
             main_at_bottom: true,
             dm_at_bottom: true,
+            thread_at_bottom: true,
             published: None,
             settings: None,
         }
@@ -424,6 +426,7 @@ impl Navigator {
             self.under_pins = self.side_panel;
         }
         self.side_panel = Some(SidePanel::Thread { thread });
+        self.thread_at_bottom = true;
         true
     }
 
@@ -527,6 +530,13 @@ impl Navigator {
         changed
     }
 
+    /// The thread panel is (or stopped being) scrolled to the bottom.
+    pub fn set_thread_at_bottom(&mut self, at_bottom: bool) -> bool {
+        let changed = self.thread_at_bottom != at_bottom;
+        self.thread_at_bottom = at_bottom;
+        changed
+    }
+
     /// The main pane is (or stopped being) scrolled to the bottom.
     pub fn set_main_at_bottom(&mut self, at_bottom: bool) -> bool {
         let changed = self.main_at_bottom != at_bottom;
@@ -547,6 +557,9 @@ impl Navigator {
                 && self.main_channel().is_some()
                 && self.settings.is_none(),
             dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some() && self.settings.is_none(),
+            thread_at_bottom: self.thread_at_bottom
+                && self.thread_panel().is_some()
+                && self.settings.is_none(),
         }
     }
 
@@ -734,6 +747,19 @@ mod tests {
         assert_eq!(n.main(), Route::Connect);
         n.open_channel(s(1), c(5));
         assert!(n.dm_tabs().is_empty(), "an ended session's tabs are gone");
+    }
+
+    #[test]
+    fn the_thread_panel_publishes_its_bottom() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        assert!(!n.visible_panes().thread_at_bottom, "no thread is open");
+        n.open_thread(c(50));
+        assert!(n.visible_panes().thread_at_bottom);
+        assert!(n.set_thread_at_bottom(false) && !n.set_thread_at_bottom(false));
+        assert!(!n.visible_panes().thread_at_bottom);
+        n.open_thread(c(51));
+        assert!(n.visible_panes().thread_at_bottom, "a new one opens there");
     }
 
     /// Edge case: the popup is read only while it is open, at the bottom

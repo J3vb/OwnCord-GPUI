@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
+use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel, ReadyThread};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use serde_json::json;
 use tokio::time::Instant;
@@ -47,7 +47,7 @@ fn row(t: &ReadTracker, ch: i64) -> UnreadRow {
 fn panes(main: Option<i64>, reading: bool) -> ReadPanes {
     let main = main.map(c);
     ReadPanes {
-        reading: [main.filter(|_| reading), None],
+        reading: [main.filter(|_| reading), None, None],
         live: [main, None, None],
     }
 }
@@ -310,7 +310,7 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 2, 0, 10, 12), channel(2, 1, 0, 0, 7)]);
     t.set_panes(ReadPanes {
-        reading: [Some(c(1)), Some(c(2))],
+        reading: [Some(c(1)), Some(c(2)), None],
         live: [Some(c(1)), None, Some(c(2))],
     });
     t.sync(c(1), mid(12));
@@ -319,10 +319,78 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     t.message(&message(8, 2, 3, json!({})), Some(me()));
     assert_eq!(row(&t, 2).unread, 0);
     t.set_panes(ReadPanes {
-        reading: [Some(c(1)), None],
+        reading: [Some(c(1)), None, None],
         live: [Some(c(1)), None, Some(c(2))],
     });
     t.message(&message(9, 2, 3, json!({})), Some(me()));
     assert_eq!(row(&t, 2).unread, 1);
     assert!(t.sync(c(2), mid(9)).is_none());
+}
+
+fn thread(id: i64, unread: u32, mentions: u32, last: i64) -> ReadyThread {
+    serde_json::from_value(json!({
+        "thread": {
+            "id": id, "parent_id": 1, "name": "t", "owner_id": 1,
+            "starter_message_id": 5, "archived": false, "locked": false,
+            "auto_archive_minutes": 1440, "message_count": 0,
+            "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+        },
+        "unread_count": unread, "mention_count": mentions,
+        "last_read_message_id": 0, "last_message_id": last
+    }))
+    .unwrap()
+}
+
+/// Edge case: the channels of a `ready` say nothing about threads, so they
+/// leave a followed thread's counters alone; only the thread list, an
+/// unfollow or the thread's end drops them.
+#[test]
+fn followed_threads_keep_counters_of_their_own() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.ready_threads(&[thread(50, 2, 1, 20), thread(51, 200, 0, 30)]);
+    assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (2, 1));
+    assert_eq!(row(&t, 51).unread, UNREAD_CAP);
+    assert!(t.ready(&[channel(1, 0, 0, 10, 10)]).is_empty());
+    assert_eq!(row(&t, 50).unread, 2);
+
+    let hint = |id, ch| -> ActivityEntry {
+        serde_json::from_value(json!({
+            "channel_id": ch, "message_id": id, "author_id": 9,
+            "mentions_you": false, "mentions_everyone": false
+        }))
+        .unwrap()
+    };
+    assert_eq!(t.activity(&[hint(21, 50), hint(22, 60)]).len(), 1);
+    assert_eq!(row(&t, 50).unread, 3);
+    assert!(t.get(c(60)).is_none(), "a thread nobody follows");
+
+    // Followed again: what was counted stays.
+    assert!(t.follow(c(50)).is_none());
+    assert_eq!(row(&t, 50).unread, 3);
+    let gone = t.unfollow(c(50));
+    assert!(matches!(gone, Some(DeltaKind::UnreadChanged { unread, .. })
+        if unread == UnreadRow::default()));
+    assert!(t.get(c(50)).is_none() && t.unfollow(c(50)).is_none());
+
+    t.ready_threads(&[]);
+    assert!(t.get(c(51)).is_none());
+}
+
+/// The open thread is read beside the main pane.
+#[test]
+fn the_open_thread_is_read_to_its_newest_reply() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.ready_threads(&[thread(50, 2, 1, 20)]);
+    t.set_panes(ReadPanes {
+        reading: [Some(c(1)), None, Some(c(50))],
+        live: [Some(c(1)), Some(c(50)), None],
+    });
+    t.sync(c(50), mid(20));
+    assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (0, 0));
+    assert_eq!(
+        t.take_marks(Instant::now()),
+        [(c(50), MessageId::new(20).unwrap())]
+    );
 }

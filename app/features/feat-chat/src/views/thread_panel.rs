@@ -254,7 +254,7 @@ impl ThreadPanel {
                         .update(cx, |s, cx| s.jumped(thread, message, found, cx));
                     drop(done);
                 }
-                MessageListEvent::AtBottom(_) => {}
+                MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),
             }
         });
         let redraw = list.downgrade();
@@ -276,6 +276,8 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        // A new list opens at the live edge.
+        self.set_at_bottom(true, cx);
         self.open = Some(OpenThread {
             session,
             thread,
@@ -287,6 +289,16 @@ impl ThreadPanel {
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
+    }
+
+    /// Whether the panel shows the newest replies: they are read then.
+    fn set_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.set_thread_at_bottom(at) {
+                cx.notify();
+            }
+        });
     }
 
     /// "Message <thread>".

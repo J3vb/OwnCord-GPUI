@@ -21,6 +21,9 @@
 //! new message arrive after having been away from it (scrolled up, or the
 //! window in the background).
 //!
+//! The threads the viewer **follows** have counters too: `ready.threads`
+//! seeds them, the same frames move them, and unfollowing drops them.
+//!
 //! Mentions are never counted locally: `mention_count` carries the server's
 //! total, which also knows whether an `@here` reached this reader. It is
 //! ignored only for the channel being read, whose marks reset it.
@@ -28,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
+use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel, ReadyThread};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use tokio::time::Instant;
 
@@ -48,9 +51,9 @@ pub const UNREAD_CAP: u32 = 100;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReadPanes {
     /// The conversations being read, while the window is focused: the main
-    /// pane's channel when it is at the bottom, and the DM popup's when it
-    /// is at the bottom.
-    pub reading: [Option<ChannelId>; 2],
+    /// pane's channel, the DM popup's and the open thread, each when it is
+    /// at the bottom.
+    pub reading: [Option<ChannelId>; 3],
     /// Channels with a live subscription (main, thread, DM popup): their own
     /// `chat_message`s count, so `channel_activity` for them is ignored.
     pub live: [Option<ChannelId>; 3],
@@ -70,6 +73,9 @@ impl ReadPanes {
 #[derive(Debug, Default)]
 pub struct ReadTracker {
     rows: BTreeMap<ChannelId, UnreadRow>,
+    /// The rows that are followed threads: `ready.channels` says nothing
+    /// about them.
+    threads: BTreeSet<ChannelId>,
     panes: ReadPanes,
     queued: BTreeMap<ChannelId, MessageId>,
     /// Channels marked unread and not read since; whether the reader has
@@ -156,7 +162,7 @@ impl ReadTracker {
         dms: &[(ChannelId, UnreadRow)],
     ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
-        let mut keep = BTreeSet::new();
+        let mut keep = self.threads.clone();
         for (c, row) in dms {
             keep.insert(*c);
             out.extend(self.set(*c, capped(*row)));
@@ -184,6 +190,47 @@ impl ReadTracker {
         self.queued.retain(|c, _| keep.contains(c));
         self.held.retain(|c, _| keep.contains(c));
         out
+    }
+
+    /// `ready.threads`: the followed threads and their counters. A thread
+    /// no longer in the list loses its row; without a list (a server
+    /// without follows) none has one.
+    pub fn ready_threads(&mut self, list: &[ReadyThread]) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        let now: BTreeSet<ChannelId> = list.iter().map(|t| t.thread.id).collect();
+        for gone in self.threads.difference(&now).copied().collect::<Vec<_>>() {
+            out.extend(self.unfollow(gone));
+        }
+        for t in list {
+            let row = UnreadRow {
+                unread: t.unread_count,
+                mentions: t.mention_count,
+                last_read: t.last_read_message_id,
+                last_message: t.last_message_id,
+            };
+            out.extend(self.set(t.thread.id, capped(row)));
+        }
+        self.threads = now;
+        out
+    }
+
+    /// `thread` is followed now: it starts with nothing unread, unless its
+    /// counters are known.
+    pub fn follow(&mut self, thread: ChannelId) -> Option<DeltaKind> {
+        if !self.threads.insert(thread) {
+            return None;
+        }
+        self.set(thread, UnreadRow::default())
+    }
+
+    /// `thread` is not followed any more, or is gone.
+    pub fn unfollow(&mut self, thread: ChannelId) -> Option<DeltaKind> {
+        if !self.threads.remove(&thread) {
+            return None;
+        }
+        let old = self.rows.get(&thread).copied();
+        self.channel_gone(thread);
+        (old != Some(UnreadRow::default())).then(|| delta(thread, UnreadRow::default()))
     }
 
     /// Seeds or replaces one conversation's counters (a DM that opened, or
@@ -215,7 +262,7 @@ impl ReadTracker {
         self.held.remove(&channel);
     }
 
-    /// The conversations being read (main pane, DM popup).
+    /// The conversations being read (main pane, DM popup, thread).
     pub fn reading(&self) -> impl Iterator<Item = ChannelId> + '_ {
         let on_screen = self.panes.reading.iter().flatten().copied();
         on_screen.filter(|c| !self.held.contains_key(c))
