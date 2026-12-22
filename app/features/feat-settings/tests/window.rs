@@ -228,6 +228,28 @@ fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
         fake.store.get(registry::FONT_SIZE),
         Some(SettingValue::Int(20))
     );
+
+    // Zoom: the level counts once the thumb is let go, a level set another
+    // way moves the thumb, and Reset goes back to 100 %.
+    let zoom = || fake.store.get(registry::ZOOM);
+    let b = bounds(&mut vcx, "settings-zoom-slider");
+    let end = gpui::point(b.right() - px(1.), b.center().y);
+    vcx.simulate_mouse_down(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(zoom(), Some(SettingValue::Int(100)), "still held");
+    vcx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(zoom(), Some(SettingValue::Int(200)));
+    click(&mut vcx, "settings-zoom-reset");
+    assert_eq!(zoom(), Some(SettingValue::Int(100)));
+    let middle = b.center();
+    vcx.simulate_click(middle, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        zoom(),
+        Some(SettingValue::Int(100)),
+        "the thumb is there again"
+    );
 }
 
 /// The Text & images switches save at once, and Reset asks the app to

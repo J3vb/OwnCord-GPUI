@@ -20,6 +20,7 @@ pub const SETTINGS: &[(&str, Key)] = &[
     (registry::THEME, Key::SettingsTheme),
     (registry::ACCENT, Key::AppearanceAccent),
     (registry::FONT_SIZE, Key::AppearanceFontSize),
+    (registry::ZOOM, Key::AppearanceZoom),
     (registry::DENSITY, Key::AppearanceDensity),
 ];
 
@@ -115,6 +116,12 @@ pub(crate) fn page(
         ),
         cx,
     );
+    let zoom = row(
+        Key::AppearanceZoom,
+        Some(Text::new(Key::AppearanceZoomDesc).resolve()),
+        view.zoom_control(cx),
+        cx,
+    );
     let density = row(
         Key::AppearanceDensity,
         Some(Text::new(Key::AppearanceDensityDesc).resolve()),
@@ -123,7 +130,7 @@ pub(crate) fn page(
     );
     vec![
         section(Key::SettingsTheme, [tiles, accent], cx),
-        section(Key::AppearanceTextSize, [size, density], cx),
+        section(Key::AppearanceTextSize, [size, zoom, density], cx),
     ]
 }
 

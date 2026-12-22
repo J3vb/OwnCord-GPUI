@@ -70,6 +70,8 @@ pub enum SettingKind {
         /// Largest value.
         max: i64,
     },
+    /// `Int`, one of these levels, lowest first.
+    Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
     /// `Text`, an audio or video device id as the OS names it; empty follows
@@ -160,6 +162,7 @@ impl SettingDef {
         let ok = match (&self.kind, &value) {
             (SettingKind::Bool, SettingValue::Bool(_)) => true,
             (SettingKind::Int { min, max }, SettingValue::Int(i)) => (*min..=*max).contains(i),
+            (SettingKind::Level(levels), SettingValue::Int(i)) => levels.contains(i),
             (SettingKind::Choice(ids), SettingValue::Text(t)) => ids.contains(&&**t),
             (SettingKind::Device, SettingValue::Text(t)) => {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
@@ -209,6 +212,12 @@ pub const THEME: &str = "appearance.theme";
 pub const ACCENT: &str = "appearance.accent";
 /// `appearance.font_size` (px, as the current client's slider).
 pub const FONT_SIZE: &str = "appearance.font_size";
+/// `appearance.zoom` (percent): how large the whole window is drawn.
+pub const ZOOM: &str = "appearance.zoom";
+/// The zoom levels, as the current client's.
+pub const ZOOM_LEVELS: &[i64] = &[50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+/// The zoom level that draws everything at its own size.
+pub const DEFAULT_ZOOM: i64 = 100;
 /// `appearance.density`: how message rows are laid out.
 pub const DENSITY: &str = "appearance.density";
 /// `appearance.time_format`.
@@ -284,7 +293,7 @@ fn text(s: &'static str) -> SettingValue {
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{Appearance, Network, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -311,6 +320,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(16),
                 "settings.font_size",
                 &["text", "zoom", "scale"],
+            ),
+            def(
+                ZOOM,
+                Appearance,
+                Level(ZOOM_LEVELS),
+                SettingValue::Int(DEFAULT_ZOOM),
+                "settings.zoom",
+                &["scale", "size", "bigger", "smaller"],
             ),
             def(
                 DENSITY,
@@ -553,6 +570,11 @@ mod tests {
         assert!(size.check(SettingValue::Bool(true)).is_none());
         assert!(size.from_json(&serde_json::json!(1000)).is_none());
         assert!(size.from_json(&serde_json::json!(14.5)).is_none());
+        let zoom = find(ZOOM).unwrap();
+        assert!(zoom.from_json(&serde_json::json!(125)).is_some());
+        for bad in [0, 49, 120, 201] {
+            assert!(zoom.from_json(&serde_json::json!(bad)).is_none(), "{bad}");
+        }
         let theme = find(THEME).unwrap();
         assert!(theme.from_json(&serde_json::json!("hotdog")).is_none());
         assert_eq!(

@@ -476,6 +476,13 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "appearance.font_size",
             number("fontSize", 12.0, 20.0).map(int),
         ),
+        (
+            "appearance.zoom",
+            // Anything that is not exactly a level reads as 100 there.
+            pref("zoomLevel")
+                .and_then(|v| v.as_i64())
+                .map(SettingValue::Int),
+        ),
         ("appearance.density", density),
         ("appearance.time_format", time.as_deref().map(text)),
         ("appearance.date_order", date),
@@ -1083,6 +1090,7 @@ mod tests {
             ("owncord:settings:fontSize", "16.6"),
             ("owncord:settings:largeFont", "true"),
             ("owncord:settings:saturation", "500"),
+            ("owncord:settings:zoomLevel", "120"),
             ("owncord:settings:outputVolume", "1e999"),
             ("owncord:settings:theme", "\"bogus\""),
             ("owncord:settings:timeFormat", "\"auto\""),
@@ -1105,6 +1113,11 @@ mod tests {
                 ("text_images.embeds", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
             ]
+        );
+        let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);
+        assert_eq!(
+            map_settings(&zoom),
+            vec![("appearance.zoom", SettingValue::Int(125))]
         );
     }
 

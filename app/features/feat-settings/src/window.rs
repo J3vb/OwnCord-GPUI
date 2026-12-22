@@ -56,6 +56,27 @@ fn int_setting(actions: &dyn SettingsActions, key: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// The place of `value` among `levels`, for a slider over them.
+fn level_place(levels: &[i64], value: i64) -> i64 {
+    let at = levels.iter().position(|l| *l == value).unwrap_or(0);
+    i64::try_from(at).unwrap_or(0)
+}
+
+/// The level at `place`, the reverse of [`level_place`].
+fn level_at(levels: &[i64], place: i64) -> i64 {
+    let at = usize::try_from(place).unwrap_or(0);
+    levels.get(at).or(levels.last()).copied().unwrap_or(0)
+}
+
+/// Where the slider of the number setting `key` stands.
+fn slider_place(actions: &dyn SettingsActions, key: &str) -> i64 {
+    let value = int_setting(actions, key);
+    match registry::find(key).map(|d| &d.kind) {
+        Some(SettingKind::Level(levels)) => level_place(levels, value),
+        _ => value,
+    }
+}
+
 /// The least height of the settings window that keeps the sample chat above
 /// the scrolled part, px.
 const PIN_PREVIEW_MIN: f32 = 560.;
@@ -107,6 +128,8 @@ pub struct SettingsWindow {
     pub(crate) consent_reset: bool,
     /// The slider of each number a page sets with one.
     sliders: HashMap<&'static str, SliderField>,
+    /// The zoom level the slider was last moved to.
+    zoom_shown: i64,
     /// Privacy & safety, for one session.
     privacy: PrivacyState,
     /// Counts privacy loads, so a late reply from an earlier one is dropped.
@@ -210,7 +233,24 @@ impl SettingsWindow {
         );
         let mut sliders = HashMap::new();
         for key in pages::SLIDERS {
-            let Some(SettingKind::Int { min, max }) = registry::find(key).map(|d| &d.kind) else {
+            let kind = registry::find(key).map(|d| &d.kind);
+            if let Some(SettingKind::Level(levels)) = kind {
+                let at = level_place(levels, int_setting(&*actions, key));
+                let last = i64::try_from(levels.len()).unwrap_or(1) - 1;
+                let slider = SliderField::new(0, last, 1, at, cx);
+                // Applied when the thumb is let go: a level that moves the
+                // page under the mouse would drag the thumb along.
+                subs.push(slider.subscribe_released(
+                    window,
+                    cx,
+                    move |this: &mut Self, at, _, cx| {
+                        this.set_int(key, level_at(levels, at), cx);
+                    },
+                ));
+                sliders.insert(*key, slider);
+                continue;
+            }
+            let Some(SettingKind::Int { min, max }) = kind else {
                 continue;
             };
             let slider = SliderField::new(*min, *max, 1, int_setting(&*actions, key), cx);
@@ -222,9 +262,11 @@ impl SettingsWindow {
             );
             sliders.insert(*key, slider);
         }
+        let zoom_shown = int_setting(&*actions, registry::ZOOM);
         let mut this = Self {
             models,
             actions,
+            zoom_shown,
             search,
             focus: cx.focus_handle(),
             overlay: cx.new(OverlayHost::new),
@@ -302,7 +344,7 @@ impl SettingsWindow {
         self.sync_profile(window, cx);
         // An import may have changed them since the sliders were made.
         for (key, slider) in &self.sliders {
-            slider.set_value(int_setting(&*self.actions, key), window, cx);
+            slider.set_value(slider_place(&*self.actions, key), window, cx);
         }
         let accent = self.text_setting(registry::ACCENT);
         self.accent_hex.set_value(accent, window, cx);
@@ -1484,6 +1526,57 @@ impl SettingsWindow {
             .into_any_element()
     }
 
+    /// The zoom slider, the level under the thumb, and Reset.
+    pub(crate) fn zoom_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let zoomed = int_setting(&*self.actions, registry::ZOOM) != registry::DEFAULT_ZOOM;
+        let under_thumb = (self.sliders.get(registry::ZOOM))
+            .map(|s| level_at(registry::ZOOM_LEVELS, s.value(cx)));
+        let reset = Button::new(
+            "settings-zoom-reset",
+            ButtonKind::Secondary,
+            Text::new(Key::AppearanceZoomReset),
+        )
+        .disabled(!zoomed)
+        .on_click({
+            let this = cx.weak_entity();
+            move |_, cx| {
+                this.update(cx, |this, cx| {
+                    this.set_int(registry::ZOOM, registry::DEFAULT_ZOOM, cx);
+                })
+                .ok();
+            }
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(Theme::of(cx).space.s3)
+            .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))
+            .child(
+                div()
+                    .debug_selector(|| "settings-zoom-reset".into())
+                    .child(reset),
+            )
+            .into_any_element()
+    }
+
+    /// Sets the number setting `key`; an invalid value changes nothing.
+    fn set_int(&mut self, key: &'static str, value: i64, cx: &mut Context<Self>) {
+        self.actions.store().set(key, SettingValue::Int(value)).ok();
+        cx.notify();
+    }
+
+    /// Moves the zoom slider when the level changed another way (the keys,
+    /// Reset); a thumb that is being dragged stays under the mouse.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let level = int_setting(&*self.actions, registry::ZOOM);
+        if self.zoom_shown != level {
+            self.zoom_shown = level;
+            if let Some(slider) = self.sliders.get(registry::ZOOM) {
+                slider.set_value(level_place(registry::ZOOM_LEVELS, level), window, cx);
+            }
+        }
+    }
+
     /// A number drawn as text, `settings-<name>-value` for tests.
     pub(crate) fn value(&self, name: &'static str, label: Key, value: i64, cx: &App) -> AnyElement {
         let t = Theme::of(cx);
@@ -2099,6 +2192,7 @@ impl Render for SettingsWindow {
         let Some(tab) = self.tab(cx) else {
             return div().id("settings-closed");
         };
+        self.follow_zoom(window, cx);
         // A tab that is not built yet (a deep link, an old state) shows the
         // first one that is.
         let tab = if BUILT.contains(&tab) {

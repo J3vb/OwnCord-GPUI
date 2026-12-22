@@ -18,6 +18,7 @@ impl Global for ThemeSetting {}
 /// Installs the theme the settings ask for now and again on every change.
 pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
     let mut rx = store.subscribe(SettingGroup::Appearance);
+    crate::zoom::init(&store, cx);
     cx.set_global(ThemeSetting(store));
     apply(cx);
     cx.spawn(async move |cx| {
@@ -29,10 +30,14 @@ pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
 }
 
 /// Follows the OS light or dark mode through `window` (the main window),
-/// and reads the OS motion switch again when the user comes back to it
+/// draws it at the zoom level, and reads the OS motion switch again when the user comes back to it
 /// (Windows tells nobody about that change, G-580). `cx` is the view that
 /// lives as long as the window.
-pub fn follow_os<T: 'static>(window: &mut Window, cx: &Context<T>) {
+pub fn follow_os<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    if let Some(ThemeSetting(store)) = cx.try_global::<ThemeSetting>() {
+        let store = Arc::clone(store);
+        crate::zoom::apply(&store, window, cx);
+    }
     window.observe_window_appearance(|_, cx| apply(cx)).detach();
     cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
@@ -54,6 +59,15 @@ fn apply(cx: &mut App) {
         .and_then(|v| v.as_text().map(str::to_owned))
         .unwrap_or_default();
     let adjust = adjust(store);
+    let store = Arc::clone(store);
+    for window in cx.windows() {
+        // A window that is being drawn now has its level already.
+        window
+            .update(cx, |_, window, cx| {
+                crate::zoom::apply(&store, window, cx);
+            })
+            .ok();
+    }
     let os_dark = !matches!(
         cx.window_appearance(),
         WindowAppearance::Light | WindowAppearance::VibrantLight

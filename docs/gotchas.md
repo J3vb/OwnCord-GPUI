@@ -1772,3 +1772,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `window.defer(cx, |window, _| window.refresh())`, which runs after the draw.
 - Date: 2026-12-22; Status: resolved (2026-12-22); re-check per gpui bump.
 - Refs: `app/features/feat-settings/src/account/view.rs` (`revealed`).
+
+### G-584 GPUI has no public zoom
+- Symptom: `Window::scale_factor` can be read but not set, and scaling `rem` leaves every size given in `px` as it was.
+- Cause: the scale factor comes from the platform window only; `gpui` 0.3.0 has no hook between the two.
+- Fix: a vendored `gpui` with `Window::set_content_zoom` (`patches/gpui-0.3.0.patch`, D-224).
+- Date: 2026-12-22; Status: worked around; on a gpui bump, look for an upstream zoom first, else carry the patch over.
+- Refs: `patches/README.md`, `app/owncord-app/src/zoom.rs`.

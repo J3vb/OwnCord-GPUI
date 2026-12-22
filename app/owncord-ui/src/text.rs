@@ -336,6 +336,12 @@ pub enum Key {
     /// Appearance settings.
     AppearanceFontSize,
     /// Appearance settings.
+    AppearanceZoom,
+    /// Appearance settings.
+    AppearanceZoomDesc,
+    /// Appearance settings.
+    AppearanceZoomReset,
+    /// Appearance settings.
     AppearanceDensity,
     /// Appearance settings.
     AppearanceDensityDesc,
@@ -791,6 +797,8 @@ pub enum Key {
     KeybindsEditLast,
     /// When the edit-last key works.
     KeybindsEditLastNote,
+    /// Keybinds row.
+    KeybindsZoom,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -1689,6 +1697,9 @@ fn english(key: Key) -> &'static str {
         Key::AppearanceAccentHex => "Theme colour",
         Key::AppearanceTextSize => "Text & size",
         Key::AppearanceFontSize => "Font size",
+        Key::AppearanceZoom => "Zoom level",
+        Key::AppearanceZoomDesc => "Makes everything in the window larger or smaller",
+        Key::AppearanceZoomReset => "Reset",
         Key::AppearanceDensity => "Chat density",
         Key::AppearanceDensityDesc => "Log puts the time, name and message on one line",
         Key::AppearanceCosy => "Cosy",
@@ -1964,6 +1975,7 @@ fn english(key: Key) -> &'static str {
         Key::KeybindsNextChannel => "Previous / next channel",
         Key::KeybindsCloseOverlay => "Close overlay / cancel",
         Key::KeybindsEditLast => "Edit last message",
+        Key::KeybindsZoom => "Zoom in / out / reset",
         Key::KeybindsEditLastNote => "In an empty message box.",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",

@@ -197,5 +197,6 @@ panic = "unwind"
 
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
+gpui = { path = "patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }

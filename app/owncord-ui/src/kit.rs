@@ -574,6 +574,24 @@ impl SliderField {
         )
     }
 
+    /// Calls `f` once with the value the user let go of the thumb at, and
+    /// after each step from the keyboard.
+    pub fn subscribe_released<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, i64, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &SliderEvent, w, cx| match ev {
+                SliderEvent::Release(v) => f(this, whole(v.end()), w, cx),
+                SliderEvent::Change(_) => cx.notify(),
+            },
+        )
+    }
+
     /// The element; it fills the width it is given.
     pub fn render(&self) -> impl IntoElement + use<> {
         Slider::new(&self.state)

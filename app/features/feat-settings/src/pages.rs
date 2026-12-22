@@ -58,7 +58,7 @@ pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
 ];
 
 /// The number settings drawn as a slider.
-pub const SLIDERS: &[&str] = &[registry::FONT_SIZE, registry::SATURATION];
+pub const SLIDERS: &[&str] = &[registry::FONT_SIZE, registry::ZOOM, registry::SATURATION];
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {

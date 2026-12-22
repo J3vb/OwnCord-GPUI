@@ -23,5 +23,6 @@ pub mod settings;
 pub mod shell;
 pub mod text_images;
 pub mod voice;
+pub mod zoom;
 
 pub use app::{RunConfig, StartError, Started, run};
