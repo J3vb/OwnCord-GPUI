@@ -3932,6 +3932,9 @@ async fn a_changed_key_is_told_once_and_confirmed_for_the_call() {
     assert_eq!(rechecks.count(), 2, "one per confirmed key");
     assert_eq!(h.forget_peer_key(sid, uid(8), &new).await, KeyChange::Kept);
     assert_eq!(h.forget_peer_key(sid, uid(8), &old).await, KeyChange::Done);
+    let checked_again = |d: &VoiceDirective| matches!(d, VoiceDirective::PinsChanged { .. });
+    let rechecks = engine.directives().into_iter().filter(checked_again);
+    assert_eq!(rechecks.count(), 3, "and one for the forgotten key");
     let kept = h.trusted_keys(sid, uid(8)).unwrap();
     assert_eq!(kept.len(), 1);
     assert!(kept[0].confirmed && *kept[0].key == *new);
@@ -3944,6 +3947,15 @@ async fn a_changed_key_is_told_once_and_confirmed_for_the_call() {
         },
     );
     assert_eq!(peer_now(), None);
+    // Edge case: what the engine still had to say about them comes behind
+    // the leave; its own word that they left clears it.
+    for (kind, known) in [
+        (peer(PeerTrust::Verified, &new), Some(PeerTrust::Verified)),
+        (VoiceOutputKind::PeerGone(uid(8)), None),
+    ] {
+        engine.emit(VoiceOutput { owner, kind }).await.unwrap();
+        until("taken over", || peer_now() == known).await;
+    }
     let CallStatus::Held { media, .. } = h.call_status().borrow().clone() else {
         panic!("held")
     };

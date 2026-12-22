@@ -151,6 +151,9 @@ pub enum Action {
     Secured,
     /// A peer's standing changed.
     Peer(PeerSecurity),
+    /// A peer that had a standing left; it has none until it is checked
+    /// again.
+    PeerGone(UserId),
     /// An offer was refused (diagnostics only; the call goes on).
     Refused {
         /// The claimed sender.
@@ -314,7 +317,7 @@ impl<K: KeySource> E2eeMachine<K> {
             }
             Input::PeerLeft(user) => {
                 if user != self.me {
-                    let had_key = self.forget(user);
+                    let had_key = self.forget(user, out);
                     self.with_join(|j| j.roster.remove(&user));
                     self.derive_role(now, had_key, out);
                 }
@@ -457,7 +460,7 @@ impl<K: KeySource> E2eeMachine<K> {
         };
         let mut had_key = false;
         for user in gone {
-            had_key |= self.forget(user);
+            had_key |= self.forget(user, out);
         }
         self.with_join(|j| {
             j.roster = next;
@@ -467,12 +470,14 @@ impl<K: KeySource> E2eeMachine<K> {
     }
 
     /// Drops everything held for a departed peer; true if it held a key.
-    fn forget(&mut self, user: UserId) -> bool {
+    fn forget(&mut self, user: UserId, out: &mut Vec<Action>) -> bool {
         let Some(j) = self.join.as_mut() else {
             return false;
         };
         j.announces.remove(&user);
-        j.trust.remove(&user);
+        if j.trust.remove(&user).is_some() {
+            out.push(Action::PeerGone(user));
+        }
         j.queue.retain(|q| q.target != user);
         match j.peers.remove(&user) {
             Some(peer) => {

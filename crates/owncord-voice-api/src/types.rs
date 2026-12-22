@@ -602,9 +602,11 @@ pub enum EngineState {
 pub struct Traffic {
     /// Media bytes in one second, over the time since the last statistics.
     pub bytes_per_sec: u32,
-    /// Media packets since the room was joined.
+    /// Media packets of the streams that run now, each since it started; a
+    /// stream that ends takes its packets with it.
     pub packets: u64,
-    /// Every byte on the wire since the room was joined.
+    /// Every byte on the wire over the network path that carried the most;
+    /// starts over when the room is connected again.
     pub total_bytes: u64,
 }
 
@@ -756,6 +758,9 @@ pub enum VoiceOutputKind {
     Error(VoiceError),
     /// A peer's E2EE standing changed.
     Peer(PeerSecurity),
+    /// A peer that had a standing left the call. It has none until the next
+    /// [`Self::Peer`], also when it is back at once.
+    PeerGone(UserId),
     /// Everyone who speaks in the call now, this user included, by user id;
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].

@@ -232,6 +232,16 @@ fn trusts(actions: &[Action]) -> Vec<(UserId, PeerTrust, bool)> {
         .collect()
 }
 
+fn gone(actions: &[Action]) -> Vec<UserId> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::PeerGone(user) => Some(*user),
+            _ => None,
+        })
+        .collect()
+}
+
 fn refused(actions: &[Action]) -> Vec<E2eeFailure> {
     actions
         .iter()
@@ -1028,6 +1038,7 @@ fn a_snapshot_drops_announcers_and_keyed_peers_not_in_it() {
     c.m.handle(t0(), Input::Announce(no_key));
     assert_eq!(join(&c).announces.len(), 3);
     let out = c.m.handle(t0(), Input::Roster(vec![uid(1), uid(2)]));
+    assert_eq!(gone(&out), vec![uid(3), uid(4)], "whatever they stood for");
     assert_eq!(set_keys(&out).len(), 1, "3 held the key");
     assert_eq!(offer_targets(&out), vec![uid(2)]);
     let j = join(&c);

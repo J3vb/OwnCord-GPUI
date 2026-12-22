@@ -2109,6 +2109,11 @@ impl ClientHandle {
             Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
             None => KeyChange::Failed,
         };
+        // What is known here of the call can be behind the engine: when it
+        // was the key in use after all, the call takes it as a new one.
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
         self.pins_saved(change)
     }
 

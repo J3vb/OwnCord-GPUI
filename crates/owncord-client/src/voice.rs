@@ -196,7 +196,15 @@ impl CallMedia {
             VoiceOutputKind::Peer(peer) => {
                 Arc::make_mut(&mut self.peers).insert(peer.user, peer.clone());
             }
+            VoiceOutputKind::PeerGone(user) => self.peer_left(*user),
             _ => {}
+        }
+    }
+
+    /// `user` left: what was known about their key goes.
+    fn peer_left(&mut self, user: UserId) {
+        if self.peers.contains_key(&user) {
+            Arc::make_mut(&mut self.peers).remove(&user);
         }
     }
 }
@@ -801,12 +809,15 @@ impl VoiceOrchestrator {
     }
 
     /// Tells the UI; never waits.
-    fn notify_user(&self, notice: VoiceNotice) {
-        if self.notices.try_send(notice).is_err() {
+    /// Whether it was queued.
+    fn notify_user(&self, notice: VoiceNotice) -> bool {
+        let queued = self.notices.try_send(notice).is_ok();
+        if !queued {
             self.counters
                 .notices_dropped
                 .fetch_add(1, Ordering::Relaxed);
         }
+        queued
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -1371,7 +1382,9 @@ impl VoiceOrchestrator {
     /// The key `user` has in the call held on `session`, if it was checked.
     pub(crate) fn key_in_call(&self, session: SessionId, user: UserId) -> Option<Arc<str>> {
         let st = self.lock();
-        st.held.filter(|o| o.session_id == session)?;
+        let owner = st.held.filter(|o| o.session_id == session)?;
+        // The media of a call before this one says nothing about it.
+        (st.media_owner == Some(owner)).then_some(())?;
         st.media.peers.get(&user)?.key.clone()
     }
 
@@ -1931,9 +1944,10 @@ impl VoiceOrchestrator {
         let session = owner.session_id;
         let user = peer.user;
         if let Some(s) = st.sessions.get_mut(&session)
-            && s.told_keys.insert((user, key))
+            && !s.told_keys.contains(&(user, Arc::clone(&key)))
+            && self.notify_user(VoiceNotice::PeerKeyChanged { session, user })
         {
-            self.notify_user(VoiceNotice::PeerKeyChanged { session, user });
+            s.told_keys.insert((user, key));
         }
     }
 
@@ -2465,11 +2479,9 @@ impl VoiceOrchestrator {
                     event: VoiceInboundEvent::Left { channel, user },
                 },
             );
-            // Checked again when they come back.
-            let media = Self::media_of(st, owner);
-            if media.peers.contains_key(&user) {
-                Arc::make_mut(&mut media.peers).remove(&user);
-            }
+            // Checked again when they come back. The engine says so too, after
+            // whatever it still had to say about them.
+            Self::media_of(st, owner).peer_left(user);
         }
         if let Some(s) = st.sessions.get_mut(&session)
             && s.me == Some(user)

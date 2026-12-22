@@ -181,3 +181,18 @@ fn the_warning_trusts_exactly_the_key_it_showed(cx: &mut TestAppContext) {
     assert!(!rig.has(WARNING));
     assert_eq!(rig.asks().len(), 2);
 }
+
+/// Edge case: the person turns to a key there is no room for while their
+/// keys are open: the list closes, so room is not made for it unseen.
+#[gpui::test]
+fn the_list_closes_when_their_key_needs_the_warning(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    rig.trusts(&[key("ONE", true), key("TWO", true)]);
+    rig.peers(&[(2, PeerTrust::Verified, Some("ONE"))]);
+    rig.click("shield-2");
+    assert!(rig.has(KEYS));
+    rig.peers(&[(2, PeerTrust::Blocked, Some("SIX"))]);
+    assert!(!rig.has(KEYS) && !rig.has(WARNING));
+    rig.click("shield-2");
+    assert!(rig.has(WARNING));
+}

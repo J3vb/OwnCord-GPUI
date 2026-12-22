@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{KeyChange, PeerSecurity, SessionId, UserId};
@@ -104,14 +104,11 @@ impl ServerShell {
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let watch = cx.observe(&voice, |this: &mut IdentityDialog, voice, cx| {
-                this.follow(
-                    &voice
-                        .read(cx)
-                        .identity(this.session)
-                        .peer(this.user)
-                        .cloned(),
-                    cx,
-                );
+                let identity = voice.read(cx).identity(this.session);
+                let opens = identity.shield(this.user, None);
+                let warns = opens.and_then(|s| s.kind.opens()) == Some(ShieldOpens::Warning);
+                let peer = identity.peer(this.user).cloned();
+                this.follow(&peer, warns, cx);
             });
             let mut dialog = IdentityDialog {
                 chat,
@@ -152,15 +149,21 @@ pub(crate) struct IdentityDialog {
     /// The keys trusted for them; `None` when they cannot be read.
     keys: Option<Vec<KeyLine>>,
     /// The key being confirmed or forgotten.
-    busy: Option<(Arc<str>, Task<()>)>,
+    busy: Option<Arc<str>>,
     error: Option<Key>,
     _watch: Subscription,
 }
 
 impl IdentityDialog {
-    /// Their key in the call may have changed.
-    fn follow(&mut self, now: &Option<PeerSecurity>, cx: &mut Context<Self>) {
-        if self.opens == ShieldOpens::Keys && self.peer != *now {
+    /// Their key in the call may have changed. One that needs the warning
+    /// closes the list: room made there must not let that key in unseen.
+    fn follow(&mut self, now: &Option<PeerSecurity>, warns: bool, cx: &mut Context<Self>) {
+        if self.opens != ShieldOpens::Keys {
+            return;
+        }
+        if warns {
+            self.close(cx);
+        } else if self.peer != *now {
             self.peer.clone_from(now);
             self.load(cx);
             cx.notify();
@@ -186,11 +189,19 @@ impl IdentityDialog {
             self.chat.confirm_key(self.session, self.user, &key, cx)
         };
         self.error = None;
-        let wait = cx.spawn(async move |this, cx| {
+        // Not tied to the dialog: that the change was not saved is said also
+        // when it was closed meanwhile.
+        cx.spawn(async move |this, cx| {
             let done = task.await;
             this.update(cx, |d, cx| d.changed(done, forget, cx)).ok();
-        });
-        self.busy = Some((key, wait));
+            if done == KeyChange::NotSaved {
+                cx.update(|cx| {
+                    Toast::new(ToastKind::Error, Text::new(Key::TrustedKeysNotSaved)).show(cx);
+                });
+            }
+        })
+        .detach();
+        self.busy = Some(key);
         cx.notify();
     }
 
@@ -209,9 +220,6 @@ impl IdentityDialog {
                 });
             }
         }
-        if done == KeyChange::NotSaved {
-            Toast::new(ToastKind::Error, Text::new(Key::TrustedKeysNotSaved)).show(cx);
-        }
         cx.notify();
     }
 
@@ -220,7 +228,7 @@ impl IdentityDialog {
     }
 
     fn busy_with(&self, key: &str) -> bool {
-        self.busy.as_ref().is_some_and(|(k, _)| **k == *key)
+        self.busy.as_ref().is_some_and(|k| **k == *key)
     }
 
     /// One key: its number, what it is, and what can be done with it.
