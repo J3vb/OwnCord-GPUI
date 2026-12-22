@@ -1229,6 +1229,64 @@ pub enum Key {
     RequestBlockBody,
     /// The Block confirm's button.
     RequestBlockConfirm,
+    /// "Attach file".
+    AttachFile,
+    /// "File uploads not available".
+    AttachUnavailable,
+    /// "Uploads are disabled on this server".
+    AttachServerDisabled,
+    /// "You can't attach files in this channel".
+    AttachNotAllowed,
+    /// "Remove attachment {filename}".
+    AttachRemove,
+    /// "Mark as spoiler".
+    AttachMarkSpoiler,
+    /// "Dismiss".
+    AttachDismiss,
+    /// "Remove".
+    AttachRemoveFile,
+    /// "Add a message (Enter sends when uploads finish)".
+    ComposerWithFiles,
+    /// "Drop to upload to {target}".
+    DropToUpload,
+    /// "Up to {max} files, {limit} MB each on this server".
+    DropLimits,
+    /// "File too large: {filename} exceeds {limit} MB limit".
+    UploadTooLarge,
+    /// "{filename} can't be uploaded: this server doesn't allow .{ext} files".
+    UploadTypeBlocked,
+    /// "{filename} can't be uploaded: this server only accepts certain file types".
+    UploadTypeNotAccepted,
+    /// "You can attach at most {max} files to a message".
+    UploadTooMany,
+    /// "Upload failed: {detail}".
+    UploadFailedDetail,
+    /// "Some files weren't sent — send again to attach them, or remove them".
+    UploadNotAttached,
+    /// "Your storage is full — delete files or ask a server admin.".
+    UploadQuotaFull,
+    /// "The server is low on disk space — try again later.".
+    UploadLowDisk,
+    /// "The server could not store that. Try again.".
+    UploadNotStored,
+    /// "The upload took too long for this connection. Try a smaller file or a faster network.".
+    UploadTimedOut,
+    /// "The server is temporarily unavailable. Try again.".
+    UploadServerUnavailable,
+    /// "Your session has expired — sign in again.".
+    UploadSessionExpired,
+    /// "Connection problem".
+    UploadNoConnection,
+    /// "The file could not be read.".
+    UploadUnreadable,
+    /// "Cancel upload".
+    UploadCancel,
+    /// "Retry".
+    UploadRetry,
+    /// "Uploading 1 file".
+    UploadingOne,
+    /// "Uploading {count} files".
+    UploadingMany,
 }
 
 fn english(key: Key) -> &'static str {
@@ -1912,6 +1970,43 @@ fn english(key: Key) -> &'static str {
             "{name} can no longer message you on this server, and this request is removed. They are not told now, but if they message you again they will see it wasn't sent. You can unblock them later."
         }
         Key::RequestBlockConfirm => "Block",
+        Key::AttachFile => "Attach file",
+        Key::AttachUnavailable => "File uploads not available",
+        Key::AttachServerDisabled => "Uploads are disabled on this server",
+        Key::AttachNotAllowed => "You can't attach files in this channel",
+        Key::AttachRemove => "Remove attachment {filename}",
+        Key::AttachMarkSpoiler => "Mark as spoiler",
+        Key::AttachDismiss => "Dismiss",
+        Key::AttachRemoveFile => "Remove",
+        Key::ComposerWithFiles => "Add a message (Enter sends when uploads finish)",
+        Key::DropToUpload => "Drop to upload to {target}",
+        Key::DropLimits => "Up to {max} files, {limit} MB each on this server",
+        Key::UploadTooLarge => "File too large: {filename} exceeds {limit} MB limit",
+        Key::UploadTypeBlocked => {
+            "{filename} can't be uploaded: this server doesn't allow .{ext} files"
+        }
+        Key::UploadTypeNotAccepted => {
+            "{filename} can't be uploaded: this server only accepts certain file types"
+        }
+        Key::UploadTooMany => "You can attach at most {max} files to a message",
+        Key::UploadFailedDetail => "Upload failed: {detail}",
+        Key::UploadNotAttached => {
+            "Some files weren't sent \u{2014} send again to attach them, or remove them"
+        }
+        Key::UploadQuotaFull => "Your storage is full \u{2014} delete files or ask a server admin.",
+        Key::UploadLowDisk => "The server is low on disk space \u{2014} try again later.",
+        Key::UploadNotStored => "The server could not store that. Try again.",
+        Key::UploadTimedOut => {
+            "The upload took too long for this connection. Try a smaller file or a faster network."
+        }
+        Key::UploadServerUnavailable => "The server is temporarily unavailable. Try again.",
+        Key::UploadSessionExpired => "Your session has expired \u{2014} sign in again.",
+        Key::UploadNoConnection => "Connection problem",
+        Key::UploadUnreadable => "The file could not be read.",
+        Key::UploadCancel => "Cancel upload",
+        Key::UploadRetry => "Retry",
+        Key::UploadingOne => "Uploading 1 file",
+        Key::UploadingMany => "Uploading {count} files",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }

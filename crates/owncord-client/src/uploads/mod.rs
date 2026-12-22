@@ -39,7 +39,9 @@ use owncord_transport::UploadError;
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
-pub use file::{UploadData, UploadFile, is_spoiler_name};
+pub use file::{
+    UploadData, UploadFile, are_files, files_of_uri_list, has_preview, is_spoiler_name,
+};
 use file::{refused_extension, toggled_spoiler_name, trusted_for_ms};
 use send::Send;
 
@@ -60,6 +62,14 @@ const PAUSE_BOUNDS: (Duration, Duration) = (Duration::from_secs(1), Duration::fr
 /// One file of a draft or of a message on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UploadId(u64);
+
+#[cfg(feature = "test-support")]
+impl UploadId {
+    /// An id for a fake of the uploads.
+    pub fn fake(n: u64) -> Self {
+        Self(n)
+    }
+}
 
 /// Why a file has no upload.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -151,6 +161,15 @@ pub enum AddRefusal {
     TooMany,
 }
 
+/// Whether files are on their way ([`Uploads::running`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Running {
+    /// Files of a draft.
+    pub drafts: bool,
+    /// Files of a sent message.
+    pub messages: bool,
+}
+
 /// Why [`Uploads::send`] left the draft as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SendRefusal {
@@ -226,6 +245,18 @@ impl Item {
                 Status::Done { .. } => UploadState::Done,
                 Status::Failed(f) => UploadState::Failed(f.clone()),
             },
+        }
+    }
+
+    /// Why `policy` does not take the file, as far as its size is known.
+    fn refused_by(&self, policy: &UploadPolicy) -> Option<UploadFailure> {
+        let size = self.file.data.known_size().unwrap_or(self.total);
+        let max = policy.max_upload_bytes;
+        match refused_extension(&self.file.name, policy) {
+            Some(extension) => Some(UploadFailure::BlockedType { extension }),
+            // `0`: no uploads at all, which is no matter of size.
+            None if max > 0 && size > max => Some(UploadFailure::TooLarge { max }),
+            None => None,
         }
     }
 
@@ -634,6 +665,61 @@ impl Uploads {
         drop(sessions);
         self.inner.tick();
         Ok(id)
+    }
+
+    /// Holds every file not sent yet against `policy`, the server's new one:
+    /// a file it refuses now fails and is withdrawn from the server, and one
+    /// of a draft that only the old one refused goes up.
+    pub fn apply_policy(&self, session: SessionId, policy: &UploadPolicy) {
+        let mut sessions = self.inner.lock();
+        let Some(live) = sessions.get_mut(&session) else {
+            return;
+        };
+        let (mut gone, mut again) = (Vec::new(), Vec::new());
+        for (id, item) in &mut live.items {
+            if item.send.is_some_and(|s| send::released(&live.sends, s)) {
+                continue;
+            }
+            item.trusted_ms = trusted_for_ms(policy);
+            if policy.max_upload_bytes > 0 {
+                item.max_bytes = policy.max_upload_bytes;
+            }
+            let was_refused = matches!(
+                &item.status,
+                Status::Failed(UploadFailure::TooLarge { .. } | UploadFailure::BlockedType { .. })
+            );
+            match item.refused_by(policy) {
+                Some(why) => {
+                    gone.extend(item.stop());
+                    item.status = Status::Failed(why);
+                }
+                None if was_refused && item.send.is_none() => again.push(*id),
+                // The user retries a sent message.
+                None if was_refused => item.status = Status::Failed(UploadFailure::Cancelled),
+                None => {}
+            }
+        }
+        self.inner.withdraw(live, gone);
+        for id in again {
+            self.inner.start(session, live, id, None);
+        }
+        drop(sessions);
+        self.inner.tick();
+    }
+
+    /// Whether files of drafts and of sent messages are on their way, in any
+    /// session: what a view that shows progress has to redraw.
+    pub fn running(&self) -> Running {
+        let mut running = Running::default();
+        for item in self.inner.lock().values().flat_map(|l| l.items.values()) {
+            if matches!(item.status, Status::Uploading) {
+                match item.send {
+                    Some(_) => running.messages = true,
+                    None => running.drafts = true,
+                }
+            }
+        }
+        running
     }
 
     /// The files in the draft of `channel`, in the order they were added.

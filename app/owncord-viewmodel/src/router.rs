@@ -250,7 +250,12 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
+                    let uploads = self.policies(session).upload != policies.upload;
                     self.policies.insert(session, Arc::clone(policies));
+                    // The composers follow the upload policy.
+                    if uploads {
+                        self.servers.update(cx, |_, cx| cx.notify());
+                    }
                     // Embeds under messages follow the link-card switch.
                     if cards {
                         for (key, w) in &self.windows {

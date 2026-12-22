@@ -2,9 +2,11 @@
 //! client (J3vb/OwnCord, `Client/src/features/messaging/attachmentTtl.ts`,
 //! `spoilerAttachment.ts` and `composer/inputShared.ts`).
 
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::images::{DecodedImage, Fit, decode};
 use owncord_proto::payloads::UploadPolicy;
 use owncord_transport::{UploadBody, UploadError, upload_name};
 
@@ -15,6 +17,10 @@ const SPOILER_PREFIX: &str = "SPOILER_";
 /// How long an unsent upload is trusted when the server does not say: a
 /// margin under the hour after which an older server deletes it.
 const DEFAULT_TRUSTED_MS: u64 = 50 * 60 * 1000;
+
+/// The largest local picture that gets a preview (the current client's
+/// `MAX_IMAGE_PREVIEW_BYTES`).
+const MAX_PREVIEW_BYTES: u64 = 15 * 1024 * 1024;
 
 /// The bytes of a file: on disk, or in memory (a pasted picture).
 #[derive(Clone, PartialEq, Eq)]
@@ -42,6 +48,35 @@ impl UploadData {
             Self::Path(_) => None,
             Self::Bytes(b) => u64::try_from(b.len()).ok(),
         }
+    }
+
+    /// The picture in it, scaled down to `fit`, within the limits of
+    /// [`decode`]; `None` when it holds none, or one over 15 MiB. Reads and
+    /// decodes in place: call it off the UI thread.
+    pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
+        let from_disk;
+        let bytes: &[u8] = match self {
+            Self::Bytes(b) => b,
+            Self::Path(path) => {
+                // Asked before opening: opening a pipe waits for its writer.
+                let meta = std::fs::metadata(path).ok()?;
+                if !meta.is_file() || meta.len() > MAX_PREVIEW_BYTES {
+                    return None;
+                }
+                let mut all = Vec::new();
+                std::fs::File::open(path)
+                    .ok()?
+                    .take(MAX_PREVIEW_BYTES)
+                    .read_to_end(&mut all)
+                    .ok()?;
+                from_disk = all;
+                &from_disk
+            }
+        };
+        if u64::try_from(bytes.len()).ok()? > MAX_PREVIEW_BYTES {
+            return None;
+        }
+        decode(bytes, Some(fit)).ok()
     }
 
     pub(super) async fn open(&self) -> Result<UploadBody, UploadError> {
@@ -72,6 +107,38 @@ impl UploadFile {
             data: UploadData::Path(path),
         })
     }
+}
+
+/// The local files `text` names when it is a list of `file://` addresses, one
+/// per line: what some Linux file managers copy as text. `None` for any
+/// other text, plain paths included, which a user may well mean as text.
+pub fn files_of_uri_list(text: &str) -> Option<Vec<PathBuf>> {
+    let files: Vec<PathBuf> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let url = url::Url::parse(l).ok().filter(|u| u.scheme() == "file")?;
+            url.to_file_path().ok()
+        })
+        .collect::<Option<_>>()?;
+    (!files.is_empty()).then_some(files)
+}
+
+/// Whether every one of `paths` is a file here. Asks the disk: call it off
+/// the UI thread.
+pub fn are_files(paths: &[PathBuf]) -> bool {
+    paths.iter().all(|p| p.is_file())
+}
+
+/// Whether a file named `name` may have an [`UploadData::preview`]; its
+/// bytes decide.
+pub fn has_preview(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
 }
 
 /// Whether `name` marks its file as a spoiler (the prefix alone does not).
@@ -160,6 +227,50 @@ mod tests {
         assert_eq!(trusted_for_ms(&policy(&[], &[], Some(0))), 3_000_000);
         assert_eq!(trusted_for_ms(&policy(&[], &[], Some(3600))), 3_000_000);
         assert_eq!(trusted_for_ms(&policy(&[], &[], Some(86_400))), 72_000_000);
+    }
+
+    #[test]
+    fn a_preview_fits_its_box_and_has_a_size_limit() {
+        let fit = Fit {
+            width: 8,
+            height: 8,
+        };
+        let png = crate::images::encode_png(32, 16, &[255; 32 * 16 * 4]).unwrap();
+        let path = std::env::temp_dir().join(format!("oc-preview-{}.png", std::process::id()));
+        std::fs::write(&path, &png).unwrap();
+        for data in [
+            UploadData::Path(path.clone()),
+            UploadData::Bytes(png.clone().into()),
+        ] {
+            let image = data.preview(fit).unwrap();
+            assert_eq!((image.width(), image.height()), (8, 4));
+        }
+        let mut large = png;
+        large.resize(15 * 1024 * 1024 + 1, 0);
+        std::fs::write(&path, &large).unwrap();
+        assert!(UploadData::Path(path.clone()).preview(fit).is_none());
+        assert!(UploadData::Bytes(large.into()).preview(fit).is_none());
+        assert!(are_files(std::slice::from_ref(&path)));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!are_files(std::slice::from_ref(&path)));
+        assert!(UploadData::Path(path).preview(fit).is_none());
+        assert!(has_preview("a.PNG") && !has_preview("a.svg") && !has_preview("png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_list_of_file_addresses_names_files() {
+        let files = files_of_uri_list("file:///tmp/a%20b.png\r\nfile:///tmp/c.txt\n");
+        let want = ["/tmp/a b.png", "/tmp/c.txt"].map(PathBuf::from);
+        assert_eq!(files.as_deref(), Some(want.as_slice()));
+        for text in [
+            "",
+            "/tmp/a.png",
+            "file:///tmp/a\nhello",
+            "https://e.example",
+        ] {
+            assert_eq!(files_of_uri_list(text), None, "{text}");
+        }
     }
 
     #[test]

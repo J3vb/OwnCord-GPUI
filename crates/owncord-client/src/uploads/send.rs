@@ -4,6 +4,7 @@
 //! is released at most once. Ported from the current client (J3vb/OwnCord,
 //! `Client/src/features/messaging/sendQueue.ts`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,6 +49,11 @@ pub(super) fn find(live: &Live, message: ClientMessageId) -> Option<u64> {
         .iter()
         .find(|(_, s)| s.message == Some(message) && s.phase != Phase::Released)
         .map(|(id, _)| *id)
+}
+
+/// Whether `send` is with the outbox.
+pub(super) fn released(sends: &BTreeMap<u64, Send>, send: u64) -> bool {
+    sends.get(&send).is_some_and(|s| s.phase == Phase::Released)
 }
 
 impl Inner {
@@ -399,8 +405,8 @@ impl Uploads {
     }
 
     /// Uploads what a failed or cancelled message still misses, and sends
-    /// it then. `false` when it did not fail for its files: then the outbox
-    /// retries it ([`SessionCommand::Retry`]).
+    /// it then. `false` when it did not fail for its files: then
+    /// [`Uploads::resend`] asks the outbox.
     pub fn retry_send(&self, session: SessionId, message: ClientMessageId) -> bool {
         self.with_send(session, message, |inner, live, send| {
             let Some(s) = live
@@ -414,6 +420,33 @@ impl Uploads {
             inner.refresh_send(session, live, send);
             true
         })
+    }
+
+    /// The user's Retry on a failed message with files, whatever it failed
+    /// for; the outcome shows through its row. `false` when the session
+    /// could not be asked.
+    pub fn resend(&self, session: SessionId, message: ClientMessageId) -> bool {
+        self.retry_send(session, message)
+            || self.command(
+                session,
+                SessionCommand::Retry {
+                    id: message,
+                    reply: oneshot::channel().0,
+                },
+            )
+    }
+
+    /// Drops a failed message; what the server has of its files is
+    /// withdrawn. `false` when the session could not be asked.
+    pub fn discard_send(&self, session: SessionId, message: ClientMessageId) -> bool {
+        self.command(session, SessionCommand::Discard { id: message })
+    }
+
+    fn command(&self, session: SessionId, command: SessionCommand) -> bool {
+        self.inner
+            .lock()
+            .get(&session)
+            .is_some_and(|live| live.session.command(command).is_ok())
     }
 
     fn with_send(

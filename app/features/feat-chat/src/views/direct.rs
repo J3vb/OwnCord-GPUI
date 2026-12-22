@@ -24,6 +24,7 @@ use super::dm_resize::{Drag, Handle, PopupSize};
 use super::messages::{Names, TypingLine, TypingPane};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
+use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
 /// The DM tabs, the Direct button and what opens from them.
@@ -37,6 +38,8 @@ pub struct DirectDock {
     /// The mentions and the reply of the draft the popup took over from the
     /// main chat, where the popup shows neither (its text is unused).
     pub(super) carried: owncord_viewmodel::Draft,
+    /// Its box with its files (UI-23).
+    pub(super) tray: Entity<UploadTray>,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     pub(super) popup: Option<PopupWindow>,
@@ -131,8 +134,13 @@ impl DirectDock {
             let models = models.clone();
             cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
         };
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            cx.new(|cx| UploadTray::new(models, composer, Pane::Dm, window, cx))
+        };
         let mut dock = Self {
             models,
+            tray,
             chat,
             shell,
             composer,
@@ -180,6 +188,11 @@ impl DirectDock {
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
         &self.composer
+    }
+
+    /// The popup's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
     }
 
     /// Whether the "+N" menu is open (tests).

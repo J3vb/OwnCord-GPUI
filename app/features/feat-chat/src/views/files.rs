@@ -50,7 +50,7 @@ pub(crate) fn cards(
     Some(out.into_any_element())
 }
 
-fn kind_icon(k: FileKind) -> IconName {
+pub(crate) fn kind_icon(k: FileKind) -> IconName {
     match k {
         FileKind::Archive => IconName::FileArchive,
         FileKind::Document => IconName::FileText,

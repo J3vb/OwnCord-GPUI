@@ -14,6 +14,7 @@
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use image::codecs::bmp::BmpDecoder;
 use image::codecs::gif::GifDecoder;
 use image::codecs::jpeg::JpegDecoder;
 use image::codecs::png::PngDecoder;
@@ -279,6 +280,20 @@ pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A bitmap from this device's clipboard as a PNG, within the limits of
+/// [`decode`]; `None` when it is none or too large. BMP is not among the
+/// formats [`decode`] takes, so nothing from a server gets here.
+pub fn bmp_to_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let decoder = BmpDecoder::new(Cursor::new(bytes)).ok()?;
+        let image = still(decoder, false).ok()?;
+        let mut out = Cursor::new(Vec::new());
+        image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        Some(out.into_inner())
+    }))
+    .ok()?
+}
+
 fn fail(e: image::ImageError) -> DecodeFailure {
     match e {
         image::ImageError::Limits(_) => DecodeFailure::TooLarge,
@@ -295,6 +310,23 @@ mod tests {
     use image::codecs::png::PngEncoder;
     use image::codecs::webp::WebPEncoder;
     use image::{ExtendedColorType, ImageEncoder, Rgba};
+
+    #[test]
+    fn a_clipboard_bitmap_becomes_a_png() {
+        let mut bmp = Cursor::new(Vec::new());
+        red(3, 2)
+            .write_to(&mut bmp, image::ImageFormat::Bmp)
+            .unwrap();
+        let bmp = bmp.into_inner();
+        assert_eq!(decode(&bmp, None).err(), Some(DecodeFailure::Unsupported));
+        let png = decode(&bmp_to_png(&bmp).unwrap(), None).unwrap();
+        assert_eq!(
+            (png.format, png.width(), png.height()),
+            (ImageFormat::Png, 3, 2)
+        );
+        assert!(bmp_to_png(&bmp[..20]).is_none());
+        assert!(bmp_to_png(b"BM").is_none());
+    }
 
     fn red(w: u32, h: u32) -> RgbaImage {
         RgbaImage::from_pixel(w, h, Rgba([255, 0, 0, 255]))

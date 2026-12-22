@@ -11,6 +11,7 @@ pub mod clips;
 pub mod downloads;
 pub mod external;
 pub mod pictures;
+pub mod uploads;
 pub mod views;
 
 use std::rc::Rc;
@@ -28,6 +29,7 @@ pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
+pub use uploads::{UploadActions, init_uploads};
 pub use views::shell::ServerShell;
 
 /// Why a message was not taken for sending. The composer keeps its text

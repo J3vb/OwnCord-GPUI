@@ -4094,3 +4094,6 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
 
 #[path = "shell/rows.rs"]
 mod rows;
+
+#[path = "shell/uploads.rs"]
+mod uploads;

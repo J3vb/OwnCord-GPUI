@@ -22,6 +22,7 @@ use super::direct::DirectDock;
 use super::dm_data::{chat_line, dm_title};
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::rich::NameIndex;
+use super::upload_tray::FileSend;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -69,6 +70,7 @@ impl DirectDock {
         drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
@@ -160,6 +162,7 @@ impl DirectDock {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        media.extend(crate::uploads::follow_rows(&list, cx));
         // A new list opens at the live edge.
         self.set_dm_at_bottom(true, cx);
         self.popup = Some(PopupWindow {
@@ -170,7 +173,9 @@ impl DirectDock {
             _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
+        let key = DraftKey { session, channel };
+        let draft = drafts.update(cx, |d, _| d.take(key));
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         if !draft.text.is_empty() {
             self.composer.insert(&draft.text, window, cx);
             self.own_typing.put(&draft.text);
@@ -224,11 +229,9 @@ impl DirectDock {
             return;
         };
         let name = dm_title(self.models.read(cx), session, channel, cx).unwrap_or_default();
-        self.composer.set_placeholder(
-            Text::new(Key::ComposerPlaceholderDm).arg("name", name),
-            window,
-            cx,
-        );
+        let text = Text::new(Key::ComposerPlaceholderDm).arg("name", name);
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text (Enter), as the main pane does.
@@ -242,10 +245,20 @@ impl DirectDock {
         };
         let (session, channel) = (open.session, open.channel);
         let text = apply_picked_mentions(&self.composer.value(cx), &self.carried.picks);
-        if text.trim().is_empty() || message_too_long(&text) {
+        if message_too_long(&text) {
             return;
         }
-        if self.chat.send_message(session, channel, text, cx).is_ok() {
+        let files = self
+            .tray
+            .update(cx, |t, cx| t.send(&text, None, window, cx));
+        let sent = match files {
+            FileSend::Sent => true,
+            FileSend::NoFiles if !text.trim().is_empty() => {
+                self.chat.send_message(session, channel, text, cx).is_ok()
+            }
+            FileSend::NoFiles | FileSend::Kept => false,
+        };
+        if sent {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.carried = Draft::default();
@@ -378,8 +391,9 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .child(self.composer.render("dm-composer".into())),
+                        .child(self.tray.clone()),
                 )
+                .child(self.tray.read(cx).zone())
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),
         )

@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use owncord_client::types::{UploadError, UploadPolicy};
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, Uploads,
+    AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure, UploadFile,
+    UploadId, UploadItem, UploadState, Uploads,
 };
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind};
 use owncord_core::{
@@ -320,6 +320,53 @@ async fn refusals_are_told_apart() {
         r.up.add(nowhere, ch(1), file("a.png"), &policy(), None),
         Err(AddRefusal::NoSession)
     );
+}
+
+/// A new policy of the server holds for the files not sent yet: one it
+/// refuses now fails and leaves the server, also one of a sent message that
+/// waits, and one that is allowed again goes up.
+#[tokio::test(start_paused = true)]
+async fn a_new_policy_holds_for_files_not_sent_yet() {
+    let mut r = Rig::new().await;
+    r.add("a.png");
+    r.add("b.zip");
+    r.uploaded().await;
+    let no_zip = UploadPolicy {
+        blocked_extensions: vec!["zip".into()],
+        ..policy()
+    };
+    r.up.apply_policy(r.sid, &no_zip);
+    let blocked = UploadState::Failed(UploadFailure::BlockedType {
+        extension: "zip".into(),
+    });
+    assert_eq!(r.states(), [UploadState::Done, blocked.clone()]);
+    until("withdrawn", || r.server.withdrawn_uploads() == ["upload-2"]).await;
+    assert_eq!(
+        r.up.send(r.sid, ch(1), String::new(), None).unwrap_err(),
+        SendRefusal::FailedFile
+    );
+
+    r.up.apply_policy(r.sid, &policy());
+    r.uploaded().await;
+    assert_eq!(r.up.running(), Running::default());
+
+    r.server.script_uploads([UploadFault::HoldBody]);
+    r.add("c.png");
+    let m = r.send("hi").await;
+    until("running", || r.up.running().messages).await;
+    assert!(!r.up.running().drafts);
+    r.up.apply_policy(r.sid, &no_zip);
+    r.delivery(m, RowState::Failed(FailReason::UploadFailed))
+        .await;
+    assert_eq!(r.up.sending(r.sid, m)[1].state, blocked);
+    assert_eq!(r.sent(), 0);
+
+    // Allowed again: the user's Retry sends it.
+    r.up.apply_policy(r.sid, &policy());
+    assert!(r.up.resend(r.sid, m));
+    r.delivery(m, RowState::Delivered).await;
+    assert_eq!(r.sent(), 1);
+    assert!(r.up.discard_send(r.sid, m), "nothing is left to discard");
 }
 
 /// Ten uploads run at once; the rest wait for a place.

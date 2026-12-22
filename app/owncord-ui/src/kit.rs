@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, WindowOptions,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Subscription, Task, Window, WindowOptions,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
@@ -79,7 +79,9 @@ gpui_kit::assets::icon_assets!(
         Timer,
         Funnel,
         ZoomIn,
-        ZoomOut
+        ZoomOut,
+        Paperclip,
+        Upload
     ]
 );
 
@@ -160,6 +162,12 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;
     k.secondary_foreground = c.text_normal;
+    // The kit's plain button (`ButtonKind::Secondary`) has its own colours
+    // (G-572).
+    k.button = c.bg_input;
+    k.button_hover = c.bg_active;
+    k.button_active = c.bg_active;
+    k.button_foreground = c.text_normal;
     k.button_secondary = c.bg_input;
     k.button_secondary_hover = c.bg_active;
     k.button_secondary_active = c.bg_active;
@@ -542,6 +550,23 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        Self::framed(id, Textarea::new(&self.state))
+    }
+
+    /// As [`Self::render`], with `end` px kept free at the box's right end
+    /// for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// picture, copied files): `true` takes it, `false` pastes its text.
+    pub fn render_with(
+        &self,
+        id: ElementId,
+        end: Pixels,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let field = Textarea::new(&self.state).on_paste(on_paste).pr(end);
+        Self::framed(id, field)
+    }
+
+    fn framed(id: ElementId, field: Textarea) -> gpui::Stateful<gpui::Div> {
         gpui::div()
             .id(id)
             .w_full()
@@ -556,7 +581,7 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state))
+            .child(field)
     }
 
     /// The element of a field made with [`Self::area`].
@@ -859,4 +884,22 @@ pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::An
 /// An icon element.
 pub fn icon(name: IconName) -> KitIcon {
     KitIcon::new(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kit's plain button reads fields of its own (G-572).
+    #[gpui::test]
+    fn a_neutral_button_has_the_theme_colours(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            let c = Theme::of(cx).colors;
+            let k = gpui_kit::component::Theme::global(cx);
+            assert_eq!(k.tokens.button, c.bg_input.into());
+            assert_eq!(k.tokens.button_hover, c.bg_active.into());
+            assert_eq!(k.button_foreground, c.text_normal);
+        });
+    }
 }
