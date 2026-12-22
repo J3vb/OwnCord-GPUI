@@ -271,6 +271,18 @@ pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 pub const EMBEDS: &str = "text_images.embeds";
 /// `text_images.inline_media`: linked images drawn in the chat.
 pub const INLINE_MEDIA: &str = "text_images.inline_media";
+/// `voice.input_mode`: when the microphone sends, [`VOICE_ACTIVITY`] or
+/// [`PUSH_TO_TALK`].
+pub const INPUT_MODE: &str = "voice.input_mode";
+/// [`INPUT_MODE`]: while the user speaks.
+pub const VOICE_ACTIVITY: &str = "voice_activity";
+/// [`INPUT_MODE`]: while the push-to-talk key is down.
+pub const PUSH_TO_TALK: &str = "push_to_talk";
+/// `voice.push_to_talk_key`, as a Windows virtual-key code; 0 is no key.
+pub const PUSH_TO_TALK_KEY: &str = "voice.push_to_talk_key";
+/// `voice.push_to_talk_release_ms`: how long the microphone keeps sending
+/// after the key goes up.
+pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
 /// `voice.mute_key`: with Ctrl+Shift, as a Windows virtual-key code.
 pub const MUTE_KEY: &str = "voice.mute_key";
 /// `voice.deafen_key`: as [`MUTE_KEY`].
@@ -565,6 +577,30 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.inline_media",
                 &["pictures", "photos", "gif"],
+            ),
+            def(
+                INPUT_MODE,
+                Voice,
+                Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
+                text(VOICE_ACTIVITY),
+                "settings.input_mode",
+                &["push to talk", "ptt", "voice activity"],
+            ),
+            def(
+                PUSH_TO_TALK_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.push_to_talk_key",
+                &["ptt", "shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                PUSH_TO_TALK_RELEASE_MS,
+                Voice,
+                Int { min: 0, max: 2000 },
+                SettingValue::Int(20),
+                "settings.push_to_talk_release",
+                &["ptt", "delay"],
             ),
             def(
                 MUTE_KEY,

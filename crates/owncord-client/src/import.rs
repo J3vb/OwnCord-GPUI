@@ -482,6 +482,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
         Some(SettingValue::Int(i64::from(key.vk())))
     };
+    // A saved key without a saved mode means push-to-talk there.
+    let talk_key = pref("pttVk")
+        .and_then(|v| i32::try_from(v.as_i64()?).ok())
+        .and_then(owncord_platform::global_keys::KeyCode::push_to_talk);
+    let input_mode = match pref("inputMode").as_ref().and_then(|v| v.as_str()) {
+        Some("vad") => Some(registry::VOICE_ACTIVITY),
+        Some("ptt") => Some(registry::PUSH_TO_TALK),
+        _ => talk_key.map(|_| registry::PUSH_TO_TALK),
+    };
     let text = |v: &str| SettingValue::Text(Arc::from(v));
     let theme = prefs
         .get(THEME_KEY)
@@ -573,6 +582,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             flag("enhancedNoiseSuppression"),
         ),
         ("voice.auto_gain", flag("autoGainControl")),
+        ("voice.input_mode", input_mode.map(text)),
+        (
+            "voice.push_to_talk_key",
+            talk_key.map(|k| SettingValue::Int(i64::from(k.vk()))),
+        ),
+        (
+            "voice.push_to_talk_release_ms",
+            number("pttReleaseDelayMs", 0.0, 2000.0).map(int),
+        ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
         ("notifications.desktop", flag("desktopNotifications")),
@@ -1239,6 +1257,8 @@ mod tests {
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
+            ("owncord:settings:pttVk", "5"),
+            ("owncord:settings:pttReleaseDelayMs", "9000"),
             ("owncord:settings:globalMuteVk", "27"),
             ("owncord:settings:globalDeafenVk", "119"),
         ]
@@ -1253,6 +1273,12 @@ mod tests {
                 ("appearance.large_font", SettingValue::Bool(true)),
                 ("text_images.embeds", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
+                (
+                    "voice.input_mode",
+                    SettingValue::Text(Arc::from("push_to_talk"))
+                ),
+                ("voice.push_to_talk_key", SettingValue::Int(5)),
+                ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
             ]
         );
