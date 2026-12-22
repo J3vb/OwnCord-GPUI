@@ -404,16 +404,17 @@ impl MessageList {
         );
     }
 
-    /// Goes back to where a reader left the conversation. Returns `false`,
-    /// moving nothing, when that row is not held any more.
+    /// Goes back to where a reader left the conversation, or to the nearest
+    /// newer row when that one is not held any more. Returns `false`, moving
+    /// nothing, when nothing that new is held.
     pub fn return_to(&mut self, anchor: Anchor, cx: &mut Context<Self>) -> bool {
-        let Some(item_ix) = self.keys.iter().position(|k| *k == anchor.key) else {
+        let Some((item_ix, offset_in_item)) = self.place_of(anchor) else {
             return false;
         };
         self.to_end = false;
         self.list.scroll_to(ListOffset {
             item_ix,
-            offset_in_item: anchor.offset,
+            offset_in_item,
         });
         let view = self.viewport();
         self.check_edges(view, cx);
@@ -604,18 +605,23 @@ impl MessageList {
         }
     }
 
+    /// Where the list stands for `anchor`: its row, else the nearest newer.
+    fn place_of(&self, anchor: Anchor) -> Option<(usize, Pixels)> {
+        let keys = &self.keys;
+        keys.iter()
+            .position(|k| *k == anchor.key)
+            .map(|ix| (ix, anchor.offset))
+            .or_else(|| {
+                let newer = keys.iter().position(|k| *k > anchor.key);
+                newer.map(|ix| (ix, px(0.)))
+            })
+    }
+
     /// After a reset: back to the anchored message, or the nearest newer
     /// one when it is gone; to the live edge when there was no anchor or
     /// nothing newer is held.
     fn restore(&mut self, anchor: Option<Anchor>) {
-        let keys = &self.keys;
-        let target = anchor.and_then(|a| {
-            keys.iter()
-                .position(|k| *k == a.key)
-                .map(|ix| (ix, a.offset))
-                .or_else(|| keys.iter().position(|k| *k > a.key).map(|ix| (ix, px(0.))))
-        });
-        match target {
+        match anchor.and_then(|a| self.place_of(a)) {
             // `scroll_to` pauses following and keeps Tail mode, so reaching
             // the bottom again resumes it.
             Some((item_ix, offset_in_item)) => {

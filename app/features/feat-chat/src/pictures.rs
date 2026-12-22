@@ -79,6 +79,16 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
     });
 }
 
+/// Keeps half as many decoded pictures while the main window cannot be
+/// seen (section 4.8), and as many as before once it can.
+pub fn set_pictures_in_view(visible: bool, cx: &mut App) {
+    if let Some(p) = cx.try_global::<Pictures>() {
+        let full = ImageStoreConfig::default().cache_bytes;
+        p.store
+            .set_cache_bytes(if visible { full } else { full / 2 });
+    }
+}
+
 impl Pictures {
     /// The tick to observe, if the store runs.
     pub fn tick(cx: &App) -> Option<Entity<PictureTick>> {
