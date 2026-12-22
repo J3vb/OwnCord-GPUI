@@ -14,7 +14,7 @@ use owncord_client::types::{RoleId, RoleRow};
 use crate::member_list::Member;
 
 /// Which group.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKind {
     /// A hoisted role from the role list.
     Role(RoleId),

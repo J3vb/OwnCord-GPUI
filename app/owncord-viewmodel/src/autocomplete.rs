@@ -211,7 +211,9 @@ fn by_rank(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
         (Some(x), Some(y)) if x != y => x.cmp(&y),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
-        _ => a.1.cmp(&b.1).then_with(|| a.2.name.cmp(&b.2.name)),
+        _ => (a.1.cmp(&b.1))
+            .then_with(|| a.2.name.cmp(&b.2.name))
+            .then_with(|| a.2.id.cmp(&b.2.id)),
     }
 }
 

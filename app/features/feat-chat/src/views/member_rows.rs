@@ -20,7 +20,7 @@ use super::virtual_rows::VirtualRows;
 
 /// A row's identity: a header, or a member under it. Somebody who moves to
 /// another group is another row.
-#[derive(PartialEq)]
+#[derive(PartialEq, Eq, Hash)]
 struct Key {
     session: Option<SessionId>,
     group: GroupKind,

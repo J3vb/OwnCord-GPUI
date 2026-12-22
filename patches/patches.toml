@@ -9,7 +9,7 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes"
 
 [[crate]]
 name = "gpui_platform_linux"

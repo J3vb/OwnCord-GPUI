@@ -106,6 +106,15 @@ impl Rig {
 /// the viewer; the search filters; one pick opens that DM and closes the
 /// picker, and no group is asked for.
 #[gpui::test]
+fn a_row_of_the_picker_fills_the_list(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.crowd(3);
+    r.open_picker();
+    let list = r.bounds("new-message-list").size.width;
+    assert!(r.bounds("new-message-pick-0").size.width > list * 0.9);
+}
+
+#[gpui::test]
 fn one_pick_opens_the_dm(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.click("direct-button");

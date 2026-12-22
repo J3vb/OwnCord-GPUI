@@ -1,3 +1,5 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a `list` keeps its row
+// heights as estimates when its width changes.
 //! A list element that can be used to render a large number of differently sized elements
 //! efficiently. Clients of this API need to ensure that elements outside of the scrolled
 //! area do not change their height for this element to function correctly. If your elements
@@ -1552,8 +1554,10 @@ impl Element for List {
             .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
         {
             let new_items = SumTree::from_iter(
+                // The old height is a good estimate until a row is drawn again;
+                // at none, a wheel up over those rows lands on the first one.
                 state.items.iter().map(|item| ListItem::Unmeasured {
-                    size_hint: None,
+                    size_hint: item.size_hint(),
                     focus_handle: item.focus_handle(),
                 }),
                 (),

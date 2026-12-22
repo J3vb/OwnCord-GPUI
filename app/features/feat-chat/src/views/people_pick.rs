@@ -301,6 +301,7 @@ impl PeoplePick {
             .id((id, i))
             .debug_selector(move || format!("{id}-pick-{i}"))
             .flex_none()
+            .w_full()
             .h(px(ROW_H))
             .px(t.space.s2)
             .flex()
