@@ -87,6 +87,18 @@ impl OverlayHost {
         }
     }
 
+    /// Closes the overlay showing `view`, wherever it is in the stack,
+    /// without calling its dismiss handler. Returns whether it was shown.
+    pub fn close_view(&mut self, view: gpui::EntityId, cx: &mut Context<Self>) -> bool {
+        let before = self.stack.len();
+        self.stack.retain(|o| o.view.entity_id() != view);
+        let closed = self.stack.len() != before;
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
     /// Closes every overlay.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.stack.is_empty() {

@@ -27,6 +27,7 @@ use owncord_viewmodel::media_layout::MAX_WIDTH;
 
 use super::external::{external_image, load_button};
 use super::shell::ServerShell;
+use super::viewer::Opener;
 use crate::ExternalContent;
 use crate::pictures::Pictures;
 
@@ -40,7 +41,8 @@ const PAD: f32 = 12.;
 /// The embeds under a row, or `None` when it has none. `server_builds` is
 /// the session's link-card policy; `server` gives its saved server's key,
 /// which items from other sites need (consent is per server), and is asked
-/// only when such an item is drawn.
+/// only when such an item is drawn, and `opener` what opens the viewer on
+/// an image link.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn embeds(
     session: SessionId,
@@ -49,6 +51,7 @@ pub(crate) fn embeds(
     message: &MessageRow,
     server_builds: bool,
     shell: &WeakEntity<ServerShell>,
+    opener: &dyn Fn() -> Opener,
     window: &Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -86,7 +89,7 @@ pub(crate) fn embeds(
                     continue;
                 };
                 Some(external_image(
-                    session, &k, at, &url, &host, shell, scale, cx,
+                    session, &k, at, &url, &host, shell, opener, scale, cx,
                 ))
             }
             Embed::SitePage { url, host } => {
