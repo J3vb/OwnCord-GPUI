@@ -56,6 +56,15 @@ pub fn banner_text(lost: Lost, now: Instant) -> BannerText {
             text: Text::new(Key::OfflineReconnecting).resolve(),
             retry_now: false,
         },
+        Lost::Unreadable { at } => {
+            let secs = seconds_left(at, now);
+            BannerText {
+                text: Text::new(Key::OfflineUnreadable)
+                    .arg("seconds", secs.to_string())
+                    .resolve(),
+                retry_now: secs > 0,
+            }
+        }
         Lost::Busy => BannerText {
             text: Text::new(Key::OfflineBusy).resolve(),
             retry_now: false,
@@ -134,7 +143,9 @@ impl Render for OfflineBanner {
         };
         let now = Instant::now();
         match lost {
-            Lost::Waiting { at, .. } => self.schedule_tick(at, now, cx),
+            Lost::Waiting { at, .. } | Lost::Unreadable { at } => {
+                self.schedule_tick(at, now, cx);
+            }
             Lost::Dialling | Lost::Busy => self.tick = None,
         }
         let banner = banner_text(lost, now);
@@ -208,5 +219,19 @@ mod tests {
         let b = banner_text(lost(0, true), now);
         assert_eq!(b.text.as_ref(), "Connection lost. Reconnecting…");
         assert!(!b.retry_now);
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_read_is_named_with_a_way_to_retry() {
+        let now = Instant::now();
+        let at = now + Duration::from_secs(8);
+        let b = banner_text(Lost::Unreadable { at }, now);
+        assert!(
+            b.text.contains("cannot read") && b.text.contains("8 s"),
+            "{}",
+            b.text
+        );
+        assert!(b.retry_now);
+        assert!(!banner_text(Lost::Unreadable { at: now }, now).retry_now);
     }
 }

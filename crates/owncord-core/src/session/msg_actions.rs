@@ -300,10 +300,16 @@ impl Task {
     }
 
     pub(super) fn on_reaction_update(&mut self, r: &ReactionUpdate) {
+        let Some(action) = r.action else {
+            // A change only a newer server knows: read the row's totals.
+            self.domain
+                .queue_recheck(WindowKey(r.channel_id), r.message_id);
+            return self.start_rechecks();
+        };
         let d = self.domain.apply_reaction_update(r);
         self.emit(d);
         if self.domain.me().is_some_and(|me| me.id == r.user_id) {
-            self.actions.reacted(r.message_id, &r.emoji, r.action);
+            self.actions.reacted(r.message_id, &r.emoji, action);
         } else if self.replay.resuming(self.clock.now_ms()) {
             // A replayed change may already be in a page read during the
             // gap: the row's totals are read again.

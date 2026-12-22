@@ -25,6 +25,7 @@ mod search;
 mod server;
 mod threads;
 mod voice;
+mod wire;
 
 pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
@@ -66,7 +67,9 @@ pub use presence::{
     UserStatus, WireActivity, WireListening,
 };
 pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
-pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
+pub use ready::{
+    Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
+};
 pub use rest::{
     AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
     ReactionUsers, RestError, RestUser, VerifyTotpRequest,
@@ -87,6 +90,7 @@ pub use voice::{
     VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
     VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
+pub use wire::Entries;
 
 use crate::{ClientMsgType, ServerMsgType};
 use secrecy::{ExposeSecret, SecretString};
