@@ -190,17 +190,6 @@ pub struct Held {
     pub deafen: bool,
 }
 
-impl Held {
-    /// `self` where `keys` still watches it.
-    pub(crate) fn of(self, keys: Watched) -> Self {
-        Self {
-            push_to_talk: self.push_to_talk && keys.push_to_talk.is_some(),
-            mute: self.mute && keys.mute.is_some(),
-            deafen: self.deafen && keys.deafen.is_some(),
-        }
-    }
-}
-
 /// Says `now` to whoever looks at `held`, if it changed.
 pub(crate) fn say_held(held: &watch::Sender<Held>, now: Held) {
     held.send_if_modified(|h| std::mem::replace(h, now) != now);

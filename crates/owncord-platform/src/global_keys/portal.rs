@@ -524,6 +524,17 @@ impl Worker {
     }
 }
 
+impl Held {
+    /// `self` where `keys` still watches it.
+    fn of(self, keys: Watched) -> Self {
+        Self {
+            push_to_talk: self.push_to_talk && keys.push_to_talk.is_some(),
+            mute: self.mute && keys.mute.is_some(),
+            deafen: self.deafen && keys.deafen.is_some(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
