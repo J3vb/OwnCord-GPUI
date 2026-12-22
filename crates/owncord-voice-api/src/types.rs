@@ -346,6 +346,14 @@ pub enum VoiceInboundEvent {
     Announce(PeerAnnounce),
     /// A wrapped room key for this client.
     Offer(PeerOffer),
+    /// `voice_speaking`: the ring a peer reports for itself; `None` hands it
+    /// back to the media server's detection.
+    Speaking {
+        /// The peer.
+        user: UserId,
+        /// Lit, dark or no verdict.
+        speaking: Option<bool>,
+    },
     /// The server's video upload cap in bits per second (`0` = none).
     VideoBitrateCap(u64),
 }
@@ -426,6 +434,16 @@ pub enum VoiceDirective {
         /// Volume.
         volume: PeerVolume,
     },
+    /// Local playback volumes of several peers at once: the ones saved for
+    /// the call's server, sent right after its `Connect`. They need not be
+    /// in the call; a peer not named plays at its last volume, or at
+    /// [`PeerVolume::DEFAULT`].
+    SetPeerVolumes {
+        /// The call.
+        owner: VoiceOwner,
+        /// Each peer's volume.
+        volumes: Arc<[(UserId, PeerVolume)]>,
+    },
     /// The user confirmed or removed one of `user`'s pinned keys: the engine
     /// re-reads the pins, re-checks the peer's announce, sends a new
     /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.
@@ -475,8 +493,9 @@ pub enum OutboundSignal {
         /// GCM IV (base64).
         iv: Arc<str>,
     },
-    /// `voice_speak`.
-    Speak(bool),
+    /// `voice_speak`: this client's own ring; `None` tells the others to go
+    /// back to the media server's detection.
+    Speak(Option<bool>),
     /// `voice_watch`: whose screen shares and music are watched.
     Watch {
         /// Watched screen sharers.
@@ -504,17 +523,42 @@ pub enum EngineState {
     Disconnected(DisconnectReason),
 }
 
-/// Periodic call statistics.
+/// Periodic call statistics, sent every two seconds while in the room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceStats {
-    /// Round trip to the media server, ms.
-    pub rtt_ms: u32,
-    /// Inbound packet loss, per mille.
+    /// Round trip to the media server, ms; `None` before the connection
+    /// measured one.
+    pub rtt_ms: Option<u32>,
+    /// Recent audio packet loss, per mille: the worse of what this client
+    /// receives and what the media server receives from it.
     pub packet_loss_permille: u16,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
-    /// Frames dropped late on the video path since the last report.
-    pub video_frames_dropped_late: u32,
+}
+
+/// How a device class does in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DeviceStatus {
+    /// Works again after [`DeviceStatus::Missing`] or
+    /// [`DeviceStatus::Failed`].
+    Working,
+    /// The device in use went away or kept stopping; another one took over.
+    Switched,
+    /// The OS lists no device of this kind.
+    Missing,
+    /// Devices are listed, but none can be used.
+    Failed,
+}
+
+/// A device class changed how it does, sent once per change. A call starts
+/// with every device assumed to work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DeviceReport {
+    /// Which class.
+    pub kind: DeviceKind,
+    /// How it does now.
+    pub status: DeviceStatus,
 }
 
 /// How far a peer's announce is trusted (shown next to the peer; never
@@ -587,9 +631,10 @@ pub enum VoiceError {
     /// End-to-end encryption failed.
     #[error("voice encryption failed: {0:?}")]
     E2ee(E2eeFailure),
-    /// A device could not be opened or was lost.
-    #[error("audio or video device error")]
-    Device,
+    /// The microphone could not be sent to the call. The engine tries again;
+    /// said once per run of failures.
+    #[error("the microphone could not be sent to the call")]
+    Microphone,
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,
@@ -612,6 +657,12 @@ pub enum VoiceOutputKind {
     Error(VoiceError),
     /// A peer's E2EE standing changed.
     Peer(PeerSecurity),
+    /// Everyone who speaks in the call now, this user included, by user id;
+    /// sent when it changes. A client drops it when the call leaves
+    /// [`EngineState::Connected`].
+    Speaking(Arc<[UserId]>),
+    /// A device class failed, was replaced or works again.
+    Device(DeviceReport),
 }
 
 /// One engine output, tagged with the call it belongs to.

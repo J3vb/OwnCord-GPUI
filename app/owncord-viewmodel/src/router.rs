@@ -412,7 +412,7 @@ impl ViewModels {
     }
 
     /// Rebuilds the tree's voice participants from its session's roster,
-    /// the member names and the user's own speaking ring; a session with no
+    /// the member names and who speaks in the held call; a session with no
     /// roster has nobody in voice. Returns whether the tree changed (the
     /// caller notifies).
     fn refresh_voice(&mut self, cx: &mut App) -> bool {
@@ -429,9 +429,8 @@ impl ViewModels {
                         .flatten()
                         .map(|m| Arc::clone(&m.name))
                 };
-                let me = self.me(session, cx);
                 let speaking = self.voice.read(cx).speaking(session);
-                roster.participants(name, me, speaking)
+                roster.participants(name, &speaking)
             }
             None => HashMap::new(),
         };
@@ -495,14 +494,14 @@ impl ViewModels {
     }
 
     /// Takes the client's call status at `now`: the voice panel and the
-    /// user's own speaking ring follow it. The tree is rebuilt only when
-    /// the ring changes.
+    /// speaking rings follow it. The tree is rebuilt only when a ring
+    /// changes.
     pub fn set_call_status(&mut self, status: CallStatus, now: Instant, cx: &mut App) {
         let ring = |m: &Self, cx: &App| {
             m.tree
                 .read(cx)
                 .session()
-                .is_some_and(|s| m.voice.read(cx).speaking(s))
+                .map(|s| m.voice.read(cx).speaking(s))
         };
         let before = ring(self, cx);
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
