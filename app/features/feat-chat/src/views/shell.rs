@@ -209,7 +209,7 @@ impl ServerShell {
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.tell_typing(cx),
+                ComposerEvent::Changed => this.composer_changed(cx),
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => match this.search_mode {
@@ -556,15 +556,19 @@ impl ServerShell {
         cx.notify();
     }
 
-    /// Tells the others the viewer types here, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
-            && let Some(open) = &self.open
+        if !self.own_typing.edited(&text) {
+            return;
+        }
+        if let Some(open) = &self.open
+            && !text.is_empty()
         {
             self.chat.typing(open.session, open.channel, cx);
         }
+        self.message_box.update(cx, |b, cx| b.keep_draft(cx));
     }
 
     fn show_window(
@@ -1228,6 +1232,28 @@ mod tests {
             _: &mut gpui::App,
         ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
             gpui::Task::ready(None)
+        }
+        fn retry_message(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ClientMessageId,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn discard_message(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ClientMessageId,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn keep_draft(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::SavedDraft,
+            _: &mut gpui::App,
+        ) {
         }
         fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
         fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}

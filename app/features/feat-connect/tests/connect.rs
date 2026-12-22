@@ -23,10 +23,10 @@ use gpui::{
 };
 use owncord_client::types::{
     ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind, Rev,
-    SecretString, SessionId, UnreadRow,
+    SavedDraft, SecretString, SessionId, UnreadRow,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_viewmodel::{Route, TimeZone, ViewModels};
+use owncord_viewmodel::{DraftKey, Route, TimeZone, ViewModels};
 
 #[derive(Default)]
 struct Fake {
@@ -211,6 +211,7 @@ fn connected() -> BackendStep {
         user_name: Some("alice".into()),
         user: None,
         last_channel: None,
+        drafts: Vec::new(),
     })
 }
 
@@ -774,6 +775,44 @@ fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
         e.map(|e| (e.unread, e.mentions))
     });
     assert_eq!(tab, Some((true, 2)));
+}
+
+/// The drafts the account's last session left are in place when the server
+/// opens, so the first composer shown can take its own back.
+#[gpui::test]
+fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let channel = ChannelId::new(3).unwrap();
+    let draft = SavedDraft {
+        text: "half a thought".into(),
+        ..SavedDraft::default()
+    };
+    let BackendStep::Connected(info) = connected() else {
+        unreachable!("connected() signs in");
+    };
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::Connected(SignedInfo {
+            drafts: vec![(channel, draft)],
+            ..info
+        })));
+    let (_, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let seen = Rc::new(RefCell::new(None));
+    let _watch = vcx.update(|_, cx| {
+        let nav = models.read(cx).navigator.clone();
+        let (models, seen) = (models.clone(), Rc::clone(&seen));
+        cx.observe(&nav, move |_, cx| {
+            let key = DraftKey {
+                session: session(),
+                channel,
+            };
+            let text = models.read(cx).drafts.read(cx).get(key).to_owned();
+            seen.borrow_mut().get_or_insert(text);
+        })
+    });
+    sign_in_by_keyboard(&mut vcx);
+    vcx.run_until_parked();
+    assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
 }
 
 /// UI-01: typing a different username, or a password, stops the saved

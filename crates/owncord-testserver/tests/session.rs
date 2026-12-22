@@ -19,12 +19,12 @@ use std::time::Duration;
 
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaView, HistorySource, ServerSession, SessionCommand,
-    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, TerminalReason,
-    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
+    ConnectionState, Connector, DeltaView, FailReason, HistorySource, MessageKey, RowState,
+    ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
+    TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
 };
 use owncord_proto::payloads::{UserStatus, VoiceSpeak};
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -119,6 +119,7 @@ impl Harness {
             profile_source: server.profile(),
             privacy_source: server.privacy(),
             warm: None,
+            unsent: None,
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),
             alerts: None,
@@ -863,6 +864,70 @@ async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
         1,
         "echo reconciled, no duplicate"
     );
+    h.finish().await;
+}
+
+/// A refused send stays as a failed row; Retry sends the same message
+/// again, also when pressed offline, and Delete takes the row away.
+#[tokio::test(start_paused = true)]
+async fn a_refused_send_is_retried_under_its_id_or_deleted() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.window(1, &[]).await;
+    h.server.script(|s| s.refuse_sends = Some("SLOW_MODE"));
+    let state = |h: &mut Harness, id: ClientMessageId| {
+        h.pump();
+        h.view.windows[&WindowKey(ch(1))]
+            .iter()
+            .find(|r| r.key == MessageKey::Local(id))
+            .map(|r| r.state)
+    };
+    let failed = Some(RowState::Failed(FailReason::Refused(Some(
+        WsErrorCode::SlowMode,
+    ))));
+    let mut ids = Vec::new();
+    for text in ["again", "never mind"] {
+        let ticket = h.handle.send_message(ch(1), text.to_owned()).unwrap();
+        let id = ticket.result.await.unwrap().unwrap();
+        h.until("refused", Duration::from_secs(5), |h| {
+            state(h, id) == failed
+        })
+        .await;
+        ids.push(id);
+    }
+
+    h.handle
+        .command(SessionCommand::Discard { id: ids[1] })
+        .unwrap();
+    h.until("deleted", Duration::from_secs(5), |h| {
+        state(h, ids[1]).is_none()
+    })
+    .await;
+
+    h.server.script(|s| s.refuse_sends = None);
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    h.until("offline", Duration::from_secs(5), |h| {
+        !matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    let (reply, retried) = tokio::sync::oneshot::channel();
+    h.handle
+        .command(SessionCommand::Retry { id: ids[0], reply })
+        .unwrap();
+    assert_eq!(retried.await.unwrap(), Ok(()));
+    assert_eq!(state(&mut h, ids[0]), Some(RowState::Pending));
+    h.connected().await;
+    h.until("sent", Duration::from_secs(60), |h| {
+        h.server.message_ids(1).len() == 1
+    })
+    .await;
+    let sends = h.server.client_frames("chat_send");
+    let last = &sends[sends.len() - 1]["payload"];
+    assert_eq!(last["client_message_id"], json!(ids[0].to_string()));
+    assert_eq!(last["content"], "again");
+    let id = h.server.message_ids(1)[0];
+    h.window(1, &[id]).await;
     h.finish().await;
 }
 

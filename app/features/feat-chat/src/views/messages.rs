@@ -16,7 +16,7 @@ use owncord_client::types::{
     ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
 use owncord_ui::components::{
-    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote,
+    AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote,
 };
 use owncord_ui::{
     JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
@@ -31,6 +31,9 @@ use owncord_viewmodel::{
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, physical};
 use super::shell::ServerShell;
+
+/// How far the text of a message that was not sent fades (UI-50).
+const FAILED_OPACITY: f32 = 0.55;
 
 fn delivery(state: &RowState) -> Delivery {
     match state {
@@ -514,22 +517,28 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
-    let body = div().flex().flex_col().child(body).child(
-        div()
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, alt_press_stays)
-            .children(pictures)
-            .children(files)
-            .children(links)
-            .children(super::thread_panel::thread_chip(
-                &r.row,
-                ix,
-                ctx.session,
-                &ctx.models,
-                cx,
-            )),
-    );
+    let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
+    let body = div()
+        .flex()
+        .flex_col()
+        .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
+        .child(body)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .on_mouse_down(MouseButton::Left, alt_press_stays)
+                .children(pictures)
+                .children(files)
+                .children(links)
+                .children(super::thread_panel::thread_chip(
+                    &r.row,
+                    ix,
+                    ctx.session,
+                    &ctx.models,
+                    cx,
+                )),
+        );
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
@@ -584,6 +593,7 @@ fn row(
                 r.starts_group,
             )
             .day(day)
+            .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx), &ctx.names.borrow())
                     .map(|q| own_click(reply_line(q, &r.row, ix, &ctx.shell))),
@@ -593,7 +603,9 @@ fn row(
                 toolbar,
             )
             .footer(
-                reactions(&r.row, ix, gates.react, ctx, window.scale_factor(), cx).map(own_click),
+                failed
+                    .or_else(|| reactions(&r.row, ix, gates.react, ctx, window.scale_factor(), cx))
+                    .map(own_click),
             )
             .when_some(r.local_time, |v, local| {
                 v.time_detail(

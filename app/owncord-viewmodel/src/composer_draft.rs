@@ -4,12 +4,13 @@
 //! the user leaves a conversation, then takes it back on return. Nothing
 //! observes this entity, so a keystroke never wakes another view. Drafts
 //! belong to one sign-in: a `SessionEnded` drops that session's drafts, so
-//! text typed under one account never shows under the next. Keeping drafts
-//! across restarts (the sealed drafts file, D-17) builds on this type later.
+//! text typed under one account never shows under the next. The composers
+//! hand each change to the client too, which keeps it across restarts; the
+//! sign-in puts what the last run left back in here ([`SavedDraft`]).
 
 use std::collections::{HashMap, HashSet};
 
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, ReplyTo, SavedDraft, SessionId};
 
 use crate::autocomplete::PickedMention;
 
@@ -22,12 +23,63 @@ pub struct DraftKey {
     pub channel: ChannelId,
 }
 
+/// The message a draft replies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftReply {
+    /// The message, and whether the reply pings its author.
+    pub to: ReplyTo,
+    /// Its author's name.
+    pub name: String,
+}
+
+/// What a composer holds and has not sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    /// The text.
+    pub text: String,
+    /// The mentions picked in it (sent as id tokens).
+    pub picks: Vec<PickedMention>,
+    /// The message it replies to.
+    pub reply: Option<DraftReply>,
+}
+
+impl From<String> for Draft {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<SavedDraft> for Draft {
+    fn from(d: SavedDraft) -> Self {
+        Self {
+            text: d.text,
+            picks: d
+                .mentions
+                .into_iter()
+                .map(|(text, token)| PickedMention { text, token })
+                .collect(),
+            reply: d.reply.map(|(to, name)| DraftReply { to, name }),
+        }
+    }
+}
+
+impl From<Draft> for SavedDraft {
+    fn from(d: Draft) -> Self {
+        Self {
+            text: d.text,
+            mentions: d.picks.into_iter().map(|p| (p.text, p.token)).collect(),
+            reply: d.reply.map(|r| (r.to, r.name)),
+        }
+    }
+}
+
 /// Unsent composer text per conversation.
 #[derive(Debug, Default)]
 pub struct ComposerDrafts {
-    drafts: HashMap<DraftKey, String>,
-    /// The mentions picked in each draft (sent as id tokens).
-    picks: HashMap<DraftKey, Vec<PickedMention>>,
+    drafts: HashMap<DraftKey, Draft>,
     /// Sessions that ended (ids are never reused): text parked for them
     /// after the end, by a view that has not caught up yet, is dropped.
     ended: HashSet<SessionId>,
@@ -41,43 +93,26 @@ impl ComposerDrafts {
         Self::default()
     }
 
-    /// The draft of `key`, empty when there is none.
+    /// The draft text of `key`, empty when there is none.
     pub fn get(&self, key: DraftKey) -> &str {
-        self.drafts.get(&key).map_or("", String::as_str)
+        self.drafts.get(&key).map_or("", |d| d.text.as_str())
     }
 
-    /// Parks `text` as the draft of `key`; text that is only whitespace
+    /// Parks `draft` as the draft of `key`; text that is only whitespace
     /// removes the draft.
-    pub fn set(&mut self, key: DraftKey, text: impl Into<String>) {
-        let text = text.into();
-        if text.trim().is_empty()
+    pub fn set(&mut self, key: DraftKey, draft: Draft) {
+        if draft.text.trim().is_empty()
             || self.ended.contains(&key.session)
             || self.removed.contains(&key)
         {
             self.drafts.remove(&key);
-            self.picks.remove(&key);
         } else {
-            self.drafts.insert(key, text);
+            self.drafts.insert(key, draft);
         }
-    }
-
-    /// Parks the mentions picked in the draft of `key`; kept only while the
-    /// draft is.
-    pub fn set_picks(&mut self, key: DraftKey, picks: Vec<PickedMention>) {
-        if picks.is_empty() || !self.drafts.contains_key(&key) {
-            self.picks.remove(&key);
-        } else {
-            self.picks.insert(key, picks);
-        }
-    }
-
-    /// Removes and returns the mentions picked in the draft of `key`.
-    pub fn take_picks(&mut self, key: DraftKey) -> Vec<PickedMention> {
-        self.picks.remove(&key).unwrap_or_default()
     }
 
     /// Removes and returns the draft of `key` (the composer takes it back).
-    pub fn take(&mut self, key: DraftKey) -> String {
+    pub fn take(&mut self, key: DraftKey) -> Draft {
         self.drafts.remove(&key).unwrap_or_default()
     }
 
@@ -88,7 +123,6 @@ impl ComposerDrafts {
         self.removed.retain(|k| k.session != session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
-        self.picks.retain(|k, _| k.session != session);
         self.drafts.len() != before
     }
 
@@ -96,7 +130,6 @@ impl ComposerDrafts {
     pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let key = DraftKey { session, channel };
         self.removed.insert(key);
-        self.picks.remove(&key);
         self.drafts.remove(&key).is_some()
     }
 
@@ -125,44 +158,54 @@ mod tests {
     #[test]
     fn a_draft_comes_back_once() {
         let mut d = ComposerDrafts::new();
-        d.set(key(1, 10), "你好");
+        d.set(key(1, 10), "你好".to_owned().into());
         assert_eq!(d.get(key(1, 10)), "你好");
-        assert_eq!(d.take(key(1, 10)), "你好");
-        assert_eq!(d.take(key(1, 10)), "");
+        assert_eq!(d.take(key(1, 10)).text, "你好");
+        assert_eq!(d.take(key(1, 10)).text, "");
         assert!(d.is_empty());
     }
 
     #[test]
-    fn picks_live_with_their_draft() {
-        let pick = PickedMention {
-            text: "@a".into(),
-            token: "<@1>".into(),
+    fn picks_and_reply_live_with_their_draft_and_survive_saving() {
+        let draft = Draft {
+            text: "@a hi".into(),
+            picks: vec![PickedMention {
+                text: "@a".into(),
+                token: "<@1>".into(),
+            }],
+            reply: Some(DraftReply {
+                to: ReplyTo {
+                    id: owncord_client::types::MessageId::new(9).unwrap(),
+                    ping: true,
+                },
+                name: "ann".into(),
+            }),
         };
         let mut d = ComposerDrafts::new();
-        d.set_picks(key(1, 10), vec![pick.clone()]);
-        assert!(d.take_picks(key(1, 10)).is_empty(), "no draft, no picks");
-        d.set(key(1, 10), "@a hi");
-        d.set_picks(key(1, 10), vec![pick.clone()]);
-        assert_eq!(d.take_picks(key(1, 10)), std::slice::from_ref(&pick));
-        d.set_picks(key(1, 10), vec![pick.clone()]);
-        d.session_ended(SessionId::new(1).unwrap());
-        assert!(d.take_picks(key(1, 10)).is_empty());
+        d.set(key(1, 10), SavedDraft::from(draft.clone()).into());
+        assert_eq!(d.take(key(1, 10)), draft);
+        let no_text = Draft {
+            text: " ".into(),
+            ..draft
+        };
+        d.set(key(1, 10), no_text);
+        assert_eq!(d.take(key(1, 10)), Draft::default());
     }
 
     #[test]
     fn whitespace_removes_the_draft() {
         let mut d = ComposerDrafts::new();
-        d.set(key(1, 10), "hi");
-        d.set(key(1, 10), " \n ");
+        d.set(key(1, 10), "hi".to_owned().into());
+        d.set(key(1, 10), " \n ".to_owned().into());
         assert!(d.is_empty());
     }
 
     #[test]
     fn drafts_are_per_conversation_and_per_sign_in() {
         let mut d = ComposerDrafts::new();
-        d.set(key(1, 10), "a");
-        d.set(key(1, 11), "b");
-        d.set(key(2, 10), "c");
+        d.set(key(1, 10), "a".to_owned().into());
+        d.set(key(1, 11), "b".to_owned().into());
+        d.set(key(2, 10), "c".to_owned().into());
         assert_eq!(d.get(key(1, 11)), "b");
         assert!(d.session_ended(SessionId::new(1).unwrap()));
         assert_eq!(d.get(key(1, 10)), "");
@@ -173,7 +216,7 @@ mod tests {
     #[test]
     fn a_removed_channel_loses_its_draft() {
         let mut d = ComposerDrafts::new();
-        d.set(key(1, 10), "a");
+        d.set(key(1, 10), "a".to_owned().into());
         assert!(d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
         assert!(!d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
     }
@@ -184,11 +227,11 @@ mod tests {
     fn text_parked_after_the_end_is_dropped() {
         let mut d = ComposerDrafts::new();
         d.session_ended(SessionId::new(1).unwrap());
-        d.set(key(1, 10), "late");
+        d.set(key(1, 10), "late".to_owned().into());
         d.channel_removed(SessionId::new(2).unwrap(), ChannelId::new(20).unwrap());
-        d.set(key(2, 20), "late");
+        d.set(key(2, 20), "late".to_owned().into());
         assert!(d.is_empty());
-        d.set(key(2, 21), "kept");
+        d.set(key(2, 21), "kept".to_owned().into());
         assert_eq!(d.get(key(2, 21)), "kept");
     }
 }

@@ -97,7 +97,7 @@ impl ThreadPanel {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.tell_typing(cx),
+                ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -202,14 +202,18 @@ impl ThreadPanel {
         }
     }
 
-    /// Tells the others the viewer types in the thread, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
+        if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
-            self.chat.typing(open.session, open.thread, cx);
+            let (session, channel) = (open.session, open.thread);
+            if !text.is_empty() {
+                self.chat.typing(session, channel, cx);
+            }
+            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
     }
 

@@ -6,8 +6,8 @@ use feat_chat::{
 use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
+    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError};
 use owncord_ui::{Key, Text, Toast, ToastKind};
@@ -67,6 +67,27 @@ impl ChatActions for ClientChat {
                     _ => SendRejected::NoSession,
                 }
             })
+    }
+
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.retry_message(session, id) {
+            tracing::warn!(error = %e, "retry not queued");
+        }
+    }
+
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.discard_message(session, id) {
+            tracing::warn!(error = %e, "delete of a failed message not queued");
+        }
+    }
+
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, _: &mut App) {
+        // A session that ended keeps what it last had.
+        if let Err(e) = self.0.keep_draft(session, channel, draft) {
+            tracing::debug!(error = %e, "draft not kept");
+        }
     }
 
     fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {

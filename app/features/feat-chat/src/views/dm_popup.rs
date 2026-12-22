@@ -61,14 +61,18 @@ impl DirectDock {
         }
     }
 
-    /// Tells the others the viewer types in the DM, when a change of the
-    /// composer's text is theirs.
-    pub(super) fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
+        if self.own_typing.edited(&text)
             && let Some(open) = &self.popup
         {
-            self.chat.typing(open.session, open.channel, cx);
+            let (session, channel) = (open.session, open.channel);
+            if !text.is_empty() {
+                self.chat.typing(session, channel, cx);
+            }
+            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
     }
 
