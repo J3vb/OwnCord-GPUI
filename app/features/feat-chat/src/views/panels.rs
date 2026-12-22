@@ -2,21 +2,23 @@
 //! voice panel slot) and the right member list.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::ChannelKind;
+use owncord_client::types::{ChannelKind, SessionId};
 use owncord_ui::components::{
-    CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, VoiceParticipantRow, section_label,
+    CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, ParticipantMark,
+    VoiceParticipantRow, section_label,
 };
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::GroupKey;
+use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
+use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
 
+use super::server_menu::server_items;
 use super::shell::ServerShell;
 
 fn glyph(kind: ChannelKind) -> ChannelGlyph {
@@ -42,31 +44,48 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let activity = m.activity.read(cx);
     let session = tree.session();
     let open = shell.open_channel();
+    let members = m.members.read(cx);
+    // Unknown until the member list came.
+    let online = (members.session() == session && !members.members().is_empty())
+        .then(|| online_count(members.groups()));
     let me = cx.entity().downgrade();
+    let server_key = session.and_then(|s| m.server_key(s, cx));
+    let call = m.voice.read(cx).place();
+    let shell_weak = me.clone();
+    let viewer = shell.own_presence(cx).user;
 
     let mut rows = Vec::new();
     for group in tree.groups() {
-        rows.push(match (&group.key, &group.name) {
-            (GroupKey::VoiceFallback, _) => {
-                CategoryHeader::text(Text::new(Key::VoiceCategory)).into_any_element()
-            }
-            (_, Some(name)) => {
-                CategoryHeader::named(UserText::new(name.to_string())).into_any_element()
-            }
-            (_, None) => div().h(t.space.s2).into_any_element(),
-        });
+        let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
+        rows.push(category_row(shell, session, group, folded, cx));
         for ch in &group.channels {
             let id = ch.id;
             let me = me.clone();
             let is_text = ch.kind != ChannelKind::Voice;
             let (unread, mentions) = session.map_or((0, 0), |s| activity.unread(s, id));
+            let muted = is_text && session.is_some_and(|s| m.muted(s, id, cx).is_some());
+            // A voice row draws mentions only, a muted one too.
+            let unread = is_text && !muted && unread > 0;
+            let shown = FoldedRow {
+                kind: ch.kind,
+                open: open == Some(id),
+                unread,
+                mentions,
+                muted,
+                occupied: !tree.voice_participants(id).is_empty()
+                    || (call.is_some() && call == session.map(|s| (s, id))),
+            };
+            if folded && !shown.shows() {
+                continue;
+            }
             let mut row = ChannelRowView::new(
                 ("channel", id.get().unsigned_abs()),
                 UserText::new(ch.name.to_string()),
                 glyph(ch.kind),
             )
             .active(open == Some(id))
-            .unread(unread > 0, mentions);
+            .unread(unread, mentions)
+            .muted(muted);
             row = if is_text {
                 row.on_click(move |_, cx| {
                     me.update(cx, |s, cx| s.select_channel(id, cx)).ok();
@@ -77,25 +96,56 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     me.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
                 })
             };
-            rows.push(row.into_any_element());
+            let el = div()
+                .id(("channel-menu", id.get().unsigned_abs()))
+                .debug_selector(move || format!("channel-{id}"))
+                .child(row);
+            // A voice row without a mention has nothing to offer.
+            rows.push(match session.filter(|_| is_text || mentions > 0) {
+                Some(s) => {
+                    let menu = shell.menu_source(s);
+                    context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
+                }
+                None => el.into_any_element(),
+            });
+            if let Some(s) = session.filter(|_| is_text && !folded) {
+                rows.extend(super::followed_threads::rows(shell, s, id, muted, cx));
+            }
             for p in tree.voice_participants(id) {
                 let name = if p.name.is_empty() {
                     Text::new(Key::VoiceUnknownMember).resolve()
                 } else {
                     SharedString::from(p.name.to_string())
                 };
-                rows.push(
-                    VoiceParticipantRow::new(
-                        ("participant", p.user.get().unsigned_abs()),
-                        UserText::new(name),
-                        p.speaking,
-                    )
-                    .into_any_element(),
+                let mut row = VoiceParticipantRow::new(
+                    ("participant", p.user.get().unsigned_abs()),
+                    UserText::new(name),
+                    p.speaking,
                 );
+                if let Some(silence) = p.silence {
+                    row = row.mark(silence_mark(silence));
+                }
+                if let Some(session) = session.filter(|_| viewer != Some(p.user)) {
+                    if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
+                        row = row.mark(ParticipantMark {
+                            icon: IconName::VolumeX,
+                            danger: false,
+                            tooltip: Some(Key::ParticipantMutedForYou),
+                        });
+                    }
+                    let (shell, user) = (shell_weak.clone(), p.user);
+                    row = row.on_menu(move |at, window, cx| {
+                        drop(shell.update(cx, |s, cx| {
+                            s.open_volume_menu(session, user, at, window, cx);
+                        }));
+                    });
+                }
+                rows.push(row.into_any_element());
             }
         }
     }
 
+    let header = session.map(|s| server_header(shell, s, server, online, cx));
     div()
         .debug_selector(|| "sidebar".into())
         .w(t.layout.sidebar_width)
@@ -109,19 +159,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .overflow_hidden()
         .child(
             div()
+                .debug_selector(|| "server-menu".into())
                 .h(t.layout.header_height)
                 .flex_none()
-                .px(t.space.s4)
-                .flex()
-                .items_center()
-                .justify_between()
                 .border_b_1()
                 .border_color(c.border)
-                .font_weight(FontWeight::BOLD)
-                .text_size(t.text.lg)
-                .text_color(c.header_primary)
-                .child(div().truncate().child(server))
-                .child(icon(IconName::ChevronDown).size(px(16.))),
+                .children(header),
         )
         .child(
             div()
@@ -135,6 +178,111 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
         .child(shell.voice_panel.clone())
+}
+
+/// How many members are not offline.
+fn online_count(groups: &[MemberGroup]) -> usize {
+    let present = groups.iter().filter(|g| g.kind != GroupKind::Offline);
+    present.map(|g| g.entries.len()).sum()
+}
+
+/// The server's name over the channels, with how many are online: the
+/// button of the server menu (UI-48).
+fn server_header(
+    shell: &ServerShell,
+    session: SessionId,
+    server: SharedString,
+    online: Option<usize>,
+    cx: &Context<ServerShell>,
+) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let models = shell.models.clone();
+    let me = cx.entity().downgrade();
+    let content = div()
+        .w_full()
+        .px(t.space.s2)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(t.space.s2)
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(t.text.lg)
+                        .line_height(px(20.))
+                        .text_color(c.header_primary)
+                        .child(server),
+                )
+                .children(online.map(|n| {
+                    div()
+                        .debug_selector(|| "server-online".into())
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(t.text.xs)
+                        .line_height(px(14.))
+                        .text_color(c.text_muted)
+                        .child(
+                            Text::new(Key::ServerOnline)
+                                .arg("count", n.to_string())
+                                .resolve(),
+                        )
+                })),
+        )
+        .child(
+            icon(IconName::ChevronDown)
+                .size(px(16.))
+                .flex_none()
+                .text_color(c.header_primary),
+        );
+    // The line under it takes the last pixel.
+    Button::filled_by(
+        "server-menu",
+        t.layout.header_height - px(1.),
+        t.radius.lg,
+        content,
+    )
+    .with_menu_from(move |cx| server_items(&models, &me, session, cx))
+}
+
+/// A group's header: a click folds it, a right click opens its menu. The
+/// group without a name is a gap.
+fn category_row(
+    shell: &ServerShell,
+    session: Option<SessionId>,
+    group: &ChannelGroup,
+    folded: bool,
+    cx: &App,
+) -> AnyElement {
+    let header = match (&group.key, &group.name) {
+        (GroupKey::VoiceFallback, _) => CategoryHeader::text(Text::new(Key::VoiceCategory)),
+        (_, Some(name)) => CategoryHeader::named(UserText::new(name.to_string())),
+        (_, None) => return div().h(Theme::of(cx).space.s2).into_any_element(),
+    }
+    .folded(folded);
+    let (Some(session), Some(id)) = (session, group.key.id()) else {
+        return header.into_any_element();
+    };
+    let (menu, key) = (shell.menu_source(session), group.key.clone());
+    let (click, on) = (menu.clone(), key.clone());
+    let hover = Theme::of(cx).colors.text_normal;
+    let name = SharedString::from(format!("category-{id}"));
+    let selector = name.to_string();
+    let el = div()
+        .id(name)
+        .debug_selector(move || selector)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(hover))
+        .child(header)
+        .on_click(move |_, _, cx| click.set_folded(std::slice::from_ref(&on), !folded, cx));
+    context_menu(el, move |cx| menu.category(&key, cx)).into_any_element()
 }
 
 /// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".
@@ -162,6 +310,24 @@ pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
     })
 }
 
+/// A participant's mute or deafen icon (UI-56). An ordinary mute says
+/// nothing on hover, as in the current client.
+fn silence_mark(silence: Silence) -> ParticipantMark {
+    ParticipantMark {
+        icon: if silence.deafened {
+            IconName::HeadphoneOff
+        } else {
+            IconName::MicOff
+        },
+        danger: silence.by_moderator.is_some(),
+        tooltip: match silence.by_moderator {
+            Some(ModeratorAct::Muted) => Some(Key::ParticipantMutedByModerator),
+            Some(ModeratorAct::Deafened) => Some(Key::ParticipantDeafenedByModerator),
+            None => silence.deafened.then_some(Key::ParticipantDeafened),
+        },
+    }
+}
+
 /// The right member list card (design UI-13).
 pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     // A group DM in the main pane has its own people (D-133).
@@ -186,7 +352,10 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
                     UserText::new(member.name.to_string()),
                 )
                 .status(member.status())
-                .color(entry.color.as_deref().and_then(parse_hex))
+                .color(Theme::name_color(
+                    entry.color.as_deref().and_then(parse_hex),
+                    cx,
+                ))
                 .line(member_line(member))
                 .in_voice(in_voice.contains(&member.user))
                 .into_any_element(),

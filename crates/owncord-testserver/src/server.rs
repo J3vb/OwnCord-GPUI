@@ -31,10 +31,14 @@ use crate::shape::Shapes;
 
 mod actions;
 mod groups;
+mod pins;
 mod populate;
 mod requests;
 mod rows;
 mod threads;
+mod uploads;
+
+pub use uploads::UploadFault;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -89,6 +93,9 @@ pub struct Script {
     pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
+    /// Store the next `chat_send` and cut its connection before anything
+    /// about it goes out.
+    pub cut_before_ack: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
     /// Replay voice changes last, under their own `seq`, as the server does
@@ -195,6 +202,8 @@ struct State {
     next_request: i64,
     /// Inbox reads still to park on the hold.
     request_hold: u32,
+    /// How many of the next inbox reads fail.
+    request_fail: u32,
     /// Inbox reads parked on the hold now.
     request_parked: u32,
     /// Inbox reads so far.
@@ -216,7 +225,10 @@ struct State {
     dm_privacy: DmPrivacy,
     /// The blocked user ids, in the order the server lists them.
     blocked: Vec<i64>,
-    /// The next privacy calls (any of the four) to refuse: HTTP status and
+    /// How many block list reads to park, and how many are parked.
+    block_hold: u32,
+    block_parked: u32,
+    /// The next privacy calls (any) to refuse: HTTP status and
     /// error code.
     privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
     /// Every privacy call that reached the store, as `METHOD path`.
@@ -229,6 +241,8 @@ struct State {
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
     follows: threads::Follows,
+    /// Sidebar pins per user.
+    pins: pins::Pins,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
@@ -237,6 +251,7 @@ struct State {
     population: populate::Population,
     /// Emoji list reads so far.
     emoji_reads: u32,
+    uploads: uploads::Uploads,
 }
 
 #[derive(Debug)]
@@ -248,6 +263,10 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// True while parked block list reads must wait.
+    block_gate: tokio::sync::watch::Sender<bool>,
+    /// Counts the releases of held uploads.
+    upload_gate: tokio::sync::watch::Sender<u64>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -330,6 +349,7 @@ impl FakeServer {
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
                     request_hold: 0,
+                    request_fail: 0,
                     request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),
@@ -343,6 +363,8 @@ impl FakeServer {
                         message_requests: true,
                     },
                     blocked: Vec::new(),
+                    block_hold: 0,
+                    block_parked: 0,
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
@@ -350,15 +372,19 @@ impl FakeServer {
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
+                    pins: pins::Pins::default(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     population: populate::Population::default(),
                     emoji_reads: 0,
+                    uploads: uploads::Uploads::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                block_gate: tokio::sync::watch::channel(false).0,
+                upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
     }
@@ -872,6 +898,23 @@ impl FakeServer {
         self.lock().blocked = users.iter().map(|u| u.get()).collect();
     }
 
+    /// Parks the next `times` block list reads after the server took their
+    /// snapshot, until [`FakeServer::release_block_reads`].
+    pub fn hold_next_block_reads(&self, times: u32) {
+        self.lock().block_hold = times;
+        self.inner.block_gate.send_replace(true);
+    }
+
+    /// How many block list reads wait on the hold now.
+    pub fn block_reads_waiting(&self) -> u32 {
+        self.lock().block_parked
+    }
+
+    /// Lets the parked block list reads answer (with their old snapshots).
+    pub fn release_block_reads(&self) {
+        self.inner.block_gate.send_replace(false);
+    }
+
     /// The blocked users, in list order.
     pub fn blocked(&self) -> Vec<UserId> {
         self.lock()
@@ -1029,6 +1072,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
@@ -1036,6 +1080,7 @@ impl State {
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
+            "sidebar_pin" => self.sidebar_pin(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),
@@ -1226,9 +1271,15 @@ impl State {
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }
+            self.resumed_pins(conn);
         } else {
             let patch = self.script.ready_patches.pop_front();
-            let ready = patched(self.ready(self.author(conn)), patch);
+            let viewer = self.author(conn);
+            let mut ready = self.ready(viewer);
+            if let Some(user) = viewer {
+                self.ready_pins(user, &mut ready);
+            }
+            let ready = patched(ready, patch);
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
@@ -1271,11 +1322,22 @@ impl State {
         if let Some(c) = &cmid
             && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
         {
+            let mut ok = json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true});
+            // The answer to a retry names the files left out as well.
+            let skipped = self.replay_skipped(mid, &p["attachments"]);
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
+            }
+            self.push(conn, frame("chat_send_ok", ok, None, None, id));
+            return;
+        }
+        let (files, skipped) = self.attach(&p["attachments"]);
+        if files.is_empty() && !skipped.is_empty() && p["content"] == "" {
             self.push(
                 conn,
                 frame(
-                    "chat_send_ok",
-                    json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true}),
+                    "error",
+                    json!({"code": "ATTACHMENTS_UNAVAILABLE", "message": "no file is available"}),
                     None,
                     None,
                     id,
@@ -1303,6 +1365,7 @@ impl State {
         let ts = rows::WRITTEN.to_owned();
         let text = p["content"].as_str().unwrap_or_default();
         let mut msg = rows::message(mid, channel, account.id, &account.name, text);
+        msg["attachments"] = json!(files);
         if let Some(parent) = p["reply_to"].as_i64() {
             msg["reply_to"] = json!(parent);
             if let Some((_, m)) = self.find(parent) {
@@ -1327,10 +1390,18 @@ impl State {
                 .insert((account.id, c.clone()), (mid, ts.clone()));
             msg["client_message_id"] = json!(c);
         }
+        if std::mem::take(&mut self.script.cut_before_ack)
+            && let Some(c) = self.conns.remove(&conn)
+        {
+            let _ = c.tx.try_send(Out::Cut);
+        }
         if !self.script.drop_send_ok {
             let mut ok = json!({"message_id": mid, "timestamp": ts});
             if let Some(c) = &cmid {
                 ok["client_message_id"] = json!(c);
+            }
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
             }
             self.push(conn, frame("chat_send_ok", ok, None, None, id));
         }
@@ -1782,8 +1853,32 @@ impl PrivacySource for FakePrivacy {
     }
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
-        self.call("GET /api/v1/blocks".into(), |st| {
-            st.blocked.iter().filter_map(|&u| UserId::new(u)).collect()
+        let server = self.server.clone();
+        let read = self.call("GET /api/v1/blocks".into(), |st| {
+            let parked = st.block_hold > 0;
+            if parked {
+                st.block_hold -= 1;
+                st.block_parked += 1;
+            }
+            let list = st.blocked.iter().filter_map(|&u| UserId::new(u)).collect();
+            (list, parked)
+        });
+        Box::pin(async move {
+            let (list, parked) = read.await?;
+            if parked {
+                let mut gate = server.inner.block_gate.subscribe();
+                let _ = gate.wait_for(|held| !*held).await;
+                server.lock().block_parked -= 1;
+            }
+            Ok(list)
+        })
+    }
+
+    fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.call(format!("PUT /api/v1/blocks/{user}"), move |st| {
+            if !st.blocked.contains(&user.get()) {
+                st.blocked.push(user.get());
+            }
         })
     }
 

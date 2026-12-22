@@ -61,7 +61,7 @@ impl Rig {
 
     fn ring(&mut self) -> Option<String> {
         self.vcx
-            .update(|_, cx| self.shell.read(cx).ring().read(cx).label(cx))
+            .update(|_, cx| self.shell.read(cx).ring(cx).read(cx).label(cx))
     }
 
     fn shows(&mut self, name: &'static str) -> bool {

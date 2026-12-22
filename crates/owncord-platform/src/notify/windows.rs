@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+use windows::UI::Notifications::{
+    NotificationSetting, ToastNotification, ToastNotificationManager,
+};
 use windows::core::{HSTRING, Result as WinResult};
 
 use super::{NOTICE_QUEUE, NotifyOptions, OsNotice};
@@ -119,6 +121,21 @@ impl Drop for ToastNotifier {
     }
 }
 
+/// Whether Windows shows the notices of `app_id`: the user, the app's own
+/// switch and a policy can each turn them off. `None` when Windows does not
+/// say. Call off the UI thread.
+pub fn allowed(app_id: &str) -> Option<bool> {
+    let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))
+        .and_then(|n| n.Setting());
+    match setting {
+        Ok(setting) => Some(setting == NotificationSetting::Enabled),
+        Err(e) => {
+            tracing::debug!(error = %e, "the notification setting is unknown");
+            None
+        }
+    }
+}
+
 fn run(options: &NotifyOptions, commands: &Receiver<Command>) {
     let app_id = HSTRING::from(options.app_id.as_str());
     let notifier = match ToastNotificationManager::CreateToastNotifierWithId(&app_id) {
@@ -170,6 +187,10 @@ fn toast_xml(notice: &OsNotice) -> WinResult<XmlDocument> {
         line.SetInnerText(&HSTRING::from(text.as_str()))?;
         binding.AppendChild(&line)?;
     }
+    // OwnCord plays its own chime (D-231); Windows would add a second one.
+    let audio = doc.CreateElement(&HSTRING::from("audio"))?;
+    audio.SetAttribute(&HSTRING::from("silent"), &HSTRING::from("true"))?;
+    toast.AppendChild(&audio)?;
     Ok(doc)
 }
 
@@ -213,6 +234,7 @@ mod tests {
         );
         assert!(xml.contains("<text>#general &lt;x&gt;</text>"), "{xml}");
         assert!(xml.contains("owl: a &amp; b"), "{xml}");
+        assert!(xml.contains(r#"<audio silent="true"/>"#), "{xml}");
         let plain = toast_xml(&notice(None))
             .unwrap()
             .GetXml()

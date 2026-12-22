@@ -195,6 +195,7 @@ mod tests {
             link_previews: Vec::new(),
             group_event: None,
             call: None,
+            sticker: None,
         }
     }
 

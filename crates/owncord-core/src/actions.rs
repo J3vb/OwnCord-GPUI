@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use owncord_proto::payloads::{ChannelKind, ReactionAction};
-use owncord_proto::{ChannelId, MessageId, RequestId, UserId, WsErrorCode};
+use owncord_proto::payloads::{ChannelKind, MessageKind, ReactionAction};
+use owncord_proto::{ChannelId, ChatMessageKind, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -48,6 +48,8 @@ pub enum MessageAction {
         /// The new state.
         pinned: bool,
     },
+    /// Make it and every later message unread again.
+    MarkUnread,
 }
 
 impl std::fmt::Debug for MessageAction {
@@ -65,6 +67,7 @@ impl std::fmt::Debug for MessageAction {
                 .field("action", action)
                 .finish(),
             Self::Pin { pinned } => f.debug_struct("Pin").field("pinned", pinned).finish(),
+            Self::MarkUnread => f.write_str("MarkUnread"),
         }
     }
 }
@@ -105,37 +108,57 @@ pub struct Affordances {
     /// none yet, where the viewer may post (whether the server has threads
     /// at all is the caller's to check).
     pub create_thread: bool,
+    /// Copy its id: developer mode, which is the caller's to check.
+    pub copy_id: bool,
+    /// Mark it unread. Not in a thread, which shows no unread count yet.
+    pub mark_unread: bool,
 }
 
-/// The actions `row` offers `me`. `channel` is `None` for a DM, which
+/// The actions `row` offers `me`. `channel` is the row's channel, or for a
+/// thread's row the thread's parent, whose verdicts hold in the thread (a
+/// thread has none of its own); `None` for a DM, which
 /// carries no verdicts: a participant may react and pin, and deletes only
-/// their own messages.
+/// their own messages. A sticker message has no text to edit.
 pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
     if row.state != RowState::Delivered || row.server_id().is_none() {
         return Affordances::default();
     }
     let allowed = |v: Option<bool>| v != Some(false);
     let user_row = !row.is_server_row();
-    let own = user_row && row.author == me && row.byline == Byline::Member;
+    let mine = row.author == me && row.byline == Byline::Member;
+    let own = user_row && mine;
+    // Of the server-written rows, only "pinned a message" and the welcome
+    // row may be deleted, under the ordinary rule (as the server allows).
+    let deletable = user_row
+        || matches!(
+            row.kind,
+            Some(MessageKind::Known(
+                ChatMessageKind::PinAdd | ChatMessageKind::MemberJoin
+            ))
+        );
     match channel {
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
-            edit: own,
-            delete: own || allowed(c.can_delete_others),
+            edit: own && row.sticker.is_none() && allowed(c.can_send),
+            delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
                 && allowed(c.can_send)
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
+            copy_id: false,
+            mark_unread: c.id == row.channel,
         },
         None => Affordances {
             reply: user_row,
             react: true,
-            edit: own,
-            delete: own,
+            edit: own && row.sticker.is_none(),
+            delete: deletable && mine,
             pin: user_row,
             create_thread: false,
+            copy_id: false,
+            mark_unread: true,
         },
     }
 }
@@ -153,12 +176,17 @@ pub(crate) enum Waits {
         /// The window's number for the optimistic change.
         mark: Option<u64>,
     },
+    /// Answered by a `read_state` whose pointer is before `message`.
+    MarkUnread {
+        channel: ChannelId,
+        message: MessageId,
+    },
     /// A thread create: answered by `thread_create_ok` or an `error`
     /// (`THREAD_EXISTS` names the thread that won).
     ThreadCreate,
-    /// A thread update or follow: answered by its `thread_*_ok` or an
-    /// `error`, both carrying the request id.
-    ThreadReply,
+    /// A thread update, a follow or a sidebar pin: answered by its `*_ok`
+    /// or an `error`, both carrying the request id.
+    Reply,
     /// A thread delete: answered by `thread_deleted`.
     ThreadDelete(ChannelId),
 }
@@ -282,6 +310,20 @@ impl PendingActions {
             }
             None => false,
         }
+    }
+
+    /// A `read_state` of `channel` arrived. Returns whether it holds: with
+    /// a mark-unread of the channel waiting, a pointer at or past its
+    /// message is the answer to an older `mark_read`.
+    pub(crate) fn read_moved(&mut self, channel: ChannelId, last_read: Option<MessageId>) -> bool {
+        self.finish_all(ActionOutcome::Done, |w| {
+            matches!(w, Waits::MarkUnread { channel: c, message }
+                if *c == channel && last_read < Some(*message))
+        });
+        !self
+            .by_request
+            .values()
+            .any(|p| matches!(p.waits, Waits::MarkUnread { channel: c, .. } if c == channel))
     }
 
     /// Thread `id` was deleted: its delete is done.
@@ -454,7 +496,14 @@ mod tests {
         let me = UserId::new(1).unwrap();
         let theirs = row(2, "");
         let none = affordances(&theirs, Some(&channel(Some(false))), me);
-        assert_eq!(none, Affordances::default());
+        let only_unread = Affordances {
+            mark_unread: true,
+            ..Affordances::default()
+        };
+        assert_eq!(none, only_unread);
+        let mut parent = channel(None);
+        parent.id = ChannelId::new(99).unwrap();
+        assert!(!affordances(&theirs, Some(&parent), me).mark_unread);
         let all = affordances(&theirs, Some(&channel(None)), me);
         assert!(all.reply && all.react && all.delete && all.pin && !all.edit);
         assert!(all.create_thread);
@@ -466,11 +515,28 @@ mod tests {
         voice.kind = ChannelKind::Voice;
         assert!(!affordances(&theirs, Some(&voice), me).create_thread);
         let own = affordances(&row(1, ""), Some(&channel(Some(false))), me);
-        assert!(own.edit && own.delete && !own.react && !own.pin);
+        assert!(!own.edit, "no edit where the viewer may not post");
+        assert!(own.delete && !own.react && !own.pin);
+        let open = affordances(&row(1, ""), Some(&channel(None)), me);
+        assert!(open.edit && open.delete);
         let dm = affordances(&theirs, None, me);
         assert!(dm.react && dm.pin && !dm.delete && !dm.edit && !dm.create_thread);
-        let server_row = affordances(&row(1, r#","kind":"pin_add""#), None, me);
+        let server_row = affordances(&row(1, r#","kind":"group_rename""#), None, me);
         assert!(!server_row.edit && !server_row.reply && !server_row.delete);
+        let own_pin = affordances(&row(1, r#","kind":"pin_add""#), None, me);
+        assert!(own_pin.delete && !own_pin.edit && !own_pin.reply);
+        let their_pin = row(2, r#","kind":"pin_add""#);
+        assert!(
+            !affordances(&their_pin, None, me).delete,
+            "a DM: own rows only"
+        );
+        assert!(affordances(&their_pin, Some(&channel(None)), me).delete);
+        assert!(!affordances(&their_pin, Some(&channel(Some(false))), me).delete);
+        let call = row(2, r#","kind":"call""#);
+        assert!(
+            !affordances(&call, Some(&channel(None)), me).delete,
+            "a call log stays"
+        );
         let mut echo = row(1, "");
         echo.state = RowState::Pending;
         assert_eq!(affordances(&echo, None, me), Affordances::default());
@@ -486,5 +552,16 @@ mod tests {
         p.deleted(mid(5));
         assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Unconfirmed));
         assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Done));
+    }
+
+    #[test]
+    fn a_sticker_message_offers_no_edit() {
+        let me = UserId::new(1).unwrap();
+        let sticker = row(1, r#","sticker":{"id":3,"name":"Wave"}"#);
+        for channel in [None, Some(channel(Some(true)))] {
+            assert!(affordances(&row(1, ""), channel.as_ref(), me).edit);
+            let a = affordances(&sticker, channel.as_ref(), me);
+            assert!(!a.edit && a.delete && a.reply);
+        }
     }
 }

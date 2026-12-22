@@ -9,10 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, EntityId, Hsla, SharedString, Task};
-use owncord_client::types::{ChannelId, Mentions, RoleId, UserId};
+use owncord_client::images::ImageState;
+use owncord_client::platform::deep_link::LinkHost;
+use owncord_client::platform::server_key_for;
+use owncord_client::types::{ChannelId, Mentions, RoleId, SessionId, UserId};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Resolve, Text, TimestampStyle};
-use owncord_viewmodel::{RelUnit, TimeZone, ViewModels, local_time, relative};
+use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle};
+use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
 
 /// What message bodies look up, indexed once per change of the names in
 /// it, so drawing a row does no scans.
@@ -25,13 +28,22 @@ pub(crate) struct NameIndex {
     /// Display name and handle.
     users: HashMap<UserId, (SharedString, Arc<str>)>,
     roles: HashMap<RoleId, (SharedString, Option<Hsla>)>,
+    /// The role colour of each member's name, as the member list picks it.
+    name_colors: HashMap<UserId, Hsla>,
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
+    session: Option<SessionId>,
+    /// The server's own emoji, by shortcode.
+    emoji: HashMap<Arc<str>, i64>,
+    shortcodes: Vec<Arc<str>>,
+    /// The keys of the servers signed in to.
+    servers: HashSet<Arc<str>>,
 }
 
 impl NameIndex {
-    /// A hash of every name a body can show and of who the reader is.
+    /// A hash of every name and name colour a row can show and of who the
+    /// reader is.
     /// Presence and voice updates leave it unchanged.
     pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
@@ -39,15 +51,28 @@ impl NameIndex {
         let members = m.members.read(cx);
         for member in members.members() {
             (member.user, &*member.name, &*member.row.username).hash(&mut h);
-            member.row.role_ids.hash(&mut h);
+            (&member.row.role_ids, &*member.row.top_role).hash(&mut h);
         }
         for role in members.roles() {
-            (role.id, &*role.name, role.color.as_deref()).hash(&mut h);
+            (role.id, &*role.name, role.color.as_deref(), role.position).hash(&mut h);
         }
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
         }
+        let session = m.tree.read(cx).session();
+        session.hash(&mut h);
+        for e in session.map(|s| m.emoji(s)).unwrap_or_default() {
+            (e.id, &*e.shortcode).hash(&mut h);
+        }
+        for key in signed_in(m, cx) {
+            key.hash(&mut h);
+        }
         h.finish()
+    }
+
+    /// The sign-in the names are of.
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.session
     }
 
     /// The member name of `id`, `None` for someone not in the member list.
@@ -69,6 +94,61 @@ impl NameIndex {
             || m.here
             || self.me.is_some_and(|me| m.users.contains(&me))
             || m.roles.iter().any(|r| self.my_roles.contains(r))
+    }
+
+    /// The name an id token (`<@7>`, `<@&3>`) shows.
+    pub(crate) fn token_name(&self, token: &str) -> Option<String> {
+        let id = token.strip_prefix("<@")?.strip_suffix('>')?;
+        let name = match id.strip_prefix('&') {
+            Some(role) => &self.roles.get(&RoleId::new(role.parse().ok()?)?)?.0,
+            None => &self.users.get(&UserId::new(id.parse().ok()?)?)?.0,
+        };
+        Some(name.to_string())
+    }
+
+    /// The picture of the server emoji `shortcode` (without colons), decoded
+    /// for `side` physical pixels; `None` when the server has no such emoji
+    /// or its picture did not load.
+    pub(crate) fn emoji_picture(
+        &self,
+        shortcode: &str,
+        side: u32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        let id = *self.emoji.get(shortcode.to_lowercase().as_str())?;
+        match crate::Pictures::emoji(self.session?, id, side, cx) {
+            ImageState::Loading => Some(EmojiPicture::Loading),
+            ImageState::Ready(image) => Some(EmojiPicture::Ready(image)),
+            ImageState::Failed(_) => None,
+        }
+    }
+
+    /// The shortcodes of the server's own emoji, in the server's order.
+    pub(crate) fn server_emoji(&self) -> &[Arc<str>] {
+        &self.shortcodes
+    }
+
+    /// Whether `emoji` (as sent) can be used here: a Unicode emoji, or a
+    /// `:shortcode:` this server has.
+    pub(crate) fn has_emoji(&self, emoji: &str) -> bool {
+        shortcode(emoji).is_none_or(|code| self.emoji.contains_key(code))
+    }
+
+    /// The picture of `emoji` as sent, when it is a `:shortcode:` of this
+    /// server, decoded for `points` at `scale`.
+    pub(crate) fn picture_of(
+        &self,
+        emoji: &str,
+        points: f32,
+        scale: f32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        self.emoji_picture(shortcode(emoji)?, physical(points, scale), cx)
+    }
+
+    /// The role colour of `id`'s name, as the server set it.
+    pub(crate) fn name_color(&self, id: UserId) -> Option<Hsla> {
+        self.name_colors.get(&id).copied()
     }
 
     /// The viewer.
@@ -97,9 +177,17 @@ impl NameIndex {
     pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);
         let members = m.members.read(cx);
+        let session = m.tree.read(cx).session();
+        let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
             me,
+            session,
+            emoji: (emoji.iter())
+                .map(|e| (Arc::clone(&e.shortcode), e.id))
+                .collect(),
+            shortcodes: emoji.iter().map(|e| Arc::clone(&e.shortcode)).collect(),
+            servers: signed_in(m, cx).cloned().collect(),
             ..Self::default()
         };
         for member in members.members() {
@@ -113,6 +201,13 @@ impl NameIndex {
                     Arc::clone(&member.row.username),
                 ),
             );
+        }
+        for entry in members.groups().iter().flat_map(|g| &g.entries) {
+            let member = members.members().get(entry.index);
+            let color = entry.color.as_deref().and_then(parse_hex);
+            if let (Some(member), Some(color)) = (member, color) {
+                index.name_colors.insert(member.user, color);
+            }
         }
         for role in members.roles() {
             let color = role.color.as_deref().and_then(parse_hex);
@@ -130,6 +225,12 @@ impl NameIndex {
     }
 }
 
+/// The keys of the servers with a live session.
+fn signed_in<'a>(m: &ViewModels, cx: &'a App) -> impl Iterator<Item = &'a Arc<str>> + use<'a> {
+    let servers = m.servers.read(cx).entries().iter();
+    servers.filter(|e| e.session.is_some()).map(|e| &e.key)
+}
+
 fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
     m.tree
         .read(cx)
@@ -141,20 +242,13 @@ fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
 pub(crate) struct ChatResolve<'a> {
     pub(crate) index: &'a NameIndex,
     pub(crate) tz: &'a TimeZone,
+    pub(crate) times: &'a TimeFormats,
     pub(crate) now: i64,
     /// How soon a relative time among the texts can read differently.
     pub(crate) soonest: Cell<Option<Duration>>,
-}
-
-impl<'a> ChatResolve<'a> {
-    pub(crate) fn new(index: &'a NameIndex, tz: &'a TimeZone, now: i64) -> Self {
-        Self {
-            index,
-            tz,
-            now,
-            soonest: Cell::new(None),
-        }
-    }
+    /// Where server emoji pictures come from and the side they are decoded
+    /// for, in physical pixels; without it shortcodes show as text.
+    pub(crate) emoji: Option<(&'a App, u32)>,
 }
 
 /// How long the relative text of `unix` may stay as it is: seconds count
@@ -190,6 +284,18 @@ impl RelativeClock {
         });
         *next = Some((due, task));
     }
+}
+
+/// The code of `emoji` when it is a `:shortcode:`.
+fn shortcode(emoji: &str) -> Option<&str> {
+    emoji.strip_prefix(':')?.strip_suffix(':')
+}
+
+/// `points` as physical pixels at `scale`.
+pub(crate) fn physical(points: f32, scale: f32) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px = (points * scale).ceil().clamp(1.0, 1024.0) as u32;
+    px
 }
 
 /// The username spellings `@token` may mean, as the current client tries
@@ -251,17 +357,29 @@ impl Resolve for ChatResolve<'_> {
             let soonest = self.soonest.get().map_or(lasts, |s| s.min(lasts));
             self.soonest.set(Some(soonest));
         }
-        timestamp_text(unix, style, self.tz, self.now)
+        timestamp_text(unix, style, self.tz, self.times, self.now)
+    }
+
+    fn invite(&self, host: Option<&LinkHost>) -> SharedString {
+        let key = host.and_then(server_key_for);
+        if key.is_some_and(|k| self.index.servers.contains(k.as_str())) {
+            return Text::new(Key::InviteAlreadyIn).resolve();
+        }
+        NoResolve.invite(host)
+    }
+
+    fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
+        let (cx, side) = self.emoji?;
+        self.index.emoji_picture(shortcode, side, cx)
     }
 }
 
-/// `<t:unix:style>` as text. Step 1 writes ISO dates and 24-hour times,
-/// like the message headers (`owncord_viewmodel::time`); region formats
-/// follow with the platform's region support.
+/// `<t:unix:style>` as text, written as the message headers are.
 pub(crate) fn timestamp_text(
     unix: i64,
     style: TimestampStyle,
     tz: &TimeZone,
+    times: &TimeFormats,
     now: i64,
 ) -> SharedString {
     if style == TimestampStyle::Relative {
@@ -270,14 +388,7 @@ pub(crate) fn timestamp_text(
     let Some(t) = local_time(unix, tz) else {
         return unix.to_string().into();
     };
-    let pattern = match style {
-        TimestampStyle::ShortTime => "%H:%M",
-        TimestampStyle::LongTime => "%H:%M:%S",
-        TimestampStyle::ShortDate | TimestampStyle::LongDate => "%Y-%m-%d",
-        TimestampStyle::ShortDateTime | TimestampStyle::Relative => "%Y-%m-%d %H:%M",
-        TimestampStyle::LongDateTime => "%A %Y-%m-%d %H:%M",
-    };
-    t.strftime(pattern).to_string().into()
+    times.styled(t, style).into()
 }
 
 pub(crate) fn relative_text(unix: i64, now: i64) -> SharedString {
@@ -308,22 +419,32 @@ mod tests {
     #[test]
     fn timestamps_follow_the_style_in_the_readers_zone() {
         let tz = TimeZone::UTC;
+        let times = TimeFormats::default();
         let t = 1_700_000_000; // 2023-11-14 22:13:20 UTC
-        let f = |s| timestamp_text(t, s, &tz, t + 7_200).to_string();
+        let f = |s| timestamp_text(t, s, &tz, &times, t + 7_200).to_string();
         assert_eq!(f(TimestampStyle::ShortTime), "22:13");
         assert_eq!(f(TimestampStyle::LongTime), "22:13:20");
         assert_eq!(f(TimestampStyle::ShortDate), "2023-11-14");
-        assert_eq!(f(TimestampStyle::ShortDateTime), "2023-11-14 22:13");
-        assert_eq!(f(TimestampStyle::LongDateTime), "Tuesday 2023-11-14 22:13");
+        assert_eq!(
+            f(TimestampStyle::ShortDateTime),
+            "November 14, 2023 at 22:13"
+        );
+        assert_eq!(
+            f(TimestampStyle::LongDateTime),
+            "Tuesday, November 14, 2023 at 22:13"
+        );
         assert_eq!(f(TimestampStyle::Relative), "2 hours ago");
         assert_eq!(
-            timestamp_text(t + 60, TimestampStyle::Relative, &tz, t),
+            timestamp_text(t + 60, TimestampStyle::Relative, &tz, &times, t),
             "in 1 minute"
         );
-        assert_eq!(timestamp_text(t, TimestampStyle::Relative, &tz, t), "now");
+        assert_eq!(
+            timestamp_text(t, TimestampStyle::Relative, &tz, &times, t),
+            "now"
+        );
         // Out of jiff's range: the number, never a panic.
         assert_eq!(
-            timestamp_text(i64::MAX, TimestampStyle::ShortTime, &tz, t),
+            timestamp_text(i64::MAX, TimestampStyle::ShortTime, &tz, &times, t),
             i64::MAX.to_string()
         );
     }
@@ -334,8 +455,15 @@ mod tests {
     fn a_relative_time_asks_for_a_redraw(cx: &mut gpui::TestAppContext) {
         let index = NameIndex::default();
         let asks = |unix, style| {
-            let tz = TimeZone::UTC;
-            let r = ChatResolve::new(&index, &tz, 1_000);
+            let (tz, times) = (TimeZone::UTC, TimeFormats::default());
+            let r = ChatResolve {
+                index: &index,
+                tz: &tz,
+                times: &times,
+                now: 1_000,
+                soonest: Cell::default(),
+                emoji: None,
+            };
             r.timestamp(unix, style);
             r.soonest.get()
         };
@@ -371,8 +499,14 @@ mod tests {
         let bob = UserId::new(4).unwrap();
         let mut index = NameIndex::default();
         index.users.insert(bob, ("Bobby".into(), Arc::from("bob")));
-        let tz = TimeZone::UTC;
-        let r = ChatResolve::new(&index, &tz, 0);
+        let r = ChatResolve {
+            index: &index,
+            tz: &TimeZone::UTC,
+            times: &TimeFormats::default(),
+            now: 0,
+            emoji: None,
+            soonest: Cell::default(),
+        };
         assert_eq!(r.user_by_name("bob.", &[]), None);
         assert_eq!(
             r.user_by_name("BOB.", &[bob]),

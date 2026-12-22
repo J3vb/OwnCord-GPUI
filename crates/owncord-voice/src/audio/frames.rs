@@ -39,6 +39,11 @@ pub const PERIOD_FRAMES: u32 = SAMPLE_RATE / 50;
 /// (no device playing) drops the newest audio.
 pub const PEER_RING: usize = MAX_QUEUED + SAMPLE_RATE as usize * 50 / 1000;
 
+/// The capacity of the ring that carries what the output callback played to
+/// the echo canceller: more than any device period between two captured
+/// frames. While no microphone runs it stays full and the newest is dropped.
+pub const PLAYED_RING: usize = MAX_QUEUED;
+
 /// The most of one device pull mixed at once (100 ms); a larger pull is
 /// mixed in pieces, so the mix buffer is allocated when the stream is
 /// built, never in its callback.
@@ -55,12 +60,17 @@ pub const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A float sample (-1 to 1) as i16, clamped.
+pub fn to_i16(s: f32) -> i16 {
+    clamp_i16(s * 32768.0)
+}
+
+/// A float in the 16-bit range as i16, clamped.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "clamped to the i16 range first"
 )]
-pub fn to_i16(s: f32) -> i16 {
-    (s * 32768.0).clamp(-32768.0, 32767.0) as i16
+pub fn clamp_i16(v: f32) -> i16 {
+    v.clamp(-32768.0, 32767.0) as i16
 }
 
 /// Collects mono samples into whole 10 ms frames in a fixed buffer.

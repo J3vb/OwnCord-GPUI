@@ -2,24 +2,23 @@
 //! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Styled as _, Subscription, Window, div, px,
 };
-use owncord_client::types::{ChannelId, SavedDraft, SessionId, UserStatus, WindowKey};
-use owncord_ui::components::Avatar;
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::kit::IconName;
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
-use owncord_viewmodel::autocomplete::apply_picked_mentions;
-use owncord_viewmodel::{Draft, DraftKey, now_unix};
+use owncord_viewmodel::DraftKey;
 
-use super::composer_ring::ComposerRing;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
-use super::dm_data::chat_line;
+use super::dm_heading::DmHeading;
+use super::message_box::MessageBox;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::rich::NameIndex;
 
@@ -61,31 +60,23 @@ impl DirectDock {
         // where no listener sees it any more.
         self.drag = None;
         self.live_size = None;
-        let Some(open) = self.popup.take() else {
-            return;
-        };
-        open.pane.update(cx, Conversation::leave);
-        self.composer.end_composition(window, cx);
-        let draft = self.draft(cx);
-        self.carried = Draft::default();
-        let key = DraftKey {
-            session: open.session,
-            channel: open.channel,
-        };
-        let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, draft));
-        self.composer.set_value("", window, cx);
-        self.ring.update(cx, ComposerRing::cleared);
+        if let Some(open) = &self.popup {
+            open.pane.clone().update(cx, Conversation::leave);
+        }
+        self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
+        if let Some(open) = self.popup.take() {
+            let shell = self.shell.clone();
+            cx.defer(move |cx| {
+                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.channel, cx)));
+            });
+        }
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
     /// draft and tells the others the viewer types.
     pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let outgoing = self.outgoing(cx);
-        if self.ring.update(cx, |r, cx| r.typed(&outgoing, cx)) {
-            cx.notify();
-        }
         let text = self.composer.value(cx);
         if self.own_typing.edited(&text)
             && let Some(open) = &self.popup
@@ -94,22 +85,7 @@ impl DirectDock {
             if !text.is_empty() {
                 self.chat.typing(session, channel, cx);
             }
-            let draft = self.draft(cx).into();
-            self.chat.keep_draft(session, channel, draft, cx);
-        }
-    }
-
-    /// The composer's text as it goes out: picked mentions as id tokens.
-    fn outgoing(&self, cx: &App) -> String {
-        apply_picked_mentions(&self.composer.value(cx), &self.carried.picks)
-    }
-
-    /// The composer's text, with the mentions and the reply it had in the
-    /// main chat.
-    fn draft(&self, cx: &App) -> Draft {
-        Draft {
-            text: self.composer.value(cx).to_string(),
-            ..self.carried.clone()
+            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
     }
 
@@ -137,6 +113,7 @@ impl DirectDock {
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
         let line = NewLine::default();
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -146,12 +123,15 @@ impl DirectDock {
             line: Rc::clone(&line),
             clock: super::rich::RelativeClock::default(),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
+            pressed_link: Rc::default(),
         });
         let padding = Theme::of(cx).space.s3;
         let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l.set_start_view(Rc::new(start_view(models, channel)), cx);
             l
@@ -199,6 +179,7 @@ impl DirectDock {
             this.set_dm_at_bottom(*on, cx);
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
+        media.extend(crate::uploads::follow_rows(&list, cx));
         self.popup = Some(PopupWindow {
             session,
             channel,
@@ -208,16 +189,10 @@ impl DirectDock {
             _events: events,
             _media: media,
         });
-        let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
-        if !draft.text.is_empty() {
-            self.composer.insert(&draft.text, window, cx);
-            self.own_typing.put(&draft.text);
-            self.carried = Draft {
-                text: String::new(),
-                ..draft
-            };
-        }
+        let key = DraftKey { session, channel };
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
+        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
+        self.own_typing.put(&draft);
         self.composer.focus(window, cx);
     }
 
@@ -235,8 +210,13 @@ impl DirectDock {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            // Jumps open in the main pane; the conversation's own view
-            // follows the rest.
+            MessageListEvent::Jumped { message, landing } => {
+                let done = self
+                    .shell
+                    .update(cx, |s, cx| s.jumped(channel, message, landing, cx));
+                drop(done);
+            }
+            // The conversation's own view follows the rest.
             _ => {}
         }
     }
@@ -250,9 +230,16 @@ impl DirectDock {
         let fp = NameIndex::fingerprint(self.models.read(cx), cx);
         if fp != self.names_fp {
             self.names_fp = fp;
-            if let Some(p) = &self.popup {
-                p.list.update(cx, MessageList::remeasure_all);
-            }
+            self.remeasure(cx);
+        }
+        cx.notify();
+    }
+
+    /// Measures the popup's rows again: a timestamp in a message got another
+    /// length, or a name did.
+    pub(super) fn remeasure(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = &self.popup {
+            p.list.update(cx, MessageList::remeasure_all);
         }
         cx.notify();
     }
@@ -260,6 +247,7 @@ impl DirectDock {
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.popup.as_ref().map(|p| (p.session, p.channel));
+        let was_locked = self.posting.locked();
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -269,6 +257,9 @@ impl DirectDock {
             cx,
         );
         if let Some(reason) = reason {
+            if !was_locked {
+                self.message_box.update(cx, MessageBox::close_list);
+            }
             self.composer.set_placeholder(reason, window, cx);
             return;
         }
@@ -276,44 +267,21 @@ impl DirectDock {
             return;
         };
         let text = super::dm_data::dm_placeholder(&self.models, session, channel, cx);
-        self.composer.set_placeholder(text, window, cx);
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text (Enter), as the main pane does.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer.is_composing(cx) {
-            self.composer.end_composition(window, cx);
-            return;
-        }
-        let Some(open) = self.popup.as_ref() else {
-            return;
-        };
         if self.posting.locked() {
             return;
         }
-        let (session, channel) = (open.session, open.channel);
-        let text = self.outgoing(cx);
-        if text.trim().is_empty() {
-            return;
-        }
-        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
-            cx.notify();
-            return;
-        }
-        let sent = self.chat.send_message(session, channel, text, cx);
-        if let Err(why) = sent {
-            self.ring.update(cx, |r, cx| r.refuse(why, cx));
-            cx.notify();
-        } else {
+        let tray = self.tray.clone();
+        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
             if let Some(p) = &self.popup {
                 p.pane.clone().update(cx, Conversation::show_sent);
             }
-            self.composer.set_value("", window, cx);
-            self.ring.update(cx, ComposerRing::cleared);
             self.own_typing.put("");
-            self.carried = Draft::default();
-            self.chat
-                .keep_draft(session, channel, SavedDraft::default(), cx);
         }
     }
 
@@ -330,22 +298,14 @@ impl DirectDock {
         let size = self.popup_size_now(cx);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let m = self.models.read(cx);
-        let line = m
-            .direct
-            .read(cx)
-            .entry(open.session, open.channel)
-            .map(|e| chat_line(m, open.session, e, now_unix(), cx));
-        let (title, avatar, status) = line.map_or_else(
-            || {
-                (
-                    SharedString::default(),
-                    SharedString::default(),
-                    UserStatus::Offline,
-                )
-            },
-            |l| (l.title, l.avatar_name, l.status),
-        );
+        let heading = DmHeading::of(
+            self.models.read(cx),
+            open.session,
+            open.channel,
+            &self.names.borrow(),
+            cx,
+        )
+        .map(|h| h.render("dm-popup-title", self.shell.clone(), cx));
         let (main, min, close) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -367,6 +327,7 @@ impl DirectDock {
                 .rounded(t.radius.lg)
                 .bg(c.bg_primary)
                 .border_1()
+                .child(owncord_ui::toast::beside_here())
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()
@@ -382,18 +343,7 @@ impl DirectDock {
                         .gap(t.space.s2)
                         .border_b_1()
                         .border_color(c.border)
-                        .child(Avatar::new(avatar, px(32.)).status(status, c.bg_primary))
-                        .child(
-                            div()
-                                .debug_selector(|| "dm-popup-title".into())
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(t.text.lg)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.header_primary)
-                                .child(title),
-                        )
+                        .child(div().flex_1().min_w_0().flex().children(heading))
                         .child(
                             div().debug_selector(|| "dm-popup-main".into()).child(
                                 Button::icon(
@@ -441,13 +391,11 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
+                        .child(self.message_box.clone())
                         .children(self.posting.line(&self.composer, cx))
-                        .children(self.ring.read(cx).bar(&self.ring, cx))
-                        .child(self.composer.render_with(
-                            "dm-composer".into(),
-                            self.ring.clone().into_any_element(),
-                        )),
+                        .child(self.tray.clone()),
                 )
+                .child(self.tray.read(cx).zone())
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),
         )

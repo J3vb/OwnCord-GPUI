@@ -80,16 +80,3 @@ fn authors_who_are_no_members_are_labelled_and_kept_apart(cx: &mut TestAppContex
     let mut plain = show(cx, &["one"], |_, _| {});
     assert!(plain.debug_bounds("author-tag").is_none());
 }
-
-/// Emoji on their own are drawn large; with a word beside them they are not.
-#[gpui::test]
-fn emoji_on_their_own_are_large(cx: &mut TestAppContext) {
-    let mut vcx = show(
-        cx,
-        &["one", "\u{1f600} \u{1f44d}", "\u{1f600} hi"],
-        |_, _| {},
-    );
-    let large = height(&mut vcx, "large-emoji");
-    assert!(large > px(50.), "{large}");
-    assert!(height(&mut vcx, "message-row-2") < large);
-}

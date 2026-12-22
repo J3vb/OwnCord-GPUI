@@ -17,10 +17,10 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageId, MessageKey, SessionId, WindowKey};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme};
-use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit, clock, time_label};
+use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme, time_text};
+use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit};
 
-use super::messages::{Names, time_text};
+use super::messages::Names;
 use crate::ChatActions;
 
 /// How long the reader's place in unread messages gathers before the client
@@ -116,8 +116,8 @@ impl Conversation {
     }
 
     /// The unread bar's text now.
-    pub(crate) fn bar_text(&self) -> Option<SharedString> {
-        self.visit.bar().map(|b| self.bar_label(b))
+    pub(crate) fn bar_text(&self, cx: &App) -> Option<SharedString> {
+        self.visit.bar().map(|b| self.bar_label(b, cx))
     }
 
     /// Whether a message that arrived below the reader mentions them.
@@ -303,17 +303,18 @@ impl Conversation {
         true
     }
 
-    fn bar_label(&self, bar: UnreadBar) -> SharedString {
+    fn bar_label(&self, bar: UnreadBar, cx: &App) -> SharedString {
         let count = count_text(bar.count);
         let Some(since) = bar.since else {
             return Text::new(Key::UnreadMany).arg("count", count).resolve();
         };
         let today = self.parts.today.get();
+        let times = self.parts.models.read(cx).times.read(cx);
         // The clock alone reads best for today.
         let time = if since.date() == today {
-            clock(since).into()
+            times.clock(since).into()
         } else {
-            time_text(time_label(since, today))
+            time_text(times.time_label(since, today))
         };
         let key = if bar.count == 1 {
             Key::UnreadSinceOne
@@ -340,7 +341,7 @@ impl Conversation {
             .bg(t.colors.accent)
             .text_color(t.colors.on_accent)
             .text_size(t.text.sm)
-            .child(div().min_w_0().truncate().child(self.bar_label(bar)))
+            .child(div().min_w_0().truncate().child(self.bar_label(bar, cx)))
             .child(
                 div()
                     .id("unread-mark-read")

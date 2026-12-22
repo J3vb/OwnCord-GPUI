@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Attachment, CallInfo, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind,
-    NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory,
-    WireEmoji, WireSticker,
+    Attachment, CallInfo, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
+    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy,
+    UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -38,6 +38,8 @@ pub struct ChannelRow {
     pub topic: Option<Arc<str>>,
     /// The viewer may post; `None` when the server did not say.
     pub can_send: Option<bool>,
+    /// The viewer may attach files; `None` when the server did not say.
+    pub can_attach: Option<bool>,
     /// Slow mode does not hold the viewer; `None` when the server did not
     /// say.
     pub can_bypass_slow_mode: Option<bool>,
@@ -60,6 +62,8 @@ pub struct ChannelRow {
     pub private: bool,
     /// The viewer consented to this NSFW-labelled channel.
     pub nsfw_acknowledged: bool,
+    /// The admin's default notification level for the channel.
+    pub notification_default: NotificationLevel,
 }
 
 impl ChannelRow {
@@ -79,6 +83,7 @@ impl ChannelRow {
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),
             can_send: c.can_send,
+            can_attach: c.can_attach,
             can_bypass_slow_mode: c.can_bypass_slow_mode,
             slow_mode: c.slow_mode,
             text_chat: match c.text_chat.as_deref() {
@@ -92,6 +97,7 @@ impl ChannelRow {
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
+            notification_default: c.default_notification_level.unwrap_or_default(),
         }
     }
 
@@ -102,6 +108,7 @@ impl ChannelRow {
     pub fn updated_by(&self, c: &ReadyChannel) -> Self {
         let mut next = Self::from_wire(c);
         next.can_send = next.can_send.or(self.can_send);
+        next.can_attach = next.can_attach.or(self.can_attach);
         next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
@@ -144,6 +151,10 @@ pub enum FailReason {
     /// The id is older than the retry window: it is never re-minted, so the
     /// text can only be copied or discarded.
     Expired,
+    /// A file of the message did not upload; nothing was sent.
+    UploadFailed,
+    /// The user cancelled the uploads of the message; nothing was sent.
+    UploadCancelled,
 }
 
 /// Delivery state of a row.
@@ -240,6 +251,8 @@ pub struct MessageRow {
     pub group_event: Option<GroupEvent>,
     /// The call a DM's call log row records.
     pub call: Option<Arc<CallRow>>,
+    /// The sticker of a sticker message; `content` is then only a fallback.
+    pub sticker: Option<MessageSticker>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -293,6 +306,8 @@ pub enum ReplySnippet {
         /// The name to show: the imported name, else the handle (the view
         /// prefers the member's current display name when it knows them).
         author_name: Arc<str>,
+        /// Whose name that is.
+        byline: Byline,
         /// Its text, cut by the server to 100 characters (markup).
         text: Arc<str>,
         /// It has attachments (shown when the text is empty).
@@ -334,14 +349,31 @@ impl fmt::Debug for ReplyRef {
     }
 }
 
+/// The name to show for an author, and whose it is.
+fn shown_author<'a>(
+    webhook: Option<&'a WebhookAuthor>,
+    imported: Option<&'a ImportedAuthor>,
+    member: &'a str,
+) -> (&'a str, Byline) {
+    if let Some(w) = webhook {
+        let avatar_id = w.avatar_id.as_deref().map(Arc::from);
+        (w.name.as_str(), Byline::Webhook { avatar_id })
+    } else if let Some(i) = imported {
+        (i.name.as_str(), Byline::Imported { color: i.color })
+    } else {
+        (member, Byline::Member)
+    }
+}
+
 impl ReplyRef {
     /// A reference to `id`, with a snippet of `parent` when it is loaded.
     pub(crate) fn to(id: MessageId, parent: Option<&MessageRow>) -> Arc<Self> {
         Arc::new(Self {
             id,
             snippet: parent.map(|p| ReplySnippet::Live {
-                author: Some(p.author),
+                author: (p.byline == Byline::Member).then_some(p.author),
                 author_name: Arc::clone(&p.author_name),
+                byline: p.byline.clone(),
                 text: Arc::from(
                     p.content
                         .chars()
@@ -365,17 +397,16 @@ impl ReplyRef {
                 if r.deleted {
                     return ReplySnippet::Deleted;
                 }
-                let shown = r
-                    .webhook_author
-                    .as_ref()
-                    .map(|w| w.name.as_str())
-                    .or_else(|| r.imported_author.as_ref().map(|i| i.name.as_str()));
-                let name = shown
-                    .or_else(|| r.user.as_ref().map(|u| u.username.as_str()))
-                    .unwrap_or_default();
+                let member = r.user.as_ref();
+                let (name, byline) = shown_author(
+                    r.webhook_author.as_ref(),
+                    r.imported_author.as_ref(),
+                    member.map_or("", |u| u.username.as_str()),
+                );
                 ReplySnippet::Live {
-                    author: r.user.as_ref().filter(|_| shown.is_none()).map(|u| u.id),
+                    author: member.filter(|_| byline == Byline::Member).map(|u| u.id),
                     author_name: Arc::from(name),
+                    byline,
                     text: Arc::from(r.content.as_str()),
                     has_attachments: r.has_attachments,
                 }
@@ -477,14 +508,11 @@ impl MessageRow {
             .as_deref()
             .filter(|n| !n.is_empty())
             .unwrap_or(&m.user.username);
-        let (name, byline) = if let Some(w) = &m.webhook_author {
-            let avatar_id = w.avatar_id.as_deref().map(Arc::from);
-            (w.name.as_str(), Byline::Webhook { avatar_id })
-        } else if let Some(i) = &m.imported_author {
-            (i.name.as_str(), Byline::Imported { color: i.color })
-        } else {
-            (member, Byline::Member)
-        };
+        let (name, byline) = shown_author(
+            m.webhook_author.as_ref(),
+            m.imported_author.as_ref(),
+            member,
+        );
         Self {
             key: MessageKey::Server(m.id),
             channel: m.channel_id,
@@ -523,6 +551,7 @@ impl MessageRow {
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
             call: m.call.as_ref().map(|c| Arc::new(CallRow::from_wire(c))),
+            sticker: m.sticker.clone(),
             state: RowState::Delivered,
         }
     }
@@ -563,6 +592,7 @@ impl MessageRow {
         let Some(ReplySnippet::Live {
             author,
             author_name,
+            byline,
             text,
             has_attachments,
         }) = &r.snippet
@@ -581,6 +611,7 @@ impl MessageRow {
             snippet: Some(ReplySnippet::Live {
                 author: *author,
                 author_name: Arc::clone(author_name),
+                byline: byline.clone(),
                 text: Arc::from(cut),
                 has_attachments: *has_attachments,
             }),
@@ -987,20 +1018,11 @@ pub struct DmRow {
     pub icon: Arc<str>,
     /// The newest message, `None` when empty.
     pub last_message: Option<MessageId>,
-    /// The newest message's text, cut to [`DM_PREVIEW_CHARS`].
-    pub preview: Arc<str>,
+    /// The newest message's text, parsed whole: a cut could open a spoiler
+    /// (D-371).
+    pub preview: Arc<RichText>,
     /// The newest message's time (RFC 3339); empty when unknown.
     pub last_at: Arc<str>,
-}
-
-/// The most characters of a DM's last line kept for its preview.
-pub const DM_PREVIEW_CHARS: usize = 200;
-
-pub(crate) fn preview_of(text: &str) -> Arc<str> {
-    match text.char_indices().nth(DM_PREVIEW_CHARS) {
-        Some((at, _)) => Arc::from(&text[..at]),
-        None => Arc::from(text),
-    }
 }
 
 impl DmRow {
@@ -1025,7 +1047,7 @@ impl DmRow {
             owner: s.owner_id,
             icon: Arc::from(s.icon.as_str()),
             last_message: s.last_message_id,
-            preview: preview_of(&s.last_message),
+            preview: rich_of(&s.last_message),
             last_at: Arc::from(s.last_message_at.as_str()),
         }
     }
@@ -1035,7 +1057,7 @@ impl DmRow {
     pub fn with_message(&self, id: MessageId, text: &str, at: &str) -> Self {
         Self {
             last_message: Some(id),
-            preview: preview_of(text),
+            preview: rich_of(text),
             last_at: Arc::from(at),
             ..self.clone()
         }
@@ -1045,7 +1067,7 @@ impl DmRow {
     #[must_use]
     pub fn with_preview(&self, text: &str) -> Self {
         Self {
-            preview: preview_of(text),
+            preview: rich_of(text),
             ..self.clone()
         }
     }
@@ -1058,7 +1080,7 @@ impl fmt::Debug for DmRow {
             .field("is_group", &self.is_group)
             .field("peers", &self.peers.len())
             .field("last_message", &self.last_message)
-            .field("preview_len", &self.preview.len())
+            .field("preview_len", &self.preview.text().len())
             .finish_non_exhaustive()
     }
 }
@@ -1175,6 +1197,9 @@ pub struct ServerPolicies {
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
+    /// The server keeps sidebar pins (`ready.capabilities.sidebar_pins`):
+    /// only then may a channel or DM be pinned.
+    pub sidebar_pins: bool,
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
@@ -1197,6 +1222,7 @@ impl Default for ServerPolicies {
             video_fec: false,
             link_cards: false,
             threads: false,
+            sidebar_pins: false,
             new_member_wait_until_ms: None,
         }
     }
@@ -1282,19 +1308,23 @@ mod tests {
                 ReplySnippet::Live {
                     author,
                     author_name,
+                    byline,
                     ..
-                } => (author, author_name.to_string()),
+                } => (author, author_name.to_string(), byline),
                 ReplySnippet::Deleted => panic!("the parent is live"),
             }
         };
-        assert_eq!(quote(""), (UserId::new(9), "hidden".to_owned()));
+        assert_eq!(
+            quote(""),
+            (UserId::new(9), "hidden".to_owned(), Byline::Member)
+        );
         assert_eq!(
             quote(r#","webhook_author":{"webhook_id":4,"name":"CI"}"#),
-            (None, "CI".to_owned())
+            (None, "CI".to_owned(), Byline::Webhook { avatar_id: None })
         );
         assert_eq!(
             quote(r#","imported_author":{"name":"Old"}"#),
-            (None, "Old".to_owned())
+            (None, "Old".to_owned(), Byline::Imported { color: None })
         );
     }
 

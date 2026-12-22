@@ -303,6 +303,11 @@ pub struct ChatMessage {
     /// The call a `call` row records. A malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub call: Option<CallInfo>,
+    /// The sticker of a sticker message, whose `content` is only the
+    /// fallback `[Sticker: name]`. A malformed block reads as absent, so the
+    /// fallback still shows.
+    #[serde(default, deserialize_with = "lenient")]
+    pub sticker: Option<MessageSticker>,
 }
 
 /// The `call` block of a DM's call log row (protocol.md): the server sends
@@ -317,6 +322,17 @@ pub struct CallInfo {
     /// Who was in the call at any point.
     #[serde(default)]
     pub participants: Vec<UserId>,
+}
+
+/// The `sticker` block of a sticker message (protocol.md "Sticker
+/// messages"). The image path is not kept: the client builds it from `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MessageSticker {
+    /// The sticker; `None` once it was deleted from the server.
+    #[serde(default)]
+    pub id: Option<i64>,
+    /// Its name when it was sent.
+    pub name: String,
 }
 
 /// The `group_event` block of a group DM row (api.md "Group DMs",
@@ -357,6 +373,7 @@ impl fmt::Debug for ChatMessage {
             .field("link_previews", &self.link_previews.len())
             .field("group_event", &self.group_event.is_some())
             .field("call", &self.call.is_some())
+            .field("sticker", &self.sticker.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -419,6 +436,15 @@ pub struct ChatEdited {
     /// The finished call, when a call log row's call ended.
     #[serde(default, deserialize_with = "lenient")]
     pub call: Option<CallInfo>,
+    /// Mentioned roles, resolved again from the new text.
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    /// An authorised `@everyone` or `@here` in the new text.
+    #[serde(default)]
+    pub mentions_everyone: bool,
+    /// It was `@here`.
+    #[serde(default)]
+    pub mentions_here: bool,
 }
 
 impl ServerPayload for ChatEdited {
@@ -635,5 +661,21 @@ mod tests {
         assert_eq!(group_event_of(r#""group_event":null"#), None);
         let zero = group_event_of(r#""group_event":{"target_user_id":0}"#).unwrap();
         assert_eq!(zero.target_user_id, None);
+    }
+
+    #[test]
+    fn a_sticker_reads_with_its_id_or_only_its_name() {
+        let sticker = |raw: &str| authors_of(raw).sticker;
+        let s = sticker(r#""sticker":{"id":3,"name":"Wave","url":"/api/v1/stickers/3/image"}"#);
+        assert_eq!(s.map(|s| (s.id, s.name)), Some((Some(3), "Wave".into())));
+        let gone = sticker(r#""sticker":{"id":null,"name":"Wave","url":null}"#);
+        assert_eq!(gone.map(|s| (s.id, s.name)), Some((None, "Wave".into())));
+        for none in [
+            r#""sticker":null"#,
+            r#""sticker":"nope""#,
+            r#""kind":"call""#,
+        ] {
+            assert_eq!(sticker(none), None, "{none}");
+        }
     }
 }

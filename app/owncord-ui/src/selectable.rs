@@ -6,6 +6,10 @@
 //! highlights only, so this one adds a text drawn elsewhere (styled runs,
 //! clickable ranges) to that selection.
 
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, SharedString,
@@ -33,6 +37,7 @@ pub(crate) struct Selectable {
     text: SharedString,
     layout: TextLayout,
     color: Hsla,
+    copied: Vec<(Range<usize>, SharedString)>,
     child: AnyElement,
 }
 
@@ -52,21 +57,50 @@ impl Selectable {
             text: text.into(),
             layout,
             color,
+            copied: Vec::new(),
             child: child.into_any_element(),
         }
     }
+
+    /// Parts that copy as another text than is drawn (a picture's place), in
+    /// order.
+    pub(crate) fn copied_as(mut self, parts: Vec<(Range<usize>, SharedString)>) -> Self {
+        self.copied = parts;
+        self
+    }
 }
+
+/// `text[range]` with each of `parts` in it, whole or not, replaced.
+fn copy_text(text: &str, range: &Range<usize>, parts: &[(Range<usize>, SharedString)]) -> String {
+    let mut out = String::new();
+    let mut at = range.start;
+    for (part, copied) in parts {
+        if part.start >= range.end || part.end <= at {
+            continue;
+        }
+        out.push_str(&text[at..part.start.max(at)]);
+        out.push_str(copied);
+        at = part.end;
+    }
+    out.push_str(text.get(at..range.end).unwrap_or_default());
+    out
+}
+
+/// What the painted selection copies, in a text with parts that copy as
+/// something else.
+type Copied = Rc<RefCell<String>>;
 
 /// What a text keeps between frames.
 struct Kept {
     handle: TextSelectionHandle,
+    copy: Copied,
     text: SharedString,
     /// A drag changes the selection without a frame of its own.
     _refresh: Subscription,
 }
 
 impl Element for Selectable {
-    type RequestLayoutState = TextSelectionHandle;
+    type RequestLayoutState = (TextSelectionHandle, Copied);
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -86,24 +120,33 @@ impl Element for Selectable {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let new = |window: &mut Window, cx: &mut App| {
             let handle = TextSelectionHandle::new(self.text.clone(), cx);
+            let copy = Copied::default();
+            if !self.copied.is_empty() {
+                let copy = Rc::clone(&copy);
+                handle.copy_with(move |_| copy.borrow().clone(), cx);
+            }
             Kept {
                 _refresh: handle.refresh_window_on_change(window, cx),
                 text: self.text.clone(),
                 handle,
+                copy,
             }
         };
-        let handle = match global_id {
+        let state = match global_id {
             Some(id) => window.with_element_state(id, |kept: Option<Kept>, window| {
                 // Another text (an edit) starts without a selection: the old
                 // ends mean nothing in it.
                 let kept = kept
                     .filter(|k| k.text == self.text)
                     .unwrap_or_else(|| new(window, cx));
-                (kept.handle.clone(), kept)
+                ((kept.handle.clone(), Rc::clone(&kept.copy)), kept)
             }),
-            None => new(window, cx).handle,
+            None => {
+                let kept = new(window, cx);
+                (kept.handle, kept.copy)
+            }
         };
-        (self.child.request_layout(window, cx), handle)
+        (self.child.request_layout(window, cx), state)
     }
 
     fn prepaint(
@@ -111,7 +154,7 @@ impl Element for Selectable {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, _): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
@@ -131,7 +174,7 @@ impl Element for Selectable {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, copy): &mut Self::RequestLayoutState,
         hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
@@ -141,6 +184,14 @@ impl Element for Selectable {
         self.child.paint(window, cx);
         let run = TextSelectionRun::new(self.text.clone(), self.layout.clone(), bounds);
         let projection = handle.update_runs(&[run], cx);
+        if !self.copied.is_empty() {
+            *copy.borrow_mut() = projection
+                .ranges()
+                .iter()
+                .flatten()
+                .map(|range| copy_text(&self.text, range, &self.copied))
+                .collect();
+        }
         for range in projection.ranges().iter().flatten() {
             let ends = (
                 self.layout.position_for_index(range.start),
@@ -181,4 +232,21 @@ pub(crate) fn quads(
         point(end.x, end.y + line),
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_copies_as_the_text_typed_for_it() {
+        // Two pictures, drawn as "__".
+        let text = "a __ b __";
+        let parts = [(2..4, ":x:".into()), (7..9, ":y:".into())];
+        let copy = |range| copy_text(text, &range, &parts);
+        assert_eq!(copy(0..9), "a :x: b :y:");
+        assert_eq!(copy(3..6), ":x: b", "half a picture is the picture");
+        assert_eq!(copy(4..7), " b ");
+        assert_eq!(copy(0..1), "a");
+    }
 }

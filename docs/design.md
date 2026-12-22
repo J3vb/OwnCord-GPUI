@@ -43,6 +43,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   connect, Sign in (accent), the register and account-recovery links.
 - Picking a row fills the form. Removing a server confirms first and never
   touches the account on the server.
+- A remembered account signs in with its running session, without its password
+  or a two-factor code, until the server ends that session.
 - Add server opens a dialog for a name and an address, as the current client
   does. A server is also saved when a sign-in to it reaches a session.
 
@@ -52,9 +54,15 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 
 - Replaces the form in the same place. One monospace field for a 6-digit code
   or an 11-character recovery code (`000000 or XXXXX-XXXXX`).
-- A 6-digit code submits by itself after the sixth digit; a recovery code
+- A 6-digit code submits by itself 0.4 s after the last digit, as a recovery
+  code typed without its dash can start with six digits; a recovery code
   submits with Enter or Verify. Back to sign in returns to the form.
-- After a recovery code is used, the remaining count shows as today.
+- A wrong code keeps the step. When the server dropped the sign-in the code
+  belongs to (too late, or too many wrong codes), the form comes back and says
+  so.
+- After a recovery code is used, a toast says how many are left, until it is
+  closed. Another says when a password that was to be remembered could not be
+  saved.
 
 ## UI-03 Certificate prompts
 
@@ -171,14 +179,18 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 minimise and close. One popup expanded at a time.
 
 Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
-Chats and People tabs (People: the server's members but you, "Online" and
-"All" chips with counts, a name search, a "Message" button that opens or
-creates the DM), the popup, a click away or Esc minimises it, and it can be
+Chats and People tabs (People: the server's members but you; "Online", "All",
+"In voice" and "Playing" chips with counts; a search by name or username; the
+voice channel a person is in, in green, with a "Join" button unless you are in
+it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
 resized (380 x 470 by default, from its top edge, left edge or top-left
-corner, or with the arrow keys on a focused edge; Home resets; kept per server
+corner, or with the arrow keys on a focused edge; Home or a double click resets; kept per server
 for the app run). No call button until DM calls exist. The Requests tab (D-136, a port of the
 current client's message requests inbox) is the panel's third tab: the waiting
-requests with the sender, the held message as plain text and when, and Accept,
+requests with the sender, the held message as plain text and when, two lines on
+what a request is and what the choices do, a line while the list is read, could
+not be read (with Retry) or the server is away, a line on what the last decision
+did, and Accept,
 Ignore, Delete… and Block… (the last two ask first); Accept opens the new DM as
 a pick does. Its count is on the tab, and the Direct button's number is the DM
 mentions plus the waiting requests (unread messages alone stay a dot). Below 800 px wide there are no tabs or popup: a pick opens
@@ -190,7 +202,7 @@ its people (you first, a crown on the owner, Add People, the owner's "…" menu
 per member); a right click on a tab or a Chats row offers Rename Group and Leave
 Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
-server's members but you, one pick opens the DM, two to eight create a group
+server's members but you, one pick opens the DM, two to nine create a group (UI-55)
 (the name field and "Create Group DM (n)" appear with the second pick); a
 refusal shows in the dialog.
 
@@ -249,8 +261,10 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-15](design/15A-settings-deck-window.png)
 
 - A window over the app with a dimmed backdrop, at most 1280 x 960 px; below
-  900 px wide or 600 px tall it fills the app. Esc or the close button shuts it.
-- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search,
+  900 px wide or 600 px tall it fills the app. Esc, the close button or a
+  click outside shuts it.
+- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search
+  (Ctrl+F; marks its hits),
   an ESC key chip and close.
 - 224 px nav: avatar, name and an Edit profile link; USER SETTINGS (Account,
   Privacy & safety, My uploads) then APP SETTINGS (Appearance, Accessibility,

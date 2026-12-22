@@ -18,15 +18,16 @@ use owncord_proto::{
 
 use tokio::time::Instant;
 
+use crate::blocks::{BlockRead, BlockState};
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
-use crate::dm_requests::{RequestRead, RequestRow, RequestState};
+use crate::dm_requests::{InboxState, RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CallRow, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState,
-    UnreadRow,
+    Byline, CallRow, CardOffer, ChannelRow, DmRow, Mentions, MessageKey, MessageRow, ReplyRef,
+    RowState, UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -277,7 +278,12 @@ impl RecentChange {
 /// Applies `chat_edited` to a row.
 fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.set_content(&e.content);
-    row.mentions.users = e.mentions.as_slice().into();
+    row.mentions = Mentions {
+        everyone: e.mentions_everyone,
+        here: e.mentions_here,
+        users: e.mentions.as_slice().into(),
+        roles: e.mention_roles.as_slice().into(),
+    };
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
         row.attachments = list.as_slice().into();
@@ -347,6 +353,8 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
+    /// How often the server sent the whole roster again.
+    voice_resyncs: u64,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -357,6 +365,7 @@ pub struct DomainState {
     read: ReadTracker,
     dms: DmState,
     requests: RequestState,
+    blocks: BlockState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -479,6 +488,12 @@ impl DomainState {
         self.read_sync()
     }
 
+    /// Marks every channel of the server as read; DMs keep their counters.
+    pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
+        let read = &mut self.read;
+        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+    }
+
     /// Reads each conversation being read up to the newest row its window
     /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
@@ -500,9 +515,26 @@ impl DomainState {
         self.read.seen(channel, id)
     }
 
+    /// The viewer marks `channel` as read (see [`crate::read_state`]).
+    pub fn mark_read(&mut self, channel: ChannelId) -> Option<DeltaKind> {
+        self.read.mark(channel)
+    }
+
     /// A mark that could not be written goes back in the queue.
     pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
         self.read.requeue(channel, id);
+    }
+
+    /// `channel` is being marked unread: nothing in it is read until the
+    /// reader comes back to it.
+    pub fn hold_unread(&mut self, channel: ChannelId) {
+        self.read.hold(channel);
+    }
+
+    /// The channel was not marked unread after all.
+    pub fn release_unread(&mut self, channel: ChannelId) -> Vec<DeltaKind> {
+        self.read.release(channel);
+        self.read_sync()
     }
 
     /// `read_state`.
@@ -795,6 +827,7 @@ impl DomainState {
             out.extend(self.members.apply_ready(m));
         }
         if voice_changed {
+            self.voice_resynced();
             out.push(self.voice_roster_changed());
         }
         let seeds: Vec<(ChannelId, UnreadRow)> = match dms {
@@ -951,8 +984,26 @@ impl DomainState {
 
     /// Starts a `GET /dm-requests` read (every connection: the frame is
     /// not replayed). It supersedes every read begun before it.
-    pub fn begin_request_read(&mut self) -> RequestRead {
-        self.requests.begin_read()
+    pub fn begin_request_read(&mut self) -> (RequestRead, Vec<DeltaKind>) {
+        let was = self.requests.inbox();
+        let read = self.requests.begin_read();
+        (read, self.inbox_delta(was))
+    }
+
+    /// The inbox read failed.
+    pub fn request_read_failed(&mut self, read: RequestRead) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
+        self.requests.read_failed(read);
+        self.inbox_delta(was)
+    }
+
+    fn inbox_delta(&self, was: InboxState) -> Vec<DeltaKind> {
+        let state = self.requests.inbox();
+        if state == was {
+            Vec::new()
+        } else {
+            vec![DeltaKind::DmInboxChanged { state }]
+        }
     }
 
     /// The inbox read finished: see [`RequestState::apply_list`].
@@ -961,8 +1012,11 @@ impl DomainState {
         read: RequestRead,
         list: &DmRequestList,
     ) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
         let changed = self.requests.apply_list(read, &list.requests);
-        self.requests_delta(changed)
+        let mut out = self.requests_delta(changed);
+        out.extend(self.inbox_delta(was));
+        out
     }
 
     /// A `dm_request` frame.
@@ -982,6 +1036,50 @@ impl DomainState {
         if changed {
             vec![DeltaKind::DmRequestsChanged {
                 requests: self.requests.list(),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    // ----- blocked users ---------------------------------------------------
+
+    /// Whether the signed-in user has blocked `user`.
+    pub fn is_blocked(&self, user: UserId) -> bool {
+        self.blocks.contains(user)
+    }
+
+    /// Starts a `GET /blocks` read.
+    pub fn begin_block_read(&mut self) -> BlockRead {
+        self.blocks.begin_read()
+    }
+
+    /// The read landed: see [`BlockState::apply_list`].
+    pub fn apply_block_list(&mut self, read: BlockRead, list: &[UserId]) -> Vec<DeltaKind> {
+        let changed = self.blocks.apply_list(read, list);
+        self.blocks_delta(changed)
+    }
+
+    /// A block or unblock of `user` goes out.
+    pub fn begin_block_write(&mut self, user: UserId) {
+        self.blocks.begin_write(user);
+    }
+
+    /// It was answered: see [`BlockState::end_write`].
+    pub fn end_block_write(&mut self, user: UserId) -> bool {
+        self.blocks.end_write(user)
+    }
+
+    /// The server took a block or unblock of `user`.
+    pub fn apply_block(&mut self, user: UserId, blocked: bool) -> Vec<DeltaKind> {
+        let changed = self.blocks.apply(user, blocked);
+        self.blocks_delta(changed)
+    }
+
+    fn blocks_delta(&self, changed: bool) -> Vec<DeltaKind> {
+        if changed {
+            vec![DeltaKind::BlocksChanged {
+                users: self.blocks.list(),
             }]
         } else {
             Vec::new()
@@ -1038,7 +1136,14 @@ impl DomainState {
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
+            resyncs: self.voice_resyncs,
         }
+    }
+
+    /// The roster changes that follow came as a whole, not as live joins
+    /// and leaves.
+    pub fn voice_resynced(&mut self) {
+        self.voice_resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -1110,6 +1215,12 @@ impl DomainState {
             win.anchor = Some(id);
             win.jump_owed = true;
         }
+    }
+
+    /// Drops every window with its rows: another server is on screen. The
+    /// view dropped them too, so there is nothing to tell it.
+    pub fn close_windows(&mut self) {
+        self.windows.clear();
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
@@ -1755,6 +1866,7 @@ impl DomainState {
             content,
             rich,
             reply,
+            files,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1787,7 +1899,11 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: Default::default(),
+            attachments: files
+                .iter()
+                .filter(|f| !ok.skipped_attachment_ids.contains(&f.id))
+                .cloned()
+                .collect(),
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
@@ -1797,6 +1913,7 @@ impl DomainState {
             thread: None,
             group_event: None,
             call: None,
+            sticker: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
@@ -2101,6 +2218,36 @@ mod tests {
         assert_eq!(call.ended_at.as_deref(), Some("b"));
         assert_eq!(call.participants.len(), 2);
         assert_eq!(row.edited_at, None);
+    }
+
+    #[test]
+    fn an_edit_replaces_every_mention_the_message_had() {
+        let mut s = state();
+        s.apply_chat_message(&msg(10, 5, 2, "a", None), Rev(1));
+        let edit = |body: serde_json::Value| -> ChatEdited {
+            let mut e = serde_json::json!({"message_id": 10, "channel_id": 5, "content": "b"});
+            for (k, v) in body.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            serde_json::from_value(e).unwrap()
+        };
+        let mentions = |d: &[DeltaKind]| match d {
+            [DeltaKind::MessageReplaced { row, .. }] => row.mentions.clone(),
+            other => panic!("{other:?}"),
+        };
+        let d = s.apply_chat_edited(&edit(serde_json::json!({
+            "mentions": [3], "mention_roles": [4],
+            "mentions_everyone": true, "mentions_here": true
+        })));
+        let m = mentions(&d);
+        assert!(m.everyone && m.here);
+        assert_eq!((m.users.len(), m.roles.len()), (1, 1));
+        // The next edit takes them all out again.
+        let d = s.apply_chat_edited(&edit(serde_json::json!({
+            "mentions": [], "mention_roles": [],
+            "mentions_everyone": false, "mentions_here": false
+        })));
+        assert_eq!(mentions(&d), Mentions::default());
     }
 
     #[test]
@@ -2518,7 +2665,7 @@ mod tests {
     }
 
     fn roster_of(kind: &DeltaKind) -> Vec<VoiceStateRow> {
-        let DeltaKind::VoiceRosterChanged { roster } = kind else {
+        let DeltaKind::VoiceRosterChanged { roster, .. } = kind else {
             panic!("{kind:?}")
         };
         roster.to_vec()

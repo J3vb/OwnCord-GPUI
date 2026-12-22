@@ -24,7 +24,7 @@
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | SlowModeStarted | SlowModeStarted (same channel) | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
-//! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers, DM requests) | the same kind | last write wins |
+//! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers, DM requests, their state) | the same kind | last write wins |
 //! | DmsChanged | DmsChanged | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use owncord_proto::{ChannelId, SessionId};
 
-use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, WindowKey};
+use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, WindowKey};
 use crate::rows::{
     CategoryRow, ChannelRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
     PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
@@ -250,7 +250,7 @@ impl DeltaAccumulator {
                 requeue = jump.filter(|j| match j.kind {
                     DeltaKind::JumpTarget {
                         message,
-                        found: true,
+                        landing: JumpLanding::Found,
                         ..
                     } => rows.iter().any(|row| row.server_id() == Some(message)),
                     _ => true,
@@ -495,8 +495,8 @@ pub struct DeltaView {
     pub stale: BTreeMap<WindowKey, bool>,
     /// History edges per window: (older, newer).
     pub history: BTreeMap<WindowKey, (HistoryEdge, HistoryEdge)>,
-    /// The last jump answered per window: (message, found).
-    pub jumps: BTreeMap<WindowKey, (owncord_proto::MessageId, bool)>,
+    /// The last jump answered per window.
+    pub jumps: BTreeMap<WindowKey, (owncord_proto::MessageId, JumpLanding)>,
     /// The channel tree.
     pub channels: Vec<Arc<ChannelRow>>,
     /// Members.
@@ -519,6 +519,10 @@ pub struct DeltaView {
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
     pub dm_requests: Vec<Arc<crate::dm_requests::RequestRow>>,
+    /// The users the viewer has blocked, by id.
+    pub blocks: Vec<owncord_proto::UserId>,
+    /// Where that list stands.
+    pub dm_inbox: crate::dm_requests::InboxState,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -580,9 +584,9 @@ impl DeltaView {
             DeltaKind::JumpTarget {
                 window,
                 message,
-                found,
+                landing,
             } => {
-                self.jumps.insert(*window, (*message, *found));
+                self.jumps.insert(*window, (*message, *landing));
             }
             DeltaKind::MessageReplaced { window, row } => {
                 if let Some(slot) = self
@@ -666,7 +670,7 @@ impl DeltaView {
             DeltaKind::SlowModeStarted { channel, at } => {
                 self.slow.insert(*channel, *at);
             }
-            DeltaKind::VoiceRosterChanged { roster } => {
+            DeltaKind::VoiceRosterChanged { roster, .. } => {
                 self.voice = roster.to_vec();
             }
             DeltaKind::DmsChanged { dms } => {
@@ -674,6 +678,12 @@ impl DeltaView {
             }
             DeltaKind::DmRequestsChanged { requests } => {
                 self.dm_requests = requests.to_vec();
+            }
+            DeltaKind::BlocksChanged { users } => {
+                self.blocks = users.to_vec();
+            }
+            DeltaKind::DmInboxChanged { state } => {
+                self.dm_inbox = *state;
             }
             DeltaKind::PoliciesChanged { policies } => {
                 self.policies = Some(Arc::clone(policies));

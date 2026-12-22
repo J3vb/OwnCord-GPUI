@@ -4,13 +4,16 @@
 
 use owncord_proto::payloads::{
     ChannelCategories, EmojiUpdate, GameActivityPolicy, NotificationDefault, NsfwAck,
-    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate,
-    VideoBitrateCap, VoiceTextChat,
+    ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
+    UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat,
 };
 use owncord_proto::payloads::{WireEmoji, WireSticker};
-use owncord_proto::{DecodeError, Envelope, ServerMsgType};
+use owncord_proto::{ChannelId, DecodeError, Envelope, RequestId, ServerMsgType};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
-use super::{FETCH_RETRY_DELAYS, Task, decode};
+use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
+use crate::actions::{ActionOutcome, Waits};
 use crate::error::ApiError;
 use crate::server_state::ListRead;
 
@@ -95,6 +98,32 @@ impl Task {
         self.emit(d);
     }
 
+    /// Asks the server to pin or unpin `channel` in the sidebar. The list
+    /// held here changes only with the server's answer: its order and its
+    /// limit are the server's.
+    pub(super) fn set_sidebar_pin(
+        &mut self,
+        live: Option<&Live>,
+        request: RequestId,
+        channel: ChannelId,
+        pinned: bool,
+        reply: oneshot::Sender<ActionOutcome>,
+    ) {
+        let frame = SidebarPin {
+            channel_id: channel,
+            pinned,
+        };
+        let sent = live
+            .filter(|_| self.actions.has_room())
+            .is_some_and(|l| write(l, Some(request), &frame));
+        if sent {
+            self.actions
+                .add(request, Waits::Reply, Instant::now(), reply);
+        } else {
+            let _ = reply.send(ActionOutcome::NotSent);
+        }
+    }
+
     /// Decodes and reduces one frame [`handles`] accepts.
     pub(super) fn dispatch_server_frame(
         &mut self,
@@ -108,7 +137,13 @@ impl Task {
             }
             ServerMsgType::SidebarPinOk => {
                 let p: SidebarPinOk = decode(env)?;
-                self.domain.server_mut().apply_pins(&p.pins())
+                let d = self.domain.server_mut().apply_pins(&p.pins());
+                // The list is out before the caller hears it worked.
+                self.emit(d);
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+                Vec::new()
             }
             ServerMsgType::ChannelCategories => {
                 let c: ChannelCategories = decode(env)?;

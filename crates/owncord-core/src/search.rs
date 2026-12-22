@@ -90,7 +90,7 @@ impl SearchRequest {
 
     /// The server-relative path with its query string.
     pub fn path(&self) -> String {
-        let mut path = format!("/api/v1/search?q={}", encode(&self.query));
+        let mut path = format!("/api/v1/search?q={}", query_encode(&self.query));
         if let Some(c) = self.channel {
             path.push_str(&format!("&channel_id={c}"));
         }
@@ -103,13 +103,14 @@ impl SearchRequest {
             (SearchSort::Relevance, _) => {}
         }
         if let Some(tz) = &self.tz {
-            path.push_str(&format!("&tz={}", encode(tz)));
+            path.push_str(&format!("&tz={}", query_encode(tz)));
         }
         path
     }
 }
 
-fn encode(s: &str) -> String {
+/// `s` as a query string value.
+pub fn query_encode(s: &str) -> String {
     byte_serialize(s.as_bytes()).collect()
 }
 

@@ -6,13 +6,19 @@
 //! `auth_ok`, an entry whose frame was written but not acknowledged is
 //! re-sent once with the same `client_message_id`; an entry never written is
 //! sent. They are written in order and paced ([`Outbox::next_due`]), so a
-//! full queue stays inside the server's rate limit and slow mode. User Retry reuses the id; an expired id is never re-minted.
+//! full queue stays inside the server's rate limit and slow mode. User Retry reuses the id; an expired id
+//! is never re-minted.
+//!
+//! A message with files is held from the moment it is sent until its uploads
+//! are done (D-213): its echo shows, but no frame is written before
+//! [`Outbox::release`] gives it the upload ids. The server forgets an unsent
+//! upload after a while, so such an entry also expires with its ids.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::payloads::{ChatSend, message_too_long};
+use owncord_proto::payloads::{Attachment, ChatSend, message_too_long};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::time::Instant;
 
@@ -65,6 +71,25 @@ pub enum OutboxError {
     /// The entry is still waiting for its acknowledgement.
     #[error("the message is still being sent")]
     InFlight,
+    /// The entry still needs its files: its uploads are what to retry.
+    #[error("the message's files are not uploaded")]
+    NotUploaded,
+}
+
+/// What became of a message with files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// The server stored it, or refused it only for its files. These upload
+    /// ids were not attached (none, as a rule).
+    Answered {
+        /// The ids left out.
+        skipped: Vec<String>,
+    },
+    /// The user discarded it.
+    Discarded,
+    /// Not the end: its uploads grew old before it was ever sent, so it is
+    /// held again until [`Outbox::release`] names new ones.
+    Lapsed,
 }
 
 /// The message a send replies to.
@@ -138,6 +163,12 @@ struct Entry {
     /// `content` parsed once for every echo built from it.
     rich: Arc<RichText>,
     reply: Option<ReplyTo>,
+    /// Its files: placeholders while `held`, then the uploads.
+    files: Arc<[Attachment]>,
+    /// When the server may forget the uploads (server-corrected Unix ms).
+    files_until: Option<u64>,
+    /// Waits for its uploads: nothing is written.
+    held: bool,
     state: EntryState,
     /// Envelope id of the latest frame written for it.
     request: Option<RequestId>,
@@ -145,6 +176,8 @@ struct Entry {
     written_at: Option<Instant>,
     /// The one transport re-send after an `auth_ok` was used.
     resent: bool,
+    /// A frame of it was handed to a connection: the server may have it.
+    sent: bool,
     /// To be written once its turn comes; its acknowledgement time has not
     /// started.
     owed: bool,
@@ -155,6 +188,12 @@ struct Entry {
     asked: Option<RequestId>,
 }
 
+impl Entry {
+    fn files_gone(&self, now_ms: u64) -> bool {
+        self.files_until.is_some_and(|t| now_ms >= t)
+    }
+}
+
 impl std::fmt::Debug for Entry {
     /// Ids and sizes only, never the text (LOG-1).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -163,6 +202,8 @@ impl std::fmt::Debug for Entry {
             .field("channel", &self.channel)
             .field("content_len", &self.content.len())
             .field("reply", &self.reply)
+            .field("files", &self.files.len())
+            .field("held", &self.held)
             .field("state", &self.state)
             .field("resent", &self.resent)
             .finish_non_exhaustive()
@@ -184,6 +225,8 @@ pub enum Ack {
         rich: Arc<RichText>,
         /// The message it replies to, if any.
         reply: Option<MessageId>,
+        /// The files it named.
+        files: Arc<[Attachment]>,
     },
     /// Already acknowledged (a duplicate ack); nothing to do.
     AlreadyAcked,
@@ -241,7 +284,8 @@ impl Outbox {
     pub fn restore(&mut self, unsent: Unsent) {
         for s in unsent.seed {
             let known = self.entries.iter().any(|e| e.id == s.id);
-            if known || self.admit(&s.content).is_err() {
+            let empty = s.content.trim().is_empty();
+            if known || empty || self.admit(&s.content).is_err() {
                 continue;
             }
             self.entries.push_back(Entry {
@@ -250,10 +294,14 @@ impl Outbox {
                 rich: rich_of(&s.content),
                 content: s.content,
                 reply: s.reply,
+                files: Arc::default(),
+                files_until: None,
+                held: false,
                 state: EntryState::Failed(FailReason::Recovered),
                 request: None,
                 written_at: None,
                 resent: false,
+                sent: false,
                 owed: false,
                 queued: false,
                 asked: None,
@@ -262,6 +310,8 @@ impl Outbox {
         self.kept = Some(unsent.sink);
     }
 
+    /// A message with files is left out: the next run has no files to send
+    /// with it, and Retry would send it without them.
     fn keep(&self) {
         let Some(sink) = &self.kept else {
             return;
@@ -269,6 +319,7 @@ impl Outbox {
         sink.save(
             self.entries
                 .iter()
+                .filter(|e| e.files.is_empty())
                 .map(|e| StoredSend {
                     id: e.id,
                     channel: e.channel,
@@ -279,11 +330,8 @@ impl Outbox {
         );
     }
 
-    /// Whether `content` may join the entries.
+    /// Whether there is room for `content` among the entries.
     fn admit(&self, content: &str) -> Result<(), OutboxError> {
-        if content.trim().is_empty() {
-            return Err(OutboxError::Empty);
-        }
         if message_too_long(content) {
             return Err(OutboxError::TooLong);
         }
@@ -339,6 +387,42 @@ impl Outbox {
         millis: u64,
         random: [u8; 16],
     ) -> Result<ClientMessageId, OutboxError> {
+        if content.trim().is_empty() {
+            return Err(OutboxError::Empty);
+        }
+        self.push(channel, content, reply, Arc::default(), millis, random)
+    }
+
+    /// Adds a message with files, held until [`Outbox::release`]. Its text
+    /// may be empty; `files` are what the echo shows meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Outbox::enqueue`]; [`OutboxError::Empty`] for no files.
+    pub fn enqueue_held(
+        &mut self,
+        channel: ChannelId,
+        content: &str,
+        reply: Option<ReplyTo>,
+        files: Arc<[Attachment]>,
+        millis: u64,
+        random: [u8; 16],
+    ) -> Result<ClientMessageId, OutboxError> {
+        if files.is_empty() {
+            return Err(OutboxError::Empty);
+        }
+        self.push(channel, content, reply, files, millis, random)
+    }
+
+    fn push(
+        &mut self,
+        channel: ChannelId,
+        content: &str,
+        reply: Option<ReplyTo>,
+        files: Arc<[Attachment]>,
+        millis: u64,
+        random: [u8; 16],
+    ) -> Result<ClientMessageId, OutboxError> {
         self.admit(content)?;
         let id = ClientMessageId::new(millis, random).ok_or(OutboxError::Expired)?;
         self.entries.push_back(Entry {
@@ -347,10 +431,14 @@ impl Outbox {
             content: Arc::from(content),
             rich: rich_of(content),
             reply,
+            held: !files.is_empty(),
+            files,
+            files_until: None,
             state: EntryState::Pending,
             request: None,
             written_at: None,
             resent: false,
+            sent: false,
             owed: false,
             queued: false,
             asked: None,
@@ -359,15 +447,86 @@ impl Outbox {
         Ok(id)
     }
 
+    /// The uploads of a held entry are done: it may be written now, naming
+    /// `files`, until `until` (server-corrected Unix ms). `false` for an
+    /// entry that does not wait for them (any more).
+    pub fn release(&mut self, id: ClientMessageId, files: Arc<[Attachment]>, until: u64) -> bool {
+        let waits = |e: &&mut Entry| e.id == id && e.held && e.state == EntryState::Pending;
+        let Some(e) = self.entries.iter_mut().find(waits) else {
+            return false;
+        };
+        e.held = false;
+        e.files = files;
+        e.files_until = Some(until);
+        true
+    }
+
+    /// Shows a held entry as failed, or (`None`) as waiting again. `false`
+    /// for an entry that is not held or whose id expired.
+    pub fn set_held(&mut self, id: ClientMessageId, failed: Option<FailReason>) -> bool {
+        let Some(e) = self.entries.iter_mut().find(|e| e.id == id && e.held) else {
+            return false;
+        };
+        if e.state == EntryState::Failed(FailReason::Expired) {
+            return false;
+        }
+        e.state = failed.map_or(EntryState::Pending, EntryState::Failed);
+        true
+    }
+
+    /// The frame of `id` was handed to a connection.
+    pub fn note_sent(&mut self, id: ClientMessageId) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.sent = true;
+        }
+    }
+
+    /// Holds again every released entry that was never sent and whose
+    /// uploads the server may have forgotten at `now_ms` (server-corrected
+    /// Unix ms). Returns their ids.
+    pub fn hold_lapsed(&mut self, now_ms: u64) -> Vec<ClientMessageId> {
+        let mut out = Vec::new();
+        for e in &mut self.entries {
+            let waiting = matches!(
+                e.state,
+                EntryState::Pending | EntryState::Failed(FailReason::Timeout)
+            );
+            if e.held || e.sent || !waiting || !e.files_gone(now_ms) {
+                continue;
+            }
+            e.held = true;
+            e.files_until = None;
+            e.state = EntryState::Pending;
+            e.request = None;
+            e.written_at = None;
+            e.resent = false;
+            e.owed = false;
+            out.push(e.id);
+        }
+        out
+    }
+
+    /// The upload ids `id` names.
+    pub fn file_ids(&self, id: ClientMessageId) -> Vec<String> {
+        let e = self.entries.iter().find(|e| e.id == id);
+        e.map(|e| e.files.iter().map(|f| f.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether `id` is still an entry.
+    pub fn contains(&self, id: ClientMessageId) -> bool {
+        self.entries.iter().any(|e| e.id == id)
+    }
+
     /// The `chat_send` for `id`, recorded as written with `request` at
-    /// `now`. `None` for an unknown id.
+    /// `now`. `None` for an unknown id or a held entry.
     pub fn frame_for(
         &mut self,
         id: ClientMessageId,
         request: RequestId,
         now: Instant,
     ) -> Option<ChatSend> {
-        let e = self.entries.iter_mut().find(|e| e.id == id)?;
+        let e = self.entries.iter_mut().find(|e| e.id == id && !e.held)?;
         e.resent |= e.written_at.is_some();
         e.request = Some(request);
         e.written_at = Some(now);
@@ -385,23 +544,27 @@ impl Outbox {
             content: e.content.to_string(),
             reply_to: e.reply.map(|r| r.id),
             reply_ping: e.reply.is_some_and(|r| r.ping),
-            attachments: Vec::new(),
+            attachments: e.files.iter().map(|f| f.id.clone()).collect(),
             client_message_id: Some(e.id),
         })
     }
 
     /// After an `auth_ok`, owes the server the entries never written and
     /// those written but not acknowledged that have not used their one
-    /// re-send. Entries that failed by refusal or expiry wait for the user.
+    /// re-send. Entries that failed by refusal or expiry wait for the user,
+    /// held ones for their uploads. An entry whose uploads the server may
+    /// have forgotten by `now_ms` is left to [`Outbox::hold_lapsed`] or
+    /// [`Outbox::expire`]: sent now, it could arrive without them.
     /// Returns the entries whose shown state changed.
-    pub fn after_auth_ok(&mut self) -> Vec<ClientMessageId> {
+    pub fn after_auth_ok(&mut self, now_ms: u64) -> Vec<ClientMessageId> {
         let mut changed = Vec::new();
         for e in &mut self.entries {
             let retryable = matches!(
                 e.state,
                 EntryState::Pending | EntryState::Failed(FailReason::Timeout)
             );
-            if !retryable {
+            if !retryable || e.held || e.files_gone(now_ms) {
+                e.owed = false;
                 continue;
             }
             if !e.owed && e.written_at.is_some() && e.resent {
@@ -420,11 +583,14 @@ impl Outbox {
     }
 
     /// Owes the server the entry `id` the user sends or retries while
-    /// connected, with `request` as its envelope id.
+    /// connected, with `request` as its envelope id. A held entry is owed
+    /// once its uploads are done.
     pub fn owe(&mut self, id: ClientMessageId, request: Option<RequestId>) {
-        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id && !e.held) {
             e.owed = true;
-            e.queued = false;
+            // Its uploads may end after a later message went out, so one
+            // with files waits for the channel's slow mode.
+            e.queued = !e.files.is_empty();
             e.asked = request;
         }
     }
@@ -447,7 +613,7 @@ impl Outbox {
         let (at, id) = self
             .entries
             .iter()
-            .filter(|e| e.owed && seen.insert(e.channel))
+            .filter(|e| e.owed && !e.held && seen.insert(e.channel))
             .map(|e| {
                 let gap = Some(slow_mode(e.channel))
                     .filter(|g| e.queued && !g.is_zero() && *g <= MAX_SLOW_MODE_WAIT);
@@ -472,7 +638,7 @@ impl Outbox {
     pub fn unwritten(&self) -> Vec<ClientMessageId> {
         self.entries
             .iter()
-            .filter(|e| e.state == EntryState::Pending && e.written_at.is_none())
+            .filter(|e| e.state == EntryState::Pending && e.written_at.is_none() && !e.held)
             .map(|e| e.id)
             .collect()
     }
@@ -493,6 +659,7 @@ impl Outbox {
             content: e.content,
             rich: e.rich,
             reply: e.reply.map(|r| r.id),
+            files: e.files,
         }
     }
 
@@ -546,7 +713,8 @@ impl Outbox {
 
     /// Fails written entries older than [`ACK_TIMEOUT`], and entries whose
     /// id is older than `retry_window` at `now_ms` (Unix ms, server
-    /// corrected). Returns every entry whose state changed.
+    /// corrected), or that were sent and whose uploads the server may have
+    /// forgotten by then. Returns every entry whose state changed.
     pub fn expire(
         &mut self,
         now: Instant,
@@ -557,7 +725,8 @@ impl Outbox {
             u64::try_from(retry_window.min(MAX_RETRY_WINDOW).as_millis()).unwrap_or(u64::MAX);
         let mut changed = Vec::new();
         for e in &mut self.entries {
-            let expired = now_ms.saturating_sub(e.id.millis()) > window_ms;
+            let expired = now_ms.saturating_sub(e.id.millis()) > window_ms
+                || (e.sent && e.files_gone(now_ms));
             if expired && e.state != EntryState::Failed(FailReason::Expired) {
                 e.state = EntryState::Failed(FailReason::Expired);
                 e.owed = false;
@@ -580,8 +749,9 @@ impl Outbox {
     ///
     /// # Errors
     ///
-    /// [`OutboxError::Unknown`], [`OutboxError::InFlight`] or
-    /// [`OutboxError::Expired`] (the text stays for copying).
+    /// [`OutboxError::Unknown`], [`OutboxError::InFlight`],
+    /// [`OutboxError::NotUploaded`] or [`OutboxError::Expired`] (the text
+    /// stays for copying).
     pub fn retry(&mut self, id: ClientMessageId) -> Result<(), OutboxError> {
         let e = self
             .entries
@@ -591,6 +761,7 @@ impl Outbox {
         match e.state {
             EntryState::Pending => Err(OutboxError::InFlight),
             EntryState::Failed(FailReason::Expired) => Err(OutboxError::Expired),
+            EntryState::Failed(_) if e.held => Err(OutboxError::NotUploaded),
             EntryState::Failed(_) => {
                 e.state = EntryState::Pending;
                 e.written_at = None;
@@ -638,6 +809,20 @@ impl Outbox {
     }
 }
 
+/// The files as an echo shows them: cards by name, as in the current client,
+/// until the server's row brings the pictures.
+fn cards(files: &Arc<[Attachment]>) -> Arc<[Attachment]> {
+    files
+        .iter()
+        .map(|f| Attachment {
+            mime_type: Some("application/octet-stream".into()),
+            width: None,
+            height: None,
+            ..f.clone()
+        })
+        .collect()
+}
+
 fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
     MessageRow {
         key: MessageKey::Local(e.id),
@@ -650,7 +835,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         rich: Arc::clone(&e.rich),
         timestamp: Arc::from(""),
         edited_at: None,
-        attachments: Default::default(),
+        attachments: cards(&e.files),
         link_cards: Default::default(),
         client_message_id: Some(e.id),
         mentions: Default::default(),
@@ -665,6 +850,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         thread: None,
         group_event: None,
         call: None,
+        sticker: None,
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),
@@ -719,20 +905,23 @@ mod tests {
         let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
         let b = o.enqueue(ch(), "never written", NOW_MS, [2; 16]).unwrap();
         let first = o.frame_for(a, req(1), t).unwrap();
-        assert!(o.after_auth_ok().is_empty(), "both still show as sending");
+        assert!(
+            o.after_auth_ok(NOW_MS).is_empty(),
+            "both still show as sending"
+        );
         assert_eq!(due(&o, t), Some((t, a)));
         let again = o.frame_for(a, req(3), t).unwrap();
         assert_eq!(first.client_message_id, again.client_message_id);
         // Cut before `b` was written: it is still owed, `a` is not.
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), Some((t, b)));
         o.frame_for(b, req(4), t).unwrap();
         assert_eq!(due(&o, t), None);
         // The one re-send of `a` is used; `b` gets its own one re-send.
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), Some((t, b)));
         o.frame_for(b, req(5), t).unwrap();
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), None);
     }
 
@@ -766,7 +955,7 @@ mod tests {
                 o.enqueue(ch(), "m", NOW_MS, [b; 16]).unwrap()
             })
             .collect();
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         let sent = drain(&mut o, t, |_| Duration::ZERO);
         assert_eq!(sent.iter().map(|s| s.1).collect::<Vec<_>>(), ids);
         for w in sent.windows(SEND_BURST + 1) {
@@ -785,7 +974,7 @@ mod tests {
         let a = o.enqueue(ch(), "a", NOW_MS, [1; 16]).unwrap();
         let b = o.enqueue(ch(), "b", NOW_MS, [2; 16]).unwrap();
         let c = o.enqueue(other, "c", NOW_MS, [3; 16]).unwrap();
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         let sent = drain(&mut o, t, slow(10));
         let ms = Duration::from_millis;
         assert_eq!(sent, [(ms(0), a), (ms(0), c), (ms(10_500), b)]);
@@ -804,7 +993,7 @@ mod tests {
         assert_eq!(o.take_request(live), Some(req(7)));
         let now = t + ms(11_000);
         assert_eq!(o.next_due(now, slow(10)), Some((now, live)));
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(
             o.next_due(now, slow(10)),
             Some((t + ms(21_000), live)),
@@ -813,7 +1002,7 @@ mod tests {
         assert_eq!(o.next_due(now, slow(300)), Some((now, live)));
         // Written, then cut without an answer: it does not wait for itself.
         o.frame_for(live, req(8), now).unwrap();
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(o.next_due(now, slow(10)), Some((now, live)));
     }
 
@@ -824,7 +1013,7 @@ mod tests {
         let a = o.enqueue(ch(), "a", NOW_MS, [1; 16]).unwrap();
         o.frame_for(a, req(1), t).unwrap();
         o.expire(t + ACK_TIMEOUT, NOW_MS, MAX_RETRY_WINDOW);
-        assert_eq!(o.after_auth_ok(), vec![a]);
+        assert_eq!(o.after_auth_ok(NOW_MS), vec![a]);
         assert!(
             o.expire(t + ACK_TIMEOUT * 3, NOW_MS, MAX_RETRY_WINDOW)
                 .is_empty(),
@@ -858,7 +1047,7 @@ mod tests {
         let day_later = NOW_MS + 25 * 3600 * 1000;
         assert_eq!(o.expire(t, day_later, MAX_RETRY_WINDOW), vec![b]);
         assert_eq!(o.retry(b), Err(OutboxError::Expired));
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), None, "expired ids are never sent");
         assert!(o.discard(b));
     }
@@ -901,6 +1090,116 @@ mod tests {
         assert_eq!(row.state, RowState::Pending);
         assert!(!format!("{row:?}").contains("sentinel-outbox"));
         assert!(!format!("{o:?}").contains("sentinel-outbox"));
+    }
+
+    fn file(id: &str) -> Attachment {
+        Attachment {
+            id: id.into(),
+            filename: "a.png".into(),
+            size: 3,
+            mime_type: Some("image/png".into()),
+            url: None,
+            width: Some(4),
+            height: Some(5),
+        }
+    }
+
+    #[test]
+    fn a_message_with_files_is_held_until_its_uploads_are_done() {
+        let t = Instant::now();
+        let me = UserId::new(1).unwrap();
+        let name: Arc<str> = Arc::from("me");
+        let mut o = Outbox::new();
+        assert_eq!(
+            o.enqueue_held(ch(), "", None, Arc::default(), NOW_MS, [1; 16]),
+            Err(OutboxError::Empty)
+        );
+        let a = o
+            .enqueue_held(ch(), "", None, [file("")].into(), NOW_MS, [1; 16])
+            .unwrap();
+        assert_eq!(o.echo_row(a, me, &name).unwrap().attachments.len(), 1);
+        assert!(o.frame_for(a, req(1), t).is_none());
+        assert!(o.after_auth_ok(NOW_MS).is_empty());
+        o.owe(a, None);
+        assert_eq!(due(&o, t), None);
+
+        assert!(o.set_held(a, Some(FailReason::UploadFailed)));
+        assert_eq!(o.retry(a), Err(OutboxError::NotUploaded));
+        assert!(!o.release(a, [file("u1")].into(), NOW_MS + 10));
+        assert!(o.set_held(a, None));
+        assert!(o.release(a, [file("u1")].into(), NOW_MS + 10));
+        let f = o.frame_for(a, req(1), t).unwrap();
+        assert_eq!(f.attachments, ["u1"]);
+        let row = o.echo_row(a, me, &name).unwrap();
+        assert_eq!(row.attachments[0].width, None, "a card until it is stored");
+        let Ack::Reconciled { files, .. } =
+            o.acknowledge(Some(a), None, MessageId::new(9).unwrap())
+        else {
+            panic!("not reconciled");
+        };
+        assert_eq!(files[0], file("u1"));
+    }
+
+    #[test]
+    fn a_message_whose_uploads_end_late_waits_for_the_slow_mode() {
+        let t = Instant::now();
+        let gap = Duration::from_secs(30);
+        let mut o = Outbox::new();
+        let a = o
+            .enqueue_held(ch(), "x", None, [file("")].into(), NOW_MS, [1; 16])
+            .unwrap();
+        let b = o.enqueue(ch(), "sent meanwhile", NOW_MS, [2; 16]).unwrap();
+        o.owe(b, None);
+        assert_eq!(o.next_due(t, |_| gap), Some((t, b)));
+        o.frame_for(b, req(1), t).unwrap();
+        assert!(o.release(a, [file("u1")].into(), NOW_MS + 10));
+        o.owe(a, None);
+        let at = t + gap + SLOW_MODE_MARGIN;
+        assert_eq!(o.next_due(t, |_| gap), Some((at, a)));
+        assert_eq!(due(&o, t), Some((t, a)));
+    }
+
+    #[test]
+    fn a_message_is_not_sent_again_once_its_uploads_may_be_gone() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let a = o
+            .enqueue_held(ch(), "x", None, [file("")].into(), NOW_MS, [1; 16])
+            .unwrap();
+        o.release(a, [file("u1")].into(), NOW_MS + 10);
+        o.frame_for(a, req(1), t).unwrap();
+        o.note_sent(a);
+        assert!(o.after_auth_ok(NOW_MS + 10).is_empty());
+        assert!(o.hold_lapsed(NOW_MS + 10).is_empty());
+        assert_eq!(o.expire(t, NOW_MS + 10, MAX_RETRY_WINDOW), vec![a]);
+        assert_eq!(o.retry(a), Err(OutboxError::Expired));
+    }
+
+    #[test]
+    fn a_message_never_sent_is_held_again_when_its_uploads_lapse() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let hold = |o: &mut Outbox, r| {
+            o.enqueue_held(ch(), "x", None, [file("")].into(), NOW_MS, [r; 16])
+                .unwrap()
+        };
+        let (a, b) = (hold(&mut o, 1), hold(&mut o, 2));
+        for id in [a, b] {
+            assert!(o.release(id, [file("u1")].into(), NOW_MS + 10));
+        }
+        // The writer queue was full: a frame was built and went nowhere.
+        o.frame_for(b, req(1), t).unwrap();
+        assert_eq!(o.expire(t + ACK_TIMEOUT, NOW_MS, MAX_RETRY_WINDOW), [b]);
+        assert!(o.hold_lapsed(NOW_MS + 9).is_empty());
+        assert!(o.expire(t, NOW_MS + 10, MAX_RETRY_WINDOW).is_empty());
+        assert_eq!(o.hold_lapsed(NOW_MS + 10), [a, b]);
+        assert!(o.after_auth_ok(NOW_MS + 10).is_empty());
+        for id in [a, b] {
+            assert!(o.release(id, [file("u2")].into(), NOW_MS + 99));
+        }
+        assert!(o.after_auth_ok(NOW_MS + 11).is_empty());
+        assert_eq!(due(&o, t), Some((t, a)));
+        assert_eq!(o.frame_for(b, req(2), t).unwrap().attachments, ["u2"]);
     }
 
     #[test]
@@ -954,14 +1253,14 @@ mod tests {
             sink: kept.clone(),
         });
         assert_eq!(o.len(), 2, "a repeated id and an empty text are left out");
-        assert!(o.after_auth_ok().is_empty(), "never sent by itself");
+        assert!(o.after_auth_ok(NOW_MS).is_empty(), "never sent by itself");
         let t = Instant::now();
         assert_eq!(due(&o, t), None);
         assert!(o.unwritten().is_empty());
         assert!(kept.0.lock().unwrap().is_empty());
 
         o.retry(left(1, "").id).unwrap();
-        o.after_auth_ok();
+        o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), Some((t, left(1, "").id)));
         assert!(o.discard(left(3, "").id));
         let new = o
@@ -978,5 +1277,29 @@ mod tests {
             [vec![left(1, "").id], vec![left(1, "").id, new], vec![new]]
         );
         assert!(!format!("{:?}", kept[2]).contains("\"c\""));
+    }
+
+    #[test]
+    fn a_message_with_files_is_not_kept_without_them() {
+        let kept = Arc::new(Kept::default());
+        let mut o = Outbox::new();
+        o.restore(Unsent {
+            seed: Vec::new(),
+            sink: kept.clone(),
+        });
+        let a = o
+            .enqueue_held(ch(), "look", None, [file("")].into(), NOW_MS, [1; 16])
+            .unwrap();
+        let b = o.enqueue(ch(), "plain", NOW_MS, [2; 16]).unwrap();
+        assert!(o.release(a, [file("u1")].into(), NOW_MS + 10));
+        o.discard(b);
+        let ids: Vec<Vec<_>> = kept
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|k| k.iter().map(|s| s.id).collect())
+            .collect();
+        assert_eq!(ids, [vec![], vec![b], vec![]]);
     }
 }

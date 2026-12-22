@@ -46,13 +46,20 @@ pub fn kind(a: &Attachment) -> FileKind {
         .trim()
         .to_ascii_lowercase();
     // "Some bytes" says nothing: the name decides.
-    let mime = if mime == "application/octet-stream" {
-        String::new()
+    if mime == "application/octet-stream" {
+        kind_of("", &a.filename)
     } else {
-        mime
-    };
-    let ext = a
-        .filename
+        kind_of(&mime, &a.filename)
+    }
+}
+
+/// The kind of a local file named `name`.
+pub fn kind_of_name(name: &str) -> FileKind {
+    kind_of("", name)
+}
+
+fn kind_of(mime: &str, name: &str) -> FileKind {
+    let ext = name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();

@@ -1,9 +1,5 @@
-//! Message time labels, as the message header writes them (J3vb/OwnCord
-//! `Client/src/features/messaging/formatting.ts`, `formatMessageTimestamp`):
-//! "Today at 14:34", "Yesterday at 14:34", or the date and time.
-//!
-//! Step 1 writes 24-hour times and ISO dates; the system region's formats
-//! arrive with `owncord-platform`'s region support (section 10.5).
+//! The time zone, the calendar day and relative times. How a date or a clock
+//! time is written is `time_formats`.
 
 use std::time::Duration;
 
@@ -108,27 +104,18 @@ pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// `ms` (Unix milliseconds) as the clock time of a log line in `tz`, with
+/// its milliseconds; empty out of range.
+pub fn log_time(ms: i64, tz: &TimeZone) -> String {
+    Timestamp::from_millisecond(ms).map_or_else(
+        |_| String::new(),
+        |t| tz.to_datetime(t).strftime("%H:%M:%S%.3f").to_string(),
+    )
+}
+
 /// The current Unix time in milliseconds.
 pub fn now_unix_ms() -> i64 {
     Timestamp::now().as_millisecond()
-}
-
-/// The label of `local` seen on `today`.
-pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
-    let clock = clock(local);
-    let date = local.date();
-    if date == today {
-        return TimeLabel::Today(clock);
-    }
-    if today.yesterday().is_ok_and(|y| y == date) {
-        return TimeLabel::Yesterday(clock);
-    }
-    TimeLabel::Other(format!(
-        "{:04}-{:02}-{:02} {clock}",
-        date.year(),
-        date.month(),
-        date.day()
-    ))
 }
 
 /// A day divider's day, split so the UI layer words "Today" and
@@ -139,36 +126,13 @@ pub enum DayLabel {
     Today,
     /// Yesterday.
     Yesterday,
-    /// Another day, written out ("Monday 14 December 2026").
+    /// Another day, written out ("Monday, 14 December 2026").
     Other(String),
-}
-
-/// The divider label of `date` seen on `today`.
-pub fn day_label(date: Date, today: Date) -> DayLabel {
-    if date == today {
-        return DayLabel::Today;
-    }
-    if today.yesterday().is_ok_and(|y| y == date) {
-        return DayLabel::Yesterday;
-    }
-    DayLabel::Other(date.strftime("%A %-d %B %Y").to_string())
-}
-
-/// The full date and time a hovered time shows ("Monday 14 December 2026
-/// 18:14").
-pub fn full_date_time(local: DateTime) -> String {
-    local.strftime("%A %-d %B %Y %H:%M").to_string()
-}
-
-/// The clock time alone ("18:14"), as follow-up lines show it on hover.
-pub fn clock(local: DateTime) -> String {
-    format!("{:02}:{:02}", local.hour(), local.minute())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::civil::date;
 
     #[test]
     fn a_dm_time_parses_or_is_none() {
@@ -178,17 +142,10 @@ mod tests {
     }
 
     #[test]
-    fn days_are_today_yesterday_or_written_out() {
-        let today = date(2026, 12, 17);
-        assert_eq!(day_label(today, today), DayLabel::Today);
-        assert_eq!(day_label(date(2026, 12, 16), today), DayLabel::Yesterday);
-        assert_eq!(
-            day_label(date(2026, 12, 14), today),
-            DayLabel::Other("Monday 14 December 2026".into())
-        );
-        let t = date(2026, 12, 14).at(18, 4, 0, 0);
-        assert_eq!(full_date_time(t), "Monday 14 December 2026 18:04");
-        assert_eq!(clock(t), "18:04");
+    fn a_log_time_has_its_milliseconds() {
+        let tz = TimeZone::fixed(jiff::tz::offset(1));
+        assert_eq!(log_time(1_797_942_131_204, &tz), "13:22:11.204");
+        assert_eq!(log_time(i64::MAX, &tz), "");
     }
 
     #[test]
@@ -223,25 +180,6 @@ mod tests {
         assert_eq!(
             tz.to_datetime(later).date(),
             tz.to_datetime(now).date().tomorrow().unwrap()
-        );
-    }
-
-    #[test]
-    fn labels_follow_the_calendar_day() {
-        let today = date(2026, 3, 1);
-        let at = |d: Date, h, m| d.at(h, m, 0, 0);
-        assert_eq!(
-            time_label(at(today, 9, 5), today),
-            TimeLabel::Today("09:05".into())
-        );
-        // The day before the first of a month is yesterday, not "older".
-        assert_eq!(
-            time_label(at(date(2026, 2, 28), 23, 59), today),
-            TimeLabel::Yesterday("23:59".into())
-        );
-        assert_eq!(
-            time_label(at(date(2026, 2, 27), 0, 0), today),
-            TimeLabel::Other("2026-02-27 00:00".into())
         );
     }
 }

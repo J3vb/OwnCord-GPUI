@@ -1,0 +1,433 @@
+//! What every message box shares (the main pane's, the thread panel's and
+//! the DM popup's): the autocomplete list (UI-30), the reply bar (UI-26)
+//! and how its text becomes a message. The composer itself is drawn by the
+//! pane's [`UploadTray`], under this view.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
+};
+use owncord_client::types::{Byline, ChannelId, MessageRow, ReplyTo, SessionId, WindowKey};
+use owncord_ui::kit::IconName;
+use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
+use owncord_viewmodel::autocomplete::apply_picked_mentions;
+use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
+
+use super::autocomplete::{Autocomplete, autocomplete_list};
+use super::composer_ring::ComposerRing;
+use super::message_actions::Replying;
+use super::messages::Names;
+use super::upload_tray::{FileSend, UploadTray};
+use crate::ChatActions;
+
+/// The list, the reply and the sending of one message box.
+pub struct MessageBox {
+    pub(super) models: Entity<ViewModels>,
+    pub(super) names: Names,
+    pub(super) composer: ComposerEditor,
+    chat: Rc<dyn ChatActions>,
+    /// The conversation written in.
+    at: Option<(SessionId, ChannelId)>,
+    pub(super) autocomplete: Autocomplete,
+    replying: Option<Replying>,
+    /// The ring at the box's end (UI-52), and why a text did not go.
+    ring: Entity<ComposerRing>,
+    /// The most height the list's rows take.
+    list_rows: Pixels,
+    _composer: Subscription,
+    _keys: Subscription,
+    _window: Option<Subscription>,
+}
+
+impl MessageBox {
+    /// The parts around `composer`, which is in no conversation yet.
+    pub(crate) fn new(
+        models: Entity<ViewModels>,
+        chat: Rc<dyn ChatActions>,
+        names: Names,
+        composer: ComposerEditor,
+        list_rows: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let typed = composer.subscribe(window, cx, |this, ev, window, cx| {
+            if matches!(ev, ComposerEvent::Changed) {
+                this.refresh_autocomplete(window, cx);
+                this.measure(cx);
+            }
+        });
+        // Fields bind these keys to their own actions, which run before any
+        // key listener (G-463): the list looks at them first.
+        let me = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |ev, window, cx| {
+            if ev.keystroke.modifiers.modified() {
+                return;
+            }
+            let took = me
+                .update(cx, |this, cx| this.list_key(&ev.keystroke.key, window, cx))
+                .unwrap_or(false);
+            if took {
+                cx.stop_propagation();
+            }
+        });
+        let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
+        Self {
+            models,
+            ring,
+            names,
+            composer,
+            chat,
+            at: None,
+            autocomplete: Autocomplete::default(),
+            replying: None,
+            list_rows,
+            _composer: typed,
+            _keys: keys,
+            _window: None,
+        }
+    }
+
+    /// The ring at the box's end.
+    pub(crate) fn ring(&self) -> &Entity<ComposerRing> {
+        &self.ring
+    }
+
+    /// The composer's text as it goes out: typed shortcodes as their emoji,
+    /// picked mentions as id tokens.
+    fn outgoing(&self, session: SessionId, cx: &App) -> String {
+        let typed = self.composer.value(cx);
+        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
+        apply_picked_mentions(&typed, &self.autocomplete.picks)
+    }
+
+    /// Tells the ring what the box holds.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let text = match self.at {
+            Some((session, _)) => self.outgoing(session, cx),
+            None => String::new(),
+        };
+        if self.ring.update(cx, |r, cx| r.typed(&text, cx)) {
+            cx.notify();
+        }
+    }
+
+    /// The conversation written in.
+    pub(super) fn place(&self) -> Option<(SessionId, ChannelId)> {
+        self.at
+    }
+
+    /// The open list's keys. An input method that is composing keeps them.
+    fn list_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.autocomplete_open()
+            || !self.composer.is_focused(window, cx)
+            || self.composer.is_composing(cx)
+        {
+            return false;
+        }
+        match key {
+            "up" => self.autocomplete_move(-1, cx),
+            "down" => self.autocomplete_move(1, cx),
+            "tab" | "enter" => {
+                let ix = self.autocomplete_pick().unwrap_or(0);
+                self.autocomplete_pick_row(ix, window, cx);
+            }
+            "escape" => self.autocomplete_dismiss(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The composer's text with its picked mentions and reply.
+    fn draft(&self, cx: &App) -> Draft {
+        Draft {
+            text: self.composer.value(cx).to_string(),
+            picks: self.autocomplete.picks.clone(),
+            reply: self.replying.as_ref().map(|r| DraftReply {
+                to: ReplyTo {
+                    id: r.message,
+                    ping: r.ping,
+                },
+                name: r.name.to_string(),
+            }),
+        }
+    }
+
+    /// Hands what the composer holds over to be kept across a restart.
+    pub(crate) fn keep_draft(&self, cx: &mut Context<Self>) {
+        if let Some((session, channel)) = self.at {
+            let draft = self.draft(cx).into();
+            self.chat.keep_draft(session, channel, draft, cx);
+        }
+    }
+
+    /// Closes the list: the box was locked under it.
+    pub(crate) fn close_list(&mut self, cx: &mut Context<Self>) {
+        self.autocomplete_reset();
+        cx.notify();
+    }
+
+    /// Leaves the conversation: its text, picked mentions and reply become
+    /// its draft.
+    pub(crate) fn park(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((session, channel)) = self.at.take() else {
+            return;
+        };
+        self.composer.end_composition(window, cx);
+        let draft = self.draft(cx);
+        let key = DraftKey { session, channel };
+        self.autocomplete.picks.clear();
+        self.autocomplete_reset();
+        self.replying = None;
+        self._window = None;
+        let drafts = self.models.read(cx).drafts.clone();
+        drafts.update(cx, |d, _| d.set(key, draft));
+        self.composer.set_value("", window, cx);
+        self.ring.update(cx, |r, cx| {
+            r.cleared(cx);
+            r.set_channel(None, cx);
+        });
+        cx.notify();
+    }
+
+    /// Enters a conversation and takes its draft back; returns its text.
+    pub(crate) fn enter(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        self.at = Some((session, channel));
+        self.ring.update(cx, |r, cx| r.set_channel(self.at, cx));
+        let entity = self
+            .models
+            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
+        // A reply to a message that is deleted meanwhile has no original.
+        self._window = Some(cx.observe(&entity, |this, w, cx| {
+            let gone = this
+                .replying
+                .as_ref()
+                .is_some_and(|r| w.read(cx).was_deleted(r.message));
+            if gone {
+                this.cancel_reply(cx);
+            }
+        }));
+        let key = DraftKey { session, channel };
+        let drafts = self.models.read(cx).drafts.clone();
+        let draft = drafts.update(cx, |d, _| d.take(key));
+        // `set_value` leaves the caret at the start (G-466); the composer
+        // is empty here, so an insert puts the caret after the draft.
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
+        }
+        self.autocomplete.picks = draft.picks;
+        self.replying = draft.reply.and_then(|r| {
+            let w = entity.read(cx);
+            let row = w.row_by_id(r.to.id);
+            (!w.was_deleted(r.to.id)).then(|| Replying {
+                message: r.to.id,
+                name: r.name.into(),
+                ping: r.to.ping,
+                mentionable: row.is_none_or(|w| self.mentionable(session, &w.row, cx)),
+            })
+        });
+        self.measure(cx);
+        draft.text
+    }
+
+    /// Whether a reply to `row` can mention its author.
+    fn mentionable(&self, session: SessionId, row: &MessageRow, cx: &App) -> bool {
+        let me = self.models.read(cx).servers.read(cx).user(session);
+        row.byline == Byline::Member && Some(row.author) != me
+    }
+
+    /// The reply being written, if any.
+    pub fn replying(&self) -> Option<&Replying> {
+        self.replying.as_ref()
+    }
+
+    /// Starts a reply to `row`; the composer takes the focus.
+    pub(crate) fn start_reply(
+        &mut self,
+        row: &MessageRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(message), Some((session, _))) = (row.server_id(), self.at) else {
+            return;
+        };
+        let mentionable = self.mentionable(session, row, cx);
+        self.replying = Some(Replying {
+            message,
+            name: row.author_name.to_string().into(),
+            ping: mentionable,
+            mentionable,
+        });
+        self.keep_draft(cx);
+        self.composer.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Drops the reply (the bar's close button, Escape).
+    pub(crate) fn cancel_reply(&mut self, cx: &mut Context<Self>) {
+        if self.replying.take().is_some() {
+            self.keep_draft(cx);
+            cx.notify();
+        }
+    }
+
+    /// Turns the reply's mention of the author on or off. The composer
+    /// keeps the focus (G-421: a click on a part that takes none blurs it).
+    fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = self.replying.as_mut().filter(|r| r.mentionable) {
+            r.ping = !r.ping;
+            self.keep_draft(cx);
+            cx.notify();
+        }
+        self.composer.focus(window, cx);
+    }
+
+    /// Sends the composer's text (Enter): typed shortcodes as their emoji,
+    /// picked mentions as id tokens. Only a message of nothing but
+    /// whitespace is not sent, unless `tray` has files for it; one that is
+    /// too long, or was not queued, stays in the composer. Returns whether
+    /// it went out.
+    pub(crate) fn send(
+        &mut self,
+        tray: &Entity<UploadTray>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // An Enter the input method did not take while the composer still
+        // holds marked text means the input method dropped its composition
+        // without saying so (G-240): keep the text as typed, send next time.
+        if self.composer.is_composing(cx) {
+            self.composer.end_composition(window, cx);
+            return false;
+        }
+        let Some((session, channel)) = self.at else {
+            return false;
+        };
+        let text = self.outgoing(session, cx);
+        let nothing = text.trim().is_empty();
+        if nothing && !tray.read(cx).has_files(cx) {
+            return false;
+        }
+        // Too long, or too soon in slow mode: the text stays and the ring
+        // says why.
+        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
+            cx.notify();
+            return false;
+        }
+        let reply = self.replying.as_ref().map(|r| ReplyTo {
+            id: r.message,
+            ping: r.ping,
+        });
+        let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
+        let sent = match (files, reply) {
+            (FileSend::Sent, _) => Ok(()),
+            (FileSend::Kept, _) => return false,
+            (FileSend::NoFiles, _) if nothing => return false,
+            (FileSend::NoFiles, Some(to)) => self.chat.send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
+        };
+        if let Err(why) = sent {
+            self.ring.update(cx, |r, cx| r.refuse(why, cx));
+            cx.notify();
+            return false;
+        }
+        self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
+        self.autocomplete.picks.clear();
+        self.autocomplete_reset();
+        self.replying = None;
+        self.keep_draft(cx);
+        cx.notify();
+        true
+    }
+}
+
+impl Render for MessageBox {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_none()
+            .relative()
+            .children(reply_bar(self, cx))
+            .children(self.ring.read(cx).bar(&self.ring, cx))
+            .children(autocomplete_list(
+                self,
+                self.list_rows,
+                window.scale_factor(),
+                cx,
+            ))
+    }
+}
+
+/// The bar above the composer while a reply is written (UI-26): "Replying
+/// to name", the @ ON / OFF toggle and the close button.
+fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement> {
+    let r = of.replying()?;
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let me = cx.entity().downgrade();
+    let ping_label = if r.ping {
+        Key::ReplyPingOn
+    } else {
+        Key::ReplyPingOff
+    };
+    let toggle = r.mentionable.then(|| {
+        let me = me.clone();
+        div()
+            .debug_selector(|| "reply-ping".into())
+            .id("reply-ping")
+            .px(t.space.s2)
+            .rounded(t.radius.sm)
+            .cursor_pointer()
+            .font_weight(FontWeight::BOLD)
+            .text_color(if r.ping { c.accent_text } else { c.text_muted })
+            .hover(move |s| s.bg(c.modifier_hover))
+            .tooltip(owncord_ui::kit::tooltip(
+                Text::new(Key::ReplyPingLabel).resolve(),
+            ))
+            .on_click(move |_, window, cx| {
+                drop(me.update(cx, |s, cx| s.toggle_reply_ping(window, cx)));
+            })
+            .child(Text::new(ping_label).resolve())
+    });
+    let close = div().debug_selector(|| "reply-cancel".into()).child(
+        Button::icon("reply-cancel", IconName::X, Text::new(Key::ReplyCancel))
+            .small()
+            .on_click(move |window, cx| {
+                drop(me.update(cx, |s, cx| {
+                    s.cancel_reply(cx);
+                    s.composer.focus(window, cx);
+                }));
+            }),
+    );
+    Some(
+        div()
+            .debug_selector(|| "reply-bar".into())
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .h(px(32.))
+            .px(t.space.s3)
+            .rounded_t(t.radius.lg)
+            .bg(c.bg_secondary)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(
+                div().flex_1().min_w_0().truncate().child(
+                    Text::new(Key::ReplyingTo)
+                        .arg("username", r.name.to_string())
+                        .resolve(),
+                ),
+            )
+            .children(toggle)
+            .child(close)
+            .into_any_element(),
+    )
+}

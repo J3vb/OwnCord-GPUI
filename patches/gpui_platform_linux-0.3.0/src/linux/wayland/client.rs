@@ -1,5 +1,6 @@
 // Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
-// preedit caret is placed at cursor_end.
+// preedit caret is placed at cursor_end; a new window uses an activation
+// token another process handed over.
 
 use std::{
     cell::{RefCell, RefMut},
@@ -565,7 +566,9 @@ pub(crate) enum PendingActivation {
 
 impl WaylandClientState {
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
-        let Some(startup_activation_token) = self.startup_activation_token.take() else {
+        let Some(startup_activation_token) =
+            crate::linux::take_activation_token().or_else(|| self.startup_activation_token.take())
+        else {
             return;
         };
         let Some(activation) = self.globals.activation.as_ref() else {

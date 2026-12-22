@@ -2,8 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    DmSummary, Entries, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember,
-    WireRole, WireTimeout,
+    DmSummary, Entries, NotificationLevel, ReadyActivity, ReadyListening, ServerPayload,
+    SidebarPins, WireMember, WireRole, WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
@@ -112,6 +112,11 @@ pub struct ReadyChannel {
     /// above.
     #[serde(default)]
     pub can_react: Option<bool>,
+    /// The admin's default notification level for the channel; absent while
+    /// it follows the server's, and on older servers. Not per viewer: an
+    /// update without it clears it.
+    #[serde(default, deserialize_with = "super::server::lenient")]
+    pub default_notification_level: Option<NotificationLevel>,
     /// The caller is not held to slow mode. Absent as above.
     #[serde(default)]
     pub can_bypass_slow_mode: Option<bool>,

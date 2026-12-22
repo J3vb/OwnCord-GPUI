@@ -10,12 +10,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use owncord_client::types::{Delta, DeltaKind, DmRequestId, RequestRow, SessionId};
+use owncord_client::types::{Delta, DeltaKind, DmRequestId, InboxState, RequestRow, SessionId};
 
 /// The waiting requests, by session.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DmRequests {
     sessions: HashMap<SessionId, Arc<[Arc<RequestRow>]>>,
+    /// Where each session's list stands; `Reading` until core says so.
+    inbox: HashMap<SessionId, InboxState>,
 }
 
 impl DmRequests {
@@ -33,6 +35,11 @@ impl DmRequests {
     /// How many requests wait in `session` (the Direct button's share).
     pub fn count(&self, session: SessionId) -> usize {
         self.rows(session).len()
+    }
+
+    /// Where `session`'s list stands.
+    pub fn inbox(&self, session: SessionId) -> InboxState {
+        self.inbox.get(&session).copied().unwrap_or_default()
     }
 
     /// One waiting request of `session`.
@@ -55,7 +62,13 @@ impl DmRequests {
                 }
                 true
             }
-            DeltaKind::SessionEnded => self.sessions.remove(&session).is_some(),
+            DeltaKind::DmInboxChanged { state } => {
+                self.inbox.insert(session, *state).unwrap_or_default() != *state
+            }
+            DeltaKind::SessionEnded => {
+                let inbox = self.inbox.remove(&session).is_some();
+                self.sessions.remove(&session).is_some() || inbox
+            }
             _ => false,
         }
     }

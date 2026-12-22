@@ -65,6 +65,25 @@ pub struct SavedServer {
     /// Content from other sites on this server; `None` until the user
     /// chooses.
     pub external_content: Option<ExternalChoice>,
+    /// The name the server gives itself; empty until it was heard.
+    pub own_name: String,
+    /// The hash of the server's icon, when it has one.
+    pub icon: Option<String>,
+}
+
+impl SavedServer {
+    /// The name shown: the one the user gave, else the server's own, else
+    /// its key.
+    #[must_use]
+    pub fn shown_name(&self) -> &str {
+        if !["", &self.key, &self.address].contains(&self.name.as_str()) {
+            &self.name
+        } else if !self.own_name.is_empty() {
+            &self.own_name
+        } else {
+            &self.key
+        }
+    }
 }
 
 impl From<ProfileEntry> for SavedServer {
@@ -82,6 +101,8 @@ impl From<ProfileEntry> for SavedServer {
                 .external_content
                 .as_deref()
                 .and_then(ExternalChoice::parse),
+            own_name: e.own_name,
+            icon: e.icon.filter(|h| icon_hash_ok(h)),
         }
     }
 }
@@ -98,8 +119,15 @@ impl From<&SavedServer> for ProfileEntry {
             remembered: s.remembered.map(UserId::get),
             auto_login: s.auto_login,
             external_content: s.external_content.map(|c| c.as_str().to_owned()),
+            own_name: s.own_name.clone(),
+            icon: s.icon.clone(),
         }
     }
+}
+
+/// Whether `hash` is an icon hash: 16 lower-case hex digits.
+fn icon_hash_ok(hash: &str) -> bool {
+    hash.len() == 16 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Receives the full list after every change, to queue a disk write.
@@ -268,6 +296,8 @@ impl ProfileStore {
                 remembered: None,
                 auto_login: false,
                 external_content: None,
+                own_name: String::new(),
+                icon: None,
             });
             Ok(())
         })?;
@@ -326,6 +356,8 @@ impl ProfileStore {
                 remembered: None,
                 auto_login: false,
                 external_content: None,
+                own_name: String::new(),
+                icon: None,
             });
             Ok(())
         })
@@ -360,6 +392,54 @@ impl ProfileStore {
             Ok(())
         })?;
         Ok(before)
+    }
+
+    /// The account `user` of the server `key` is called `name` now: the
+    /// form offers that name from here on, unless another account signed in
+    /// there since.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list or the
+    /// name is too long for it.
+    pub fn rename_account(&self, key: &str, user: UserId, name: &str) -> Result<(), ProfileError> {
+        if !field_ok(name) {
+            return Err(ProfileError::Invalid);
+        }
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            if entry.accounts.last() == Some(&user) {
+                name.clone_into(&mut entry.username);
+            }
+            Ok(())
+        })
+    }
+
+    /// The account `user` of the server `key` does not exist any more: its
+    /// name, password and Auto connect go; the server stays in the list.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn drop_account(&self, key: &str, user: UserId) -> Result<(), ProfileError> {
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            if entry.accounts.last() == Some(&user) {
+                entry.username.clear();
+            }
+            entry.accounts.retain(|a| *a != user);
+            if entry.remembered == Some(user) {
+                entry.remembered = None;
+                entry.auto_login = false;
+            }
+            Ok(())
+        })
     }
 
     /// Turns Auto connect on or off for the server `key`; on needs a
@@ -428,6 +508,41 @@ impl ProfileStore {
         })
     }
 
+    /// Records what the server `key` says about itself: its name and its
+    /// icon's hash. Saves nothing when both are known already, or when the
+    /// server is not in the list. Returns whether something changed.
+    pub fn set_face(&self, key: &str, own_name: &str, icon: Option<&str>) -> bool {
+        let icon = icon.filter(|h| icon_hash_ok(h));
+        let same = |e: &SavedServer| e.own_name == own_name && e.icon.as_deref() == icon;
+        if !field_ok(own_name) || self.read().iter().any(|e| e.key == key && same(e)) {
+            return false;
+        }
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            own_name.clone_into(&mut entry.own_name);
+            entry.icon = icon.map(str::to_owned);
+            Ok(())
+        })
+        .is_ok()
+    }
+
+    /// Takes back every server's choice for content from other sites.
+    ///
+    /// # Errors
+    ///
+    /// None in practice: nothing in the list can refuse it.
+    pub fn reset_external_content(&self) -> Result<(), ProfileError> {
+        self.update(|list| {
+            for entry in list.iter_mut() {
+                entry.external_content = None;
+            }
+            Ok(())
+        })
+    }
+
     /// The first server set to sign in at launch, if any.
     #[must_use]
     pub fn auto_login(&self) -> Option<SavedServer> {
@@ -491,6 +606,8 @@ impl ProfileStore {
                         remembered: None,
                         auto_login: false,
                         external_content: None,
+                        own_name: String::new(),
+                        icon: None,
                     });
                     out.added += 1;
                     out.added_keys.push(s.key.clone());
@@ -554,7 +671,62 @@ mod tests {
             remembered: UserId::new(9),
             auto_login: true,
             external_content: Some(ExternalChoice::Auto),
+            own_name: String::new(),
+            icon: None,
         }
+    }
+
+    /// The user's own name for a server wins over the server's; what the
+    /// server says is written once, and a hash of another shape is dropped.
+    #[test]
+    fn a_server_shows_its_own_name_until_the_user_names_it() {
+        let sink = Arc::new(Recorder::default());
+        let store = ProfileStore::new(Some(sink.clone()));
+        let plain = store.add("", "a.example.org").unwrap();
+        let named = store.add("Mine", "b.example.org").unwrap();
+        let shown = || -> Vec<String> {
+            let list = store.list();
+            list.iter().map(|s| s.shown_name().to_owned()).collect()
+        };
+        assert_eq!(shown(), [plain.as_str(), "Mine"]);
+        assert!(store.set_face(&plain, "Friends", Some("0123456789abcdef")));
+        assert!(store.set_face(&named, "Club", Some("../../etc/passwd")));
+        assert_eq!(shown(), ["Friends", "Mine"]);
+        assert_eq!(store.list()[1].icon, None);
+        let writes = sink.0.lock().unwrap().len();
+        assert!(!store.set_face(&plain, "Friends", Some("0123456789abcdef")));
+        assert!(!store.set_face("gone.example:443", "Friends", None));
+        assert_eq!(sink.0.lock().unwrap().len(), writes);
+    }
+
+    #[test]
+    fn a_renamed_or_deleted_account_updates_its_own_server_entry() {
+        let store = ProfileStore::new(None);
+        let (old, now) = (UserId::new(4).unwrap(), UserId::new(9).unwrap());
+        let key = "a.example.org";
+        for (name, user) in [("bob", old), ("alice", now)] {
+            store.remember(key, key, name, Some(user), 5).unwrap();
+        }
+        store.set_login(key, Some(now), true).unwrap();
+        let entry = || store.list().remove(0);
+
+        store.rename_account(key, old, "robert").unwrap();
+        assert_eq!(entry().username, "alice", "the last one signed in");
+        store.rename_account(key, now, "alicia").unwrap();
+        assert_eq!(entry().username, "alicia");
+
+        store.drop_account(key, old).unwrap();
+        let e = entry();
+        assert_eq!((e.accounts, e.remembered), (vec![now], Some(now)));
+        assert_eq!((e.username.as_str(), e.auto_login), ("alicia", true));
+        store.drop_account(key, now).unwrap();
+        let e = entry();
+        assert_eq!((e.accounts, e.remembered), (Vec::new(), None));
+        assert_eq!((e.username.as_str(), e.auto_login), ("", false));
+        assert_eq!(
+            store.drop_account("b.example.org", now),
+            Err(ProfileError::Invalid)
+        );
     }
 
     #[test]

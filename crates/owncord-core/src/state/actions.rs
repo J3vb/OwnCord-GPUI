@@ -659,6 +659,9 @@ mod tests {
             attachments: None,
             call: None,
             mentions: Vec::new(),
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
         });
         assert_eq!(d.len(), 2, "the parent and its reply change");
         match &row(&s, 12).reply.as_ref().unwrap().snippet {
@@ -759,6 +762,9 @@ mod tests {
             attachments: None,
             call: None,
             mentions: Vec::new(),
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
         };
         let delete = |id| ChatDeleted {
             message_id: mid(id),

@@ -6,15 +6,19 @@
 use std::time::{Duration, Instant};
 
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WindowId};
+use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WeakEntity, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::{
     APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
     SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
 };
+use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_viewmodel::{Activity, ServerList, ViewModels};
+use owncord_client::{SettingGroup, SettingsStore};
+use owncord_viewmodel::{ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
 /// launch or click meanwhile does not open a second).
@@ -32,7 +36,7 @@ impl MainWindow {
 
     /// The main window opened as `handle`, or failed to (`None`). A
     /// window closed before this runs counts as not open. With no window
-    /// and no live tray left, the app quits.
+    /// left the app quits, unless it stays in the tray.
     pub fn opened(handle: Option<AnyWindowHandle>, cx: &mut App) {
         let handle = handle.filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
         cx.set_global(Self {
@@ -40,15 +44,28 @@ impl MainWindow {
             opening: false,
         });
         if handle.is_some() {
+            cx.set_global(HiddenToTray(false));
             push_badge(cx);
         }
-        if handle.is_none() && cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+        if handle.is_none() && cx.windows().is_empty() && !stays_in_tray(cx) {
             quit(cx);
         }
     }
 }
 
 impl gpui::Global for MainWindow {}
+
+/// Asks the OS to draw attention to the main window (a flashing taskbar
+/// button), until it is activated. Nothing happens while it is active, or
+/// closed to the tray.
+pub fn flash(cx: &mut App) {
+    let window = cx.try_global::<MainWindow>().and_then(|w| w.handle);
+    if let Some(window) = window {
+        window
+            .update(cx, |_, window, _| window.request_attention())
+            .ok();
+    }
+}
 
 /// Opens the main window again (after close-to-tray, D-42).
 pub struct ReopenMain(pub Rc<dyn Fn(&mut App)>);
@@ -82,67 +99,61 @@ pub fn set_tray(tray: SystemTray, cx: &mut App) {
     }
 }
 
-/// What the tray shows besides its fixed items: the unread mentions over
-/// all signed-in servers, and the words for them.
+/// What the tray shows besides its fixed items: the unread count over all
+/// signed-in servers, and the words for it.
 struct TrayUnread {
     model: TrayModel,
     text: TrayText,
+    servers: WeakEntity<ServerList>,
 }
 
 impl gpui::Global for TrayUnread {}
 
-/// The unread mentions over the signed-in servers. A signed-out server's
-/// count is not counted; the sum saturates.
-pub fn unread_mentions(servers: &ServerList) -> u32 {
-    unread_badge(servers, &Activity::new())
-}
-
-/// The badge count (the current client's `unreadBadge.ts`): each
-/// signed-in server's mentions plus the unread messages of its open DMs (a
-/// DM is a person writing to you, so each message counts). Saturates.
-pub fn unread_badge(servers: &ServerList, activity: &Activity) -> u32 {
+/// The badge count (the current client's `unreadBadge.ts`): each signed-in
+/// server's mentions plus what its open DMs add, as the user's mutes and
+/// levels leave them. Saturates.
+pub fn unread_badge(servers: &ServerList) -> u32 {
     servers
         .entries()
         .iter()
-        .filter_map(|e| e.session.map(|s| (s, e.mentions)))
-        .fold(0, |sum, (s, mentions)| {
-            sum.saturating_add(mentions)
-                .saturating_add(activity.dm_unread(s))
+        .filter(|e| e.session.is_some())
+        .fold(0, |sum: u32, e| {
+            sum.saturating_add(e.mentions).saturating_add(e.direct)
         })
 }
 
-/// Keeps the tray's and the taskbar's unread count in step with the
-/// server list and the DM counters for as long as the returned
-/// subscriptions live. Call when the tray is started.
-pub fn watch_unread(
-    models: &Entity<ViewModels>,
-    text: TrayText,
-    cx: &mut App,
-) -> [Subscription; 2] {
+/// Keeps the tray's and the taskbar's unread count in step with the server
+/// list for as long as the returned subscription lives. Call when the tray
+/// is started.
+pub fn watch_unread(models: &Entity<ViewModels>, text: TrayText, cx: &mut App) -> Subscription {
+    let servers = models.read(cx).servers.clone();
     cx.set_global(TrayUnread {
         model: TrayModel::default(),
         text,
+        servers: servers.downgrade(),
     });
     cx.set_global(Taskbar(TaskbarBadge::new(APP_ID)));
-    let (servers, activity) = {
-        let m = models.read(cx);
-        (m.servers.clone(), m.activity.clone())
+    cx.observe(&servers, |_, cx| recount(cx))
+}
+
+/// Counts the unread again and draws the tray and the badge when it
+/// changed. With the unread badge off both show none.
+pub fn recount(cx: &mut App) {
+    let Some(servers) = cx
+        .try_global::<TrayUnread>()
+        .and_then(|t| t.servers.upgrade())
+    else {
+        return;
     };
-    let recount = {
-        let (servers, activity) = (servers.clone(), activity.clone());
-        move |cx: &mut App| {
-            let count = unread_badge(servers.read(cx), activity.read(cx));
-            if cx.global_mut::<TrayUnread>().model.set_unread(count) {
-                push_menu(cx);
-                push_badge(cx);
-            }
-        }
+    let count = if crate::notifications::badge_on(cx) {
+        unread_badge(servers.read(cx))
+    } else {
+        0
     };
-    let on_activity = recount.clone();
-    [
-        cx.observe(&servers, move |_, cx| recount(cx)),
-        cx.observe(&activity, move |_, cx| on_activity(cx)),
-    ]
+    if cx.global_mut::<TrayUnread>().model.set_unread(count) {
+        push_menu(cx);
+        push_badge(cx);
+    }
 }
 
 /// The taskbar badge, beside the tray's count.
@@ -175,12 +186,6 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
         .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
     else {
         return;
-    };
-    // Unread badge off: the taskbar shows none; the tray keeps its count.
-    let count = if crate::notifications::badge_on(cx) {
-        count
-    } else {
-        0
     };
     let Some(update) = cx
         .try_global::<Taskbar>()
@@ -269,19 +274,66 @@ pub fn tray_live(cx: &App) -> bool {
         .is_some_and(|t| t.present && t.shown == Some(true))
 }
 
+/// Whether a quit would lose a recovery secret nobody saved yet; the window
+/// that shows it comes forward then. True once for each secret.
+pub fn held_for_secret(cx: &mut App) -> bool {
+    let held = running(cx) && feat_settings::KeptSecret::holds_quit(cx);
+    if held {
+        bring_forward(cx);
+    }
+    held
+}
+
 /// Whether no quit has started.
 pub fn running(cx: &App) -> bool {
     Quit::phase(cx).is_none_or(|p| p == QuitPhase::Running)
 }
 
+/// The settings the window rules read.
+struct WindowSettings(Arc<SettingsStore>);
+
+impl gpui::Global for WindowSettings {}
+
+/// Reads Close to tray from `store` from now on.
+pub fn follow_settings(store: Arc<SettingsStore>, cx: &mut App) {
+    cx.set_global(WindowSettings(store));
+}
+
+/// Whether closing the last window keeps the app in its tray; on before
+/// [`follow_settings`].
+fn close_to_tray(cx: &App) -> bool {
+    cx.try_global::<WindowSettings>()
+        .is_none_or(|WindowSettings(store)| {
+            store.group(SettingGroup::App).bool(registry::CLOSE_TO_TRAY)
+        })
+}
+
+/// The window went away through the tray's Show/Hide, which keeps the app
+/// whatever Close to tray says.
+struct HiddenToTray(bool);
+
+impl gpui::Global for HiddenToTray {}
+
+/// Whether the app goes on without a window: a live tray can bring it
+/// back, and the user hid it there or has Close to tray on (D-42, D-185).
+fn stays_in_tray(cx: &App) -> bool {
+    let hidden = cx.try_global::<HiddenToTray>().is_some_and(|h| h.0);
+    running(cx) && tray_live(cx) && (hidden || close_to_tray(cx))
+}
+
 /// A window closed: forget it if it was the main window; with none left,
-/// quit unless a live tray keeps the app (D-42).
+/// quit unless Close to tray is on and a live tray keeps the app (D-42).
 pub fn window_closed(cx: &mut App, id: WindowId) {
     if main_window(cx).is_some_and(|w| w.window_id() == id) {
         MainWindow::opened(None, cx);
     }
-    if cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
-        quit(cx);
+    if cx.windows().is_empty() && !stays_in_tray(cx) {
+        // Later: the closed window lets go of what it showed first.
+        cx.defer(|cx| {
+            if cx.windows().is_empty() {
+                quit(cx);
+            }
+        });
     }
 }
 
@@ -308,7 +360,12 @@ impl gpui::Global for InstanceListener {}
 /// the single-instance listener to answering "shutting down" (wired in
 /// `app.rs`), so a launch that arrives now waits for this process to end
 /// and then starts.
+///
+/// A new recovery secret that waits to be saved is shown first, once.
 pub fn quit(cx: &mut App) {
+    if held_for_secret(cx) {
+        return;
+    }
     // The tray goes first: nothing may reopen a window now.
     cx.set_global(Tray::default());
     Quit::request(cx);
@@ -346,6 +403,10 @@ pub fn watch_pending_links(models: &Entity<ViewModels>, cx: &mut App) -> Subscri
     })
 }
 
+/// How long a focus token waits for the event it belongs to.
+#[cfg(target_os = "linux")]
+const FOCUS_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Applies one event. Ignored once a quit has started.
 pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
     if !running(cx) {
@@ -353,6 +414,24 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
     }
     match event {
         PlatformEvent::Activate => {}
+        PlatformEvent::FocusToken(token) => {
+            // The window uses it when the event that follows brings it
+            // forward.
+            #[cfg(target_os = "linux")]
+            {
+                gpui_platform_linux::offer_activation_token(Some(token));
+                // An event that opens nothing leaves it behind; an old token
+                // would keep a later request from the compositor.
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(FOCUS_TOKEN_TTL).await;
+                    gpui_platform_linux::offer_activation_token(None);
+                })
+                .detach();
+            }
+            #[cfg(not(target_os = "linux"))]
+            drop(token);
+            return;
+        }
         PlatformEvent::Tray(TrayCommand::Open) => {
             // Show/Hide: a window the user is looking at goes to the tray.
             if let Some(window) = main_window(cx)
@@ -361,6 +440,7 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                     .update(cx, |_, window, _| window.is_window_active())
                     .unwrap_or(false)
             {
+                cx.set_global(HiddenToTray(true));
                 let _ = window.update(cx, |_, window, _| window.remove_window());
                 return;
             }
@@ -426,9 +506,14 @@ fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Atte
                 None => Attempt::NotYet,
             }
         }
-        // Registration invites pre-fill the registration screen once it
-        // exists (docs/parity.md); until then the window only comes forward.
-        DeepLink::Invite { .. } => Attempt::Done,
+        DeepLink::Invite { code, host } => {
+            let invite = InviteInput {
+                code: code.clone(),
+                host: host.clone(),
+            };
+            ViewModels::open_invite(models, invite, cx);
+            Attempt::Done
+        }
     }
 }
 

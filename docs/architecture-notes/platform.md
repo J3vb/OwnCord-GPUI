@@ -163,8 +163,10 @@ tray", default on):
 
 Raising the window: the primary cannot always take the foreground. Windows:
 the secondary grants it (`AllowSetForegroundWindow`). Linux: the activation
-token from the frame is used when GPUI can take it; on Wayland without one,
-activation only asks for attention (G-261).
+token from the frame, or from a notification click, arrives as
+`PlatformEvent::FocusToken` just before the event it belongs to and goes to
+the patched GPUI (D-235); on Wayland without one, activation only asks for
+attention (G-261).
 
 ## 5. Notifications (REN-8, D-31, D-40)
 

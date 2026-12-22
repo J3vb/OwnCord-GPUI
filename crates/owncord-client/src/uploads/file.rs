@@ -1,0 +1,285 @@
+//! What is uploaded, and the server's rules for it. Ported from the current
+//! client (J3vb/OwnCord, `Client/src/features/messaging/attachmentTtl.ts`,
+//! `spoilerAttachment.ts` and `composer/inputShared.ts`).
+
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::images::{DecodedImage, Fit, decode};
+use owncord_proto::payloads::UploadPolicy;
+use owncord_transport::{UploadBody, UploadError, upload_name};
+
+/// A file whose name starts with this is a spoiler: nothing else in the
+/// protocol says so.
+const SPOILER_PREFIX: &str = "SPOILER_";
+
+/// How long an unsent upload is trusted when the server does not say: a
+/// margin under the hour after which an older server deletes it.
+const DEFAULT_TRUSTED_MS: u64 = 50 * 60 * 1000;
+
+/// The largest local picture that gets a preview (the current client's
+/// `MAX_IMAGE_PREVIEW_BYTES`).
+const MAX_PREVIEW_BYTES: u64 = 15 * 1024 * 1024;
+
+/// The bytes of a file: on disk, or in memory (a pasted picture).
+#[derive(Clone, PartialEq, Eq)]
+pub enum UploadData {
+    /// Read in pieces while it uploads, never whole.
+    Path(PathBuf),
+    /// Held until the file is sent or removed.
+    Bytes(Arc<[u8]>),
+}
+
+impl std::fmt::Debug for UploadData {
+    /// Neither the path nor the bytes (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Path(_) => f.write_str("Path"),
+            Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
+        }
+    }
+}
+
+impl UploadData {
+    /// The size, when it takes no disk access to know.
+    pub(super) fn known_size(&self) -> Option<u64> {
+        match self {
+            Self::Path(_) => None,
+            Self::Bytes(b) => u64::try_from(b.len()).ok(),
+        }
+    }
+
+    /// The picture in it, scaled down to `fit`, within the limits of
+    /// [`decode`]; `None` when it holds none, or one over 15 MiB. Reads and
+    /// decodes in place: call it off the UI thread.
+    pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
+        let from_disk;
+        let bytes: &[u8] = match self {
+            Self::Bytes(b) => b,
+            Self::Path(path) => {
+                // Asked before opening: opening a pipe waits for its writer.
+                let meta = std::fs::metadata(path).ok()?;
+                if !meta.is_file() || meta.len() > MAX_PREVIEW_BYTES {
+                    return None;
+                }
+                let mut all = Vec::new();
+                std::fs::File::open(path)
+                    .ok()?
+                    .take(MAX_PREVIEW_BYTES)
+                    .read_to_end(&mut all)
+                    .ok()?;
+                from_disk = all;
+                &from_disk
+            }
+        };
+        if u64::try_from(bytes.len()).ok()? > MAX_PREVIEW_BYTES {
+            return None;
+        }
+        decode(bytes, Some(fit)).ok()
+    }
+
+    pub(super) async fn open(&self) -> Result<UploadBody, UploadError> {
+        match self {
+            Self::Path(p) => UploadBody::open(p).await,
+            Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
+        }
+    }
+}
+
+/// A file to attach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadFile {
+    /// The name others see.
+    pub name: String,
+    /// Its bytes.
+    pub data: UploadData,
+}
+
+impl UploadFile {
+    /// The file at `path`, named as it is there (normalised by
+    /// [`upload_name`]); `None` for a path without
+    /// a file name.
+    pub fn at(path: PathBuf) -> Option<Self> {
+        let name = upload_name(&path.file_name()?.to_string_lossy());
+        Some(Self {
+            name,
+            data: UploadData::Path(path),
+        })
+    }
+}
+
+/// The local files `text` names when it is a list of `file://` addresses, one
+/// per line: what some Linux file managers copy as text. `None` for any
+/// other text, plain paths included, which a user may well mean as text.
+pub fn files_of_uri_list(text: &str) -> Option<Vec<PathBuf>> {
+    let files: Vec<PathBuf> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let url = url::Url::parse(l).ok().filter(|u| u.scheme() == "file")?;
+            url.to_file_path().ok()
+        })
+        .collect::<Option<_>>()?;
+    (!files.is_empty()).then_some(files)
+}
+
+/// Whether every one of `paths` is a file here. Asks the disk: call it off
+/// the UI thread.
+pub fn are_files(paths: &[PathBuf]) -> bool {
+    paths.iter().all(|p| p.is_file())
+}
+
+/// Whether a file named `name` may have an [`UploadData::preview`]; its
+/// bytes decide.
+pub fn has_preview(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
+}
+
+/// Whether `name` marks its file as a spoiler (the prefix alone does not).
+pub fn is_spoiler_name(name: &str) -> bool {
+    name.strip_prefix(SPOILER_PREFIX)
+        .is_some_and(|rest| !rest.is_empty())
+}
+
+/// `name` with the mark added, or taken off once.
+pub(super) fn toggled_spoiler_name(name: &str) -> String {
+    match name.strip_prefix(SPOILER_PREFIX) {
+        Some(rest) if !rest.is_empty() => rest.to_owned(),
+        _ => format!("{SPOILER_PREFIX}{name}"),
+    }
+}
+
+/// The extension `policy` refuses `name` for (empty for a name without one),
+/// or `None` when it is allowed. As the server: case-insensitive, the last
+/// extension only, trailing dots and spaces ignored.
+pub(super) fn refused_extension(name: &str, policy: &UploadPolicy) -> Option<String> {
+    let name = name.to_lowercase();
+    let ext = name
+        .trim_end_matches(['.', ' '])
+        .rsplit_once('.')
+        .map_or("", |(_, e)| e.trim());
+    let listed = |list: &[String]| list.iter().any(|e| e == ext);
+    let allowed = policy.allowed_extensions.is_empty() || listed(&policy.allowed_extensions);
+    (listed(&policy.blocked_extensions) || !allowed).then(|| ext.to_owned())
+}
+
+/// How long an unsent upload is trusted: a sixth under what the server says.
+pub(super) fn trusted_for_ms(policy: &UploadPolicy) -> u64 {
+    match policy.staged_lifetime_seconds {
+        None | Some(0) => DEFAULT_TRUSTED_MS,
+        Some(s) => s.saturating_mul(1000) / 6 * 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(blocked: &[&str], allowed: &[&str], lifetime: Option<u64>) -> UploadPolicy {
+        let list = |l: &[&str]| l.iter().map(|e| (*e).to_owned()).collect();
+        UploadPolicy {
+            max_upload_bytes: 1,
+            blocked_extensions: list(blocked),
+            allowed_extensions: list(allowed),
+            thumbnails: false,
+            staged_lifetime_seconds: lifetime,
+        }
+    }
+
+    #[test]
+    fn the_last_extension_decides() {
+        let p = policy(&["bat"], &[], None);
+        for name in ["report.pdf.bat", "A.BAT", "a.bat. .", "a. bat"] {
+            assert_eq!(
+                refused_extension(name, &p).as_deref(),
+                Some("bat"),
+                "{name}"
+            );
+        }
+        for name in ["report.bat.pdf", "bat", "a"] {
+            assert_eq!(refused_extension(name, &p), None, "{name}");
+        }
+        let only = policy(&[], &["png"], None);
+        assert_eq!(refused_extension("a.PNG", &only), None);
+        assert_eq!(refused_extension("a.jpg", &only).as_deref(), Some("jpg"));
+        assert_eq!(refused_extension("README", &only).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_spoiler_is_a_name_prefix() {
+        assert_eq!(toggled_spoiler_name("a.png"), "SPOILER_a.png");
+        assert_eq!(toggled_spoiler_name("SPOILER_a.png"), "a.png");
+        assert_eq!(toggled_spoiler_name("SPOILER_SPOILER_a"), "SPOILER_a");
+        assert_eq!(toggled_spoiler_name("SPOILER_"), "SPOILER_SPOILER_");
+        assert!(is_spoiler_name("SPOILER_a.png"));
+        assert!(!is_spoiler_name("SPOILER_") && !is_spoiler_name("spoiler_a"));
+    }
+
+    #[test]
+    fn an_upload_is_trusted_for_five_sixths_of_its_lifetime() {
+        assert_eq!(trusted_for_ms(&policy(&[], &[], None)), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(0))), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(3600))), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(86_400))), 72_000_000);
+    }
+
+    #[test]
+    fn a_preview_fits_its_box_and_has_a_size_limit() {
+        let fit = Fit {
+            width: 8,
+            height: 8,
+        };
+        let png = crate::images::encode_png(32, 16, &[255; 32 * 16 * 4]).unwrap();
+        let path = std::env::temp_dir().join(format!("oc-preview-{}.png", std::process::id()));
+        std::fs::write(&path, &png).unwrap();
+        for data in [
+            UploadData::Path(path.clone()),
+            UploadData::Bytes(png.clone().into()),
+        ] {
+            let image = data.preview(fit).unwrap();
+            assert_eq!((image.width(), image.height()), (8, 4));
+        }
+        let mut large = png;
+        large.resize(15 * 1024 * 1024 + 1, 0);
+        std::fs::write(&path, &large).unwrap();
+        assert!(UploadData::Path(path.clone()).preview(fit).is_none());
+        assert!(UploadData::Bytes(large.into()).preview(fit).is_none());
+        assert!(are_files(std::slice::from_ref(&path)));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!are_files(std::slice::from_ref(&path)));
+        assert!(UploadData::Path(path).preview(fit).is_none());
+        assert!(has_preview("a.PNG") && !has_preview("a.svg") && !has_preview("png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_list_of_file_addresses_names_files() {
+        let files = files_of_uri_list("file:///tmp/a%20b.png\r\nfile:///tmp/c.txt\n");
+        let want = ["/tmp/a b.png", "/tmp/c.txt"].map(PathBuf::from);
+        assert_eq!(files.as_deref(), Some(want.as_slice()));
+        for text in [
+            "",
+            "/tmp/a.png",
+            "file:///tmp/a\nhello",
+            "https://e.example",
+        ] {
+            assert_eq!(files_of_uri_list(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_path_gives_its_base_name_and_stays_out_of_debug() {
+        let f = UploadFile::at(PathBuf::from("/home/secret/a.png")).unwrap();
+        assert_eq!(f.name, "a.png");
+        assert!(!format!("{f:?}").contains("secret"));
+        assert!(UploadFile::at(PathBuf::from("/")).is_none());
+        let f = UploadFile::at(PathBuf::from("a\nb.png")).unwrap();
+        assert_eq!(f.name, "a_b.png");
+    }
+}

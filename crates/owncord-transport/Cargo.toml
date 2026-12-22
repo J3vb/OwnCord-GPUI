@@ -9,7 +9,7 @@ repository.workspace = true
 [features]
 # A local TLS WebSocket server for the scripted fake server in
 # owncord-testserver (dev crates only; section 12 session suite).
-test-support = ["dep:tokio-rustls", "tokio/io-util"]
+test-support = ["dep:tokio-rustls"]
 
 [dependencies]
 owncord-proto.workspace = true
@@ -25,7 +25,7 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-tungstenite.workspace = true
 tokio-rustls = { workspace = true, optional = true }
 url.workspace = true

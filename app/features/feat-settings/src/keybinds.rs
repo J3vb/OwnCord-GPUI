@@ -14,6 +14,9 @@ use owncord_ui::Key;
 pub enum Keys {
     /// The keys bound to these actions (GPUI action names), in this order.
     Bound(&'static [&'static str]),
+    /// The first key of each of these actions, where the others are only
+    /// that key on another keyboard.
+    First(&'static [&'static str]),
     /// Keys a view reads itself: GPUI keystroke strings such as `up`.
     Fixed(&'static [&'static str]),
 }
@@ -59,6 +62,11 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 note: None,
                 keys: Keys::Bound(&["overlay::DismissOverlay", "settings::CloseSettings"]),
             },
+            Shortcut {
+                label: Key::KeybindsZoom,
+                note: None,
+                keys: Keys::First(&["zoom::ZoomIn", "zoom::ZoomOut", "zoom::ResetZoom"]),
+            },
         ],
     },
     ShortcutGroup {
@@ -69,14 +77,6 @@ pub const GROUPS: &[ShortcutGroup] = &[
             keys: Keys::Fixed(&["up"]),
         }],
     },
-];
-
-/// The labels the settings search matches on this page.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[
-    ("", Key::KeybindsQuickSwitcher),
-    ("", Key::KeybindsNextChannel),
-    ("", Key::KeybindsCloseOverlay),
-    ("", Key::KeybindsEditLast),
 ];
 
 /// The key chips of `keys`: one per distinct key, in order. A bound row
@@ -90,7 +90,7 @@ pub fn chips(keys: Keys, cx: &App) -> Vec<String> {
         }
     };
     match keys {
-        Keys::Bound(actions) => {
+        Keys::Bound(actions) | Keys::First(actions) => {
             let keymap = cx.key_bindings();
             let keymap = keymap.borrow();
             for name in actions {
@@ -100,6 +100,9 @@ pub fn chips(keys: Keys, cx: &App) -> Vec<String> {
                     }
                     if let [stroke] = binding.keystrokes() {
                         push(combo_text(stroke.modifiers(), stroke.key()));
+                        if matches!(keys, Keys::First(_)) {
+                            break;
+                        }
                     }
                 }
             }

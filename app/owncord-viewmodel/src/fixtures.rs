@@ -9,10 +9,11 @@ use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
     ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
-    EngineState, GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind,
-    MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState,
-    SearchHit, SearchPage, SearchUser, SessionId, Timestamp as WireTimestamp, UnreadRow, UserId,
-    UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
+    EngineState, GroupEvent, InboxState, JoinAttempt, MemberRow, MessageId, MessageKey,
+    MessageKind, MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
+    RequestSender, Rev, RowState, SearchHit, SearchPage, SearchUser, SessionId,
+    Timestamp as WireTimestamp, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow,
+    WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -51,6 +52,7 @@ fn channel(
         position: n,
         topic: topic.map(Arc::from),
         can_send: None,
+        can_attach: None,
         can_bypass_slow_mode: None,
         slow_mode: 0,
         text_chat: None,
@@ -60,6 +62,7 @@ fn channel(
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
+        notification_default: NotificationLevel::Unset,
     })
 }
 
@@ -136,6 +139,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 thread: None,
                 group_event: None,
                 call: None,
+                sticker: None,
                 state: RowState::Delivered,
             })
         })
@@ -214,6 +218,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
                 screenshare: false,
             })
             .collect(),
+        resyncs: 0,
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -244,6 +249,7 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
             n.open_server(session);
         });
         m.apply_group(ready(session, count), cx);
+        m.apply_group(inbox(session, InboxState::Ready), cx);
         m.servers.update(cx, |_, cx| cx.notify());
         m.navigator.update(cx, |_, cx| cx.notify());
     });
@@ -267,6 +273,7 @@ pub fn call(
         state: Some(EngineState::Connected { secured: true }),
         was_connected: true,
         speaking: Arc::from([user(1)]),
+        own_speaking: true,
         ..CallMedia::default()
     };
     let started = std::time::Instant::now()
@@ -277,11 +284,20 @@ pub fn call(
             CallStatus::Joining {
                 session,
                 channel: owner.channel,
+                moved: false,
             },
             started,
             cx,
         );
-        m.set_call_status(CallStatus::Held { owner, media }, started, cx);
+        m.set_call_status(
+            CallStatus::Held {
+                owner,
+                media,
+                moved: false,
+            },
+            started,
+            cx,
+        );
     });
 }
 
@@ -306,7 +322,7 @@ pub fn dm(channel: i64, peer_name: &str, peer_id: i64, preview: &str) -> Arc<DmR
         owner: None,
         icon: Arc::from(""),
         last_message: None,
-        preview: Arc::from(preview),
+        preview: owncord_client::types::rich_of(preview),
         last_at: Arc::from(at.to_string()),
     })
 }
@@ -347,7 +363,7 @@ pub fn group(
         owner: owner.map(user),
         icon: Arc::from(""),
         last_message: None,
-        preview: Arc::from(preview),
+        preview: owncord_client::types::rich_of(preview),
         last_at: Arc::from(at.to_string()),
     })
 }
@@ -387,6 +403,7 @@ pub fn group_row(
         thread: None,
         group_event: Some(event),
         call: None,
+        sticker: None,
         state: RowState::Delivered,
     })
 }
@@ -432,7 +449,7 @@ pub fn request(
         },
         preview: text.map(|t| RequestPreview {
             message: None,
-            content: Arc::from(t),
+            content: owncord_client::types::rich_of(t),
             at: Arc::from(at.as_str()),
         }),
         created_at: Arc::from(at.as_str()),
@@ -456,6 +473,36 @@ pub fn set_requests(
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
+    });
+}
+
+/// Replaces the users blocked in `session` as core does.
+pub fn set_blocks(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    users: Vec<UserId>,
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(101),
+        vec![DeltaKind::BlocksChanged {
+            users: users.into(),
+        }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
+fn inbox(session: SessionId, state: InboxState) -> DeltaGroup {
+    DeltaGroup::new(session, Rev(101), vec![DeltaKind::DmInboxChanged { state }])
+}
+
+/// Says where `session`'s message request list stands, as core does.
+pub fn set_inbox(models: &Entity<ViewModels>, session: SessionId, state: InboxState, cx: &mut App) {
+    models.update(cx, |m, cx| {
+        m.apply_group(inbox(session, state), cx);
     });
 }
 

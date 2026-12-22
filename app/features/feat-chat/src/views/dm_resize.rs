@@ -290,7 +290,14 @@ impl DirectDock {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.start_drag(handle, ev.position, cx);
+                            // A double click goes back to the default, as
+                            // Home does.
+                            if ev.click_count == 2 {
+                                this.drag = None;
+                                this.commit_size(None, cx);
+                            } else {
+                                this.start_drag(handle, ev.position, cx);
+                            }
                         }),
                     )
                     .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
