@@ -1,6 +1,6 @@
 //! The ring at the end of a message box (UI-52): how long slow mode still
-//! holds the viewer back, or how many characters are left. Its own view, so
-//! the once-a-second countdown redraws only the ring.
+//! holds the viewer back, or how many characters are left. Its own view: the
+//! once-a-second countdown leaves the cached parts alone (G-781).
 
 use std::time::{Duration, Instant};
 
