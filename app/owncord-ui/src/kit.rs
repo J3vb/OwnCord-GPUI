@@ -50,6 +50,8 @@ gpui_kit::assets::icon_assets!(
         PhoneIncoming,
         Moon,
         ArrowRight,
+        ArrowUp,
+        ArrowDown,
         Shield,
         Image,
         ImageOff,

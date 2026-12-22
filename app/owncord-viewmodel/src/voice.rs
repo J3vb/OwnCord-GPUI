@@ -13,9 +13,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceStateRow, WsErrorCode,
+    CallMedia, CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceStateRow,
+    WsErrorCode,
 };
 
+use crate::call_link::{CallLink, Pings};
 use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::voice_sounds::CallView;
@@ -176,8 +178,16 @@ pub enum CallQuality {
 pub struct CallPing {
     /// Round trip in milliseconds.
     pub ms: u32,
-    /// The worse of the round trip's and the packet loss's level.
+    /// The worst of the round trip's, the packet loss's and the jitter's
+    /// level.
     pub quality: CallQuality,
+}
+
+/// As good as the worst of `media`'s signals.
+pub(crate) fn quality(media: &CallMedia) -> CallQuality {
+    level(media.rtt_ms.unwrap_or(0), [100, 200, 400])
+        .max(level(u32::from(media.loss_permille), [10, 50, 100]))
+        .max(level(u32::from(media.jitter_ms), [20, 50, 100]))
 }
 
 fn level(value: u32, [good, fair, poor]: [u32; 3]) -> CallQuality {
@@ -264,6 +274,8 @@ pub struct VoiceCall {
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
+    /// The held call's pings.
+    pings: Pings,
 }
 
 impl VoiceCall {
@@ -449,6 +461,10 @@ impl VoiceCall {
         if status == self.status {
             return false;
         }
+        match &status {
+            CallStatus::Held { owner, media, .. } => self.pings.note(*owner, media),
+            _ => self.pings.clear(),
+        }
         // The password was right.
         if let CallStatus::Held { owner, .. } = &status {
             self.password
@@ -511,9 +527,16 @@ impl VoiceCall {
         let ms = media.rtt_ms.filter(|ms| *ms > 0)?;
         Some(CallPing {
             ms,
-            quality: level(ms, [100, 200, 400])
-                .max(level(u32::from(media.loss_permille), [10, 50, 100])),
+            quality: quality(media),
         })
+    }
+
+    /// The held call's connection in numbers; `None` while there is none.
+    pub fn link(&self) -> Option<CallLink> {
+        let CallStatus::Held { owner, media, .. } = &self.status else {
+            return None;
+        };
+        Some(CallLink::new(owner.session_id, media, &self.pings))
     }
 
     /// Everyone who speaks in the held call when it is `session`'s, by user
@@ -669,7 +692,7 @@ fn silence(row: &VoiceStateRow) -> Option<Silence> {
 #[cfg(test)]
 mod tests {
     use owncord_client::types::{
-        CallMedia, DisconnectReason, E2eeFailure, JoinAttempt, RequestId, VoiceOwner,
+        DisconnectReason, E2eeFailure, JoinAttempt, RequestId, VoiceOwner,
     };
 
     use super::*;
@@ -1035,6 +1058,11 @@ mod tests {
         ] {
             assert_eq!(ping(on.clone(), Some(ms), loss), Some((ms, quality)));
         }
+        let shaky = CallMedia {
+            jitter_ms: 50,
+            ..CallMedia::default()
+        };
+        assert_eq!(quality(&shaky), CallQuality::Poor);
     }
 
     /// One icon per participant: a deafen wins over a mute, and what a

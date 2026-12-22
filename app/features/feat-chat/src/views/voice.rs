@@ -5,19 +5,23 @@
 //! call is a strip in the bottom bar instead (UI-10). Each is its own view,
 //! so the once-a-second timer redraws only that.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_call_timer};
 
+use super::connection_card::ConnectionCard;
+use super::ping::quality_look;
 use crate::ChatActions;
 
 /// How row 3 shows the buttons of features not built yet (camera, screen
@@ -81,6 +85,10 @@ pub struct VoicePanelView {
     chat: Rc<dyn ChatActions>,
     tick: Option<Task<()>>,
     shown: Shown,
+    /// The connection card (UI-66), while it is open.
+    card: Option<Entity<ConnectionCard>>,
+    /// Where the ping was painted: a press on it is not one outside the card.
+    ping_at: Rc<Cell<Bounds<Pixels>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -111,6 +119,9 @@ impl VoicePanelView {
         let subs = vec![cx.observe(&voice, |this: &mut Self, _, cx| {
             let now = shown(&this.models, cx);
             if now != this.shown {
+                if now.is_none() {
+                    this.card = None;
+                }
                 this.shown = now;
                 cx.notify();
             }
@@ -122,8 +133,89 @@ impl VoicePanelView {
             chat,
             tick: None,
             shown,
+            card: None,
+            ping_at: Rc::default(),
             _subscriptions: subs,
         }
+    }
+
+    /// Opens the connection card, or closes it.
+    fn toggle_card(&mut self, cx: &mut Context<Self>) {
+        if !self.close_card(cx) {
+            let models = self.models.clone();
+            self.card = Some(cx.new(|cx| ConnectionCard::new(models, cx)));
+            cx.notify();
+        }
+    }
+
+    /// Closes the connection card; false when it is not open.
+    pub(crate) fn close_card(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.card.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The ping of the call, which opens the connection card.
+    fn ping(&self, ms: u32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let ping = self.models.read(cx).voice.read(cx).ping();
+        let color = ping.map_or(t.colors.green, |p| quality_look(p.quality, cx).0);
+        let (at, hover) = (Rc::clone(&self.ping_at), t.colors.bg_hover);
+        div()
+            .id("voice-ping")
+            .debug_selector(|| "voice-ping".into())
+            .relative()
+            .flex_none()
+            .px(px(4.))
+            .mr(px(-4.))
+            .rounded(t.radius.sm)
+            .text_size(t.text.sm)
+            .text_color(color)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_card(cx)))
+            .when(self.card.is_none(), |d| {
+                d.tooltip(tooltip(Text::new(Key::LinkOpen).resolve()))
+            })
+            .child(
+                Text::new(Key::VoicePing)
+                    .arg("ms", ms.to_string())
+                    .resolve(),
+            )
+            .child(
+                canvas(move |b, _, _| at.set(b), |_, (), _, _| {})
+                    .absolute()
+                    .size_full()
+                    .inset_0(),
+            )
+    }
+
+    /// The card, over the panel's top left corner.
+    fn card(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let card = self.card.clone()?;
+        let at = Rc::clone(&self.ping_at);
+        let me = cx.entity().downgrade();
+        let shown = div()
+            .on_mouse_down_out(move |ev, _, cx| {
+                if !at.get().contains(&ev.position) {
+                    drop(me.update(cx, |p, cx| p.close_card(cx)));
+                }
+            })
+            .child(card);
+        let anchored = anchored()
+            .anchor(Anchor::BottomLeft)
+            .offset(point(px(0.), px(-8.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(shown);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(deferred(anchored).with_priority(1)),
+        )
     }
 
     /// The panel's content now (tests).
@@ -434,22 +526,10 @@ impl Render for VoicePanelView {
                         d.child(secured_chip("voice-secured", cx))
                     })
                     .child(div().flex_1())
-                    .when_some(panel.ping_ms, |d, ms| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "voice-ping".into())
-                                .flex_none()
-                                .text_size(t.text.sm)
-                                .text_color(c.green)
-                                .child(
-                                    Text::new(Key::VoicePing)
-                                        .arg("ms", ms.to_string())
-                                        .resolve(),
-                                ),
-                        )
-                    }),
+                    .when_some(panel.ping_ms, |d, ms| d.child(self.ping(ms, cx))),
             )
             .child(div().flex().gap(t.space.s2).children(buttons))
+            .children(self.card(cx))
             .into_any_element()
     }
 }

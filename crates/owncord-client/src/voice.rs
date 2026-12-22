@@ -89,14 +89,14 @@ use owncord_core::{
 use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::{
     Auth, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceMute,
-    VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective,
-    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceToken,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, Traffic,
+    VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -128,6 +128,18 @@ pub struct CallMedia {
     pub heard: u32,
     /// Recent audio packet loss in per mille, measured with it.
     pub loss_permille: u16,
+    /// Worst jitter of the audio streams in ms, measured with it.
+    pub jitter_ms: u16,
+    /// What goes to the media server, measured with it.
+    pub sent: Traffic,
+    /// What comes from the media server, measured with it.
+    pub received: Traffic,
+    /// How many statistics this connection to the room gave; 0 before the
+    /// first, when the numbers above mean nothing.
+    pub measured: u32,
+    /// The sound the server set for the channel: the bit rate in bit/s and
+    /// its name for it.
+    pub sound: Option<(u32, VoiceQuality)>,
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
@@ -151,6 +163,10 @@ impl CallMedia {
                     self.own_speaking = false;
                     self.rtt_ms = None;
                     self.heard = 0;
+                    self.loss_permille = 0;
+                    self.jitter_ms = 0;
+                    (self.sent, self.received) = Default::default();
+                    self.measured = 0;
                 }
                 self.state = Some(state.clone());
             }
@@ -158,6 +174,9 @@ impl CallMedia {
                 self.rtt_ms = stats.rtt_ms;
                 self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
                 self.loss_permille = stats.packet_loss_permille;
+                self.jitter_ms = stats.jitter_ms;
+                (self.sent, self.received) = (stats.sent, stats.received);
+                self.measured = self.measured.saturating_add(1);
             }
             VoiceOutputKind::Error(
                 e @ (VoiceError::Connect | VoiceError::E2ee(_) | VoiceError::HeldElsewhere),
@@ -1865,12 +1884,18 @@ impl VoiceOrchestrator {
 
     /// Records what an output of the held call says about its media.
     fn note_media(st: &mut State, output: &VoiceOutput) {
-        if st.media_owner != Some(output.owner) {
-            st.media_owner = Some(output.owner);
+        let me = st.sessions.get(&output.owner.session_id).and_then(|s| s.me);
+        Self::media_of(st, output.owner).note(&output.kind, me);
+    }
+
+    /// What is known about the media of `owner`'s call; nothing of a call
+    /// before it.
+    fn media_of(st: &mut State, owner: VoiceOwner) -> &mut CallMedia {
+        if st.media_owner != Some(owner) {
+            st.media_owner = Some(owner);
             st.media = CallMedia::default();
         }
-        let me = st.sessions.get(&output.owner.session_id).and_then(|s| s.me);
-        st.media.note(&output.kind, me);
+        &mut st.media
     }
 
     /// Sends a frame of the held call to its session. Dropped (and
@@ -2122,8 +2147,13 @@ impl VoiceOrchestrator {
             VoiceSignal::Left { channel, user } => {
                 self.on_left(st, session, channel, user, held_here)
             }
-            VoiceSignal::Config { channel, bitrate } => {
+            VoiceSignal::Config {
+                channel,
+                bitrate,
+                quality,
+            } => {
                 if let Some(owner) = held_here.filter(|o| o.channel == channel) {
+                    Self::media_of(st, owner).sound = Some((bitrate, quality));
                     self.submit(st, VoiceDirective::SetMicBitrate { owner, bitrate });
                 }
             }

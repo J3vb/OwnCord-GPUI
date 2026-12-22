@@ -12,8 +12,8 @@ use owncord_client::types::{
     DmRow, EngineState, GroupEvent, IncomingCall, JoinAttempt, MemberRow, MessageId, MessageKey,
     MessageKind, MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
     RequestSender, Rev, RowState, SearchHit, SearchPage, SearchUser, SessionId,
-    Timestamp as WireTimestamp, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceRoom, VoiceRules,
-    VoiceStateRow, WindowKey,
+    Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceRoom,
+    VoiceRules, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -251,6 +251,38 @@ pub fn call(
     cx: &mut App,
 ) {
     call_in(models, session, LOUNGE, elapsed, cx);
+}
+
+/// The call of [`call`] measured these pings, one every two seconds, and
+/// what a voice call carries.
+pub fn measure(models: &Entity<ViewModels>, pings: &[u32], cx: &mut App) {
+    let CallStatus::Held {
+        owner,
+        mut media,
+        moved,
+    } = models.read(cx).voice.read(cx).status().clone()
+    else {
+        return;
+    };
+    for ms in pings {
+        media.measured += 1;
+        media.rtt_ms = Some(*ms);
+        let traffic = |bytes_per_sec, packets, total_bytes| Traffic {
+            bytes_per_sec,
+            packets,
+            total_bytes,
+        };
+        media.sent = traffic(8_120, 6_204, 6_010_000);
+        media.received = traffic(15_600, 12_110, 11_400_000);
+        let status = CallStatus::Held {
+            owner,
+            media: media.clone(),
+            moved,
+        };
+        models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    }
 }
 
 /// [`call`] in `channel`.

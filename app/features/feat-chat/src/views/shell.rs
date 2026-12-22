@@ -1143,6 +1143,7 @@ impl ServerShell {
         if self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
+            || self.voice_panel.update(cx, |p, cx| p.close_card(cx))
         {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay

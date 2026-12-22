@@ -31,7 +31,9 @@ use owncord_client::{
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
-use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest, VoiceStateRow};
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, VerifyTotpRequest, VoiceQuality, VoiceStateRow,
+};
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
@@ -862,6 +864,10 @@ async fn the_access_token_of_a_held_call_is_refreshed() {
         })
     })
     .await;
+    let CallStatus::Held { media, .. } = h.voice().call_status() else {
+        panic!("no call");
+    };
+    assert_eq!(media.sound, Some((128_000, VoiceQuality::High)));
     tokio::time::sleep(REFRESH_EVERY - Duration::from_secs(1)).await;
     assert_eq!(asked(), 0);
     tokio::time::sleep(Duration::from_secs(2)).await;

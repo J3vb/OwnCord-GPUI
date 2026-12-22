@@ -5,6 +5,7 @@ pub mod call_card;
 pub mod call_panel;
 mod channel_menu;
 pub mod chrome;
+pub mod connection_card;
 pub(crate) mod create_thread;
 pub mod direct;
 pub mod dm_bar;

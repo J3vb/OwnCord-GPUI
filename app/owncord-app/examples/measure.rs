@@ -393,6 +393,14 @@ fn main() {
                                 Duration::from_secs(12 * 60 + 41),
                                 cx,
                             );
+                            // Two minutes with one spike.
+                            let pings: Vec<u32> = (0..60)
+                                .map(|n| match n {
+                                    26..=30 => 24 + (5 - 28_u32.abs_diff(n)) * 5,
+                                    n => 22 + n * 7 % 5,
+                                })
+                                .collect();
+                            fixtures::measure(&started.models, &pings, cx);
                         }
                     }
                     if std::env::var("MEASURE_RING").is_ok() {

@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod autocomplete;
+pub mod call_link;
 pub mod calls;
 pub mod channel_tree;
 pub mod composer_draft;
@@ -50,6 +51,7 @@ pub mod voice_channel;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
+pub use call_link::CallLink;
 pub use calls::{DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,

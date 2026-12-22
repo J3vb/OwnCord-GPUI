@@ -1451,6 +1451,32 @@ pub enum Key {
     QualityPoor,
     /// Call quality "Bad".
     QualityBad,
+    /// The voice panel's ping, which opens the connection card (UI-66).
+    LinkOpen,
+    /// The connection card's title.
+    LinkTitle,
+    /// After the big ping.
+    LinkPing,
+    /// The graph's left edge under a minute: `{count}`.
+    LinkSecondsAgo,
+    /// The graph's left edge from a minute on: `{count}`.
+    LinkMinutesAgo,
+    /// The graph's right edge.
+    LinkNow,
+    /// What this client sends.
+    LinkUpload,
+    /// What this client receives.
+    LinkDownload,
+    /// A direction that carries nothing now.
+    LinkIdle,
+    /// One packet so far.
+    LinkOnePacket,
+    /// Packets so far: `{count}`.
+    LinkPackets,
+    /// No packet so far.
+    LinkNoPackets,
+    /// Before the totals.
+    LinkSession,
     /// A voice participant a moderator muted (UI-56).
     ParticipantMutedByModerator,
     /// A voice participant a moderator deafened.
@@ -3107,6 +3133,19 @@ fn english(key: Key) -> &'static str {
         Key::VoiceChannelUnnamed => "another voice channel",
         Key::VoiceJoinNoAnswer => "Could not join voice: the server did not answer. Try again.",
         Key::CallPingQuality => "Ping {ms} ms. Quality: {quality}",
+        Key::LinkOpen => "Connection details",
+        Key::LinkTitle => "Connection",
+        Key::LinkPing => "ms ping",
+        Key::LinkSecondsAgo => "{count} s ago",
+        Key::LinkMinutesAgo => "{count} min ago",
+        Key::LinkNow => "now",
+        Key::LinkUpload => "Upload",
+        Key::LinkDownload => "Download",
+        Key::LinkIdle => "Idle",
+        Key::LinkOnePacket => "1 packet",
+        Key::LinkPackets => "{count} packets",
+        Key::LinkNoPackets => "no packets",
+        Key::LinkSession => "This session",
         Key::QualityGood => "Good",
         Key::QualityFair => "Fair",
         Key::QualityPoor => "Poor",

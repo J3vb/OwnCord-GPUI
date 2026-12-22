@@ -596,6 +596,18 @@ pub enum EngineState {
     Disconnected(DisconnectReason),
 }
 
+/// What one direction of a call's media carries: sound, camera and screen
+/// together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Traffic {
+    /// Media bytes in one second, over the time since the last statistics.
+    pub bytes_per_sec: u32,
+    /// Media packets since the room was joined.
+    pub packets: u64,
+    /// Every byte on the wire since the room was joined.
+    pub total_bytes: u64,
+}
+
 /// Periodic call statistics, sent every two seconds while in the room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceStats {
@@ -605,6 +617,13 @@ pub struct VoiceStats {
     /// Recent audio packet loss, per mille: the worse of what this client
     /// receives and what the media server receives from it.
     pub packet_loss_permille: u16,
+    /// Worst jitter of an audio stream that carried packets since the last
+    /// statistics, ms, in either direction.
+    pub jitter_ms: u16,
+    /// From this client to the media server.
+    pub sent: Traffic,
+    /// From the media server to this client.
+    pub received: Traffic,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
     /// Sound from someone else in the call was decoded since the statistics

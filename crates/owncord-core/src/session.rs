@@ -22,8 +22,8 @@ use owncord_proto::payloads::{
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
     UserUpdate, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
-    VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -241,6 +241,8 @@ pub enum VoiceSignal {
         channel: ChannelId,
         /// Bit rate to send the microphone with, bit/s.
         bitrate: u32,
+        /// The server's name for that sound.
+        quality: VoiceQuality,
     },
     /// `voice_speaking`: the ring a member of this user's voice channel
     /// reports for itself (`None`: no verdict). Dropped when the queue is
@@ -330,10 +332,15 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Offer")
                 .field("from", &o.from_user_id)
                 .finish_non_exhaustive(),
-            Self::Config { channel, bitrate } => f
+            Self::Config {
+                channel,
+                bitrate,
+                quality,
+            } => f
                 .debug_struct("Config")
                 .field("channel", channel)
                 .field("bitrate", bitrate)
+                .field("quality", quality)
                 .finish(),
             Self::Speaking { user, speaking } => f
                 .debug_struct("Speaking")
@@ -2885,6 +2892,7 @@ impl Task {
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
+                    quality: c.quality,
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
