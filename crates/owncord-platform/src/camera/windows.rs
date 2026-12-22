@@ -2,6 +2,8 @@
 //! asynchronously: a camera that hangs keeps neither [`Reader::next`] nor
 //! the drop waiting.
 
+use std::ffi::c_void;
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -17,15 +19,16 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ALL_STREAMS,
     MF_SOURCE_READER_ASYNC_CALLBACK, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFCreateAttributes,
-    MFCreateMediaType, MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources, MFMediaType_Video,
-    MFSTARTUP_LITE, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_MJPG,
-    MFVideoFormat_NV12,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFMediaType_Video,
+    MFSTARTUP_LITE, MFVideoFormat_H264, MFVideoFormat_MJPG, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::core::{Error, GUID, HRESULT, Interface, PWSTR, Ref, implement};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
+use windows::core::{Error, GUID, HRESULT, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement, s, w};
 
 use super::{CameraDevice, CameraError, CameraFrame, CameraRequest, Chroma, Mode, pick_mode};
 
@@ -44,6 +47,8 @@ const CHANGED: u32 = MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32;
 #[expect(clippy::needless_pass_by_value, reason = "for `map_err`")]
 fn reason(error: Error) -> CameraError {
     let code = error.code();
+    #[cfg(test)]
+    println!("camera error {error:?}");
     tracing::info!(target: "owncord_platform", code = format_args!("{:#010x}", code.0), "camera error");
     if code == E_ACCESSDENIED {
         CameraError::Denied
@@ -64,6 +69,83 @@ fn reason(error: Error) -> CameraError {
     }
 }
 
+/// The functions of Media Foundation, looked up when the first camera is.
+/// The N editions of Windows come without it, and a program that names it in
+/// its import table does not start there (G-649).
+struct Functions {
+    startup: Startup,
+    shutdown: Shutdown,
+    create_attributes: CreateAttributes,
+    create_media_type: CreateMediaType,
+    enum_device_sources: EnumDeviceSources,
+    create_source_reader: CreateSourceReader,
+}
+
+type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
+type Shutdown = unsafe extern "system" fn() -> HRESULT;
+type CreateAttributes = unsafe extern "system" fn(*mut Option<IMFAttributes>, u32) -> HRESULT;
+type CreateMediaType = unsafe extern "system" fn(*mut Option<IMFMediaType>) -> HRESULT;
+type EnumDeviceSources =
+    unsafe extern "system" fn(*mut c_void, *mut *mut Option<IMFActivate>, *mut u32) -> HRESULT;
+type CreateSourceReader =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Option<IMFSourceReader>) -> HRESULT;
+type Address = unsafe extern "system" fn() -> isize;
+
+fn address(library: PCWSTR, name: PCSTR) -> windows::core::Result<Address> {
+    // SAFETY: the name is a literal; a library of the system folder, which
+    // stays loaded.
+    let library = unsafe { LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }?;
+    // SAFETY: a live library and a literal.
+    unsafe { GetProcAddress(library, name) }.ok_or_else(Error::from_thread)
+}
+
+impl Functions {
+    fn load() -> windows::core::Result<Self> {
+        let (plat, mf, read) = (w!("mfplat.dll"), w!("mf.dll"), w!("mfreadwrite.dll"));
+        let startup = address(plat, s!("MFStartup"))?;
+        let shutdown = address(plat, s!("MFShutdown"))?;
+        let create_attributes = address(plat, s!("MFCreateAttributes"))?;
+        let create_media_type = address(plat, s!("MFCreateMediaType"))?;
+        let enum_device_sources = address(mf, s!("MFEnumDeviceSources"))?;
+        let create_source_reader = address(read, s!("MFCreateSourceReaderFromMediaSource"))?;
+        Ok(Self {
+            // SAFETY: the documented signature of the function; an owned
+            // interface that comes back is an `Option` of it.
+            startup: unsafe { std::mem::transmute::<Address, Startup>(startup) },
+            // SAFETY: as above.
+            shutdown: unsafe { std::mem::transmute::<Address, Shutdown>(shutdown) },
+            // SAFETY: as above.
+            create_attributes: unsafe {
+                std::mem::transmute::<Address, CreateAttributes>(create_attributes)
+            },
+            // SAFETY: as above.
+            create_media_type: unsafe {
+                std::mem::transmute::<Address, CreateMediaType>(create_media_type)
+            },
+            // SAFETY: as above.
+            enum_device_sources: unsafe {
+                std::mem::transmute::<Address, EnumDeviceSources>(enum_device_sources)
+            },
+            // SAFETY: as above.
+            create_source_reader: unsafe {
+                std::mem::transmute::<Address, CreateSourceReader>(create_source_reader)
+            },
+        })
+    }
+
+    fn get() -> Result<&'static Self, CameraError> {
+        static FUNCTIONS: OnceLock<Option<Functions>> = OnceLock::new();
+        let found = FUNCTIONS.get_or_init(|| {
+            Self::load()
+                .inspect_err(|e| {
+                    tracing::info!(target: "owncord_platform", error = %e, "no Media Foundation");
+                })
+                .ok()
+        });
+        found.as_ref().ok_or(CameraError::Unsupported)
+    }
+}
+
 /// Media Foundation, started on this thread for as long as this lives.
 struct Started {
     /// COM and Media Foundation are per thread and per process: this value
@@ -73,12 +155,13 @@ struct Started {
 
 impl Started {
     fn new() -> Result<Self, CameraError> {
+        let functions = Functions::get()?;
         // SAFETY: a plain call; undone in `Drop` when it succeeded.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
             .ok()
             .map_err(reason)?;
         // SAFETY: a plain call, after COM started; undone in `Drop`.
-        if let Err(e) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
+        if let Err(e) = unsafe { (functions.startup)(MF_VERSION, MFSTARTUP_LITE) }.ok() {
             tracing::info!(target: "owncord_platform", error = %e, "no Media Foundation");
             // SAFETY: matches the successful `CoInitializeEx` above.
             unsafe { CoUninitialize() };
@@ -92,8 +175,10 @@ impl Started {
 
 impl Drop for Started {
     fn drop(&mut self) {
-        // SAFETY: matches the `MFStartup` in `new`.
-        let _ = unsafe { MFShutdown() };
+        if let Ok(functions) = Functions::get() {
+            // SAFETY: matches the start in `new`.
+            let _ = unsafe { (functions.shutdown)() };
+        }
         // SAFETY: matches the `CoInitializeEx` in `new`, on the same thread.
         unsafe { CoUninitialize() };
     }
@@ -102,7 +187,9 @@ impl Drop for Started {
 fn attributes() -> Result<IMFAttributes, CameraError> {
     let mut made = None;
     // SAFETY: `made` is valid for the call, which stores an owned interface.
-    unsafe { MFCreateAttributes(&raw mut made, 2) }.map_err(reason)?;
+    unsafe { (Functions::get()?.create_attributes)(&raw mut made, 2) }
+        .ok()
+        .map_err(reason)?;
     made.ok_or(CameraError::Failed)
 }
 
@@ -117,9 +204,12 @@ fn listed() -> Result<Vec<IMFActivate>, CameraError> {
     unsafe { want.SetGUID(&raw const key, &raw const cameras) }.map_err(reason)?;
     let mut found: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0;
-    // SAFETY: both pointers are valid for the call, which stores an array of
+    let enumerate = Functions::get()?.enum_device_sources;
+    // SAFETY: the pointers are valid for the call, which stores an array of
     // `count` owned interfaces that the caller frees.
-    unsafe { MFEnumDeviceSources(&want, &raw mut found, &raw mut count) }.map_err(reason)?;
+    unsafe { enumerate(want.as_raw(), &raw mut found, &raw mut count) }
+        .ok()
+        .map_err(reason)?;
     if found.is_null() {
         return Ok(Vec::new());
     }
@@ -361,7 +451,7 @@ fn read(
     // SAFETY: as above.
     unsafe { reader.SetStreamSelection(VIDEO, true) }.map_err(reason)?;
     let size = set_mode(&reader, request);
-    set_nv12(&reader, size).map_err(reason)?;
+    set_nv12(&reader, size)?;
     let layout = Layout::of(&reader).ok_or(CameraError::Failed)?;
     Ok((reader, events, layout))
 }
@@ -386,9 +476,13 @@ impl Reader {
             .ok_or(CameraError::Gone)?;
         // SAFETY: a plain call on a live activation object.
         let source: IMFMediaSource = unsafe { device.ActivateObject() }.map_err(reason)?;
+        let create = Functions::get()?.create_source_reader;
         let made = read(request, |attributes| {
-            // SAFETY: both interfaces are live.
-            unsafe { MFCreateSourceReaderFromMediaSource(&source, attributes) }
+            let mut reader = None;
+            // SAFETY: both interfaces are live, and `reader` is valid for the
+            // call, which stores an owned interface.
+            unsafe { create(source.as_raw(), attributes.as_raw(), &raw mut reader) }.ok()?;
+            reader.ok_or_else(Error::empty)
         });
         match made {
             Ok(made) => Ok(Self::new(made, Some(source), started)),
@@ -490,23 +584,27 @@ fn set_mode(reader: &IMFSourceReader, request: &CameraRequest) -> Option<(u32, u
 }
 
 /// Asks the reader for NV12, in `size` when the camera has one.
-fn set_nv12(reader: &IMFSourceReader, size: Option<(u32, u32)>) -> windows::core::Result<()> {
-    // SAFETY: a plain call.
-    let media = unsafe { MFCreateMediaType() }?;
+fn set_nv12(reader: &IMFSourceReader, size: Option<(u32, u32)>) -> Result<(), CameraError> {
+    let mut media = None;
+    // SAFETY: `media` is valid for the call, which stores an owned interface.
+    unsafe { (Functions::get()?.create_media_type)(&raw mut media) }
+        .ok()
+        .map_err(reason)?;
+    let media = media.ok_or(CameraError::Failed)?;
     let (major, video) = (MF_MT_MAJOR_TYPE, MFMediaType_Video);
     // SAFETY: both ids live through the call.
-    unsafe { media.SetGUID(&raw const major, &raw const video) }?;
+    unsafe { media.SetGUID(&raw const major, &raw const video) }.map_err(reason)?;
     let (sub, nv12) = (MF_MT_SUBTYPE, MFVideoFormat_NV12);
     // SAFETY: both ids live through the call.
-    unsafe { media.SetGUID(&raw const sub, &raw const nv12) }?;
+    unsafe { media.SetGUID(&raw const sub, &raw const nv12) }.map_err(reason)?;
     if let Some((width, height)) = size {
         let key = MF_MT_FRAME_SIZE;
         let packed = (u64::from(width) << 32) | u64::from(height);
         // SAFETY: the id lives through the call.
-        unsafe { media.SetUINT64(&raw const key, packed) }?;
+        unsafe { media.SetUINT64(&raw const key, packed) }.map_err(reason)?;
     }
     // SAFETY: a plain call on live interfaces.
-    unsafe { reader.SetCurrentMediaType(VIDEO, None, &media) }
+    unsafe { reader.SetCurrentMediaType(VIDEO, None, &media) }.map_err(reason)
 }
 
 #[cfg(test)]
@@ -574,7 +672,7 @@ mod tests {
         ]);
         let stream = [
             b"vidsDIB ".to_vec(),
-            words(&[0, 0, 0, 1, 30, 0, pictures, image, u32::MAX, 0, 0]),
+            words(&[0, 0, 0, 1, 30, 0, pictures, image, u32::MAX, 0]),
             // The frame rectangle, 16 bits a side.
             words(&[0, width | (height << 16)]),
         ]
@@ -600,6 +698,76 @@ mod tests {
         ]
         .concat();
         chunk(b"RIFF", &body)
+    }
+
+    #[test]
+    fn zz_temporary_diagnosis() {
+        use windows::Win32::Media::MediaFoundation::{
+            MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_VERSION,
+        };
+        let _ = MF_VERSION;
+        let _started = Started::new().unwrap();
+        let path = std::env::temp_dir().join(format!("owncord-diag-{}.avi", std::process::id()));
+        std::fs::write(&path, avi((322, 242), 3)).unwrap();
+        let url = HSTRING::from(path.as_os_str());
+        for (label, advanced, simple, asynchronous) in [
+            ("plain", false, false, false),
+            ("async", false, false, true),
+            ("simple", false, true, false),
+            ("advanced", true, false, false),
+            ("advanced async", true, false, true),
+        ] {
+            let attributes = attributes().unwrap();
+            let (tx, _events) = mpsc::sync_channel(2);
+            let callback: IMFSourceReaderCallback = Reads { events: tx }.into();
+            let (a, b, c) = (
+                MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
+                MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+                MF_SOURCE_READER_ASYNC_CALLBACK,
+            );
+            if advanced {
+                // SAFETY: diagnosis.
+                unsafe { attributes.SetUINT32(&raw const a, 1) }.unwrap();
+            }
+            if simple {
+                // SAFETY: diagnosis.
+                unsafe { attributes.SetUINT32(&raw const b, 1) }.unwrap();
+            }
+            if asynchronous {
+                // SAFETY: diagnosis.
+                unsafe { attributes.SetUnknown(&raw const c, &callback) }.unwrap();
+            }
+            // SAFETY: diagnosis.
+            let reader = match unsafe { MFCreateSourceReaderFromURL(&url, &attributes) } {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("{label}: create {e:?}");
+                    continue;
+                }
+            };
+            for i in 0..4 {
+                // SAFETY: diagnosis.
+                match unsafe { reader.GetNativeMediaType(VIDEO, i) } {
+                    Ok(m) => println!("{label}: native {i} {:?}", guid(&m, MF_MT_SUBTYPE)),
+                    Err(e) => {
+                        println!("{label}: native {i} {e:?}");
+                        break;
+                    }
+                }
+            }
+            for size in [None, Some((322, 242))] {
+                println!("{label}: nv12 {size:?} {:?}", set_nv12(&reader, size));
+            }
+        }
+        let ask = "Get-WindowsFeature *Media* | Format-Table Name,InstallState; \
+             Get-Item C:/Windows/System32/mf*.dll,C:/Windows/System32/ms*vid*.dll \
+             | Format-Table Name,Length";
+        let out = std::process::Command::new("powershell")
+            .args(["-Command", ask])
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&out.stdout));
+        panic!("diagnosis");
     }
 
     /// The reader, the conversion and the end of the stream on a file, since
