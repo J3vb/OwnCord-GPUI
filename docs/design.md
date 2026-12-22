@@ -240,7 +240,6 @@ time, so the current client is also the reference for any state not drawn.
 | UI-32 | Search results | Right panel, grouped by channel |
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
-| UI-50 | Message that was not sent | Faded text, a grey reason, Retry and Delete as links |
 
 ## UI-15 Settings window
 
@@ -460,19 +459,3 @@ time, so the current client is also the reference for any state not drawn.
   the row back (picked 2026-12-22).
 
 ![UI-34 in Settings](design/34E-import-in-settings.png)
-
-## UI-50 Message that was not sent
-
-![UI-50](design/50B-failed-message-quiet.png)
-
-- The text fades to 55 %. Under it one 12 px line: a red alert icon, "Not
-  sent." and the reason in muted grey, then two underlined links: Retry
-  (accent) and Delete (muted).
-- Reasons: slow mode, sending too fast, no permission to post, timed out,
-  the wait for new members, too many mentions, rejected, delivery not
-  confirmed, kept from the last run of the app.
-- Retry sends the same message again; the row turns to the pending look at
-  once, also while offline. Delete takes the row away without asking: the
-  message was never sent.
-- A message too old to send again has no Retry and says to copy the text
-  (Copy Text stays in the right-click menu).
