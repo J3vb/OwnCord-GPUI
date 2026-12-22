@@ -9,6 +9,7 @@ use gpui::{
     AnyView, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Window, div,
 };
+use owncord_client::types::SessionId;
 use owncord_ui::DestinationRegistry;
 use owncord_ui::chrome::window_frame;
 use owncord_ui::toast::{self, Toasts};
@@ -21,8 +22,8 @@ pub struct AppShell {
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
     views: HashMap<RouteKind, AnyView>,
-    /// The route's kind as last seen.
-    shown: RouteKind,
+    /// The server on screen as last seen.
+    shown: Option<SessionId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -44,11 +45,10 @@ impl AppShell {
         });
         let subs = vec![
             cx.observe(&navigator, |this, navigator, cx| {
-                let kind = navigator.read(cx).main().kind();
-                if std::mem::replace(&mut this.shown, kind) == RouteKind::Server
-                    && kind != RouteKind::Server
-                {
-                    // Left the server's screen: what the toasts said was about it.
+                let server = navigator.read(cx).session();
+                let before = std::mem::replace(&mut this.shown, server);
+                if before.is_some() && before != server {
+                    // Left the server: what the toasts said was about it.
                     toast::clear(cx);
                 }
                 cx.notify();
@@ -76,7 +76,7 @@ impl AppShell {
                 });
             }),
         ];
-        let shown = navigator.read(cx).main().kind();
+        let shown = navigator.read(cx).session();
         Self {
             models,
             registry,

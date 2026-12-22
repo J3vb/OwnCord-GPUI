@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, AvailableSpace, Bounds,
-    Context, Entity, FocusHandle, FontWeight, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Task, WeakFocusHandle, Window, canvas, div, px, relative,
+    Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
+    InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
+    Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
+    WeakFocusHandle, Window, WindowId, canvas, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
@@ -199,8 +200,8 @@ impl Entry {
 
     /// Runs the countdown unless the user is at the toast. A toast on its
     /// way out is never held.
-    fn sync(&mut self, now: Instant) {
-        if self.leaving || !(self.hovered || self.focused) {
+    fn sync(&mut self, pointer: bool, now: Instant) {
+        if self.leaving || !((self.hovered && pointer) || self.focused) {
             if self.running.is_none() {
                 self.running = Some(now);
             }
@@ -227,6 +228,12 @@ pub struct Toasts {
     marks: Marks,
     /// What had the keyboard before a toast took it.
     back_to: Option<WeakFocusHandle>,
+    /// Whether the pointer is in the window. A toast counts as hovered until
+    /// the pointer moves off it, so also after the pointer left the window
+    /// straight from the toast.
+    pointer: bool,
+    /// The window that drew them last, and whether it had the pointer then.
+    window: Option<(WindowId, bool)>,
     tick: Option<Task<()>>,
 }
 
@@ -241,6 +248,8 @@ pub(crate) fn init(cx: &mut App) {
         last_id: 0,
         marks: Marks::default(),
         back_to: None,
+        pointer: false,
+        window: None,
         tick: None,
     });
     cx.set_global(GlobalToasts(toasts));
@@ -268,7 +277,7 @@ impl Toasts {
             e.running = None;
             e.left = toast.duration;
             e.toast = toast;
-            e.sync(now);
+            e.sync(self.pointer, now);
             let id = e.id;
             self.changed(cx);
             return id;
@@ -292,29 +301,32 @@ impl Toasts {
         let mut entry = Entry {
             id,
             left: toast.duration,
+            // The keyboard can reach one that would leave, and hold it.
+            focus: cx.focus_handle().tab_stop(!toast.is_sticky()),
             toast,
             count: 1,
             leaving: false,
             running: None,
             hovered: false,
-            focus: cx.focus_handle(),
             focused: false,
         };
-        entry.sync(now);
+        entry.sync(self.pointer, now);
         self.entries.push(entry);
         self.changed(cx);
         id
     }
 
-    /// Starts the way out of toast `id`.
-    fn leave(&mut self, id: ToastId, cx: &mut Context<Self>) {
+    /// Starts the way out of toast `id`; `false` when it was on it already.
+    fn leave(&mut self, id: ToastId, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id && !e.leaving) {
-            e.leaving = true;
-            e.left = Some(FADE);
-            e.running = Some(now);
-            self.changed(cx);
-        }
+        let Some(e) = self.entries.iter_mut().find(|e| e.id == id && !e.leaving) else {
+            return false;
+        };
+        e.leaving = true;
+        e.left = Some(FADE);
+        e.running = Some(now);
+        self.changed(cx);
+        true
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -325,7 +337,8 @@ impl Toasts {
     }
 
     /// A toast's button was used: the keyboard goes back to where it was.
-    fn close(&mut self, id: ToastId, window: &mut Window, cx: &mut Context<Self>) {
+    /// `false` when the toast was fading out already.
+    fn close(&mut self, id: ToastId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let had_focus = self
             .entries
             .iter()
@@ -333,15 +346,47 @@ impl Toasts {
         if had_focus && let Some(back) = self.back_to.as_ref().and_then(WeakFocusHandle::upgrade) {
             window.focus(&back, cx);
         }
-        self.leave(id, cx);
+        self.leave(id, cx)
     }
 
     fn hover(&mut self, id: ToastId, hovered: bool, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
             e.hovered = hovered;
-            e.sync(now);
+            e.sync(self.pointer, now);
             self.arm(cx);
+        }
+    }
+
+    /// The pointer came into the window or left it.
+    fn pointer(&mut self, inside: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.pointer, inside) == inside || self.entries.is_empty() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        for e in &mut self.entries {
+            e.sync(inside, now);
+        }
+        self.arm(cx);
+    }
+
+    /// Follows the window: GPUI draws it again when the pointer leaves it,
+    /// which not every platform also sends as an event.
+    fn follow_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        let inside = window.is_window_hovered();
+        match self.window.replace((id, inside)) {
+            Some((before, _)) if before != id => {
+                // A new window (the old one closed to the tray) tells what
+                // is hovered from nothing.
+                for e in &mut self.entries {
+                    e.hovered = false;
+                }
+                self.pointer = true;
+                self.pointer(false, cx);
+            }
+            Some((_, true)) if !inside => self.pointer(false, cx),
+            _ => {}
         }
     }
 
@@ -356,7 +401,7 @@ impl Toasts {
             let focused = e.focus.contains_focused(window, cx);
             if focused != e.focused {
                 e.focused = focused;
-                e.sync(now);
+                e.sync(self.pointer, now);
                 moved = true;
             }
         }
@@ -443,8 +488,13 @@ impl Toasts {
                     Button::resolved(("toast-action", id.0), ButtonKind::Secondary, label)
                         .small()
                         .on_click(move |window, cx| {
-                            drop(me.update(cx, |t, cx| t.close(id, window, cx)));
-                            run(window, cx);
+                            // Once: a second click finds it fading out.
+                            if me
+                                .update(cx, |t, cx| t.close(id, window, cx))
+                                .unwrap_or(false)
+                            {
+                                run(window, cx);
+                            }
                         }),
                 )
         });
@@ -473,6 +523,8 @@ impl Toasts {
             // The buttons work without taking the keyboard from the message
             // being written.
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            // Writing under a resting pointer does not let the toast go.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover(id, *hovered, cx);
             }))
@@ -486,7 +538,11 @@ impl Toasts {
             .rounded(t.radius.md)
             .bg(c.bg_secondary)
             .border_1()
-            .border_color(c.border_strong)
+            .border_color(if e.focused {
+                c.focus_ring
+            } else {
+                c.border_strong
+            })
             .shadow_lg()
             .text_size(t.text.md)
             .line_height(relative(1.4))
@@ -527,8 +583,10 @@ fn place(marks: Marks, window: Size<Pixels>) -> (Pixels, Point<Pixels>) {
 
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_window(window, cx);
         self.follow_focus(window, cx);
         let me = cx.weak_entity();
+        let pointer = me.clone();
         // Laid out while the frame is placed, after the content under it: by
         // then this frame's marks are in.
         canvas(
@@ -567,7 +625,18 @@ impl Render for Toasts {
                     stack
                 })
             },
-            |_, stack, window, cx| {
+            move |_, stack, window, cx| {
+                let (moved, left) = (pointer.clone(), pointer);
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        moved.update(cx, |t, cx| t.pointer(true, cx)).ok();
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        left.update(cx, |t, cx| t.pointer(false, cx)).ok();
+                    }
+                });
                 if let Some(mut stack) = stack {
                     stack.paint(window, cx);
                 }

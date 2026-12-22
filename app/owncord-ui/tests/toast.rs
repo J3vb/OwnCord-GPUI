@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
-    ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div, point, px, size,
+    MouseExitEvent, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, size,
 };
 use owncord_ui::toast::{self, DEFAULT_DURATION, MAX_TOASTS, Toasts};
 use owncord_ui::{Key, Text, TextField, Toast, ToastKind};
@@ -203,11 +203,59 @@ fn the_pointer_over_a_toast_holds_it(cx: &mut TestAppContext) {
     r.move_to(at);
     r.wait(DEFAULT_DURATION * 10);
     assert_eq!(r.shown(), says(&["a"]));
+    // Writing goes on under a pointer that rests on it.
+    let shell = r.shell.clone();
+    r.vcx
+        .update(|window, cx| shell.read(cx).field.clone().focus(window, cx));
+    r.vcx.simulate_input("hello");
+    r.wait(DEFAULT_DURATION * 10);
+    assert_eq!(r.shown(), says(&["a"]));
     r.move_to(point(px(5.), px(5.)));
     r.wait(SECOND / 2);
     assert_eq!(r.shown(), says(&["a"]));
     r.wait(SECOND / 2);
     assert!(r.shown().is_empty(), "it had one second left");
+}
+
+/// Edge case: the pointer leaves the window straight from the toast, so it
+/// never moves off it.
+#[gpui::test]
+fn a_pointer_that_left_the_window_holds_nothing(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.info("a");
+    let at = r.bounds("toast").unwrap().center();
+    r.move_to(at);
+    r.wait(DEFAULT_DURATION * 10);
+    assert_eq!(r.shown(), says(&["a"]));
+    r.vcx.simulate_event(MouseExitEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    r.draw(true, None);
+    r.wait(DEFAULT_DURATION);
+    assert!(r.shown().is_empty());
+}
+
+#[gpui::test]
+fn the_keyboard_in_a_toast_holds_it_and_goes_back(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    let shell = r.shell.clone();
+    r.vcx
+        .update(|window, cx| shell.read(cx).field.clone().focus(window, cx));
+    r.vcx.run_until_parked();
+    r.show(Toast::new(ToastKind::Info, message("a")).closable());
+    // To the toast itself, then to its close button.
+    r.vcx.update(|window, cx| window.focus_next(cx));
+    r.wait(DEFAULT_DURATION * 10);
+    assert_eq!(r.shown(), says(&["a"]));
+    r.vcx.update(|window, cx| window.focus_next(cx));
+    r.wait(DEFAULT_DURATION * 10);
+    assert_eq!(r.shown(), says(&["a"]));
+    assert!(!r.field_focused());
+    r.click("toast-close");
+    assert!(r.shown().is_empty());
+    assert!(r.field_focused());
 }
 
 #[gpui::test]
@@ -224,7 +272,10 @@ fn its_button_closes_it_runs_and_leaves_the_keyboard_alone(cx: &mut TestAppConte
             .action(Text::new(Key::Cancel), move |_, _| ran.set(ran.get() + 1)),
     );
     assert!(r.bounds("toast-close").is_none(), "it leaves by itself");
+    let at = r.bounds("toast-action").unwrap().center();
     r.click("toast-action");
+    // Again while it fades out.
+    r.vcx.simulate_click(at, Modifiers::default());
     assert_eq!(runs.get(), 1);
     assert!(r.shown().is_empty());
     assert!(r.field_focused());

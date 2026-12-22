@@ -183,10 +183,11 @@ fn an_idle_window_draws_no_frames(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(metrics::frames() > before);
 
-    // Leaving the server's screen closes what was said about it.
+    // Leaving the server for another one closes what was said about it.
+    let other = SessionId::new(2).unwrap();
     let navigator = models.read_with(&vcx, |m, _| m.navigator.clone());
     navigator.update(&mut vcx, |n, cx| {
-        n.session_ended(session);
+        n.open_server(other);
         cx.notify();
     });
     vcx.run_until_parked();
