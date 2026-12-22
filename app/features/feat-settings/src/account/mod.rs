@@ -55,6 +55,7 @@ pub const SEARCH_LABELS: &[(&str, Key)] = &[
     ("", Key::AccountSignedInTitle),
     ("", Key::AccountSignedInAll),
     ("", Key::AccountTokensTitle),
+    ("", Key::StatusShowMeAs),
     ("", Key::AccountDeleteTitle),
 ];
 

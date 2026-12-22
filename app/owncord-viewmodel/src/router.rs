@@ -23,7 +23,7 @@ use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
 use crate::layout::Layout;
-use crate::member_list::MemberList;
+use crate::member_list::{Member, MemberList};
 use crate::message_window::MessageWindow;
 use crate::navigator::{GonePlace, Navigator};
 use crate::notify_levels::NotifyLevels;
@@ -148,6 +148,16 @@ impl ViewModels {
     /// `session`'s server policies; the defaults until its `auth_ok`.
     pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
         self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// The viewer's row in the member list on screen: the truth about their
+    /// status (D-265).
+    pub fn own_member<'a>(&self, cx: &'a App) -> Option<&'a Member> {
+        let members = self.members.read(cx);
+        let session = members.session()?;
+        let servers = self.servers.read(cx).entries();
+        let me = servers.iter().find(|e| e.session == Some(session))?.user?;
+        members.members().iter().find(|m| m.user == me)
     }
 
     /// Channel `channel` of `session`, on screen or not.

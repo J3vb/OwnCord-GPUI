@@ -98,6 +98,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
     let texts: &[Key] = match tab {
         SettingsTab::Account => &[
             Key::AccountSecurityHeading,
+            Key::StatusHeading,
+            Key::StatusShowMeAsNote,
             Key::AccountDeleteHeading,
             Key::AccountDeleteAbout,
         ],

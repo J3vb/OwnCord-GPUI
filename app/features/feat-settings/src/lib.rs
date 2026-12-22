@@ -35,7 +35,7 @@ use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
@@ -59,6 +59,9 @@ pub trait SettingsActions: 'static {
     /// Forgets what the user let load from other sites, on every server, so
     /// each asks again.
     fn reset_external_content(&self, cx: &mut App);
+
+    /// Shows the user as `status` on `session`'s server.
+    fn set_status(&self, session: SessionId, status: UserStatus, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);

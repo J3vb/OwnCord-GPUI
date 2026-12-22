@@ -267,6 +267,12 @@ pub enum Key {
     StatusDnd,
     /// "Invisible".
     StatusInvisible,
+    /// Settings > Account: heading of the status section.
+    StatusHeading,
+    /// Row: the status others see.
+    StatusShowMeAs,
+    /// Note under it.
+    StatusShowMeAsNote,
     /// The note under Do Not Disturb.
     StatusDndNote,
     /// The note under Invisible.
@@ -2139,6 +2145,9 @@ fn english(key: Key) -> &'static str {
         Key::StatusIdle => "Idle",
         Key::StatusDnd => "Do Not Disturb",
         Key::StatusInvisible => "Invisible",
+        Key::StatusHeading => "Status",
+        Key::StatusShowMeAs => "Show me as",
+        Key::StatusShowMeAsNote => "Do Not Disturb also silences desktop notifications",
         Key::StatusDndNote => "You will not receive desktop notifications",
         Key::StatusInvisibleNote => "You will appear offline",
         Key::StatusCustomPlaceholder => "Set a custom status",
