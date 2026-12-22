@@ -17,16 +17,20 @@ use owncord_client::types::{
     ThreadAction, WsErrorCode, thread_name_is_valid,
 };
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_viewmodel::search::{breaks_line, plain_lines};
 
 use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
-/// The default name for a thread started on `content`: its first line that
-/// is not blank, cut to fit.
-pub(crate) fn suggest_name(content: &str) -> String {
-    let line = content
-        .lines()
+/// The default name for a thread started on `content`: the first line of its
+/// text with words in it, cut to fit. A name is read by everyone, so it has
+/// no markup and nothing of a spoiler; `named` puts names for mention tokens.
+pub(crate) fn suggest_name(content: &str, named: impl Fn(&str) -> String) -> String {
+    let shown = plain_lines(content, "");
+    let line = shown
+        .split(breaks_line)
+        .map(|l| named(&l.split_whitespace().collect::<Vec<_>>().join(" ")))
         .find(|l| !l.trim().is_empty())
         .unwrap_or_default();
     line.trim()
@@ -87,7 +91,11 @@ impl CreateThreadDialog {
         let message = row.server_id()?;
         let (chat, host) = (Rc::clone(&shell.chat), shell.overlay.clone());
         let field = TextField::new(Text::new(Key::ThreadNameLabel), false, window, cx);
-        field.set_value(suggest_name(&row.content), window, cx);
+        let names = Rc::clone(&shell.names);
+        let name = suggest_name(&row.content, |line| {
+            super::messages::named(line, &names.borrow())
+        });
+        field.set_value(name, window, cx);
         let handle = window.window_handle();
         let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
         let dialog = cx.new(|cx| {
@@ -242,10 +250,26 @@ mod tests {
 
     #[test]
     fn the_suggested_name_is_the_first_line_cut_to_fit() {
-        assert_eq!(suggest_name("\n  map vote  \nmore"), "map vote");
-        assert_eq!(suggest_name(""), "");
+        let name = |content| suggest_name(content, str::to_owned);
+        assert_eq!(name("\n  map vote  \nmore"), "map vote");
+        assert_eq!(name(""), "");
         let long = "x".repeat(150);
-        assert_eq!(suggest_name(&long).chars().count(), MAX_THREAD_NAME_CHARS);
+        assert_eq!(
+            suggest_name(&long, str::to_owned).chars().count(),
+            MAX_THREAD_NAME_CHARS
+        );
+    }
+
+    #[test]
+    fn the_suggested_name_has_no_markup_and_no_spoiler() {
+        let name = |content| suggest_name(content, str::to_owned);
+        assert_eq!(
+            name("**bold** *it* ||secret|| [the site](https://e.example)"),
+            "bold it the site"
+        );
+        // A spoiler over several lines, and a message that is one.
+        assert_eq!(name("||one\ntwo|| after"), "after");
+        assert_eq!(name("||all of it||"), "");
     }
 
     #[test]

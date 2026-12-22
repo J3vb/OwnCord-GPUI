@@ -166,7 +166,7 @@ fn one_line(content: &str) -> String {
     plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
 }
 
-fn named(line: &str, names: &NameIndex) -> String {
+pub(super) fn named(line: &str, names: &NameIndex) -> String {
     named_mentions(line, |token| names.token_name(token)).0
 }
 

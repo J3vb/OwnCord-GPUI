@@ -286,6 +286,23 @@ pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
 /// `content` (markup) as one line of words: no markup, a space for a line
 /// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
 pub fn plain_line(content: &str, spoiler: &str) -> String {
+    // One line of words: a line break reads as a space.
+    plain_lines(content, spoiler)
+        .chars()
+        .map(|c| if breaks_line(c) { ' ' } else { c })
+        .collect()
+}
+
+/// Whether `c` ends a line.
+pub fn breaks_line(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// [`plain_line`] with the line breaks kept.
+pub fn plain_lines(content: &str, spoiler: &str) -> String {
     let rich = owncord_text::parse(content);
     let mut shown = String::new();
     let mut at = 0;
@@ -300,20 +317,7 @@ pub fn plain_line(content: &str, spoiler: &str) -> String {
         at = range.end;
     }
     shown.push_str(rich.text().get(at..).unwrap_or(""));
-    // One line of words: a line break reads as a space.
     shown
-        .chars()
-        .map(|c| {
-            if matches!(
-                c,
-                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-            ) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect()
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not
