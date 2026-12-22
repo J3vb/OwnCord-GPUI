@@ -653,6 +653,47 @@ async fn focus_changed_while_offline_is_sent_after_auth_ok() {
     h.finish().await;
 }
 
+/// A `thread_focus` over the server's budget is asked again for the thread
+/// that is open by then; the refusal of an older one is left alone.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_thread_focus_is_sent_again() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let sent = |h: &Harness| h.server.client_frames("thread_focus");
+    let refuse = |h: &Harness, frame: &serde_json::Value| {
+        h.server.inject(
+            &json!({
+                "type": "error",
+                "id": frame["id"],
+                "payload": {"code": "RATE_LIMITED", "message": "slow down"},
+            })
+            .to_string(),
+        );
+    };
+    for thread in [50, 51] {
+        h.panes.send_modify(|p| p.thread = Some(ch(thread)));
+        h.until("focus", Duration::from_secs(5), |h| {
+            sent(h)
+                .last()
+                .is_some_and(|f| f["payload"]["thread_id"] == thread)
+        })
+        .await;
+    }
+    let frames = sent(&h);
+    refuse(&h, &frames[0]);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(sent(&h).len(), 2, "not the newest");
+    refuse(&h, &frames[1]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(&h).len(), 2, "not at once");
+    h.until("again", Duration::from_secs(5), |h| sent(h).len() == 3)
+        .await;
+    assert_eq!(sent(&h)[2]["payload"]["thread_id"], 51);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(sent(&h).len(), 3, "once");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
     let mut h = Harness::mem(server());
