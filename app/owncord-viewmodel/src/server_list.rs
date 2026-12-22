@@ -31,8 +31,7 @@ impl From<&ConnectionState> for ConnectionBadge {
             ConnectionState::Connected { .. } => Self::Connected,
             ConnectionState::Reconnecting { .. }
             | ConnectionState::ServerBusy
-            | ConnectionState::Unreadable { .. }
-            | ConnectionState::RestartCountdown { .. } => Self::Reconnecting,
+            | ConnectionState::Unreadable { .. } => Self::Reconnecting,
             ConnectionState::Paused(_) => Self::NeedsCertificate,
             ConnectionState::Terminal(_) => Self::Ended,
             ConnectionState::Closed => Self::Offline,
@@ -42,10 +41,10 @@ impl From<&ConnectionState> for ConnectionBadge {
     }
 }
 
-/// Why a session that was connected is not now (the offline banner,
-/// UI-07). `None` on [`ServerEntry::lost`] while connected, before the
-/// first connection, and once the session needs the user (certificate) or
-/// ended.
+/// Why a session that was connected is not now, or soon will not be (the
+/// offline banner, UI-07). `None` on [`ServerEntry::lost`] while connected
+/// with no restart announced, before the first connection, and once the
+/// session needs the user (certificate) or ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lost {
     /// Dialling again.
@@ -58,6 +57,11 @@ pub enum Lost {
         /// Retry now may cut the wait short.
         can_retry_now: bool,
     },
+    /// Still connected: the server restarts at `at`.
+    Restarting {
+        /// When the connection drops.
+        at: Instant,
+    },
     /// The server said it is busy; it says when to come back.
     Busy,
     /// The server answered, but this build cannot read its state. Trying
@@ -67,6 +71,14 @@ pub enum Lost {
         /// When the next dial starts.
         at: Instant,
     },
+}
+
+impl Lost {
+    /// Whether nothing reaches the server: not while a restart is only
+    /// announced.
+    pub fn is_offline(self) -> bool {
+        !matches!(self, Self::Restarting { .. })
+    }
 }
 
 /// One server in the list.
@@ -86,6 +98,8 @@ pub struct ServerEntry {
     pub unread: bool,
     /// Unread mentions across the server (the tab's red count).
     pub mentions: u32,
+    /// What its open DMs add to the app's badge.
+    pub direct: u32,
     /// The signed-in user's id (mentions of the reader), when known.
     pub user: Option<UserId>,
     /// The connection was lost and is being won back.
@@ -103,6 +117,7 @@ impl ServerEntry {
             user_name: None,
             unread: false,
             mentions: 0,
+            direct: 0,
             user: None,
             lost: None,
             connected_once: false,
@@ -164,6 +179,18 @@ impl ServerList {
             Some(e) if (e.unread, e.mentions) != (unread, mentions) => {
                 e.unread = unread;
                 e.mentions = mentions;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records what the open DMs of `session` add to the app's badge.
+    /// Returns whether it changed.
+    pub fn set_direct(&mut self, session: SessionId, direct: u32) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if e.direct != direct => {
+                e.direct = direct;
                 true
             }
             _ => false,
@@ -246,6 +273,7 @@ impl ServerList {
                 e.lost = None;
                 e.unread = false;
                 e.mentions = 0;
+                e.direct = 0;
                 true
             }
             None => false,
@@ -264,6 +292,10 @@ fn lost_of(state: &ConnectionState) -> Option<Lost> {
             at: *retry_at,
             can_retry_now: *can_retry_now,
         }),
+        ConnectionState::Connected {
+            restart_at: Some(at),
+            ..
+        } => Some(Lost::Restarting { at: *at }),
         ConnectionState::ServerBusy => Some(Lost::Busy),
         ConnectionState::Unreadable { retry_at } => Some(Lost::Unreadable { at: *retry_at }),
         _ => None,
@@ -317,6 +349,7 @@ mod tests {
             s,
             &ConnectionState::Connected {
                 attempt: AttemptId(1),
+                restart_at: None,
             },
         );
         assert_eq!(l.active().unwrap().lost, None);
@@ -338,10 +371,23 @@ mod tests {
         assert!(l.set_state(
             s,
             &ConnectionState::Connected {
-                attempt: AttemptId(2)
+                attempt: AttemptId(2),
+                restart_at: None,
             }
         ));
         assert_eq!(l.active().unwrap().lost, None);
+        // An announced restart is said while everything still works.
+        assert!(l.set_state(
+            s,
+            &ConnectionState::Connected {
+                attempt: AttemptId(2),
+                restart_at: Some(at),
+            }
+        ));
+        let e = l.active().unwrap();
+        assert_eq!(e.badge, ConnectionBadge::Connected);
+        assert_eq!(e.lost, Some(Lost::Restarting { at }));
+        assert!(!e.lost.unwrap().is_offline(), "everything still works");
         l.set_state(s, &waiting);
         // A new session on the server starts over.
         l.signed_in("chat.example", "chat.example", SessionId::new(4).unwrap());

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
-use owncord_voice_api::{DeviceId, DeviceSelection};
+use owncord_voice_api::{AudioProcessing, DeviceId, DeviceSelection, PeerVolume, Sensitivity};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
@@ -121,6 +121,7 @@ pub struct SettingsStore {
     state: Mutex<State>,
     groups: [watch::Sender<GroupValues>; SettingGroup::ALL.len()],
     voice: watch::Sender<DeviceSelection>,
+    processing: watch::Sender<AudioProcessing>,
     network: watch::Sender<NetworkSettings>,
 }
 
@@ -149,6 +150,23 @@ fn voice_view(group: &GroupValues) -> DeviceSelection {
     }
 }
 
+fn processing_view(group: &GroupValues) -> AudioProcessing {
+    let volume = |key| PeerVolume::new(u16::try_from(group.int(key)).unwrap_or(100));
+    AudioProcessing {
+        echo_cancellation: group.bool(registry::ECHO_CANCELLATION),
+        noise_suppression: group.bool(registry::NOISE_SUPPRESSION),
+        enhanced_suppression: group.bool(registry::ENHANCED_SUPPRESSION),
+        auto_gain: group.bool(registry::AUTO_GAIN),
+        input_volume: volume(registry::INPUT_VOLUME),
+        output_volume: volume(registry::OUTPUT_VOLUME),
+        sensitivity: if group.bool(registry::AUTO_SENSITIVITY) {
+            Sensitivity::Auto
+        } else {
+            Sensitivity::Manual(u8::try_from(group.int(registry::SENSITIVITY)).unwrap_or(50))
+        },
+    }
+}
+
 fn network_view(group: &GroupValues) -> NetworkSettings {
     NetworkSettings {
         allow_plain_loopback: group.bool(registry::ALLOW_PLAIN_LOOPBACK),
@@ -170,11 +188,13 @@ impl SettingsStore {
         let state = State::default();
         let groups = SettingGroup::ALL.map(|g| watch::Sender::new(state.group(g)));
         let voice = voice_view(&state.group(SettingGroup::Voice));
+        let processing = processing_view(&state.group(SettingGroup::Voice));
         let network = network_view(&state.group(SettingGroup::Network));
         Self {
             state: Mutex::new(state),
             groups,
             voice: watch::Sender::new(voice),
+            processing: watch::Sender::new(processing),
             network: watch::Sender::new(network),
         }
     }
@@ -189,9 +209,15 @@ impl SettingsStore {
         for g in SettingGroup::ALL {
             let values = state.group(g);
             match g {
-                SettingGroup::Voice => publish(&self.voice, voice_view(&values)),
+                SettingGroup::Voice => {
+                    publish(&self.voice, voice_view(&values));
+                    publish(&self.processing, processing_view(&values));
+                }
                 SettingGroup::Network => publish(&self.network, network_view(&values)),
-                SettingGroup::Appearance | SettingGroup::Notifications => {}
+                SettingGroup::Appearance
+                | SettingGroup::TextImages
+                | SettingGroup::Notifications
+                | SettingGroup::Logs => {}
             }
             publish(&self.groups[g.index()], values);
         }
@@ -328,6 +354,13 @@ impl SettingsStore {
     #[must_use]
     pub fn subscribe_voice(&self) -> watch::Receiver<DeviceSelection> {
         self.voice.subscribe()
+    }
+
+    /// Follows how the microphone is processed and how loud calls play
+    /// (same rule as [`Self::subscribe`] for `borrow()`).
+    #[must_use]
+    pub fn subscribe_processing(&self) -> watch::Receiver<AudioProcessing> {
+        self.processing.subscribe()
     }
 
     /// Replaces the voice device selection (`None` follows the OS default).
@@ -506,6 +539,36 @@ mod tests {
         assert_eq!(saved.len(), MAX_SETTINGS_ENTRIES);
         assert_eq!(saved.get(registry::THEME), Some(&Value::from("light")));
         assert!(SettingsFile { global: saved }.within_bounds());
+    }
+
+    #[test]
+    fn the_processing_view_starts_at_the_engines_defaults_and_follows_its_keys() {
+        let s = SettingsStore::new();
+        let mut rx = s.subscribe_processing();
+        assert_eq!(*rx.borrow_and_update(), AudioProcessing::default());
+        s.set(registry::SENSITIVITY, SettingValue::Int(70)).unwrap();
+        assert!(!rx.has_changed().unwrap(), "automatic mode ignores it");
+        s.set_many(&[
+            (registry::AUTO_SENSITIVITY, SettingValue::Bool(false)),
+            (registry::INPUT_VOLUME, SettingValue::Int(150)),
+            (registry::ENHANCED_SUPPRESSION, SettingValue::Bool(true)),
+        ])
+        .unwrap();
+        assert_eq!(
+            *rx.borrow_and_update(),
+            AudioProcessing {
+                sensitivity: Sensitivity::Manual(70),
+                input_volume: PeerVolume::new(150),
+                enhanced_suppression: true,
+                ..AudioProcessing::default()
+            }
+        );
+        s.set(
+            registry::INPUT_DEVICE,
+            SettingValue::Text(Arc::from("mic-1")),
+        )
+        .unwrap();
+        assert!(!rx.has_changed().unwrap(), "a device is not processing");
     }
 
     #[test]

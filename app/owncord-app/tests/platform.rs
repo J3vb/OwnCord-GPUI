@@ -12,13 +12,15 @@
 
 use std::rc::Rc;
 
+use feat_settings::KeptSecret;
+use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::platform::{
-    MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_mentions,
+    MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_badge,
     watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
-    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayText, deep_link,
+    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayCommand, TrayText, deep_link,
 };
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::{ServerList, TimeZone, ViewModels, fixtures};
@@ -210,14 +212,32 @@ fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
     assert_eq!(reopened.get(), 1);
 }
 
+/// A new recovery kit that nobody saved yet: Quit opens the window with it
+/// and keeps the tray; the next Quit goes through.
+#[gpui::test]
+fn quit_shows_a_kept_secret_first(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let quit = || PlatformEvent::Tray(TrayCommand::Quit);
+    cx.update(|cx| {
+        let _shelf = KeptSecret::install(cx);
+        set_tray_present(cx);
+        keep(SecretKind::Kit, "nora".into(), "kit".into(), cx);
+        apply(quit(), &models, cx);
+        assert!(tray_live(cx), "not quitting");
+        assert_eq!(reopened.get(), 1);
+        apply(quit(), &models, cx);
+        assert!(!tray_live(cx), "asked once");
+    });
+    assert_eq!(reopened.get(), 1);
+}
+
 fn tray_text() -> TrayText {
     TrayText {
         open: "Open".into(),
         quit: "Quit".into(),
         tooltip: "App".into(),
-        tooltip_unread: std::sync::Arc::new(|n, more| {
-            format!("App: {n}{} unread", if more { "+" } else { "" })
-        }),
+        tooltip_unread: std::sync::Arc::new(|n| format!("App: {n} unread")),
     }
 }
 
@@ -225,22 +245,24 @@ fn session(n: u64) -> SessionId {
     SessionId::new(n).unwrap()
 }
 
-/// A signed-out server's mentions are not counted, and the sum saturates.
+/// Mentions and direct messages count; a signed-out server's do not, and
+/// the sum saturates.
 #[test]
 fn the_tray_counts_mentions_of_signed_in_servers_and_saturates() {
     let mut list = ServerList::new();
-    assert_eq!(unread_mentions(&list), 0);
+    assert_eq!(unread_badge(&list), 0);
     list.signed_in("a", "A", session(1));
     list.signed_in("b", "B", session(2));
     list.signed_in("c", "C", session(3));
     list.set_unread(session(1), true, 2);
     list.set_unread(session(2), true, 5);
-    list.set_unread(session(3), true, 40);
-    assert_eq!(unread_mentions(&list), 47);
+    list.set_unread(session(3), true, 30);
+    list.set_direct(session(3), 10);
+    assert_eq!(unread_badge(&list), 47);
     list.session_ended(session(3));
-    assert_eq!(unread_mentions(&list), 7, "signed out: not counted");
+    assert_eq!(unread_badge(&list), 7, "signed out: not counted");
     list.set_unread(session(1), true, u32::MAX);
-    assert_eq!(unread_mentions(&list), u32::MAX, "saturates");
+    assert_eq!(unread_badge(&list), u32::MAX, "saturates");
 }
 
 /// The count that changed before any tray icon existed is the one the icon
@@ -264,6 +286,77 @@ fn a_count_that_changed_before_the_icon_exists_is_kept_for_it(cx: &mut TestAppCo
         cx.update(|cx| tray_tooltip(cx)).unwrap()
     };
     assert_eq!(set(3, cx), "App: 3 unread");
-    assert_eq!(set(500, cx), "App: 99+ unread");
+    assert_eq!(set(500, cx), "App: 500 unread");
     assert_eq!(set(0, cx), "App");
+}
+
+/// Edge case: the unread badge is switched off while messages wait. The
+/// tray clears with the taskbar, and shows the count again when it is
+/// switched back on.
+#[gpui::test]
+fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
+    use owncord_client::settings::registry;
+    use owncord_client::{SettingValue, SettingsStore};
+
+    let store = std::sync::Arc::new(SettingsStore::new());
+    cx.update(|cx| owncord_app::notifications::follow(std::sync::Arc::clone(&store), cx));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let _watch = cx.update(|cx| watch_unread(&models, tray_text(), cx));
+    cx.update(|cx| {
+        models.read(cx).servers.clone().update(cx, |s, cx| {
+            s.signed_in("a", "A", session(1));
+            s.set_unread(session(1), true, 3);
+            cx.notify();
+        });
+    });
+    let shown = |on: bool| {
+        store
+            .set(registry::UNREAD_BADGE, SettingValue::Bool(on))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| tray_tooltip(cx)).unwrap()
+    };
+    assert_eq!(shown(true), "App: 3 unread");
+    assert_eq!(shown(false), "App");
+    assert_eq!(shown(true), "App: 3 unread");
+}
+
+/// Edge case: the level for every server changes while mentions wait. The
+/// server's tab, which feeds the tray and the taskbar, follows at once.
+#[gpui::test]
+fn the_level_for_every_server_counts_again(cx: &mut TestAppContext) {
+    use owncord_app::notifications;
+    use owncord_client::settings::registry;
+    use owncord_client::{SettingValue, SettingsStore};
+    use owncord_viewmodel::{NotifyLevels, fixtures};
+
+    let store = std::sync::Arc::new(SettingsStore::new());
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let _watchers = cx.update(|cx| {
+        notifications::follow(std::sync::Arc::clone(&store), cx);
+        fixtures::load(&models, session(1), 1, cx);
+        let levels = models.read(cx).notify_levels.clone();
+        levels.update(cx, |l, _| {
+            *l = NotifyLevels::new(std::sync::Arc::default(), std::sync::Arc::clone(&store));
+        });
+        let watchers = (
+            notifications::end_mutes(&levels, cx),
+            ViewModels::follow_levels(&models, cx),
+        );
+        fixtures::set_unread(&models, session(1), 1, 3, 2, cx);
+        watchers
+    });
+    let mentions = |level: &str| {
+        store
+            .set(
+                registry::NOTIFICATION_LEVEL,
+                SettingValue::Text(level.into()),
+            )
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| models.read(cx).servers.read(cx).entries()[0].mentions)
+    };
+    assert_eq!(mentions("all"), 2);
+    assert_eq!(mentions("nothing"), 0);
+    assert_eq!(mentions("mentions"), 2);
 }

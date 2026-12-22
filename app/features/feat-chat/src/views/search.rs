@@ -333,6 +333,9 @@ pub fn search_field(
         )
         .with_priority(1)
     });
+    let filters = (focused && !jumping)
+        .then(|| super::search_suggest::filter_list(shell, cx))
+        .flatten();
     div()
         .id("search")
         .debug_selector(|| "search".into())
@@ -379,6 +382,7 @@ pub fn search_field(
                 .child(shell.search.render_plain("search-input".into())),
         )
         .children(popup)
+        .children(filters)
 }
 
 #[cfg(test)]

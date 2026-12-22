@@ -4,7 +4,7 @@
 //! pending certificate, the signed-in token); the view never holds them.
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{ChannelId, FailureKind, SecretString, SessionId, UserId};
+use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 
@@ -51,6 +51,8 @@ pub struct SignedInfo {
     /// The channel the last session of this account showed (warm start),
     /// opened instead of the first channel.
     pub last_channel: Option<ChannelId>,
+    /// The drafts the last session of this account left.
+    pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
 
 /// Where a step led.
@@ -120,6 +122,11 @@ pub trait ConnectBackend: 'static {
     fn forget_server(&self, key: &str, cx: &mut App);
     /// The saved files that did not load this run.
     fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// The last account that was signed in was deleted; until the next
+    /// attempt to sign in.
+    fn account_deleted(&self) -> bool {
+        false
+    }
     /// Asks the server at `address` how it is (the row's health line).
     fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth>;
     /// Adds a server by hand (the Add Server dialog); returns its key.
@@ -145,7 +152,7 @@ pub trait ConnectBackend: 'static {
         true
     }
     /// Imports what [`Self::import_offer`] last read, with its pins.
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         None
     }
     /// Records Not now.

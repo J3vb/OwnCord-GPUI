@@ -373,6 +373,10 @@ pub fn top_bar(
                 .items_center()
                 .gap(t.space.s3)
                 .pr(t.space.s2)
+                // Only while the chat is connected, as the current client.
+                .when(badge == ConnectionBadge::Connected, |d| {
+                    d.child(shell.ping.clone())
+                })
                 .child(
                     div()
                         .id("connection-state")
@@ -427,7 +431,11 @@ pub fn top_bar(
 
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the
 /// Direct button (`super::direct`).
-pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn bottom_bar(
+    shell: &ServerShell,
+    fold: Fold,
+    cx: &mut Context<ServerShell>,
+) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let servers = shell.models.read(cx).servers.read(cx).clone();
@@ -458,6 +466,7 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .items_center()
         .gap(t.space.s2)
         .p(t.space.s2)
+        .child(owncord_ui::toast::above_here())
         .child(
             card(div())
                 .debug_selector(|| "user-bar".into())
@@ -552,6 +561,8 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                     ),
                 ),
         )
+        // The sidebar's voice panel is hidden here (UI-10).
+        .when(fold == Fold::Narrow, |d| d.child(shell.voice_strip.clone()))
         // The DM tabs and the Direct button fill the rest of the bar
         // (UI-12); the popup and panels open upward from it.
         .child(shell.dock().clone())

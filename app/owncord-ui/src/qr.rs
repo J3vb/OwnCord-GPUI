@@ -1,0 +1,107 @@
+//! A QR code, encoded by the `qrcode` crate and drawn as squares: dark on
+//! white in every theme, with the quiet zone scanners need.
+
+use gpui::{
+    Bounds, IntoElement, Pixels, Styled as _, canvas, fill, point, px, relative, size, white,
+};
+use qrcode::{Color, QrCode as Encoded};
+
+/// Empty modules around the code (the standard's quiet zone).
+const QUIET: usize = 4;
+
+/// An encoded code.
+#[derive(Clone)]
+pub struct QrCode {
+    side: usize,
+    dark: Vec<bool>,
+}
+
+impl std::fmt::Debug for QrCode {
+    // The code is its content: a two-factor secret must not reach a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QrCode")
+            .field("side", &self.side)
+            .finish_non_exhaustive()
+    }
+}
+
+impl QrCode {
+    /// `text` as a code; `None` when it is too long for one.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let code = Encoded::new(text).ok()?;
+        Some(Self {
+            side: code.width(),
+            dark: code
+                .to_colors()
+                .into_iter()
+                .map(|c| c == Color::Dark)
+                .collect(),
+        })
+    }
+
+    /// Modules along one side, the quiet zone included.
+    #[must_use]
+    pub fn modules(&self) -> usize {
+        self.side + 2 * QUIET
+    }
+
+    /// The runs of dark modules, as (row, first column, length): one square
+    /// each would leave hairlines between them.
+    fn runs(&self) -> Vec<(usize, usize, usize)> {
+        let mut runs = Vec::new();
+        for (y, row) in self.dark.chunks(self.side).enumerate() {
+            let mut x = 0;
+            for group in row.chunk_by(|a, b| a == b) {
+                if group.first() == Some(&true) {
+                    runs.push((y, x, group.len()));
+                }
+                x += group.len();
+            }
+        }
+        runs
+    }
+
+    /// The element, about `side` wide: each module is a whole number of
+    /// device pixels, so the edges stay sharp.
+    pub fn render(&self, side: Pixels) -> impl IntoElement + use<> {
+        let (runs, modules) = (self.runs(), self.modules());
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window, _| {
+                window.paint_quad(fill(bounds, white()));
+                let scale = window.scale_factor();
+                let module =
+                    (f32::from(bounds.size.width) * scale / modules as f32).floor() / scale;
+                let used = module * modules as f32;
+                let inset = (f32::from(bounds.size.width) - used) / 2.;
+                let at = |n: usize| px(inset + module * (n + QUIET) as f32);
+                for &(y, x, len) in &runs {
+                    let origin = bounds.origin + point(at(x), at(y));
+                    let area = size(px(module * len as f32), px(module));
+                    window.paint_quad(fill(Bounds::new(origin, area), gpui::black()));
+                }
+            },
+        )
+        .size(side)
+        .line_height(relative(1.))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setup_link_encodes_and_its_runs_cover_every_dark_module() {
+        let uri = "otpauth://totp/OwnCord:ann?secret=JBSWY3DPEHPK3PXP&issuer=OwnCord";
+        let code = QrCode::new(uri).unwrap();
+        assert_eq!(code.dark.len(), code.side * code.side);
+        let drawn: usize = code.runs().iter().map(|(.., len)| len).sum();
+        assert_eq!(drawn, code.dark.iter().filter(|d| **d).count());
+        // The finder pattern's first row: seven dark modules in a corner.
+        assert_eq!(code.runs().first(), Some(&(0, 0, 7)));
+        assert!(!format!("{code:?}").contains("true"));
+        assert!(QrCode::new(&"x".repeat(8000)).is_none());
+    }
+}

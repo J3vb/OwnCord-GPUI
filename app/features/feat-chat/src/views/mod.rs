@@ -1,6 +1,7 @@
 //! The shell's views; no business logic.
 
 pub(crate) mod autocomplete;
+mod channel_menu;
 pub mod chrome;
 pub(crate) mod create_thread;
 pub mod direct;
@@ -12,6 +13,7 @@ pub mod dm_popup;
 pub mod dm_requests;
 pub mod dm_resize;
 pub(crate) mod external;
+pub(crate) mod failed_send;
 pub(crate) mod files;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
@@ -24,18 +26,23 @@ pub mod offline;
 pub(crate) mod own_typing;
 pub mod panels;
 pub(crate) mod pictures;
+pub mod ping;
 pub mod pins;
+pub(crate) mod posting;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rich;
 pub mod search;
 pub mod search_panel;
+pub mod search_suggest;
 pub mod shell;
 pub mod status_menu;
 pub mod tabs;
 pub mod thread_panel;
 pub(crate) mod viewer;
 pub mod voice;
+pub(crate) mod voice_password;
+pub(crate) mod volume_menu;
 
 pub use dm_requests::RequestView;
 pub use new_message::NewMessageView;

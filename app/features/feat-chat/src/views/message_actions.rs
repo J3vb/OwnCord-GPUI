@@ -14,9 +14,12 @@ use owncord_client::types::{
     Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
     SessionId, WindowKey, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton, first_line};
+use owncord_ui::components::{HoverBar, HoverButton};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
-use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
+use owncord_ui::message_row::first_line;
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme, Toast, ToastKind,
+};
 
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
@@ -96,6 +99,7 @@ impl ServerShell {
             name: row.author_name.to_string().into(),
             ping: true,
         });
+        self.keep_draft(cx);
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -103,6 +107,7 @@ impl ServerShell {
     /// Drops the reply (the bar's close button, Escape).
     pub fn cancel_reply(&mut self, cx: &mut Context<Self>) {
         if self.replying.take().is_some() {
+            self.keep_draft(cx);
             cx.notify();
         }
     }
@@ -112,6 +117,7 @@ impl ServerShell {
     pub fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.replying.as_mut() {
             r.ping = !r.ping;
+            self.keep_draft(cx);
             cx.notify();
         }
         self.composer.focus(window, cx);
@@ -482,6 +488,7 @@ pub(crate) fn menu_items(
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
         })
     });
     let pin = row.server_id().filter(|_| gates.pin).map(|message| {

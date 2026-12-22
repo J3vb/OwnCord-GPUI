@@ -2,15 +2,22 @@
 //! wiring, against an in-process fake server (no network, no sign-in
 //! form): process start to the first drawn channel list (B1), frames drawn
 //! while idle (B7), and a hold period for reading the resident memory from
-//! outside (B2).
+//! outside (B2, and B3 with several servers).
 //!
 //! Environment:
 //! - `MEASURE_SIZE=WxH`: window size (default 1280x800).
 //! - `MEASURE_MODE=fake|fixture|connect`: a fake-server session (default),
 //!   the sample session without a client session (screenshots), or the
 //!   sign-in screen.
+//! - `MEASURE_SERVERS=N`: instead of one small server, N servers of 100
+//!   channels and 500 members, all signed in, each one's `general` opened
+//!   once and the first one shown again at the end (B3; 1 to 20).
 //! - `MEASURE_CALL=1`: in fixture mode, the sample user is in a secured call
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
+//! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
+//!   tab (the names of `SettingsTab`; screenshots).
+//! - `MEASURE_PREFS=key=value,..`: settings to change first, by registry key,
+//!   such as `appearance.large_font=true` (screenshots).
 //! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
 //! - `MEASURE_HOLD_SECS`: stay open this long, then quit (0: stay open).
 //!
@@ -25,10 +32,10 @@ use gpui::{App, AsyncApp, px, size};
 use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
-use owncord_client::ConnectParams;
-use owncord_client::types::SecretString;
+use owncord_client::types::{ChannelId, SecretString, SessionId};
+use owncord_client::{ClientHandle, ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
-use owncord_viewmodel::fixtures;
+use owncord_viewmodel::{ConnectionBadge, SettingsTab, fixtures};
 
 const TOKEN: &str = "measure-token";
 
@@ -110,6 +117,146 @@ fn fake_session(started: Started, cx: &mut App) {
     .detach();
 }
 
+/// Changes the settings in `MEASURE_PREFS` (nothing is saved to disk).
+fn set_prefs(store: &SettingsStore) {
+    let raw = std::env::var("MEASURE_PREFS").unwrap_or_default();
+    for (key, value) in raw.split(',').filter_map(|p| p.split_once('=')) {
+        let value = match (value.parse(), value.parse()) {
+            (Ok(on), _) => SettingValue::Bool(on),
+            (_, Ok(n)) => SettingValue::Int(n),
+            _ => SettingValue::Text(Arc::from(value)),
+        };
+        if let Err(e) = store.set(key, value) {
+            println!("ERROR {key}: {e}");
+        }
+    }
+}
+
+/// `count` populated servers, signed in one after the other. Each opens
+/// `general` (100 messages) once, as a user looking around does, so what a
+/// server left behind still holds is in the number. The fake servers live in
+/// this process, so their own memory is counted too.
+fn several_servers(started: Started, count: u64, cx: &mut App) {
+    let client = started.client.clone();
+    let models = started.models;
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut servers = Vec::new();
+        let mut sessions = Vec::new();
+        for n in 1..=count {
+            let server = FakeServer::new();
+            server.add_account(TOKEN, 1, "owl");
+            server.populate(100, 500);
+            for i in 0..100 {
+                server.post(1, i % 3 + 1, &format!("Message {i} on server {n}."));
+            }
+            let Some(session) = join(&client, &server, n, cx).await else {
+                return;
+            };
+            servers.push(server);
+            sessions.push(session);
+            let key = format!("fake{n}.local:443");
+            cx.update(|cx| {
+                let m = models.read(cx);
+                let (list, navigator) = (m.servers.clone(), m.navigator.clone());
+                list.update(cx, |s, cx| {
+                    s.signed_in(&key, &key, session);
+                    s.set_user_name(session, "owl");
+                    cx.notify();
+                });
+                navigator.update(cx, |n, cx| {
+                    n.open_server(session);
+                    cx.notify();
+                });
+            });
+            // `ready` first, then the channel, then its history.
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            cx.update(|cx| {
+                let navigator = models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if let Some(general) = ChannelId::new(1) {
+                        n.open_channel(session, general);
+                    }
+                    cx.notify();
+                });
+            });
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+        }
+        cx.update(|cx| {
+            let m = models.read(cx);
+            let (list, navigator) = (m.servers.clone(), m.navigator.clone());
+            if let Some(first) = sessions.first().copied() {
+                list.update(cx, |s, cx| {
+                    s.activate(first);
+                    cx.notify();
+                });
+                navigator.update(cx, |n, cx| {
+                    n.open_server(first);
+                    cx.notify();
+                });
+            }
+        });
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        cx.update(|cx| {
+            let m = models.read(cx);
+            let live = m
+                .servers
+                .read(cx)
+                .entries()
+                .iter()
+                .filter(|e| e.badge == ConnectionBadge::Connected)
+                .count();
+            println!("SERVERS live={live}");
+        });
+        // Keep the fake servers alive for the run.
+        std::future::pending::<()>().await;
+        drop(servers);
+    })
+    .detach();
+}
+
+/// Signs in on `server`; prints the error and gives `None` when it fails.
+async fn join(
+    client: &ClientHandle,
+    server: &FakeServer,
+    n: u64,
+    cx: &mut AsyncApp,
+) -> Option<SessionId> {
+    let params = ConnectParams::over_connector(
+        format!("measure-{n}"),
+        Arc::new(MemConnector::new(server.clone())),
+        server.history(),
+        SecretString::from(TOKEN),
+    );
+    let client = client.clone();
+    let connect = cx.update(|cx| spawn_tokio(cx, async move { client.connect(params).await }));
+    match connect.await {
+        Ok(Ok(session)) => Some(session),
+        other => {
+            println!("ERROR connect failed: {other:?}");
+            None
+        }
+    }
+}
+
+/// Opens the Settings tab that `MEASURE_SETTINGS` names.
+fn open_settings(started: &Started, cx: &mut App) {
+    let Ok(name) = std::env::var("MEASURE_SETTINGS") else {
+        return;
+    };
+    let tab = SettingsTab::ALL
+        .into_iter()
+        .find(|t| format!("{t:?}") == name);
+    let Some(tab) = tab else {
+        println!("ERROR no settings tab {name}");
+        return;
+    };
+    let navigator = started.models.read(cx).navigator.clone();
+    navigator.update(cx, |n, cx| {
+        n.open_settings(tab);
+        cx.notify();
+    });
+}
+
 fn report(cx: &mut App) {
     let idle = Duration::from_secs(env_u64("MEASURE_IDLE_SECS", 10));
     let hold = env_u64("MEASURE_HOLD_SECS", 0);
@@ -129,8 +276,10 @@ fn report(cx: &mut App) {
         if let Some(d) = metrics::first_frame() {
             println!("B1c ms={}", d.as_millis());
         }
-        // The caret blinks for 30 s after the last input, then stops.
-        executor.timer(Duration::from_secs(32)).await;
+        // The caret blinks for 30 s after the last input, then stops. With
+        // MEASURE_SERVERS each server opens a channel first, about 2 s each.
+        let opening = 3 * env_u64("MEASURE_SERVERS", 0);
+        executor.timer(Duration::from_secs(32 + opening)).await;
         let before = metrics::frames();
         executor.timer(idle).await;
         println!(
@@ -150,14 +299,15 @@ fn report(cx: &mut App) {
 
 fn main() {
     metrics::mark_start();
-    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env());
+    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env(), None);
     let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
     let config = RunConfig {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
+            set_prefs(&started.client.settings());
             match mode.as_str() {
                 "fixture" => {
-                    if let Some(session) = owncord_client::types::SessionId::new(1) {
+                    if let Some(session) = SessionId::new(1) {
                         fixtures::load(&started.models, session, 40, cx);
                         if std::env::var("MEASURE_CALL").is_ok() {
                             fixtures::call(
@@ -168,14 +318,18 @@ fn main() {
                             );
                         }
                     }
+                    open_settings(&started, cx);
                 }
                 "connect" => {}
-                _ => fake_session(started, cx),
+                _ => match env_u64("MEASURE_SERVERS", 0) {
+                    0 => fake_session(started, cx),
+                    n => several_servers(started, n.min(20), cx),
+                },
             }
             report(cx);
         })),
         instance: None,
-        persist: None,
+        ..RunConfig::default()
     };
     if let Err(e) = owncord_app::run(config) {
         println!("ERROR {e}");

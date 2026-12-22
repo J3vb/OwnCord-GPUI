@@ -2,8 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    DmSummary, Entries, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember,
-    WireRole, WireTimeout,
+    DmSummary, Entries, NotificationLevel, ReadyActivity, ReadyListening, ServerPayload,
+    SidebarPins, WireMember, WireRole, WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
@@ -112,6 +112,22 @@ pub struct ReadyChannel {
     /// above.
     #[serde(default)]
     pub can_react: Option<bool>,
+    /// The admin's default notification level for the channel; absent while
+    /// it follows the server's, and on older servers. Not per viewer: an
+    /// update without it clears it.
+    #[serde(default, deserialize_with = "super::server::lenient")]
+    pub default_notification_level: Option<NotificationLevel>,
+    /// The caller is not held to slow mode. Absent as above.
+    #[serde(default)]
+    pub can_bypass_slow_mode: Option<bool>,
+    /// Slow mode: the least seconds between two messages of one member; `0`
+    /// is off.
+    #[serde(default)]
+    pub slow_mode: u32,
+    /// A voice channel's own text chat choice, `"on"` or `"off"`; absent
+    /// while it follows the server's switch.
+    #[serde(default)]
+    pub text_chat: Option<String>,
     /// The caller may mute, deafen and disconnect people in this voice
     /// channel. Absent as above.
     #[serde(default)]
@@ -240,6 +256,10 @@ pub struct Ready {
     /// (show none).
     #[serde(default)]
     pub member_timeouts: Option<Entries<WireTimeout>>,
+    /// When the viewer's new-member wait ends (RFC 3339 UTC); present only
+    /// while it runs. Until then every channel's `can_send` is false.
+    #[serde(default, deserialize_with = "super::wire::opt_time")]
+    pub new_member_wait_until: Option<String>,
     /// Games being played; absent without the `game_activity` capability.
     #[serde(default)]
     pub activities: Option<Entries<ReadyActivity>>,

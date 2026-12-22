@@ -21,9 +21,12 @@ use feat_connect::{
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
+use owncord_client::types::{
+    ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind, Rev,
+    SavedDraft, SecretString, SessionId, UnreadRow,
+};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_viewmodel::{Route, TimeZone, ViewModels};
+use owncord_viewmodel::{DraftKey, Route, TimeZone, ViewModels};
 
 #[derive(Default)]
 struct Fake {
@@ -146,7 +149,7 @@ impl ConnectBackend for Shared {
     fn import_answered(&self) -> bool {
         self.0.answered.get()
     }
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         self.0.answered.set(true);
         let mut servers = self.0.servers.borrow_mut();
         let rows = self
@@ -208,6 +211,7 @@ fn connected() -> BackendStep {
         user_name: Some("alice".into()),
         user: None,
         last_channel: None,
+        drafts: Vec::new(),
     })
 }
 
@@ -720,6 +724,100 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
     );
 }
 
+/// Edge case: the session's first deltas come before its server tab. The
+/// tab shows their mentions as soon as it is there.
+#[gpui::test]
+fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", false));
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let channel = ChannelId::new(1).unwrap();
+    let row = ChannelRow {
+        id: channel,
+        name: "general".into(),
+        kind: ChannelKind::Text,
+        category_id: None,
+        category: None,
+        category_position: 0,
+        position: 1,
+        topic: None,
+        can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
+        nsfw: false,
+        private: false,
+        nsfw_acknowledged: false,
+        notification_default: owncord_client::types::NotificationLevel::Unset,
+    };
+    let mut unread = UnreadRow::default();
+    unread.unread = 3;
+    unread.mentions = 2;
+    let first = vec![
+        DeltaKind::ChannelTreeChanged {
+            channels: vec![std::sync::Arc::new(row)].into(),
+        },
+        DeltaKind::UnreadChanged { channel, unread },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(1), first), cx)
+        });
+    });
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let tab = vcx.update(|_, cx| {
+        let e = models.read(cx).servers.read(cx).entry(session()).cloned();
+        e.map(|e| (e.unread, e.mentions))
+    });
+    assert_eq!(tab, Some((true, 2)));
+}
+
+/// The drafts the account's last session left are in place when the server
+/// opens, so the first composer shown can take its own back.
+#[gpui::test]
+fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let channel = ChannelId::new(3).unwrap();
+    let draft = SavedDraft {
+        text: "half a thought".into(),
+        ..SavedDraft::default()
+    };
+    let BackendStep::Connected(info) = connected() else {
+        unreachable!("connected() signs in");
+    };
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::Connected(SignedInfo {
+            drafts: vec![(channel, draft)],
+            ..info
+        })));
+    let (_, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let seen = Rc::new(RefCell::new(None));
+    let _watch = vcx.update(|_, cx| {
+        let nav = models.read(cx).navigator.clone();
+        let (models, seen) = (models.clone(), Rc::clone(&seen));
+        cx.observe(&nav, move |_, cx| {
+            let key = DraftKey {
+                session: session(),
+                channel,
+            };
+            let text = models.read(cx).drafts.read(cx).get(key).to_owned();
+            seen.borrow_mut().get_or_insert(text);
+        })
+    });
+    sign_in_by_keyboard(&mut vcx);
+    vcx.run_until_parked();
+    assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
+}
+
 /// UI-01: typing a different username, or a password, stops the saved
 /// password from being used; Auto connect signs in once at launch and the
 /// row menu can turn it off.
@@ -885,7 +983,7 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
         cx.notify();
     });
     vcx.run_until_parked();
-    Shared(Rc::clone(&fake)).import_now();
+    vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx));
     // A server added in the current client since the start.
     fake.offer.borrow_mut().push(offered("new.example", "New"));
     navigator.update(&mut vcx, |n, cx| {

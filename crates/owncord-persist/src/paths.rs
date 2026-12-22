@@ -114,6 +114,18 @@ impl AppPaths {
         self.config.join("settings.json")
     }
 
+    /// `<config>/notifications.json`: the user's levels and mutes per server.
+    #[must_use]
+    pub fn notifications_file(&self) -> PathBuf {
+        self.config.join("notifications.json")
+    }
+
+    /// The window layout.
+    #[must_use]
+    pub fn layout_file(&self) -> PathBuf {
+        self.config.join("layout.json")
+    }
+
     /// `<config>/profiles.json`.
     #[must_use]
     pub fn profiles_file(&self) -> PathBuf {
@@ -130,6 +142,12 @@ impl AppPaths {
     #[must_use]
     pub fn peer_volumes_file(&self) -> PathBuf {
         self.config.join("peer_volumes.json")
+    }
+
+    /// `<data>/logs`: the log files (DIAG-5).
+    #[must_use]
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data.join("logs")
     }
 
     /// `<data>/pins.json` (TLS-12).

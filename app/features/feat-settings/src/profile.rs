@@ -8,6 +8,7 @@ use owncord_client::profile_input::{
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_client::{ProfileChanges, ProfileEditError};
+use owncord_ui::color_field::ColorField;
 use owncord_ui::{ComposerEditor, Key, Text, TextField};
 
 /// Banner colours offered as swatches (UI-16).
@@ -65,6 +66,8 @@ pub struct ProfileEditor {
     pub about: ComposerEditor,
     /// The banner colour as edited.
     pub banner_color: Option<String>,
+    /// The banner colour as text and sliders.
+    pub banner_field: ColorField,
     /// What the server has.
     pub saved: ProfileValues,
     /// The session and user the fields were filled for.
@@ -85,6 +88,7 @@ impl ProfileEditor {
             ),
             about: ComposerEditor::area(Text::new(Key::ProfileAboutPlaceholder), 3, 6, window, cx),
             banner_color: None,
+            banner_field: ColorField::new(Text::new(Key::ProfileBannerNone), window, cx),
             saved: ProfileValues::default(),
             loaded_for: None,
             state: SaveState::Idle,
@@ -115,10 +119,22 @@ impl ProfileEditor {
     ) {
         self.name.set_value(values.display_name.clone(), window, cx);
         self.about.set_value(values.about.clone(), window, cx);
-        self.banner_color = values.banner_color.clone();
+        self.show_banner(values.banner_color.clone(), window, cx);
         self.saved = values.normalized();
         self.loaded_for = Some(who);
         self.state = SaveState::Idle;
+    }
+
+    /// Makes `color` the banner colour being edited (`None`: no colour).
+    pub fn show_banner(
+        &mut self,
+        color: Option<String>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        let shown = color.as_deref().unwrap_or_default();
+        self.banner_field.set_value(shown, window, cx);
+        self.banner_color = color;
     }
 
     /// A field changed: a past result no longer applies. A save that is
@@ -141,7 +157,7 @@ impl ProfileEditor {
             self.about.set_value(values.about.clone(), window, cx);
         }
         if cur.banner_color == self.saved.banner_color {
-            self.banner_color = values.banner_color.clone();
+            self.show_banner(values.banner_color.clone(), window, cx);
         }
         self.saved = values;
     }

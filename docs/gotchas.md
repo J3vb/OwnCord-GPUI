@@ -1,7 +1,8 @@
 # Gotchas
 
 Problems met while building this client, so nobody solves them twice.
-Format and rules: `docs/architecture.md` section 16. Newest entries at the end.
+Format and rules: `docs/architecture.md` section 16. New entries are files of
+their own in `docs/gotchas/`; nothing is added here any more.
 Neutral, factual wording only: this repository is public.
 
 ---

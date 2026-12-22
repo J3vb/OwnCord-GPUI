@@ -15,18 +15,21 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageRow, SessionId, ThreadAction, ThreadRow, WindowKey, message_too_long,
+    ChannelId, MessageRow, SavedDraft, SessionId, ThreadAction, ThreadRow, WindowKey,
+    message_too_long,
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, icon};
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, Key, MessageList, MessageListEvent, Text, Theme,
     UserText,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, Draft, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
+use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -50,6 +53,7 @@ pub struct ThreadPanel {
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
     own_typing: OwnTyping,
+    posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -81,7 +85,7 @@ impl ThreadPanel {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.tell_typing(cx),
+                ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -91,8 +95,14 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
         Self {
             models,
@@ -100,6 +110,7 @@ impl ThreadPanel {
             shell,
             composer,
             own_typing: OwnTyping::default(),
+            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -168,19 +179,24 @@ impl ThreadPanel {
             channel: open.thread,
         };
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
+        drafts.update(cx, |d, _| d.set(key, text.into()));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
     }
 
-    /// Tells the others the viewer types in the thread, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
+        if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
-            self.chat.typing(open.session, open.thread, cx);
+            let (session, channel) = (open.session, open.thread);
+            if !text.is_empty() {
+                self.chat.typing(session, channel, cx);
+            }
+            let draft = Draft::from(text.to_string()).into();
+            self.chat.keep_draft(session, channel, draft, cx);
         }
     }
 
@@ -205,6 +221,7 @@ impl ThreadPanel {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(thread), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -212,11 +229,13 @@ impl ThreadPanel {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l
         });
@@ -263,9 +282,9 @@ impl ThreadPanel {
                 channel: thread,
             })
         });
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
+            self.own_typing.put(&draft.text);
         }
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
@@ -273,6 +292,19 @@ impl ThreadPanel {
 
     /// "Message <thread>".
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.open.as_ref().map(|o| (o.session, o.thread));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
         let Some(row) = self.row(cx) else {
             return;
         };
@@ -292,17 +324,19 @@ impl ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return;
         };
+        if self.posting.locked() {
+            return;
+        }
+        let (session, thread) = (open.session, open.thread);
         let text = self.composer.value(cx).to_string();
         if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
-        if self
-            .chat
-            .send_message(open.session, open.thread, text, cx)
-            .is_ok()
-        {
+        if self.chat.send_message(session, thread, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
+            self.chat
+                .keep_draft(session, thread, SavedDraft::default(), cx);
         }
     }
 
@@ -482,6 +516,7 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
+                    .children(self.posting.line(&self.composer, cx))
                     .child(self.composer.render("thread-composer".into())),
             )
             .into_any_element()

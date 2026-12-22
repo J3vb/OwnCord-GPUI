@@ -6,10 +6,12 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -68,9 +70,37 @@ impl ChatActions for ClientChat {
             })
     }
 
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.retry_message(session, id) {
+            tracing::warn!(error = %e, "retry not queued");
+        }
+    }
+
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.discard_message(session, id) {
+            tracing::warn!(error = %e, "delete of a failed message not queued");
+        }
+    }
+
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, _: &mut App) {
+        // A session that ended keeps what it last had.
+        if let Err(e) = self.0.keep_draft(session, channel, draft) {
+            tracing::debug!(error = %e, "draft not kept");
+        }
+    }
+
     fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.typing(session, channel) {
             tracing::debug!(error = %e, "typing not sent");
+        }
+    }
+
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.mark_read(session, channels) {
+            tracing::warn!(error = %e, "channels not marked as read");
         }
     }
 
@@ -188,6 +218,36 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        self.0
+            .join_voice_with_password(session, channel, password)
+            .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
+            .is_ok()
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
+        self.0.peer_sound(session, user)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _cx: &mut App) {
+        let volume = PeerVolume::new(percent);
+        if let Err(e) = self.0.set_peer_volume(session, user, volume) {
+            tracing::debug!(error = %e, "volume not set");
+        }
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _cx: &mut App) {
+        if let Err(e) = self.0.set_peer_muted(session, user, muted) {
+            tracing::debug!(error = %e, "mute not set");
+        }
+    }
+
     fn leave_voice(&self, session: SessionId, _cx: &mut App) {
         self.0.leave_voice(session);
     }
@@ -236,10 +296,9 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         _cx: &mut App,
     ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }
@@ -258,6 +317,19 @@ impl ChatActions for ClientChat {
                 Ok(Ok(channel)) => channel,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
                     return;
                 }
                 Err(_) => return,

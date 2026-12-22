@@ -4,6 +4,7 @@
 
 pub use crate::calls::DmCallOutcome;
 pub use crate::flow::FailureKind;
+pub use crate::unsent::SavedDraft;
 pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{
@@ -21,14 +22,14 @@ pub use owncord_core::{
     SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow, VisiblePanes,
     VoiceRoom, VoiceRules, WindowKey, rich_of,
 };
-pub use owncord_core::{LinkCards, ServerPolicies};
+pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
-    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS, MessageKind, ReactionAction,
-    ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo, Timestamp, UserStatus,
-    VoiceRoomWarning, VoiceStateRow, message_too_long,
+    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS, MessageKind,
+    NotificationLevel, ReactionAction, ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo,
+    Timestamp, UserStatus, VoiceRoomWarning, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
@@ -37,6 +38,7 @@ pub use owncord_proto::{
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, PeerVolume, VoiceError, VoiceOwner,
+    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerVolume, VoiceError,
+    VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};
