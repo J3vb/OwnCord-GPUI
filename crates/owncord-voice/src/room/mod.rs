@@ -2,6 +2,7 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
+mod stats;
 mod url;
 
 use std::fmt;
@@ -18,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub(crate) use self::livekit::LiveKitConnector;
+pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::url::signal_url;
 
 /// A boxed future the engine can hold in its task set.
@@ -75,6 +77,9 @@ pub(crate) enum RoomSignal {
         /// The track's id.
         sid: Arc<str>,
     },
+    /// Everyone the media server hears speak now (the whole set, this
+    /// client's user included).
+    Speakers(Vec<UserId>),
     /// The SDK's frame cryptor of a participant changed state.
     E2ee {
         /// The participant's user, when the identity names one.
@@ -171,6 +176,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// the track is encrypted, before it hands the track back: no frame is
     /// fed before that (E2E-5, G-057). Bounded in time.
     fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
+
+    /// The room's traffic counters now; `None` when they could not be read.
+    /// Bounded in time.
+    fn counters(&self) -> BoxFuture<Option<RoomCounters>>;
 
     /// Leaves the room and ends its tasks. Bounded in time. The room stays
     /// with its owner meanwhile, so a close that is dropped half-way can be

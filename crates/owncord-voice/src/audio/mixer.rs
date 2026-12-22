@@ -299,6 +299,9 @@ pub(crate) struct MixerControl {
     /// no device plays), oldest first; sent before anything newer.
     pending: VecDeque<MixCmd>,
     gains: HashMap<UserId, f32>,
+    /// The users of the tracks added and not removed: a gain for anyone
+    /// else is only kept (volumes saved for a whole server come at once).
+    playing: HashMap<PeerKey, UserId>,
     deafened: bool,
     next: PeerKey,
 }
@@ -314,6 +317,7 @@ pub(crate) fn mixer() -> (SharedMixer, MixerControl) {
             spent,
             pending: VecDeque::new(),
             gains: HashMap::new(),
+            playing: HashMap::new(),
             deafened: false,
             next: 0,
         },
@@ -387,6 +391,9 @@ impl MixerControl {
         let gain = user
             .and_then(|u| self.gains.get(&u).copied())
             .unwrap_or(1.0);
+        if let Some(user) = user {
+            self.playing.insert(key, user);
+        }
         self.send(MixCmd::Add {
             key,
             user,
@@ -400,6 +407,7 @@ impl MixerControl {
     }
 
     pub(crate) fn remove(&mut self, key: PeerKey) {
+        self.playing.remove(&key);
         self.send(MixCmd::Remove(key));
     }
 
@@ -408,7 +416,9 @@ impl MixerControl {
     pub(crate) fn set_gain(&mut self, user: UserId, gain: f32) {
         let gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
         self.gains.insert(user, gain);
-        self.send(MixCmd::Gain { user, gain });
+        if self.playing.values().any(|u| *u == user) {
+            self.send(MixCmd::Gain { user, gain });
+        }
     }
 
     pub(crate) fn set_deafened(&mut self, on: bool) {

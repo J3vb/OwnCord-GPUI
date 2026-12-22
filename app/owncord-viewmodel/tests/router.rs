@@ -370,12 +370,12 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
         join_attempt: JoinAttempt(1),
         request_id: RequestId::from_random_bytes([4; 16]),
     };
-    let held = |state: EngineState, speaking: bool| CallStatus::Held {
+    let held = |state: EngineState, speaking: &[i64]| CallStatus::Held {
         owner,
         media: CallMedia {
             state: Some(state),
             was_connected: true,
-            speaking,
+            speaking: speaking.iter().filter_map(|u| UserId::new(*u)).collect(),
             ..CallMedia::default()
         },
     };
@@ -386,11 +386,11 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             })
         });
     };
-    set(cx, held(EngineState::Connected { secured: true }, true));
-    assert_eq!(people(cx), [(7, true), (9, false), (3, false)]);
-    set(cx, held(EngineState::Reconnecting, false));
+    set(cx, held(EngineState::Connected { secured: true }, &[3, 7]));
+    assert_eq!(people(cx), [(7, true), (9, false), (3, true)]);
+    set(cx, held(EngineState::Reconnecting, &[]));
     assert_eq!(people(cx), [(7, false), (9, false), (3, false)]);
-    set(cx, held(EngineState::Connected { secured: true }, true));
+    set(cx, held(EngineState::Connected { secured: true }, &[3, 7]));
     // The call moved to another device: the panel closes, the ring goes.
     set(cx, CallStatus::Idle);
     assert_eq!(people(cx), [(7, false), (9, false), (3, false)]);
@@ -547,7 +547,10 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                         owner,
                         media: CallMedia {
                             state: Some(EngineState::Connected { secured: true }),
-                            speaking,
+                            speaking: speaking
+                                .then(|| UserId::new(7).unwrap())
+                                .into_iter()
+                                .collect(),
                             rtt_ms: Some(rtt),
                             ..CallMedia::default()
                         },

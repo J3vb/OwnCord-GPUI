@@ -715,6 +715,26 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section: the import.
+    ImportHeading,
+    /// What the import brings over.
+    ImportDesc,
+    /// Advanced: the button that opens the import card.
+    ImportOpen,
+    /// Advanced section.
+    StorageHeading,
+    /// Row label.
+    ClearImages,
+    /// What Clear image cache does.
+    ClearImagesDesc,
+    /// The clear button.
+    CacheClear,
+    /// The clear button while it runs.
+    CacheClearing,
+    /// The clear button after it worked.
+    CacheCleared,
+    /// The clear button after a file could not be removed.
+    CacheClearFailed,
     /// The row menu's tooltip.
     ServersMenu,
     /// "Remove server" (row menu).
@@ -1534,6 +1554,20 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::ImportHeading => "Import",
+        Key::ImportDesc => {
+            "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
+        }
+        Key::ImportOpen => "Import\u{2026}",
+        Key::StorageHeading => "Storage & cache",
+        Key::ClearImages => "Clear image cache",
+        Key::ClearImagesDesc => {
+            "Remove cached images and link previews. They will be re-downloaded as needed."
+        }
+        Key::CacheClear => "Clear",
+        Key::CacheClearing => "Clearing\u{2026}",
+        Key::CacheCleared => "Cleared!",
+        Key::CacheClearFailed => "Failed",
         Key::ServersMenu => "Server options",
         Key::ServersRemove => "Remove server",
         Key::ServersRemoveTitle => "Remove saved server?",

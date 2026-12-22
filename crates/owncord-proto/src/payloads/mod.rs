@@ -87,7 +87,8 @@ pub use threads::{
 pub use voice::{
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch, VoiceWatching,
+    VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
+    VoiceWatching,
 };
 pub use wire::Entries;
 

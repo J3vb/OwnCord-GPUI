@@ -189,6 +189,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: open (toolchain script to port).
 - Refs: webrtc-sys 0.4.0 `build.rs` compares the clang major with the floor of the archive's libc++ and stops with "requires clang 21 or later"; the link-probe workflow installs clang 21 from apt.llvm.org with the signing key pinned by fingerprint.
 
+### G-610 `RoomEvent::ActiveSpeakersChanged` lists only part of who speaks
+- Symptom: a ring goes dark while its owner still talks as soon as someone else starts.
+- Cause: the media server sends speaker changes, not the whole list; livekit 0.13.0 applies them to each participant but fires the event with only the changed ones that are active, unlike the JavaScript SDK, whose event carries everyone.
+- Fix: on the event, read `is_speaking()` of the local and every remote participant (`speaking` in the room module) and hand that set on. The SDK keeps those flags over a reconnect, although a "stopped" sent meanwhile never arrives, so a flag set when the room reconnected counts again only once an update names its participant (`SpeakingFlags`).
+- Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
+
 ### G-202 livekit-net's `has_ws_client()` is true for anyone's client
 - Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
 - Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
@@ -693,8 +700,8 @@ Neutral, factual wording only: this repository is public.
 ### G-219 `OutboundSignal::Speak` carries no "no verdict"
 - Symptom: when the voice gate stops deciding while the ring is lit (gate turned off mid-call), the engine cannot send `voice_speak` with `speaking: null`, which tells listeners to go back to the media server's speaker detection.
 - Cause: the frozen voice API's `OutboundSignal::Speak(bool)` has no third state, though the protocol (`VoiceSpeak.speaking: Option<bool>`) has one.
-- Fix: the engine reports that case as dark (`Speak(false)`) once; listeners return to the media server's detection 3 s later, when the report expires. Only reachable with a gate (none runs yet). A `Speak(Option<bool>)` belongs in a separate voice API change.
-- Date: 2026-12-17; Status: open (voice API change).
+- Fix: `OutboundSignal::Speak(Option<bool>)` (D-250); the engine sends `None` once when the gate stops deciding after a report.
+- Date: 2026-12-17; Status: resolved (2026-12-22).
 - Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
 
 ### G-371 A full disk shows up as a bus error in the linker
