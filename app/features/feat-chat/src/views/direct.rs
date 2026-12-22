@@ -34,6 +34,7 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
     /// The mentions and the reply of the draft the popup took over from the
     /// main chat, where the popup shows neither (its text is unused).
@@ -69,6 +70,10 @@ pub struct DirectDock {
     pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
     pub(super) resize_focus: [FocusHandle; 3],
+    /// The tab row's focus: one Tab stop, and the arrow keys pick the tab.
+    tabs_focus: FocusHandle,
+    /// The tab the keys act on; the first one until an arrow moved.
+    key_tab: Option<ChannelId>,
     /// A drag of a handle, and the size it has reached so far.
     pub(super) drag: Option<Drag>,
     pub(super) live_size: Option<PopupSize>,
@@ -98,13 +103,14 @@ impl DirectDock {
         );
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
-        let (navigator, direct, requests, activity, members, tree) = (
+        let (navigator, direct, requests, activity, members, tree, times) = (
             m.navigator.clone(),
             m.direct.clone(),
             m.requests.clone(),
             m.activity.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
@@ -122,8 +128,18 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
+                this.remeasure(cx);
+                this.update_placeholder(window, cx);
+            }),
             people_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {
                     cx.notify();
@@ -144,6 +160,7 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            posting: super::posting::PostingGate::default(),
             own_typing: super::own_typing::OwnTyping::default(),
             carried: owncord_viewmodel::Draft::default(),
             typing,
@@ -162,6 +179,8 @@ impl DirectDock {
             people_all: false,
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
+            tabs_focus: cx.focus_handle().tab_stop(true),
+            key_tab: None,
             drag: None,
             live_size: None,
             popup_max: PopupSize {
@@ -193,6 +212,11 @@ impl DirectDock {
     /// The popup's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
         &self.tray
+    }
+
+    /// Focuses the tab row (tests).
+    pub fn focus_tabs(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.tabs_focus, cx);
     }
 
     /// Whether the "+N" menu is open (tests).
@@ -281,6 +305,49 @@ impl DirectDock {
     pub(crate) fn close_tab(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.nav_update(cx, |n| n.close_dm_tabs(&[channel]));
         cx.notify();
+    }
+
+    /// A key on the tab row, which shows `tabs`: the arrows, Home and End
+    /// move, Enter and Space click, Delete and Backspace close; the tab that
+    /// takes the closed one's place is next. Returns whether it took it.
+    fn tabs_key(&mut self, key: &str, tabs: &[ChannelId], cx: &mut Context<Self>) -> bool {
+        let at = self.key_tab_index(tabs);
+        let Some(&tab) = tabs.get(at) else {
+            return false;
+        };
+        let last = tabs.len() - 1;
+        let to = match key {
+            "left" => at.checked_sub(1).unwrap_or(last),
+            "right" => {
+                if at == last {
+                    0
+                } else {
+                    at + 1
+                }
+            }
+            "home" => 0,
+            "end" => last,
+            "enter" | "space" => {
+                self.click_tab(tab, cx);
+                return true;
+            }
+            "delete" | "backspace" => {
+                self.key_tab = tabs.get(at + 1).or(tabs.get(at.wrapping_sub(1))).copied();
+                self.close_tab(tab, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        self.key_tab = tabs.get(to).copied();
+        cx.notify();
+        true
+    }
+
+    /// The place in `tabs` the keys act on.
+    fn key_tab_index(&self, tabs: &[ChannelId]) -> usize {
+        self.key_tab
+            .and_then(|k| tabs.iter().position(|t| *t == k))
+            .unwrap_or(0)
     }
 
     /// A pick in the "+N" menu.
@@ -481,7 +548,8 @@ impl Render for DirectDock {
                 .iter()
                 .map(|e| chat_line(m, session, e, now, cx))
                 .collect();
-            unread = m.activity.read(cx).dm_totals(session);
+            let counts = m.unread_counts(session, cx);
+            unread = (counts.dm_unread, counts.dm_mentions);
             visible = shown_ids
                 .iter()
                 .filter_map(|id| self.line(session, *id, now, cx))
@@ -503,11 +571,34 @@ impl Render for DirectDock {
                 .map_or(0., |k| tab_right(visible.len(), more, k))
         });
         let width = Rc::clone(&self.width);
+        let on_row: Vec<ChannelId> = visible.iter().map(|l| l.id).collect();
+        let ring = (self.tabs_focus.is_focused(window) && window.last_input_was_keyboard())
+            .then(|| self.key_tab_index(&on_row));
         let tabs: Vec<AnyElement> = visible
             .iter()
             .enumerate()
-            .map(|(i, line)| self.tab(i, line, open_dm == Some(line.id), cx))
+            .map(|(i, line)| {
+                let shown = open_dm == Some(line.id);
+                self.tab(i, line, shown, ring == Some(i), cx)
+            })
             .collect();
+        let tabs = (!tabs.is_empty()).then(|| {
+            div()
+                .id("dm-tabs")
+                .track_focus(&self.tabs_focus)
+                .flex_none()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap(px(GAP))
+                .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                    let plain = !ev.keystroke.modifiers.modified();
+                    if plain && this.tabs_key(&ev.keystroke.key, &on_row, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .children(tabs)
+        });
         let more_button = more.then(|| self.more(&hidden, cx));
         let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
         let button =

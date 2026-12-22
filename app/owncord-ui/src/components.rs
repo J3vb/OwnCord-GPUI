@@ -167,19 +167,31 @@ impl RenderOnce for AuthorTag {
 #[derive(IntoElement)]
 pub struct CategoryHeader {
     label: SharedString,
+    folded: bool,
 }
 
 impl CategoryHeader {
     /// A header showing a server-provided category name.
     pub fn named(name: UserText) -> Self {
-        Self { label: name.0 }
+        Self {
+            label: name.0,
+            folded: false,
+        }
     }
 
     /// A header with catalog text (the synthetic Voice group).
     pub fn text(text: Text) -> Self {
         Self {
             label: text.resolve(),
+            folded: false,
         }
+    }
+
+    /// Whether its channels are folded away (the arrow points right).
+    #[must_use]
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
     }
 }
 
@@ -197,8 +209,15 @@ impl RenderOnce for CategoryHeader {
             .text_size(t.text.xs)
             .font_weight(FontWeight::BOLD)
             .text_color(t.colors.text_faint)
-            .child(icon(IconName::ChevronDown).size(px(12.)))
-            .child(self.label.to_uppercase())
+            .child(
+                icon(if self.folded {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .size(px(12.)),
+            )
+            .child(div().min_w_0().truncate().child(self.label.to_uppercase()))
     }
 }
 
@@ -223,6 +242,7 @@ pub struct ChannelRowView {
     active: bool,
     unread: bool,
     mentions: u32,
+    muted: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -236,8 +256,16 @@ impl ChannelRowView {
             active: false,
             unread: false,
             mentions: 0,
+            muted: false,
             on_click: None,
         }
+    }
+
+    /// Dims the row of a muted channel; a mention still brightens it.
+    #[must_use]
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
     }
 
     /// Unread messages (bright name and a pip) and the mention count (a red
@@ -274,6 +302,11 @@ impl RenderOnce for ChannelRowView {
         };
         let on_click = self.on_click;
         let bright = self.unread && !self.active;
+        let quiet = if self.muted {
+            c.text_faint
+        } else {
+            c.text_muted
+        };
         div()
             .id(self.id)
             .relative()
@@ -296,7 +329,7 @@ impl RenderOnce for ChannelRowView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(move |s| s.bg(c.bg_hover))
                 } else {
-                    d.text_color(c.text_muted)
+                    d.text_color(quiet)
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })

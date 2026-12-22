@@ -32,15 +32,36 @@ const MAX_TRACKED: usize = 1024;
 /// Most unmatched mention entries kept for one channel.
 const MAX_CREDITS: usize = 64;
 
-/// How much a channel may interrupt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How much a channel may interrupt, quietest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Every message.
-    All,
-    /// Mentions only.
-    Mentions,
     /// Nothing, a mention included.
     Nothing,
+    /// Mentions only.
+    Mentions,
+    /// Every message.
+    All,
+}
+
+impl Level {
+    /// Every level, in the order Settings and the menus show them.
+    pub const CHOICES: [Self; 3] = [Self::All, Self::Mentions, Self::Nothing];
+
+    /// The value the settings and the saved choices use.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Mentions => "mentions",
+            Self::Nothing => "nothing",
+        }
+    }
+
+    /// The level a saved value names.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::CHOICES.into_iter().find(|l| l.as_str() == value)
+    }
 }
 
 /// What the client knows about a channel id.
@@ -76,8 +97,6 @@ pub struct AlertPrefs {
     pub desktop_notifications: bool,
     /// Flash the taskbar.
     pub flash_taskbar: bool,
-    /// The sounds group switch.
-    pub notification_sounds: bool,
     /// The mention chime's switch.
     pub mention_sound: bool,
     /// The plain message chime's switch.
@@ -92,7 +111,6 @@ impl Default for AlertPrefs {
         Self {
             desktop_notifications: true,
             flash_taskbar: true,
-            notification_sounds: true,
             mention_sound: true,
             message_sound: true,
             suppress_everyone: false,
@@ -126,6 +144,8 @@ pub trait AlertView {
     fn main_channel(&self) -> Option<ChannelId>;
     /// The main pane shows the newest messages (not a jump into history).
     fn main_at_live_tail(&self) -> bool;
+    /// The DM open in the popup, and whether its newest messages are in view.
+    fn dm_popup(&self) -> Option<(ChannelId, bool)>;
     /// The newest message of `channel` the reader has read or the client has
     /// loaded: the larger of the unread pointer and the newest loaded row.
     fn watermark(&self, channel: ChannelId) -> Option<MessageId>;
@@ -225,17 +245,22 @@ struct Shown<'a> {
 }
 
 fn subject(view: &dyn AlertView, channel: ChannelId, place: Option<&PlaceInfo>) -> Subject {
-    let (authority, open, thread) = match place {
+    // Where it is open, and whether its newest messages are in view there.
+    let (authority, open, seen) = match place {
         Some(PlaceInfo::Thread {
             parent, watching, ..
-        }) => (*parent, *watching, true),
-        _ => (channel, view.main_channel() == Some(channel), false),
+        }) => (*parent, *watching, *watching),
+        _ if view.main_channel() == Some(channel) => (channel, true, view.main_at_live_tail()),
+        _ => match view.dm_popup() {
+            Some((dm, at_live_tail)) if dm == channel => (channel, true, at_live_tail),
+            _ => (channel, false, false),
+        },
     };
     let focused = view.window_focused();
     Subject {
         authority,
         is_dm: matches!(place, Some(PlaceInfo::Dm { .. })),
-        viewing: focused && open && (thread || view.main_at_live_tail()),
+        viewing: focused && seen,
         elsewhere: focused && !open,
     }
 }
@@ -299,7 +324,7 @@ fn plan_alert(view: &dyn AlertView, elsewhere: bool, mentioned: bool) -> Plan {
     Plan {
         popup: !elsewhere && prefs.desktop_notifications,
         flash: !elsewhere && prefs.flash_taskbar,
-        chime: (prefs.notification_sounds && sound).then_some(if mentioned {
+        chime: sound.then_some(if mentioned {
             Chime::Mention
         } else {
             Chime::Message
@@ -698,6 +723,7 @@ mod tests {
         focused: bool,
         main: Option<ChannelId>,
         tail: bool,
+        popup: Option<(ChannelId, bool)>,
         marks: HashMap<ChannelId, MessageId>,
         streamer: bool,
         label: Option<String>,
@@ -723,6 +749,7 @@ mod tests {
                 focused: false,
                 main: Some(ch(OTHER)),
                 tail: true,
+                popup: None,
                 marks: HashMap::new(),
                 streamer: false,
                 label: None,
@@ -775,6 +802,9 @@ mod tests {
         }
         fn main_at_live_tail(&self) -> bool {
             self.tail
+        }
+        fn dm_popup(&self) -> Option<(ChannelId, bool)> {
+            self.popup
         }
         fn watermark(&self, channel: ChannelId) -> Option<MessageId> {
             self.marks.get(&channel).copied()
@@ -945,6 +975,20 @@ mod tests {
     }
 
     #[test]
+    fn a_dm_read_in_the_popup_is_silent_until_it_is_scrolled_up() {
+        let mut r = Rig::new();
+        r.view.focused = true;
+        r.view.popup = Some((ch(DM), true));
+        assert!(r.msg(&message(DM, 5, ANA, "seen"), 0).is_none());
+        r.view.popup = Some((ch(DM), false));
+        let a = r.msg(&message(DM, 6, ANA, "below"), 5).unwrap();
+        assert!(a.popup.is_some());
+        r.view.popup = None;
+        let a = r.msg(&message(DM, 7, ANA, "closed"), 10).unwrap();
+        assert!(a.popup.is_none() && a.chime.is_some());
+    }
+
+    #[test]
     fn a_main_pane_off_the_live_tail_still_alerts() {
         let mut r = Rig::new();
         r.view.focused = true;
@@ -995,9 +1039,10 @@ mod tests {
         r.view.prefs.message_sound = false;
         assert!(r.msg(&message(GENERAL, 5, ANA, "none"), 0).is_none());
         r.view.prefs.message_sound = true;
-        r.view.prefs.notification_sounds = false;
-        assert!(r.msg(&message(GENERAL, 6, ANA, "none"), 10).is_none());
-        r.view.prefs.notification_sounds = true;
+        r.view.prefs.mention_sound = false;
+        let mut mention = message(GENERAL, 6, ANA, "<@1>");
+        mention.mentions = vec![user(ME)];
+        assert!(r.msg(&mention, 10).is_none());
         let a = r.msg(&message(GENERAL, 7, ANA, "chime"), 20).unwrap();
         assert_eq!(
             (a.popup, a.flash, a.chime),

@@ -8,6 +8,8 @@
 pub mod actions;
 pub mod advanced;
 pub mod keybinds;
+pub mod notifications;
+mod notify_lists;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
@@ -15,8 +17,10 @@ pub mod window;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
@@ -72,13 +76,28 @@ pub trait SettingsActions: 'static {
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
 
+    /// Whether the system lets the app show notifications; `None` where it
+    /// has no such switch.
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Opens the system's own notification settings.
+    fn open_notification_settings(&self, cx: &mut App);
+
+    /// Plays `sound` as it is set up now, whatever its switch says: its id
+    /// and how long it sounds. `None` when it would not be heard.
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)>;
+
+    /// Cuts the sound `id` of [`Self::play_sound`]; one that ended is left
+    /// alone.
+    fn stop_sound(&self, id: u64, cx: &mut App);
+
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>>;
 
     /// Imports what [`Self::import_offer`] last read; `None` when there is
     /// nothing to import.
-    fn import_now(&self) -> Option<ImportDone>;
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone>;
 
     /// Removes the pictures kept on this PC, of every account. `false`
     /// when a file could not be removed.

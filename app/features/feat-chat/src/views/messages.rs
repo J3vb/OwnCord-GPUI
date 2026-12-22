@@ -23,8 +23,7 @@ use owncord_ui::{
     link_to_open,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, time_label,
+    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, now_unix,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -216,15 +215,16 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
+    let times = ctx.models.read(cx).times.read(cx);
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, today)),
-        (false, Some(local)) => clock(local).into(),
+        (true, Some(local)) => time_text(times.time_label(local, today)),
+        (false, Some(local)) => times.clock(local).into(),
         (_, None) => SharedString::default(),
     };
     let day = r
         .local_time
         .filter(|_| r.starts_day)
-        .map(|local| day_text(day_label(local.date(), today)));
+        .map(|local| day_text(times.day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
         // The pins panel is the main channel's; a DM popup's row has no link.
         let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
@@ -244,6 +244,7 @@ fn row(
         let resolve = ChatResolve {
             index: &index,
             tz: ctx.models.read(cx).tz(),
+            times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
         };
         let view = RichTextView::new(
@@ -386,7 +387,12 @@ fn row(
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
-                    full_date_time(local).into(),
+                    ctx.models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .full_date_time(local)
+                        .into(),
                 )
             }),
         );
@@ -628,7 +634,7 @@ pub fn main_pane(
         (None, None) => (SharedString::default(), None),
     };
     // Offline, what is shown stays readable but dimmed (UI-07).
-    let offline = super::offline::shown_lost(&shell.models, cx).is_some();
+    let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
         .flex_1()
         .min_h_0()
@@ -692,6 +698,7 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
+                .children(shell.posting.line(&shell.composer, cx))
                 .child(shell.tray.clone())
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )

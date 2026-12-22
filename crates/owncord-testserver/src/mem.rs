@@ -128,6 +128,7 @@ pub struct MemServerEnd {
 pub struct MemConnector {
     server: FakeServer,
     fail_next: Arc<AtomicUsize>,
+    full_next: Arc<Mutex<Option<Duration>>>,
     dials: Arc<AtomicUsize>,
     dial_times: Arc<Mutex<Vec<tokio::time::Instant>>>,
     stalled: Arc<AtomicBool>,
@@ -140,6 +141,7 @@ impl MemConnector {
         Self {
             server,
             fail_next: Arc::new(AtomicUsize::new(0)),
+            full_next: Arc::default(),
             dials: Arc::new(AtomicUsize::new(0)),
             dial_times: Arc::new(Mutex::new(Vec::new())),
             stalled: Arc::new(AtomicBool::new(false)),
@@ -164,6 +166,15 @@ impl MemConnector {
         self.fail_next.store(n, Ordering::SeqCst);
     }
 
+    /// The next dial is refused because the server is full, with this
+    /// `Retry-After`.
+    pub fn refuse_next_dial_full(&self, retry_after: Duration) {
+        *self
+            .full_next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(retry_after);
+    }
+
     /// Dials so far.
     pub fn dials(&self) -> usize {
         self.dials.load(Ordering::SeqCst)
@@ -182,6 +193,11 @@ impl Connector for MemConnector {
     fn connect(&self) -> BoxFuture<'static, Result<Socket, TransportError>> {
         let server = self.server.clone();
         let fail = Arc::clone(&self.fail_next);
+        let full = self
+            .full_next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let stalled = Arc::clone(&self.stalled);
         let open = Arc::clone(&self.open);
         self.dials.fetch_add(1, Ordering::SeqCst);
@@ -190,6 +206,9 @@ impl Connector for MemConnector {
             .unwrap_or_else(PoisonError::into_inner)
             .push(tokio::time::Instant::now());
         Box::pin(async move {
+            if let Some(retry_after) = full {
+                return Err(TransportError::Busy { retry_after });
+            }
             if fail
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok()

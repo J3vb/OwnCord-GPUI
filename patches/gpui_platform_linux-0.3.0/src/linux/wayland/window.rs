@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI (see patches/README.md): activating a window uses
+// an activation token another process handed over.
+
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
@@ -1912,6 +1915,11 @@ impl PlatformWindow for WaylandWindow {
         let state = self.borrow();
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
+            // The compositor gave this token for the user's own click, so it grants focus.
+            if let Some(token) = crate::linux::take_activation_token() {
+                activation.activate(token, &state.surface);
+                return;
+            }
             let token = activation.get_activation_token(
                 &state.globals.qh,
                 PendingActivation::Window(state.surface.id()),

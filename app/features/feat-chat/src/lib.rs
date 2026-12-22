@@ -153,6 +153,9 @@ pub trait ChatActions: 'static {
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Marks `channels` as read without opening them (Mark as Read).
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
     /// leaves the row as the server has it.
@@ -205,16 +208,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`) and, when `Some`, the custom status
-    /// line (`""` clears it). The member list follows once the server's
-    /// `presence` arrives (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `Some`, the custom status line (`""` clears it).
+    /// The viewer's member row shows the status at once (UI-14).
     fn set_presence(
         &self,
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         cx: &mut App,
     );
 

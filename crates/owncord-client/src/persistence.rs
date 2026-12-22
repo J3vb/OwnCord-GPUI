@@ -1,6 +1,7 @@
 //! The app's saved state on disk (section 11): certificate pins
 //! (`pins.json`), saved servers (`profiles.json`), voice peer pins
-//! (`identity_pins.json`, [`PeerPinStore`]), call volumes
+//! (`identity_pins.json`, [`PeerPinStore`]), notification choices
+//! (`notifications.json`, [`NotifyChoices`]), call volumes
 //! (`peer_volumes.json`, [`PeerVolumeStore`]) and settings (`settings.json`,
 //! [`Persistence::attach_settings`]), loaded at start and written through
 //! one [`PersistWriter`]. Settings and volume changes wait
@@ -24,14 +25,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, PeerVolumeFile, PersistWriter, PinFile, ProfileFile,
-    SettingsFile, WriterHandle,
+    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistWriter, PinFile,
+    ProfileFile, SettingsFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::import::{ImportState, ImportStateSink};
+use crate::layout::{LayoutFile, LayoutSink};
+use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
@@ -105,6 +108,12 @@ impl ImportStateSink for DocSink<ImportStateFile> {
     }
 }
 
+impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
+    fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
+    }
+}
+
 impl ProfileSink for DocSink<ProfileFile> {
     fn profiles_changed(&self, servers: &[SavedServer]) {
         self.changed(ProfileStore::to_file(servers));
@@ -115,8 +124,9 @@ impl ProfileSink for DocSink<ProfileFile> {
 /// that time join the same write (section 11.2).
 pub const SETTINGS_DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// Saves a file a slider can change many times a second (`settings.json`,
-/// `peer_volumes.json`): the store's sink keeps the newest value and wakes a
+/// Saves a file that can change many times a second (a slider in
+/// `settings.json` or `peer_volumes.json`, a window drag in `layout.json`):
+/// the store's sink keeps the newest value and wakes a
 /// task that writes it [`SETTINGS_DEBOUNCE`] later; the quit step writes what
 /// is still waiting.
 struct DebouncedSaver<T: owncord_persist::Document> {
@@ -188,6 +198,12 @@ impl SettingsSink for DebouncedSaver<SettingsFile> {
     }
 }
 
+impl LayoutSink for DebouncedSaver<LayoutFile> {
+    fn layout_changed(&self, file: &LayoutFile) {
+        self.changed(file.clone());
+    }
+}
+
 impl PeerVolumeSink for DebouncedSaver<PeerVolumeFile> {
     fn volumes_changed(&self, file: &PeerVolumeFile) {
         self.changed(file.clone());
@@ -250,10 +266,19 @@ pub struct Persistence {
     pub peer_pins: Arc<PeerPinStore>,
     /// Whether the one-time import was answered (`import.json`).
     pub import_state: Arc<ImportState>,
+    /// The user's notification levels and mutes per server.
+    pub notify_choices: Arc<NotifyChoices>,
+    /// Its file did not load or is from a newer version: changes to the
+    /// choices last for this run only.
+    pub notify_blocked: bool,
+    /// The window layout as loaded, and where its changes are saved.
+    pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
     settings_saver: Option<Arc<DebouncedSaver<SettingsFile>>>,
+    /// `None` when the layout is not saved this run.
+    layout_saver: Option<Arc<DebouncedSaver<LayoutFile>>>,
     /// How loud each person is played, for
     /// `ClientHandle::set_peer_volumes`.
     pub peer_volumes: Arc<PeerVolumeStore>,
@@ -281,8 +306,12 @@ impl Persistence {
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
             import_state: Arc::new(ImportState::new(None, None)),
+            notify_choices: Arc::default(),
+            notify_blocked: false,
+            layout: (LayoutFile::default(), None),
             settings: Map::new(),
             settings_saver: None,
+            layout_saver: None,
             peer_volumes: Arc::default(),
             volumes_saver: None,
             stop: None,
@@ -324,6 +353,12 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
+        let (layout, layout_saver) = load_layout(&paths.layout_file(), &outbox);
+        let layout_sink = layout_saver
+            .as_ref()
+            .map(|s| Arc::clone(s) as Arc<dyn LayoutSink>);
+        let (notify_choices, notify_blocked) =
+            load_notify_choices(&paths.notifications_file(), &outbox);
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -343,8 +378,12 @@ impl Persistence {
             profiles: Arc::new(profiles),
             peer_pins,
             import_state,
+            notify_choices: Arc::new(notify_choices),
+            notify_blocked,
+            layout: (layout, layout_sink),
             settings,
             settings_saver,
+            layout_saver,
             peer_volumes: Arc::new(peer_volumes),
             volumes_saver,
             stop: Some(stop),
@@ -405,12 +444,16 @@ impl Persistence {
         let stop = self.stop.clone();
         let peer_pins = Arc::clone(&self.peer_pins);
         let settings = self.settings_saver.clone();
+        let layout = self.layout_saver.clone();
         let volumes = self.volumes_saver.clone();
         async move {
             let Some(stop) = stop else { return };
             // Changes still inside their debounce wait go out now.
             if let Some(settings) = settings {
                 settings.finish();
+            }
+            if let Some(layout) = layout {
+                layout.finish();
             }
             if let Some(volumes) = volumes {
                 volumes.finish();
@@ -486,6 +529,48 @@ fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
             ImportState::new(Some(0), None)
         }
     }
+}
+
+/// The saved notification choices. A file that does not load is left as it
+/// is: every server follows the global level, and changes last for this run
+/// only (the flag). Not one of [`Persistence::problems`]: only an import
+/// depends on it.
+fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> (NotifyChoices, bool) {
+    let doc = match NotifyChoicesFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "notification choices not loaded; the file is left as it is");
+            return (NotifyChoices::default(), true);
+        }
+    };
+    let file = doc.value.clone();
+    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Arc<dyn NotifyChoicesSink>
+    });
+    let blocked = sink.is_none();
+    (NotifyChoices::new(file, sink), blocked)
+}
+
+/// The saved window layout. A file that does not load is left as it is and
+/// the window starts as new; changes last for this run only.
+fn load_layout(
+    path: &std::path::Path,
+    outbox: &Arc<Outbox>,
+) -> (LayoutFile, Option<Arc<DebouncedSaver<LayoutFile>>>) {
+    let doc = match LayoutFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "window layout not loaded; the file is left as it is");
+            return (LayoutFile::default(), None);
+        }
+    };
+    let file = doc.value.clone();
+    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
+        .then(|| DebouncedSaver::spawn(doc, outbox));
+    (file, saver)
 }
 
 fn load_profiles(
@@ -643,6 +728,8 @@ mod tests {
                 .remember("a", "a:8443", "alice", None, 1)
                 .unwrap();
             p.profiles.remember("b", "b", "bob", None, 2).unwrap();
+            let channel = owncord_proto::ChannelId::new(4).unwrap();
+            p.notify_choices.set_mute("b", channel, None, 1);
             assert!(p.profiles.forget("a").is_some());
             p.stop().await;
             // After the stop, a change stays in memory only.
@@ -652,6 +739,7 @@ mod tests {
             let again = Persistence::open(&root);
             let keys: Vec<String> = again.profiles.list().into_iter().map(|s| s.key).collect();
             assert_eq!(keys, vec!["b".to_owned()]);
+            assert_eq!(again.notify_choices.mutes("b", 1).len(), 1);
             again.stop().await;
         }
     }
@@ -918,6 +1006,33 @@ mod tests {
         let store = SettingsStore::new();
         again.attach_settings(&store);
         assert_eq!(store.get(THEME), Some(theme("midnight")));
+        again.stop().await;
+    }
+
+    /// Edge case: the window is dragged right before quit. The last place is
+    /// saved, and the drag itself did not write a file per step.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_window_moved_just_before_quit_is_saved() {
+        let dir = Scratch::new("layout-quit");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let file = AppPaths::from_root(dir.path()).layout_file();
+        let p = Persistence::open(&root);
+        let (mut layout, sink) = p.layout.clone();
+        let sink = sink.unwrap();
+        for x in 0..50 {
+            layout.window = Some(crate::layout::WindowPlace {
+                x,
+                y: 10,
+                width: 900,
+                height: 600,
+                maximized: false,
+            });
+            sink.layout_changed(&layout);
+        }
+        assert!(!file.exists(), "still inside the debounce wait");
+        p.stop().await;
+        let again = Persistence::open(&root);
+        assert_eq!(again.layout.0, layout);
         again.stop().await;
     }
 

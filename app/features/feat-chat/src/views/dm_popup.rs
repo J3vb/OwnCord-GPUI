@@ -216,16 +216,36 @@ impl DirectDock {
         let fp = NameIndex::fingerprint(self.models.read(cx), cx);
         if fp != self.names_fp {
             self.names_fp = fp;
-            if let Some(p) = &self.popup {
-                p.list.update(cx, MessageList::remeasure_all);
-            }
+            self.remeasure(cx);
+        }
+        cx.notify();
+    }
+
+    /// Measures the popup's rows again: a timestamp in a message got another
+    /// length, or a name did.
+    pub(super) fn remeasure(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = &self.popup {
+            p.list.update(cx, MessageList::remeasure_all);
         }
         cx.notify();
     }
 
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
+        let target = self.popup.as_ref().map(|p| (p.session, p.channel));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
+        let Some((session, channel)) = target else {
             return;
         };
         let name = dm_title(self.models.read(cx), session, channel, cx).unwrap_or_default();
@@ -243,6 +263,9 @@ impl DirectDock {
         let Some(open) = self.popup.as_ref() else {
             return;
         };
+        if self.posting.locked() {
+            return;
+        }
         let (session, channel) = (open.session, open.channel);
         let text = apply_picked_mentions(&self.composer.value(cx), &self.carried.picks);
         if message_too_long(&text) {
@@ -317,6 +340,7 @@ impl DirectDock {
                 .rounded(t.radius.lg)
                 .bg(c.bg_primary)
                 .border_1()
+                .child(owncord_ui::toast::beside_here())
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()
@@ -391,6 +415,7 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
+                        .children(self.posting.line(&self.composer, cx))
                         .child(self.tray.clone()),
                 )
                 .child(self.tray.read(cx).zone())

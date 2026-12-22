@@ -15,7 +15,7 @@ pub use linux::{BusNotifier, NotifyError};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{NotifyError, ToastNotifier, set_process_app_id};
+pub use windows::{NotifyError, ToastNotifier, allowed, set_process_app_id};
 
 /// Notices queued for the worker before new ones are dropped.
 pub const NOTICE_QUEUE: usize = 16;
@@ -49,8 +49,9 @@ pub struct NotifyOptions {
     pub open_label: String,
 }
 
-/// Called on the worker with the tag of a clicked notice.
-pub type ClickHandler = Arc<dyn Fn(Arc<str>) + Send + Sync>;
+/// Called on the worker with the tag of a clicked notice and the activation
+/// token the desktop gave for the click, if any.
+pub type ClickHandler = Arc<dyn Fn(Arc<str>, Option<String>) + Send + Sync>;
 
 /// Escapes the three characters a notification server that advertises
 /// `body-markup` reads as markup. `&` first, so an entity is not escaped

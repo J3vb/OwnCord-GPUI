@@ -210,7 +210,7 @@ mod tests {
 
     use owncord_core::ChannelRow;
     use owncord_proto::ChannelId;
-    use owncord_proto::payloads::ChannelKind;
+    use owncord_proto::payloads::{ChannelKind, NotificationLevel};
 
     use super::*;
 
@@ -246,15 +246,20 @@ mod tests {
                 topic: None,
                 can_send: None,
                 can_attach: None,
+                can_bypass_slow_mode: None,
+                slow_mode: 0,
+                text_chat: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
                 nsfw: false,
                 private: false,
                 nsfw_acknowledged: false,
+                notification_default: NotificationLevel::Unset,
             }],
             unread: Vec::new(),
             last_channel: ChannelId::new(5),
+            idle_chosen: false,
         }
     }
 

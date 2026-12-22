@@ -6,15 +6,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::types::{CallStatus, ConnectionState, SessionId};
 use owncord_client::{ClientHandle, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, NotifyLevels, TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -154,6 +152,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         );
         let models = build_models(&handle, cx);
         feat_chat::follow_reconnects(&models, cx);
+        let times = models.read(cx).times.clone();
+        crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -165,7 +165,32 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         };
         let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
+        let levels = models.read(cx).notify_levels.clone();
+        let (choices, settings) = (Arc::clone(&persistence.notify_choices), handle.settings());
+        levels.update(cx, |l, cx| {
+            *l = NotifyLevels::new(choices, settings);
+            cx.notify();
+        });
+        let (file, sink) = persistence.layout.clone();
+        let layout = models.read(cx).layout.clone();
+        layout.update(cx, |l, cx| {
+            *l = Layout::new(file, sink);
+            cx.notify();
+        });
+        watchers.push(crate::notifications::end_mutes(&levels, cx));
+        watchers.push(ViewModels::follow_levels(&models, cx));
+        watchers.push(ViewModels::follow_layout(&models, cx));
         watch_call(&handle, &models, cx);
+        watchers.push(crate::sounds::install(
+            Arc::new(crate::voice::SoundDevice::default()),
+            handle.settings(),
+            {
+                let handle = handle.clone();
+                Rc::new(move |session| handle.has_session(session))
+            },
+            &models,
+            cx,
+        ));
         let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
         install_quit(
             handle.clone(),
@@ -181,7 +206,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -484,9 +509,10 @@ fn open_shell(
     size: Size<gpui::Pixels>,
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
-    let bounds = Bounds::centered(None, size, cx);
+    let saved = models.read(cx).layout.read(cx).window();
+    let place = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(place),
         window_min_size: Some(MIN_WINDOW),
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
@@ -495,7 +521,10 @@ fn open_shell(
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
         crate::appearance::follow_os(window);
-        cx.new(|cx| AppShell::new(m, registry, window, cx))
+        cx.new(|cx| {
+            crate::window_place::follow(&m, window, cx);
+            AppShell::new(m, registry, window, cx)
+        })
     })
 }
 
@@ -550,10 +579,10 @@ fn tray_text() -> os::TrayText {
         open: Text::new(Key::TrayShowHide).resolve().to_string(),
         quit: Text::new(Key::TrayQuit).resolve().to_string(),
         tooltip: Text::new(Key::TrayTooltip).resolve().to_string(),
-        tooltip_unread: Arc::new(|count, more| match (count, more) {
-            (1, false) => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
-            (n, more) => Text::new(Key::TrayTooltipUnread)
-                .arg("count", format!("{n}{}", if more { "+" } else { "" }))
+        tooltip_unread: Arc::new(|count| match count {
+            1 => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
+            n => Text::new(Key::TrayTooltipUnread)
+                .arg("count", n.to_string())
                 .resolve()
                 .to_string(),
         }),

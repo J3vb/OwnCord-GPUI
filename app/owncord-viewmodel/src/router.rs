@@ -7,27 +7,32 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
+use gpui::{App, AppContext as _, Entity, Subscription, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
+use owncord_client::notify::Level;
+use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, ServerPolicies, SessionId,
-    SharedAccumulator, UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
+    SessionId, SharedAccumulator, UserId, WindowKey,
 };
 
-use crate::activity::Activity;
+use crate::activity::{Activity, Quiet, UnreadCounts};
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
+use crate::layout::Layout;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
-use crate::navigator::Navigator;
+use crate::navigator::{GonePlace, Navigator};
+use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
+use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -83,14 +88,22 @@ pub struct ViewModels {
     pub pins: Entity<PinChanges>,
     /// The threads each session knows (chips, the thread panel).
     pub threads: Entity<ThreadList>,
+    /// The user's notification levels and mutes, by server.
+    pub notify_levels: Entity<NotifyLevels>,
+    /// How the user left the window, by server.
+    pub layout: Entity<Layout>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
+    /// Each session's channels: the tree holds only the one on screen.
+    channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
+    /// How dates and times are written.
+    pub times: Entity<TimeFormats>,
     ended: Vec<SessionId>,
     floor: u64,
     on_ended: OnSessionEnded,
@@ -121,11 +134,15 @@ impl ViewModels {
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
             threads: cx.new(|_| ThreadList::new()),
+            notify_levels: cx.new(|_| NotifyLevels::default()),
+            layout: cx.new(|_| Layout::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
+            channels: HashMap::new(),
             policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
+            times: cx.new(|_| TimeFormats::default()),
             ended: Vec::new(),
             floor: 0,
             on_ended,
@@ -135,6 +152,151 @@ impl ViewModels {
     /// `session`'s server policies; the defaults until its `auth_ok`.
     pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
         self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// Channel `channel` of `session`, on screen or not.
+    pub fn channel(&self, session: SessionId, channel: ChannelId) -> Option<&Arc<ChannelRow>> {
+        let list = self.channels.get(&session)?;
+        list.iter().find(|c| c.id == channel)
+    }
+
+    /// The notification level in force for `channel` of `session`: the
+    /// user's choices, then the admin's defaults (D-232).
+    pub fn notify_level(&self, session: SessionId, channel: ChannelId, cx: &App) -> Level {
+        self.level_of(session, cx, |levels, key| {
+            levels.level(key, channel, self.admin_levels(session, channel))
+        })
+    }
+
+    /// The level `channel` of `session` follows without one of its own.
+    pub fn inherited_level(&self, session: SessionId, channel: ChannelId, cx: &App) -> Level {
+        self.level_of(session, cx, |levels, key| {
+            levels.inherited(key, self.admin_levels(session, channel))
+        })
+    }
+
+    fn admin_levels(&self, session: SessionId, channel: ChannelId) -> AdminLevels {
+        AdminLevels {
+            server: self
+                .policies
+                .get(&session)
+                .map(|p| p.notification_default)
+                .unwrap_or_default(),
+            channel: self
+                .channel(session, channel)
+                .map(|c| c.notification_default)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn level_of(
+        &self,
+        session: SessionId,
+        cx: &App,
+        ask: impl FnOnce(&NotifyLevels, &str) -> Level,
+    ) -> Level {
+        let levels = self.notify_levels.read(cx);
+        match self.server_key(session, cx) {
+            Some(key) => ask(levels, key),
+            None => levels.global(),
+        }
+    }
+
+    /// The mute of `channel` of `session` that holds now.
+    pub fn muted(&self, session: SessionId, channel: ChannelId, cx: &App) -> Option<Mute> {
+        let key = self.server_key(session, cx)?;
+        self.notify_levels.read(cx).muted(key, channel)
+    }
+
+    /// `session`'s unread state as the user's mutes and levels leave it.
+    pub fn unread_counts(&self, session: SessionId, cx: &App) -> UnreadCounts {
+        self.activity.read(cx).counts(session, |channel| Quiet {
+            muted: self.muted(session, channel, cx).is_some(),
+            nothing: self.notify_level(session, channel, cx) == Level::Nothing,
+        })
+    }
+
+    /// `session` has its server tab now: what its first deltas left out
+    /// because they came before the tab, and the DM tabs its server had.
+    pub fn signed_in(&self, session: SessionId, cx: &mut App) {
+        self.refresh_unread(session, cx);
+        let user = self.servers.read(cx).user(session);
+        let Some((server, user)) = self.server_key(session, cx).zip(user) else {
+            return;
+        };
+        let saved = self.layout.read(cx).dm_tabs(server, user);
+        self.navigator.update(cx, |n, cx| {
+            if n.restore_dm_tabs(session, &saved) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Shows the member list as the last run left it, and saves it and the
+    /// DM tabs as they change, while the subscription lives.
+    pub fn follow_layout(models: &Entity<Self>, cx: &mut App) -> Subscription {
+        let m = models.read(cx);
+        let (navigator, layout) = (m.navigator.clone(), m.layout.clone());
+        let servers = m.servers.clone();
+        let open = !layout.read(cx).members_hidden();
+        navigator.update(cx, |n, cx| {
+            if n.restore_members(open) {
+                cx.notify();
+            }
+        });
+        cx.observe(&navigator, move |navigator, cx| {
+            let nav = navigator.read(cx);
+            let hidden = !nav.members_open();
+            let tabs: Vec<_> = nav
+                .dm_tabs_to_save()
+                .filter_map(|(session, tabs)| {
+                    let server = servers.read(cx).entry(session)?;
+                    Some((Arc::clone(&server.key), server.user?, tabs.to_vec()))
+                })
+                .collect();
+            // Nothing draws by these: no notify.
+            layout.update(cx, |l, _| {
+                l.set_members_hidden(hidden);
+                for (server, user, tabs) in tabs {
+                    l.set_dm_tabs(&server, user, &tabs);
+                }
+            });
+        })
+    }
+
+    /// Puts [`Self::unread_counts`] on `session`'s server tab.
+    fn refresh_unread(&self, session: SessionId, cx: &mut App) {
+        let counts = self.unread_counts(session, cx);
+        self.servers.update(cx, |s, cx| {
+            if s.set_unread(session, counts.unread, counts.mentions)
+                | s.set_direct(session, counts.direct)
+            {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Counts every session's unread state again whenever the user's mutes
+    /// or levels change, while the subscription lives.
+    pub fn follow_levels(models: &Entity<Self>, cx: &mut App) -> Subscription {
+        let (levels, weak) = (models.read(cx).notify_levels.clone(), models.downgrade());
+        cx.observe(&levels, move |_, cx| {
+            let Some(models) = weak.upgrade() else {
+                return;
+            };
+            models.update(cx, |m, cx| {
+                let entries = m.servers.read(cx).entries();
+                let sessions: Vec<_> = entries.iter().filter_map(|e| e.session).collect();
+                for session in sessions {
+                    m.refresh_unread(session, cx);
+                }
+            });
+        })
+    }
+
+    /// The server key of `session`: what saved choices are kept under.
+    pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
+        self.servers.read(cx).entry(session).map(|e| &e.key)
     }
 
     /// Whether `session`'s server has threads (a message may start one).
@@ -215,16 +377,26 @@ impl ViewModels {
         let mut pins = false;
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged { roster } => {
-                    self.rosters
-                        .entry(session)
-                        .or_default()
-                        .set(session, Arc::clone(roster));
+                DeltaKind::VoiceRosterChanged { roster, resyncs } => {
+                    let known = self.rosters.entry(session).or_default();
+                    known.set(session, Arc::clone(roster));
+                    known.set_resyncs(*resyncs);
                     voice = true;
                 }
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     voice = true;
                     names = true;
+                    match &delta.kind {
+                        DeltaKind::ChannelTreeChanged { channels } => {
+                            self.channels.insert(session, Arc::clone(channels));
+                        }
+                        DeltaKind::ChannelRemoved { channel } => {
+                            if let Some(list) = self.channels.get_mut(&session) {
+                                *list = list.iter().filter(|c| c.id != *channel).cloned().collect();
+                            }
+                        }
+                        _ => {}
+                    }
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     if let DeltaKind::ChannelRemoved { channel } = &delta.kind {
                         if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
@@ -233,10 +405,15 @@ impl ViewModels {
                         self.drafts
                             .update(cx, |d, _| d.channel_removed(session, *channel));
                         out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                        let gone = match self.direct.read(cx).entry(session, *channel) {
+                            Some(dm) if dm.row.is_group => GonePlace::Group,
+                            Some(_) => GonePlace::Dm,
+                            None => GonePlace::Channel,
+                        };
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
-                            if n.channel_removed(session, *channel) {
+                            if n.channel_removed(session, *channel, gone) {
                                 cx.notify();
                             }
                         });
@@ -250,11 +427,19 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
-                    let uploads = self.policies(session).upload != policies.upload;
+                    // Whether a channel takes messages follows these two.
+                    let held = self.policies(session);
+                    out.tree |= held.voice_text_chat != policies.voice_text_chat
+                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
+                    let uploads = held.upload != policies.upload;
+                    let level = held.notification_default;
                     self.policies.insert(session, Arc::clone(policies));
                     // The composers follow the upload policy.
                     if uploads {
                         self.servers.update(cx, |_, cx| cx.notify());
+                    }
+                    if level != policies.notification_default {
+                        self.notify_levels.update(cx, |_, cx| cx.notify());
                     }
                     // Embeds under messages follow the link-card switch.
                     if cards {
@@ -278,6 +463,7 @@ impl ViewModels {
                         cx.notify();
                     });
                     self.policies.remove(&session);
+                    self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
@@ -329,7 +515,7 @@ impl ViewModels {
         }
         if voice {
             out.tree |= self.refresh_voice(cx);
-            self.refresh_moderation(cx);
+            self.refresh_call(cx);
         }
         if out.tree {
             self.tree.update(cx, |_, cx| cx.notify());
@@ -347,13 +533,11 @@ impl ViewModels {
             self.observe_dms(session, cx);
         }
         if out.activity {
-            let (unread, mentions) = self.activity.read(cx).totals(session);
             self.activity.update(cx, |_, cx| cx.notify());
-            self.servers.update(cx, |s, cx| {
-                if s.set_unread(session, unread, mentions) {
-                    cx.notify();
-                }
-            });
+        }
+        // A channel's own default level may have changed with its row.
+        if (out.activity || names) && !out.ended {
+            self.refresh_unread(session, cx);
         }
         for key in &touched {
             if let Some(w) = self.windows.get(key) {
@@ -449,12 +633,22 @@ impl ViewModels {
         });
     }
 
-    /// Takes a moderator's mute or deafen of the user from the call's
-    /// session roster.
-    fn refresh_moderation(&mut self, cx: &mut App) {
+    /// Takes a moderator's mute or deafen of the user, and who else is in
+    /// the call, from the call's session roster.
+    fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
+        let (others, resyncs) = self
+            .voice
+            .read(cx)
+            .view()
+            .place
+            .and_then(|(session, channel)| {
+                let me = self.me(session, cx);
+                Some(self.rosters.get(&session)?.others(channel, me))
+            })
+            .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) {
+            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
                 cx.notify();
             }
         });
@@ -502,7 +696,7 @@ impl ViewModels {
         if ring(self, cx) != before && self.refresh_voice(cx) {
             self.tree.update(cx, |_, cx| cx.notify());
         }
-        self.refresh_moderation(cx);
+        self.refresh_call(cx);
     }
 
     /// A moderator's mute or deafen of the user in the held call, from the

@@ -9,7 +9,7 @@ use owncord_proto::payloads::{
     LoginOutcome, LoginReply, LoginRequest, RestError, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use rustls::ClientConfig;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
@@ -325,6 +325,9 @@ impl Transport {
                 api_code,
             });
         }
+        if is_web_page(response.headers()) {
+            return Err(TransportError::WebPage);
+        }
         read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await
     }
 }
@@ -335,6 +338,17 @@ pub(crate) fn bearer_value(token: &SecretString) -> Result<HeaderValue, Transpor
         .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
     value.set_sensitive(true);
     Ok(value)
+}
+
+/// Whether a reply is a web page (the login or block page of a proxy).
+pub(crate) fn is_web_page(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 /// Reads a body with `Content-Length` checked first, then a counting read

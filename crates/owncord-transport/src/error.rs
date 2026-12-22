@@ -4,6 +4,7 @@
 
 use std::error::Error as StdError;
 use std::io;
+use std::time::Duration;
 
 use owncord_proto::{DecodeError, RestErrorCode};
 
@@ -59,6 +60,17 @@ pub enum TransportError {
         /// The `error` code of the body, when known.
         api_code: Option<RestErrorCode>,
     },
+    /// The server is full and names the wait before the next try (503 with
+    /// `Retry-After` to the WebSocket upgrade).
+    #[error("the server is full")]
+    Busy {
+        /// The wait the server asked for.
+        retry_after: Duration,
+    },
+    /// A web page came where the server never sends one: something in front
+    /// of the server answered instead of it.
+    #[error("a web page answered instead of the server")]
+    WebPage,
     /// A body or frame exceeded its cap (NET-3).
     #[error("reply larger than {cap} bytes")]
     BodyTooLarge {
@@ -136,12 +148,17 @@ impl TransportError {
         match err {
             E::ConnectionClosed | E::AlreadyClosed => Self::Closed,
             E::Capacity(_) => Self::BodyTooLarge {
-                cap: owncord_proto::MAX_WS_MESSAGE_BYTES as u64,
+                cap: owncord_proto::MAX_SIGN_IN_BYTES as u64,
             },
             E::Http(resp) => {
                 let status = resp.status().as_u16();
                 if resp.status().is_redirection() {
                     Self::Redirect
+                } else if let Some(retry_after) = (status == 503)
+                    .then(|| retry_after(resp.headers()))
+                    .flatten()
+                {
+                    Self::Busy { retry_after }
                 } else {
                     Self::Http {
                         status,
@@ -155,6 +172,12 @@ impl TransportError {
             _ => Self::Io(io::ErrorKind::InvalidData),
         }
     }
+}
+
+/// `Retry-After` in whole seconds (the server never sends a date).
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let secs = headers.get("retry-after")?.to_str().ok()?.trim();
+    secs.parse().ok().map(Duration::from_secs)
 }
 
 /// The next link: `io::Error::source` skips the wrapped error, so read it

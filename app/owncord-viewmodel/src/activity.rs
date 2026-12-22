@@ -17,6 +17,31 @@ struct SessionActivity {
     dms: HashSet<ChannelId>,
 }
 
+/// What the user's choices keep out of the badges for one conversation.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Quiet {
+    /// Muted: only mentions count.
+    pub muted: bool,
+    /// Its level is "nothing": a channel's mentions do not count either.
+    pub nothing: bool,
+}
+
+/// One session's unread state, as its badges show it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct UnreadCounts {
+    /// A channel has unread messages (the server tab's dot).
+    pub unread: bool,
+    /// Mentions in the channels (the server tab's count).
+    pub mentions: u32,
+    /// An open DM has something waiting (the Direct button's dot).
+    pub dm_unread: bool,
+    /// Mentions in the open DMs (the Direct button's count).
+    pub dm_mentions: u32,
+    /// What the open DMs add to the app's badge: a DM is a person writing
+    /// to the user, so each message counts.
+    pub direct: u32,
+}
+
 /// Unread counters and typing, by session.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Activity {
@@ -45,42 +70,37 @@ impl Activity {
             .map_or((0, 0), |r| (r.unread, r.mentions))
     }
 
-    /// Whether any channel of `session` has unread messages, and its
-    /// mentions summed (the server tab). DMs are not counted.
-    pub fn totals(&self, session: SessionId) -> (bool, u32) {
-        self.sum(session, false)
-    }
-
-    /// Whether any open DM of `session` has unread messages, and their
-    /// mentions summed (the Direct button).
-    pub fn dm_totals(&self, session: SessionId) -> (bool, u32) {
-        self.sum(session, true)
-    }
-
-    /// Unread messages in the open DMs of `session`, summed (the taskbar
-    /// badge counts a DM's every message, a channel's mentions only).
-    pub fn dm_unread(&self, session: SessionId) -> u32 {
-        self.sessions.get(&session).map_or(0, |s| {
-            s.unread
-                .iter()
-                .filter(|(c, _)| s.dms.contains(c))
-                .fold(0u32, |sum, (_, r)| sum.saturating_add(r.unread))
-        })
-    }
-
-    fn sum(&self, session: SessionId, dms: bool) -> (bool, u32) {
+    /// The unread state of `session` as its badges show it. `quiet` says
+    /// what the user's choices keep out of them; it is asked only for
+    /// conversations with something unread.
+    pub fn counts(&self, session: SessionId, quiet: impl Fn(ChannelId) -> Quiet) -> UnreadCounts {
+        let mut out = UnreadCounts::default();
         let Some(s) = self.sessions.get(&session) else {
-            return (false, 0);
+            return out;
         };
-        let rows = || {
-            s.unread
-                .iter()
-                .filter(move |(c, _)| s.dms.contains(c) == dms)
-                .map(|(_, r)| r)
-        };
-        let any = rows().any(|r| r.unread > 0);
-        let mentions = rows().fold(0u32, |sum, r| sum.saturating_add(r.mentions));
-        (any, mentions)
+        for (channel, row) in &s.unread {
+            if row.unread == 0 && row.mentions == 0 {
+                continue;
+            }
+            let quiet = quiet(*channel);
+            if s.dms.contains(channel) {
+                // A mute never hides a mention, and a level is for channels.
+                let waiting = if quiet.muted {
+                    row.mentions
+                } else {
+                    row.unread
+                };
+                out.dm_unread |= waiting > 0;
+                out.dm_mentions = out.dm_mentions.saturating_add(row.mentions);
+                out.direct = out.direct.saturating_add(waiting);
+            } else {
+                out.unread |= row.unread > 0 && !quiet.muted;
+                if !quiet.nothing {
+                    out.mentions = out.mentions.saturating_add(row.mentions);
+                }
+            }
+        }
+        out
     }
 
     /// Changes with every unread counter change, never with typing.
@@ -171,6 +191,11 @@ mod tests {
         }
     }
 
+    fn totals(a: &Activity, session: SessionId) -> (bool, u32) {
+        let c = a.counts(session, |_| Quiet::default());
+        (c.unread, c.mentions)
+    }
+
     fn row(unread: u32, mentions: u32) -> UnreadRow {
         let mut r = UnreadRow::default();
         r.unread = unread;
@@ -208,7 +233,7 @@ mod tests {
                 users: vec![UserId::new(2).unwrap()].into()
             }
         )));
-        assert_eq!(a.totals(s1), (false, 0));
+        assert_eq!(totals(&a, s1), (false, 0));
         assert!(a.typing(s1, ch).is_empty());
         // Typing never moves the unread revision.
         let rev = a.unread_rev();
@@ -255,8 +280,8 @@ mod tests {
                 unread: row(0, 0)
             }
         )));
-        assert_eq!(a.totals(s1), (true, 3));
-        assert_eq!(a.totals(s2), (false, 0));
+        assert_eq!(totals(&a, s1), (true, 3));
+        assert_eq!(totals(&a, s2), (false, 0));
         assert_eq!(a.unread(s1, ch(1)), (3, 1));
 
         let users: Arc<[UserId]> = Arc::from([UserId::new(9).unwrap()]);
@@ -278,8 +303,8 @@ mod tests {
         assert!(a.typing(s1, ch(1)).is_empty());
 
         assert!(a.apply(&delta(1, DeltaKind::SessionEnded)));
-        assert_eq!(a.totals(s1), (false, 0));
-        assert_eq!(a.totals(s2), (false, 0));
+        assert_eq!(totals(&a, s1), (false, 0));
+        assert_eq!(totals(&a, s2), (false, 0));
     }
 
     #[test]
@@ -298,7 +323,7 @@ mod tests {
             ));
         }
         // Before the DM list arrives the DM still looks like a channel.
-        assert_eq!(a.totals(s1), (true, 1));
+        assert_eq!(totals(&a, s1), (true, 1));
         let dm_row = owncord_client::types::DmRow {
             id: dm,
             name: "".into(),
@@ -318,9 +343,16 @@ mod tests {
             }
         )));
         assert_ne!(a.unread_rev(), rev);
-        assert_eq!(a.totals(s1), (false, 0));
-        assert_eq!(a.dm_totals(s1), (true, 1));
-        assert_eq!(a.dm_unread(s1), 2);
+        assert_eq!(totals(&a, s1), (false, 0));
+        let dms = |a: &Activity, muted| {
+            let c = a.counts(s1, |_| Quiet {
+                muted,
+                nothing: true,
+            });
+            (c.dm_unread, c.dm_mentions, c.direct)
+        };
+        assert_eq!(dms(&a, false), (true, 1, 2), "a level never quiets a DM");
+        assert_eq!(dms(&a, true), (true, 1, 1), "muted: its mentions only");
         // The same list again changes nothing.
         assert!(!a.apply(&delta(
             1,
@@ -330,7 +362,6 @@ mod tests {
         )));
         // A closed DM leaves both totals.
         a.apply(&delta(1, DeltaKind::ChannelRemoved { channel: dm }));
-        assert_eq!(a.dm_totals(s1), (false, 0));
-        assert_eq!(a.dm_unread(s1), 0);
+        assert_eq!(dms(&a, false), (false, 0, 0));
     }
 }

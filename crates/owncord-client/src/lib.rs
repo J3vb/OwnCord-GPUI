@@ -19,7 +19,9 @@ pub mod error;
 pub mod flow;
 pub mod images;
 pub mod import;
+pub mod layout;
 pub mod notify;
+pub mod notify_choices;
 pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
@@ -27,6 +29,7 @@ pub mod profiles;
 pub mod servers;
 pub mod settings;
 pub mod signin;
+pub mod sounds;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;
@@ -48,6 +51,8 @@ pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use layout::{LayoutFile, LayoutSink};
+pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
