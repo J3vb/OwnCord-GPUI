@@ -14,6 +14,7 @@ pub mod accumulator;
 pub mod actions;
 pub mod alerts;
 pub mod asset_api;
+pub mod blocks;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -44,11 +45,12 @@ pub use accumulator::{
 };
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
+pub use blocks::{BlockRead, BlockState};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
 };
-pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
+pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
 pub use dm_requests::{
     InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,

@@ -52,7 +52,7 @@ pub(crate) fn embeds(
     server_builds: bool,
     shell: &WeakEntity<ServerShell>,
     opener: &dyn Fn() -> Opener,
-    window: &Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let kinds = crate::shown_embeds(cx);
@@ -95,7 +95,7 @@ pub(crate) fn embeds(
                     continue;
                 };
                 Some(external_image(
-                    session, &k, at, &url, &host, shell, opener, scale, cx,
+                    session, &k, at, &url, &host, shell, opener, window, cx,
                 ))
             }
             Embed::SitePage { url, host } => {

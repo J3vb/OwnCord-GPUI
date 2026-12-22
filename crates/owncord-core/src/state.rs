@@ -18,6 +18,7 @@ use owncord_proto::{
 
 use tokio::time::Instant;
 
+use crate::blocks::{BlockRead, BlockState};
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::dm_requests::{InboxState, RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
@@ -361,6 +362,7 @@ pub struct DomainState {
     read: ReadTracker,
     dms: DmState,
     requests: RequestState,
+    blocks: BlockState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -1026,6 +1028,50 @@ impl DomainState {
         if changed {
             vec![DeltaKind::DmRequestsChanged {
                 requests: self.requests.list(),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    // ----- blocked users ---------------------------------------------------
+
+    /// Whether the signed-in user has blocked `user`.
+    pub fn is_blocked(&self, user: UserId) -> bool {
+        self.blocks.contains(user)
+    }
+
+    /// Starts a `GET /blocks` read.
+    pub fn begin_block_read(&mut self) -> BlockRead {
+        self.blocks.begin_read()
+    }
+
+    /// The read landed: see [`BlockState::apply_list`].
+    pub fn apply_block_list(&mut self, read: BlockRead, list: &[UserId]) -> Vec<DeltaKind> {
+        let changed = self.blocks.apply_list(read, list);
+        self.blocks_delta(changed)
+    }
+
+    /// A block or unblock of `user` goes out.
+    pub fn begin_block_write(&mut self, user: UserId) {
+        self.blocks.begin_write(user);
+    }
+
+    /// It was answered: see [`BlockState::end_write`].
+    pub fn end_block_write(&mut self, user: UserId) -> bool {
+        self.blocks.end_write(user)
+    }
+
+    /// The server took a block or unblock of `user`.
+    pub fn apply_block(&mut self, user: UserId, blocked: bool) -> Vec<DeltaKind> {
+        let changed = self.blocks.apply(user, blocked);
+        self.blocks_delta(changed)
+    }
+
+    fn blocks_delta(&self, changed: bool) -> Vec<DeltaKind> {
+        if changed {
+            vec![DeltaKind::BlocksChanged {
+                users: self.blocks.list(),
             }]
         } else {
             Vec::new()
@@ -1843,6 +1889,7 @@ impl DomainState {
             pinned: false,
             thread: None,
             group_event: None,
+            sticker: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

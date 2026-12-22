@@ -3,7 +3,6 @@
 //! how a server treats such content, and a link to an image shown as a
 //! picture (UI-18) once it may load.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -12,7 +11,7 @@ use gpui::{
     Window, div, px, relative,
 };
 use owncord_client::ExternalChoice;
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::SessionId;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme};
@@ -20,8 +19,9 @@ use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::embeds::{LoadPress, load_press};
 use owncord_viewmodel::media_layout::{self, MAX_HEIGHT, MAX_WIDTH};
 
+use super::gif::{Place, player};
 use super::group_dialogs::{frame, help, present};
-use super::pictures::{OnOpen, picture_box};
+use super::pictures::{Press, picture_box};
 use super::shell::ServerShell;
 use super::viewer::{Opener, Target};
 use crate::{ExternalContent, Pictures};
@@ -37,17 +37,13 @@ pub(super) fn external_image(
     host: &str,
     shell: &WeakEntity<ServerShell>,
     opener: &dyn Fn() -> Opener,
-    scale: f32,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if ExternalContent::concealed(key, url, cx) {
         load_button(key, (row, ix), url, host, shell)
     } else {
-        let open = {
-            let (opener, target) = (opener(), Target::External(Arc::clone(url)));
-            Rc::new(move |w: &mut Window, cx: &mut App| opener.open(&target, w, cx)) as OnOpen
-        };
-        picture(session, (row, ix), url, scale, open, cx)
+        picture(session, (row, ix), url, opener(), window, cx)
     }
 }
 
@@ -144,17 +140,20 @@ pub(super) fn decode_box(scale: f32) -> (u32, u32) {
 /// is decoded, so it is decoded to fit the single-picture box (420 x 320)
 /// and, until then, reserves the box of a picture of unknown size
 /// (320 x 240, as an attachment without dimensions does). A click opens
-/// the viewer (`open`).
+/// the viewer (`opener`).
 fn picture(
     session: SessionId,
     (row, ix): (usize, usize),
     url: &Arc<str>,
-    scale: f32,
-    open: OnOpen,
+    opener: Opener,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let scale = window.scale_factor();
     let (w, h) = decode_box(scale);
     let state = Pictures::external(session, url, w, h, cx);
+    let playable = Pictures::animation(session, ImageSource::external(url), (w, h), cx);
+    let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let shown = match &state {
         ImageState::Ready(image) => {
             let size = image.size(0);
@@ -165,6 +164,7 @@ fn picture(
     let block = media_layout::layout(&[shown], MAX_WIDTH);
     let (bw, bh) = block.first().map_or((1.0, 1.0), |m| (m.width, m.height));
     let place = div().absolute().top_0().left_0().size_full();
+    let target = Arc::clone(url);
     let url = Arc::clone(url);
     div()
         .debug_selector(move || format!("external-image-{row}-{ix}"))
@@ -182,11 +182,14 @@ fn picture(
             ObjectFit::Contain,
             ElementId::NamedInteger(format!("external-retry-{ix}").into(), row as u64),
             move |cx| Pictures::retry_external(session, &url, w, h, cx),
-            Some((
-                ElementId::NamedInteger(format!("external-open-{ix}").into(), row as u64),
-                format!("external-open-{row}-{ix}"),
-                open,
-            )),
+            Press {
+                id: ElementId::NamedInteger(format!("external-open-{ix}").into(), row as u64),
+                selector: format!("external-open-{row}-{ix}"),
+                opener,
+                target: Target::External(Arc::clone(&target)),
+                scale,
+                gif,
+            },
             cx,
         ))
         .into_any_element()

@@ -1481,7 +1481,7 @@ capabilities announced as today.
 - Inline video attachments: poster frame with "open externally" until O-05 is
   decided.
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per
-  animation, still frame by default in the list.
+  animation; plays while on screen, for ten seconds in a message (D-218).
 
 ---
 
@@ -1927,7 +1927,7 @@ are edited in place; no new rows are added.
 | D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
 | D-40 | Notifications through own adapters in `owncord-platform`, not GPUI's API: Linux one zbus connection to `org.freedesktop.Notifications` (`replaces_id`, signals on the same connection, body-markup escaping); Windows WinRT toasts with protocol activation on a worker thread | GPUI's Linux path holds a thread per notice and cannot replace or withdraw; its Windows click works only while the process runs (G-262); the current client met the same limits |
 | D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (tokio Unix socket 0600 / named pipe with a per-user DACL; `interprocess` from D-28 not needed) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
-| D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
+| D-42 | With a live tray and Close to tray on (the default, D-185), closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
 | D-44 | The notification policy ports the current client's rules unchanged: three live sources (`chat_message`, `channel_activity`, `mention_count` rises with a 3 s match window), gates in its order (ignored sender, Suppress @everyone, viewing, level and mute, Do Not Disturb and focus plan, 5 s per-channel coalescing that a mention bypasses), and its notice text | Parity; an earlier draft's 2 s / 5-per-10 s throttles had no source in the current client and would have dropped alerts it shows |
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |

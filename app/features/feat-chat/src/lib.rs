@@ -31,6 +31,7 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
+pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
 pub use views::thread_panel::ThreadPanel;
@@ -111,6 +112,11 @@ pub enum Dismissal {
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
 pub trait ChatActions: 'static {
+    /// Whether menus offer to copy ids (Settings > Advanced).
+    fn developer_mode(&self) -> bool {
+        false
+    }
+
     /// Sends `text` to `channel` (a local echo appears through the deltas).
     /// The caller checks length and emptiness first (`owncord-proto`'s
     /// `MAX_MESSAGE_CHARS`); `Err` means the message was not queued.

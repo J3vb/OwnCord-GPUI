@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{ConnectionState, DeltaView, HistoryEdge, VisiblePanes, WindowKey};
+use owncord_core::{ConnectionState, DeltaView, HistoryEdge, JumpLanding, VisiblePanes, WindowKey};
 use owncord_proto::{ChannelId, MessageId, SessionId};
 use owncord_testserver::{FakeServer, MemConnector};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
@@ -119,7 +119,7 @@ async fn a_jump_with_the_navigation_opens_the_window_around_the_message() {
     h.jump_to_message(sid, w(1), mid(target)).unwrap();
     show(&h, sid, 1);
     view_until(&h, &mut view, "the jump", |v| v.jumps.contains_key(&w(1))).await;
-    assert_eq!(view.jumps[&w(1)], (mid(target), true));
+    assert_eq!(view.jumps[&w(1)], (mid(target), JumpLanding::Found));
     let rows = ids(&view, w(1));
     assert!(rows.contains(&target));
     assert_eq!(rows.first(), Some(&posted[50]));
@@ -169,7 +169,7 @@ async fn a_jump_while_offline_is_answered_after_the_reconnect() {
     assert!(server.arounds().is_empty(), "offline, the jump waits");
 
     view_until(&h, &mut view, "the jump", |v| v.jumps.contains_key(&w(1))).await;
-    assert_eq!(view.jumps[&w(1)], (mid(posted[10]), true));
+    assert_eq!(view.jumps[&w(1)], (mid(posted[10]), JumpLanding::Found));
     assert!(ids(&view, w(1)).contains(&posted[10]));
     assert_eq!(server.arounds(), vec![(1, posted[10])]);
 }
@@ -191,7 +191,7 @@ async fn held_and_missing_messages() {
 
     h.jump_to_message(sid, w(1), mid(posted[3])).unwrap();
     view_until(&h, &mut view, "the jump", |v| v.jumps.contains_key(&w(1))).await;
-    assert_eq!(view.jumps[&w(1)], (mid(posted[3]), true));
+    assert_eq!(view.jumps[&w(1)], (mid(posted[3]), JumpLanding::Found));
     assert!(server.arounds().is_empty());
 
     server.delete(1, posted[5]);
@@ -201,7 +201,7 @@ async fn held_and_missing_messages() {
     .await;
     h.jump_to_message(sid, w(1), mid(posted[5])).unwrap();
     view_until(&h, &mut view, "not found", |v| {
-        v.jumps[&w(1)] == (mid(posted[5]), false)
+        v.jumps[&w(1)] == (mid(posted[5]), JumpLanding::Gone)
     })
     .await;
     assert_eq!(server.arounds(), vec![(1, posted[5])]);

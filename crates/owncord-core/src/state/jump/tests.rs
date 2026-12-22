@@ -1,6 +1,7 @@
 //! Jump to a message: the reducer side (anchor, read around it, answer).
 
 use super::*;
+use crate::delta::JumpLanding::{Failed, Found, Gone};
 use crate::state::{Me, PageDir, PageOutcome};
 use owncord_proto::payloads::{ChatMessage, MessagePage};
 use owncord_proto::{ChannelId, UserId};
@@ -40,10 +41,12 @@ fn ids(s: &DomainState) -> Vec<i64> {
         .collect()
 }
 
-fn answers(d: &[DeltaKind]) -> Vec<(i64, bool)> {
+fn answers(d: &[DeltaKind]) -> Vec<(i64, JumpLanding)> {
     d.iter()
         .filter_map(|k| match k {
-            DeltaKind::JumpTarget { message, found, .. } => Some((message.get(), *found)),
+            DeltaKind::JumpTarget {
+                message, landing, ..
+            } => Some((message.get(), *landing)),
             _ => None,
         })
         .collect()
@@ -73,7 +76,7 @@ fn a_read_around_detaches_and_live_rows_are_held() {
     let t = s.begin_fetch(w()).unwrap();
     assert_eq!(t.anchor, Some(mid(100)));
     let out = s.finish_around(t, &around(50..=149, true, true), true, Rev(2));
-    assert_eq!(answers(&out.deltas), [(100, true)]);
+    assert_eq!(answers(&out.deltas), [(100, Found)]);
     assert_eq!(ids(&s), (50..=149).collect::<Vec<_>>());
     assert!(s.is_detached(w()));
     assert!(s.has_anchor(w()));
@@ -94,7 +97,7 @@ fn a_read_that_reaches_the_tail_keeps_newer_live_rows_and_drops_the_anchor() {
     // Arrives while the read runs: the window is still at the tail.
     s.apply_chat_message(&wire(1001), Rev(2));
     let out = s.finish_around(t, &around(840..=1000, true, false), true, Rev(3));
-    assert_eq!(answers(&out.deltas), [(890, true)]);
+    assert_eq!(answers(&out.deltas), [(890, Found)]);
     assert!(!out.revalidate);
     assert_eq!(ids(&s), (840..=1001).collect::<Vec<_>>());
     assert!(!s.is_detached(w()));
@@ -110,9 +113,9 @@ fn a_superseded_read_is_dropped() {
     let second = s.begin_fetch(w()).unwrap();
     let late = s.finish_around(first, &around(50..=149, true, true), true, Rev(2));
     assert!(late.deltas.is_empty());
-    assert!(s.fail_around(first).is_none());
+    assert!(s.fail_around(first, false).is_none());
     let out = s.finish_around(second, &around(250..=349, true, true), true, Rev(3));
-    assert_eq!(answers(&out.deltas), [(300, true)]);
+    assert_eq!(answers(&out.deltas), [(300, Found)]);
 }
 
 #[test]
@@ -121,7 +124,7 @@ fn held_rows_answer_at_once_unless_a_revalidation_runs() {
     let JumpStart::Answered(d) = s.jump_to(w(), mid(950)) else {
         panic!("held rows answer at once");
     };
-    assert_eq!(answers(&d), [(950, true)]);
+    assert_eq!(answers(&d), [(950, Found)]);
     assert!(!s.has_anchor(w()), "at the tail no anchor is kept");
     s.begin_fetch(w()).unwrap();
     assert_eq!(s.jump_to(w(), mid(950)), JumpStart::Fetch(Vec::new()));
@@ -136,23 +139,27 @@ fn a_jump_to_a_closed_window_waits_for_it_to_open() {
     let t = s.begin_fetch(w()).unwrap();
     assert_eq!(t.anchor, Some(mid(7)));
     let out = s.finish_around(t, &around(1..=20, false, false), true, Rev(1));
-    assert_eq!(answers(&out.deltas), [(7, true)]);
+    assert_eq!(answers(&out.deltas), [(7, Found)]);
 }
 
 #[test]
-fn a_failed_or_empty_read_is_answered_not_found() {
+fn a_failed_read_and_a_missing_message_are_told_apart() {
     let mut s = opened();
     s.jump_to(w(), mid(100));
     let t = s.begin_fetch(w()).unwrap();
-    assert_eq!(answers(&s.fail_around(t).unwrap()), [(100, false)]);
+    assert_eq!(answers(&s.fail_around(t, false).unwrap()), [(100, Failed)]);
     assert!(!s.has_anchor(w()));
     assert_eq!(ids(&s).len(), 100, "the rows stay");
 
     s.jump_to(w(), mid(100));
     let t = s.begin_fetch(w()).unwrap();
     let out = s.finish_around(t, &around(50..=99, true, true), true, Rev(2));
-    assert_eq!(answers(&out.deltas), [(100, false)]);
+    assert_eq!(answers(&out.deltas), [(100, Gone)]);
     assert!(!s.has_anchor(w()));
+
+    s.jump_to(w(), mid(100));
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(answers(&s.fail_around(t, true).unwrap()), [(100, Gone)]);
 }
 
 #[test]
@@ -201,7 +208,7 @@ fn going_to_the_present_drops_the_read_around_the_jump() {
     let out = s.finish_around(t, &around(50..=149, true, true), false, Rev(2));
     assert!(out.deltas.is_empty());
     assert!(!s.has_anchor(w()));
-    assert!(s.fail_around(t).is_none());
+    assert!(s.fail_around(t, false).is_none());
 }
 
 /// A newer page in flight when a jump is made offline is dropped, so it

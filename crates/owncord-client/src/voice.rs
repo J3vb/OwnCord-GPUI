@@ -1487,6 +1487,10 @@ impl VoiceOrchestrator {
         st.engine_audio = (muted, deafened);
         self.submit(st, VoiceDirective::SetMuted { owner, muted });
         self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
+        self.send_volumes(st, owner);
+    }
+
+    fn send_volumes(&self, st: &mut State, owner: VoiceOwner) {
         let volumes = st
             .sessions
             .get(&owner.session_id)
@@ -1495,6 +1499,16 @@ impl VoiceOrchestrator {
         if let Some(volumes) = volumes {
             self.submit(st, VoiceDirective::SetPeerVolumes { owner, volumes });
         }
+    }
+
+    /// The saved volumes grew beside this orchestrator (an import): the held
+    /// call plays at them at once.
+    pub fn volumes_imported(&self) {
+        let mut st = self.lock();
+        if let Some(owner) = st.held {
+            self.send_volumes(&mut st, owner);
+        }
+        self.release(st);
     }
 
     /// Joins `channel` on `session` for the user, with the channel's

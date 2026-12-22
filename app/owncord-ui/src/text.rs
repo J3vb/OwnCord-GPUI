@@ -213,6 +213,8 @@ pub enum Key {
     SearchGroupHeader,
     /// The line of a hit in a thread.
     SearchInThread,
+    /// Stands for the words of a hit from a blocked user.
+    BlockedMessage,
     /// Loads the next page of hits.
     SearchLoadMore,
     /// Nothing matched.
@@ -609,6 +611,10 @@ pub enum Key {
     ImagesInline,
     /// Text & images settings.
     ImagesInlineDesc,
+    /// Text & images settings.
+    ImagesAnimate,
+    /// Text & images settings.
+    ImagesAnimateDesc,
     /// Text & images settings.
     ImagesReset,
     /// Text & images settings.
@@ -1547,6 +1553,12 @@ pub enum Key {
     MarkUnreadFailed,
     /// "Couldn't mark it unread. Check your connection."
     MarkUnreadNotSent,
+    /// A jump to a channel that is gone or hidden.
+    JumpChannelGone,
+    /// A jump to a message that was deleted.
+    JumpGone,
+    /// A jump whose history could not be read.
+    JumpFailed,
     /// "User ID copied".
     ToastUserIdCopied,
     /// "Failed to create DM".
@@ -1609,6 +1621,40 @@ pub enum Key {
     Downloading,
     /// "Download failed".
     DownloadFailed,
+    /// "Download failed: server returned {status}".
+    DownloadFailedStatus,
+    /// "Download failed: no connection".
+    DownloadNoConnection,
+    /// "Download failed: the file is too large".
+    DownloadTooLarge,
+    /// "Download failed: the file could not be written".
+    DownloadNotWritten,
+    /// "Copy Image" (a picture's menu).
+    PictureCopy,
+    /// "Copy Link".
+    PictureCopyLink,
+    /// "Open Link".
+    PictureOpenLink,
+    /// "Save Image".
+    PictureSave,
+    /// Notice after Copy Image.
+    PictureCopied,
+    /// Notice when Copy Image did not work.
+    PictureCopyFailed,
+    /// Notice after Copy Link.
+    PictureLinkCopied,
+    /// "Spoiler": the cover of a picture marked as one.
+    PictureSpoiler,
+    /// "GIF": the mark on an animated picture.
+    GifMark,
+    /// "Play GIF".
+    GifPlay,
+    /// "Pause GIF".
+    GifPause,
+    /// "Deleted sticker: Wave": a sticker the server no longer has.
+    StickerDeleted,
+    /// "Sticker: Wave": a quote of a sticker message.
+    StickerQuote,
     /// "Play" (an audio clip).
     ClipPlay,
     /// "Pause" (an audio clip).
@@ -1822,6 +1868,16 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section.
+    AdvancedGeneral,
+    /// Row label.
+    DeveloperMode,
+    /// What Developer mode adds.
+    DeveloperModeDesc,
+    /// Row label.
+    CloseToTray,
+    /// What Close to tray does.
+    CloseToTrayDesc,
     /// Advanced section: the import.
     ImportHeading,
     /// What the import brings over.
@@ -1834,6 +1890,18 @@ pub enum Key {
     ClearImages,
     /// What Clear image cache does.
     ClearImagesDesc,
+    /// Row label.
+    ClearLogs,
+    /// What Clear log files does.
+    ClearLogsDesc,
+    /// Row label.
+    ClearAll,
+    /// What Clear all cache & restart does.
+    ClearAllDesc,
+    /// The button of Clear all cache & restart.
+    CacheClearRestart,
+    /// That button after the first click.
+    CacheClearConfirm,
     /// The clear button.
     CacheClear,
     /// The clear button while it runs.
@@ -2148,6 +2216,8 @@ pub enum Key {
     ActionMore,
     /// A quick reaction's tooltip.
     ActionReactWith,
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId,
     /// The message menu's Copy Text.
     MenuCopyText,
     /// The emoji picker's skin tone button.
@@ -2677,6 +2747,7 @@ fn english(key: Key) -> &'static str {
         Key::SearchCountMore => "{count}+ results",
         Key::SearchGroupHeader => "# {name} \u{b7} {count}",
         Key::SearchInThread => "in thread {name}",
+        Key::BlockedMessage => "Blocked message",
         Key::SearchLoadMore => "Load more",
         Key::SearchNone => "No results found",
         Key::SearchNoneHint => "Try fewer words or remove a filter.",
@@ -2895,6 +2966,10 @@ fn english(key: Key) -> &'static str {
         Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
         Key::ImagesInline => "Inline attachment preview",
         Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesAnimate => "Animate GIFs",
+        Key::ImagesAnimateDesc => {
+            "Plays GIFs and stickers while they are on screen. When off, they play while you point at them"
+        }
         Key::ImagesReset => "Reset external content consent",
         Key::ImagesResetDesc => {
             "Asks again before your computer loads link previews and pictures from other sites"
@@ -3478,6 +3553,9 @@ fn english(key: Key) -> &'static str {
         Key::MarkUnreadSlowDown => "Too many Mark Unread requests. Slow down.",
         Key::MarkUnreadFailed => "Couldn't mark it unread.",
         Key::MarkUnreadNotSent => "Couldn't mark it unread. Check your connection.",
+        Key::JumpChannelGone => "That channel isn't available",
+        Key::JumpGone => "That message no longer exists",
+        Key::JumpFailed => "Couldn't jump to that message",
         Key::ToastUserIdCopied => "User ID copied",
         Key::DmCreateFailed => "Failed to create DM",
         Key::DmRefused => "You can't message this user right now.",
@@ -3508,6 +3586,23 @@ fn english(key: Key) -> &'static str {
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
         Key::DownloadFailed => "Download failed",
+        Key::DownloadFailedStatus => "Download failed: server returned {status}",
+        Key::DownloadNoConnection => "Download failed: no connection",
+        Key::DownloadTooLarge => "Download failed: the file is too large",
+        Key::DownloadNotWritten => "Download failed: the file could not be written",
+        Key::PictureCopy => "Copy Image",
+        Key::PictureCopyLink => "Copy Link",
+        Key::PictureOpenLink => "Open Link",
+        Key::PictureSave => "Save Image",
+        Key::PictureCopied => "Image copied",
+        Key::PictureCopyFailed => "Couldn't copy the image",
+        Key::PictureLinkCopied => "Link copied",
+        Key::PictureSpoiler => "Spoiler",
+        Key::GifMark => "GIF",
+        Key::GifPlay => "Play GIF",
+        Key::GifPause => "Pause GIF",
+        Key::StickerDeleted => "Deleted sticker: {name}",
+        Key::StickerQuote => "Sticker: {name}",
         Key::ClipPlay => "Play",
         Key::ClipPause => "Pause",
         Key::ClipMute => "Mute clips",
@@ -3626,6 +3721,13 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::AdvancedGeneral => "General",
+        Key::DeveloperMode => "Developer mode",
+        Key::DeveloperModeDesc => "Add Copy Message ID to right-click menus",
+        Key::CloseToTray => "Close to tray",
+        Key::CloseToTrayDesc => {
+            "Closing the window keeps OwnCord running in the tray, if your desktop shows one. Quit from the tray menu."
+        }
         Key::ImportHeading => "Import",
         Key::ImportDesc => {
             "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
@@ -3636,6 +3738,14 @@ fn english(key: Key) -> &'static str {
         Key::ClearImagesDesc => {
             "Remove cached images and link previews. They will be re-downloaded as needed."
         }
+        Key::ClearLogs => "Clear log files",
+        Key::ClearLogsDesc => "Remove the log files and the event log from this PC.",
+        Key::ClearAll => "Clear all cache & restart",
+        Key::ClearAllDesc => {
+            "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept."
+        }
+        Key::CacheClearRestart => "Clear & restart",
+        Key::CacheClearConfirm => "Are you sure? Click again",
         Key::CacheClear => "Clear",
         Key::CacheClearing => "Clearing\u{2026}",
         Key::CacheCleared => "Cleared!",
@@ -3810,6 +3920,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionDelete => "Delete",
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyId => "Copy Message ID",
         Key::MenuCopyText => "Copy Text",
         Key::EmojiSkinTone => "Skin tone",
         Key::ComposerEmoji => "Emoji",

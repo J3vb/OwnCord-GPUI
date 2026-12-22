@@ -11,7 +11,7 @@ use owncord_persist::PartFile;
 use owncord_proto::SessionId;
 use owncord_transport::{MediaDownload, TransportError};
 
-use crate::images::{BoxFuture, ImageSource};
+use crate::images::{BoxFuture, ImageFormat, ImageSource, sniff};
 
 pub use owncord_persist::downloads_dir;
 pub use owncord_text::file_name::clean_file_name;
@@ -172,6 +172,40 @@ impl Pieces for MediaDownload {
     }
 }
 
+/// The job that writes `bytes` to `dest` through a part file, adding what is
+/// written to `progress`.
+pub fn save_bytes(
+    bytes: Arc<Vec<u8>>,
+    dest: PathBuf,
+    progress: Arc<AtomicU64>,
+) -> BoxFuture<'static, Result<u64, SaveError>> {
+    struct Once(Option<Arc<Vec<u8>>>);
+    impl Pieces for Once {
+        fn next(&mut self) -> BoxFuture<'_, Result<Option<Vec<u8>>, TransportError>> {
+            let next = self.0.take().map(|b| b.to_vec());
+            Box::pin(async move { Ok(next) })
+        }
+    }
+    Box::pin(async move { write_pieces(&mut Once(Some(bytes)), &dest, &progress).await })
+}
+
+/// The name to save the picture `bytes` under: `name`, cleaned, when it ends
+/// like a picture's, else "image" and the ending of what the bytes are.
+pub fn image_file_name(name: &str, bytes: &[u8]) -> String {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let known = ["gif", "png", "jpg", "jpeg", "webp", "avif", "bmp"];
+    if ext.is_some_and(|e| known.contains(&e.as_str())) {
+        return clean_file_name(name);
+    }
+    let ext = match sniff(bytes) {
+        Some(ImageFormat::Jpeg) => "jpg",
+        Some(ImageFormat::Gif) => "gif",
+        Some(ImageFormat::Webp) => "webp",
+        Some(ImageFormat::Png) | None => "png",
+    };
+    format!("image.{ext}")
+}
+
 /// The server path of attachment `id`.
 ///
 /// # Errors
@@ -306,6 +340,21 @@ mod tests {
         let p = open_path(Path::new("v"), "a1", &long);
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("a1-") && name.ends_with(".mp4") && name.len() <= 240);
+    }
+
+    #[tokio::test]
+    async fn a_picture_from_another_site_is_saved_with_an_ending() {
+        let d = dir("bytes");
+        let jpeg = Arc::new(vec![0xFF, 0xD8, 0xFF, 0xE0]);
+        assert_eq!(image_file_name("cat.PNG", &jpeg), "cat.PNG");
+        assert_eq!(image_file_name("view.php", &jpeg), "image.jpg");
+        assert_eq!(image_file_name("i.example.net", b"?"), "image.png");
+        let dest = d.join("cat.jpg");
+        let done = Arc::new(AtomicU64::new(0));
+        let n = save_bytes(Arc::clone(&jpeg), dest.clone(), Arc::clone(&done)).await;
+        assert_eq!((n.unwrap(), done.load(Ordering::Relaxed)), (4, 4));
+        assert_eq!(std::fs::read(&dest).unwrap(), *jpeg);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

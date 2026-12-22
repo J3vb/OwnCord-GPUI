@@ -108,6 +108,8 @@ pub struct Affordances {
     /// none yet, where the viewer may post (whether the server has threads
     /// at all is the caller's to check).
     pub create_thread: bool,
+    /// Copy its id: developer mode, which is the caller's to check.
+    pub copy_id: bool,
     /// Mark it unread. Not in a thread, which shows no unread count yet.
     pub mark_unread: bool,
 }
@@ -116,7 +118,7 @@ pub struct Affordances {
 /// thread's row the thread's parent, whose verdicts hold in the thread (a
 /// thread has none of its own); `None` for a DM, which
 /// carries no verdicts: a participant may react and pin, and deletes only
-/// their own messages.
+/// their own messages. A sticker message has no text to edit.
 pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
     if row.state != RowState::Delivered || row.server_id().is_none() {
         return Affordances::default();
@@ -138,22 +140,24 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
-            edit: own && allowed(c.can_send),
+            edit: own && row.sticker.is_none() && allowed(c.can_send),
             delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
                 && allowed(c.can_send)
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
+            copy_id: false,
             mark_unread: c.id == row.channel,
         },
         None => Affordances {
             reply: user_row,
             react: true,
-            edit: own,
+            edit: own && row.sticker.is_none(),
             delete: deletable && mine,
             pin: user_row,
             create_thread: false,
+            copy_id: false,
             mark_unread: true,
         },
     }
@@ -548,5 +552,16 @@ mod tests {
         p.deleted(mid(5));
         assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Unconfirmed));
         assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Done));
+    }
+
+    #[test]
+    fn a_sticker_message_offers_no_edit() {
+        let me = UserId::new(1).unwrap();
+        let sticker = row(1, r#","sticker":{"id":3,"name":"Wave"}"#);
+        for channel in [None, Some(channel(Some(true)))] {
+            assert!(affordances(&row(1, ""), channel.as_ref(), me).edit);
+            let a = affordances(&sticker, channel.as_ref(), me);
+            assert!(!a.edit && a.delete && a.reply);
+        }
     }
 }

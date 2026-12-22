@@ -6,12 +6,13 @@ use feat_chat::{
 use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::settings::registry;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, PendingCert,
     ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
     UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer, SettingGroup};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
@@ -28,6 +29,13 @@ pub struct ClientChat(
 );
 
 impl ChatActions for ClientChat {
+    fn developer_mode(&self) -> bool {
+        self.0
+            .settings()
+            .group(SettingGroup::App)
+            .bool(registry::DEVELOPER_MODE)
+    }
+
     fn send_message(
         &self,
         session: SessionId,
@@ -338,10 +346,12 @@ impl ChatActions for ClientChat {
         session: SessionId,
         window: WindowKey,
         message: MessageId,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Err(e) = self.0.jump_to_message(session, window, message) {
             tracing::debug!(error = %e, "jump not asked for");
+            let why = Text::new(Key::JumpFailed);
+            Toast::new(ToastKind::Error, why).show(cx);
         }
     }
 

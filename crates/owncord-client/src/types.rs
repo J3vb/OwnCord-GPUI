@@ -13,8 +13,8 @@ pub use owncord_core::threads::{
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity, HistoryEdge, InboxState,
-    ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
+    JumpLanding, ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey,
+    MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
     RequestSender, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
     SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
@@ -22,10 +22,11 @@ pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, pos
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
-    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, NotificationLevel, ReactionAction,
-    ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
-    ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow, message_too_long,
+    Attachment, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, LinkPreview, LinkPreviewImage,
+    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, MessageSticker, NotificationLevel,
+    ReactionAction, ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo,
+    ServerRetention, ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow, WebhookAuthor,
+    message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,

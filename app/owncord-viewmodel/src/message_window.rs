@@ -20,8 +20,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Byline, Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId,
-    UserId, WindowKey,
+    Byline, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey, MessageRow, Rev,
+    SessionId, UserId, WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -55,8 +55,8 @@ pub enum ListChange {
 pub struct JumpTo {
     /// The message.
     pub message: MessageId,
-    /// Whether the window holds it.
-    pub found: bool,
+    /// How it ended.
+    pub landing: JumpLanding,
 }
 
 /// A row and its presentation data.
@@ -485,12 +485,14 @@ impl MessageWindow {
                 self.stale = *stale;
                 changed
             }
-            DeltaKind::JumpTarget { message, found, .. } => {
+            DeltaKind::JumpTarget {
+                message, landing, ..
+            } => {
                 self.jump = Some(JumpTo {
                     message: *message,
-                    found: *found,
+                    landing: *landing,
                 });
-                self.highlight = found.then_some(*message);
+                self.highlight = (*landing == JumpLanding::Found).then_some(*message);
                 true
             }
             _ => false,
@@ -544,6 +546,7 @@ mod tests {
             pinned: false,
             thread: None,
             group_event: None,
+            sticker: None,
             state: RowState::Delivered,
         })
     }

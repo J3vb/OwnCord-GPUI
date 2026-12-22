@@ -20,6 +20,7 @@ use owncord_client::types::{
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
+use crate::blocks::Blocks;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
@@ -57,6 +58,8 @@ pub struct Applied {
     pub dms: bool,
     /// The waiting message requests changed.
     pub requests: bool,
+    /// The blocked users changed.
+    pub blocks: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -90,6 +93,8 @@ pub struct ViewModels {
     pub direct: Entity<DirectMessages>,
     /// The waiting DM message requests, by session (D-136).
     pub requests: Entity<DmRequests>,
+    /// The users the viewer has blocked, by session (D-174).
+    pub blocks: Entity<Blocks>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
@@ -165,6 +170,7 @@ impl ViewModels {
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
             requests: cx.new(|_| DmRequests::new()),
+            blocks: cx.new(|_| Blocks::new()),
             navigator,
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
@@ -365,6 +371,13 @@ impl ViewModels {
     /// Whether `session`'s server has threads (a message may start one).
     pub fn threads_enabled(&self, session: SessionId) -> bool {
         self.policies.get(&session).is_some_and(|p| p.threads)
+    }
+
+    /// Whether `session`'s server scales big pictures. Until its policies are
+    /// known it counts as one that does, so a warm start finds the previews
+    /// it kept on disk.
+    pub fn picture_previews(&self, session: SessionId) -> bool {
+        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
     }
 
     /// Whether `session`'s server builds link cards (read per drawn row,
@@ -695,6 +708,7 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
                     for (key, w) in self.windows.iter().filter(|_| holds) {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -724,6 +738,9 @@ impl ViewModels {
                 }
                 DeltaKind::DmRequestsChanged { .. } | DeltaKind::DmInboxChanged { .. } => {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
+                }
+                DeltaKind::BlocksChanged { .. } => {
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window().filter(|_| holds) {
@@ -760,6 +777,9 @@ impl ViewModels {
         }
         if out.requests {
             self.requests.update(cx, |_, cx| cx.notify());
+        }
+        if out.blocks {
+            self.blocks.update(cx, |_, cx| cx.notify());
         }
         if (out.dms || out.activity) && !out.ended {
             self.observe_dms(session, cx);

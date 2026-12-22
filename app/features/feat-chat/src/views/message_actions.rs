@@ -14,7 +14,7 @@ use owncord_client::types::{
     ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
     RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton};
+use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme, Toast,
@@ -164,6 +164,7 @@ impl ServerShell {
             gates.pin = false;
         }
         gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
+        gates.copy_id = row.server_id().is_some() && self.chat.developer_mode();
         gates
     }
 
@@ -798,7 +799,7 @@ pub(super) fn add_off(row: &MessageRow, gates: &Gates) -> Option<SharedString> {
 
 /// The message menu for `row` (right click or More): today's order, with
 /// what the viewer may do; what does not work right now is greyed out.
-pub(crate) fn menu_items(
+fn menu_items(
     row: &Arc<MessageRow>,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
@@ -887,19 +888,24 @@ pub(crate) fn menu_items(
         .icon(IconName::Link)
     });
     if copy.is_some() || pin.is_some() || link.is_some() {
-        if !items.is_empty() {
-            items.push(MenuItem::separator());
-        }
+        divide(&mut items);
         items.extend(copy);
         items.extend(pin);
         items.extend(unread);
         items.extend(link);
     }
     if gates.delete {
-        if !items.is_empty() {
-            items.push(MenuItem::separator());
-        }
+        divide(&mut items);
         items.push(delete_item(row, off, shell));
+    }
+    if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
+        divide(&mut items);
+        items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(message.get().to_string()));
+        }));
+    }
+    if items.last().is_some_and(MenuItem::is_separator) {
+        items.pop();
     }
     items
 }
@@ -916,6 +922,25 @@ fn delete_item(
     .icon(IconName::Trash)
     .danger();
     usable(delete, off, Some(MenuKey::Delete))
+}
+
+/// Starts a new group in `items`, unless it is empty or one just started.
+fn divide(items: &mut Vec<MenuItem>) {
+    if items.last().is_some_and(|i| !i.is_separator()) {
+        items.push(MenuItem::separator());
+    }
+}
+
+/// The menu of `row` as it is when it opens: a setting may have changed
+/// since the row was drawn.
+pub(crate) fn menu_source(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuSource {
+    let (row, shell) = (Arc::clone(row), shell.clone());
+    Rc::new(move |cx| {
+        shell
+            .upgrade()
+            .map(|s| s.read(cx).message_menu(&shell, &row, cx))
+            .unwrap_or_default()
+    })
 }
 
 /// The menu of a server-written row (a pin line, a welcome): Delete only,
@@ -1038,14 +1063,8 @@ pub(crate) fn hover_bar(
             .locked(offline),
         );
     }
-    let empty = buttons.is_empty() && menu_items(row, &all, shell).is_empty();
-    let menu = {
-        let (row, shell) = (Arc::clone(row), shell.clone());
-        let source: owncord_ui::components::MenuSource =
-            Rc::new(move |_| menu_items(&row, &all, &shell));
-        source
-    };
-    if empty {
+    let menu = menu_source(row, shell);
+    if buttons.is_empty() && menu_items(row, &all, shell).is_empty() {
         return None;
     }
     Some(HoverBar::new(buttons).more(id("more"), menu))

@@ -1784,9 +1784,8 @@ impl ClientHandle {
     }
 
     /// Blocks the sender of a waiting message request and drops the
-    /// request. The block list is read on demand
-    /// ([`Client::blocked_users`]), so a block that failed half way is seen
-    /// there, not guessed here.
+    /// request. The session reads its block list again after it, so a block
+    /// that failed half way is seen there, not guessed here.
     ///
     /// # Errors
     ///
@@ -1923,6 +1922,19 @@ impl ClientHandle {
             PrivacyReply::Blocks(v) => Ok(v),
             _ => Err(PrivacyError::Failed),
         }
+    }
+
+    /// Blocks `user` (`PUT /blocks/{id}`). Blocking someone already blocked
+    /// succeeds. When this answers, the session's block list
+    /// ([`owncord_core::DeltaKind::BlocksChanged`]) holds them.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn block(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
+        self.privacy_call(session, PrivacyCall::Block(user))
+            .await
+            .map(|_| ())
     }
 
     /// Unblocks `user` (`DELETE /blocks/{id}`). Unblocking someone who is
@@ -2115,6 +2127,12 @@ impl ClientHandle {
     /// Deafens or undeafens the held call and every later call.
     pub fn set_voice_deafened(&self, deafened: bool) {
         self.inner.voice.set_deafened(deafened);
+    }
+
+    /// Volumes were imported into the store of [`Self::set_peer_volumes`]:
+    /// the held call plays at them at once.
+    pub fn peer_volumes_imported(&self) {
+        self.inner.voice.volumes_imported();
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the
