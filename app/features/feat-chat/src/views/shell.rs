@@ -16,7 +16,6 @@ use gpui::{
 };
 use owncord_client::types::{
     ChannelId, MessageAction, MessageId, ReactionAction, ReplyTo, SessionId, WindowKey,
-    message_too_long,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -30,6 +29,7 @@ use owncord_viewmodel::{
     ConnectionBadge, Date, Draft, DraftKey, DraftReply, TimeZone, ViewModels, today, until_tomorrow,
 };
 
+use super::composer_ring::ComposerRing;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
@@ -84,6 +84,8 @@ pub struct ServerShell {
     pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: ComposerEditor,
     own_typing: OwnTyping,
+    /// The ring in the composer: slow mode and the length limit (UI-52).
+    pub(crate) ring: Entity<ComposerRing>,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -334,6 +336,7 @@ impl ServerShell {
                 super::messages::TypingLine::new(models, super::messages::TypingPane::Main, cx)
             })
         };
+        let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
         let today_cell = Rc::new(Cell::new(today));
         let names = Names::default();
         let dock = {
@@ -399,6 +402,7 @@ impl ServerShell {
             autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             own_typing: OwnTyping::default(),
+            ring,
             open: None,
             today,
             today_cell,
@@ -511,6 +515,11 @@ impl ServerShell {
         &self.composer
     }
 
+    /// The composer's ring (tests).
+    pub fn ring(&self) -> &Entity<ComposerRing> {
+        &self.ring
+    }
+
     pub(crate) fn session(&self, cx: &gpui::App) -> Option<SessionId> {
         self.models.read(cx).navigator.read(cx).session()
     }
@@ -584,12 +593,23 @@ impl ServerShell {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
         self.own_typing.put("");
+        self.ring.update(cx, |r, cx| r.set_channel(None, cx));
+    }
+
+    /// The composer's text as it goes out: picked mentions as id tokens.
+    fn outgoing(&self, cx: &App) -> String {
+        apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks)
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
     /// draft and tells the others the viewer types.
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
+        let outgoing = self.outgoing(cx);
+        if self.ring.update(cx, |r, cx| r.typed(&outgoing, cx)) {
+            cx.notify();
+        }
         let text = self.composer.value(cx);
         if !self.own_typing.edited(&text) {
             return;
@@ -707,6 +727,8 @@ impl ServerShell {
             this.set_main_at_bottom(*on, cx);
         });
         self.set_main_at_bottom(pane.read(cx).reading(), cx);
+        self.ring
+            .update(cx, |r, cx| r.set_channel(Some((session, channel)), cx));
         self.open = Some(OpenWindow {
             session,
             channel,
@@ -852,10 +874,14 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        // Picked mentions go out as their id tokens.
-        let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
-        // Too long stays in the composer; the length hint is a design pick.
-        if text.trim().is_empty() || message_too_long(&text) {
+        let text = self.outgoing(cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        // Too long, or too soon in slow mode: the text stays and the ring
+        // says why.
+        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
+            cx.notify();
             return;
         }
         // A message that was not queued stays in the composer.
@@ -866,6 +892,7 @@ impl ServerShell {
         if sent.is_ok() {
             open.pane.clone().update(cx, Conversation::show_sent);
             self.composer.set_value("", window, cx);
+            self.ring.update(cx, ComposerRing::cleared);
             self.own_typing.put("");
             self.autocomplete.picks.clear();
             self.autocomplete_reset();

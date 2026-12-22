@@ -2415,7 +2415,8 @@ impl Task {
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
-                let d = self.domain.apply_chat_message(&m, next);
+                let mut d = self.domain.apply_chat_message(&m, next);
+                d.extend(self.domain.accepted_send(!replay, Instant::now()));
                 self.emit(d);
                 self.send_marks(live);
                 if !replay {
@@ -2460,7 +2461,8 @@ impl Task {
                 }
             }),
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
-                let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
+                let mut d = self.domain.apply_chat_send_ok(&ok, env.id, next);
+                d.extend(self.domain.accepted_send(!ok.deduplicated, Instant::now()));
                 self.emit(d);
             }),
             ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
@@ -2719,7 +2721,11 @@ impl Task {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
-                let d = self.domain.echo_changed(id, channel);
+                let mut d = self.domain.echo_changed(id, channel);
+                if code == Some(WsErrorCode::SlowMode) {
+                    // The server decides when the next one is allowed.
+                    d.extend(self.domain.start_slow_mode(channel, Instant::now()));
+                }
                 self.emit(d);
                 return None;
             }

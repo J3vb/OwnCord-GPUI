@@ -683,7 +683,12 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
-                .child(shell.composer.render("composer".into()))
+                .children(shell.ring.read(cx).bar(cx))
+                .child(
+                    shell
+                        .composer
+                        .render_with("composer".into(), shell.ring.clone().into_any_element()),
+                )
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
 }

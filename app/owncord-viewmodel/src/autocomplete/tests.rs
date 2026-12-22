@@ -123,6 +123,8 @@ fn channels_skip_unlinkable_and_repeated_names_and_keep_sidebar_order() {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            slow_mode: 0,
+            can_bypass_slow_mode: None,
             nsfw: false,
             nsfw_acknowledged: false,
             private: false,

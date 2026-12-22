@@ -188,6 +188,8 @@ impl std::fmt::Debug for Ack {
 pub struct Outbox {
     entries: VecDeque<Entry>,
     acked: VecDeque<(ClientMessageId, MessageId)>,
+    /// Where the last entry the server accepted went.
+    accepted: Option<ChannelId>,
     /// Told of every entry that comes or goes.
     kept: Option<Arc<dyn UnsentSink>>,
 }
@@ -389,6 +391,7 @@ impl Outbox {
         }
         self.acked.push_back((e.id, message));
         self.keep();
+        self.accepted = Some(e.channel);
         Ack::Reconciled {
             local: e.id,
             channel: e.channel,
@@ -396,6 +399,11 @@ impl Outbox {
             rich: e.rich,
             reply: e.reply.map(|r| r.id),
         }
+    }
+
+    /// The channel of an entry accepted since the last call.
+    pub fn take_accepted(&mut self) -> Option<ChannelId> {
+        self.accepted.take()
     }
 
     /// A `chat_send_ok` (matched by `client_message_id`, else by envelope

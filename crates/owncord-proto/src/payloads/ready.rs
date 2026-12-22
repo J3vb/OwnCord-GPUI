@@ -112,6 +112,12 @@ pub struct ReadyChannel {
     /// above.
     #[serde(default)]
     pub can_react: Option<bool>,
+    /// Slow mode: seconds between a member's messages, `0` when off.
+    #[serde(default)]
+    pub slow_mode: u32,
+    /// Slow mode does not hold the caller back. Absent as above.
+    #[serde(default)]
+    pub can_bypass_slow_mode: Option<bool>,
     /// Unread messages, capped at 100 (text, announcement, voice).
     #[serde(default)]
     pub unread_count: Option<u32>,

@@ -1738,3 +1738,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: the fake serves a 64 x 48 picture and the test waits until the box is 64 px wide before it clicks (`width_soon`).
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-chat/tests/shell.rs`.
+
+### G-630 A border is drawn over the element's own children
+- Symptom: the filled part of the message box ring (UI-52) did not show; the tests, which only read bounds and text, passed.
+- Cause: GPUI paints an element's border after its children, so the arc drawn by a child lay under the grey ring that was the parent's border.
+- Fix: the grey ring is a child element of its own, before the arc (`progress_ring`).
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/owncord-ui/src/components.rs`.
+
+### G-631 Looking at a chat screen without building the app
+- Symptom: `owncord-app` cannot be built where the voice toolchain is missing, so its `measure` example cannot make screenshots there.
+- Cause: `owncord-app` links `owncord-voice`, which needs the pinned clang.
+- Fix: a throwaway example in `feat-chat` that opens `ServerShell` over the `fixtures` session with a stub `ChatActions` needs none of it. Run it under Xvfb with `VK_ICD_FILENAMES` set to lavapipe (G-080) and capture the root window.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-chat`, `app/owncord-app/examples/measure.rs`.

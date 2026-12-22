@@ -823,6 +823,14 @@ pub enum Key {
     UnreadMany,
     /// The unread bar's button.
     UnreadMarkRead,
+    /// The line over a message box whose text is too long.
+    ComposerTooLong,
+    /// The same, by one character.
+    ComposerTooLongOne,
+    /// The message box ring's tooltip near the length limit.
+    ComposerRoom,
+    /// The message box ring's tooltip while slow mode counts down.
+    ComposerSlowMode,
     /// The round button back to the newest message.
     ToNewest,
     /// The pill over old history.
@@ -1642,6 +1650,10 @@ fn english(key: Key) -> &'static str {
         Key::UnreadSinceOne => "{count} new message since {time}",
         Key::UnreadMany => "{count} new messages",
         Key::UnreadMarkRead => "Mark as read",
+        Key::ComposerTooLong => "{count} characters too long.",
+        Key::ComposerTooLongOne => "1 character too long.",
+        Key::ComposerRoom => "{count} characters left",
+        Key::ComposerSlowMode => "Slow mode is on: one message every {seconds}s",
         Key::ToNewest => "Scroll to bottom",
         Key::JumpToPresent => "Jump to Present",
         Key::MenuCreateThread => "Create Thread",

@@ -18,6 +18,7 @@ use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
 use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
+use super::composer_ring::ComposerRing;
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -34,6 +35,8 @@ pub struct DirectDock {
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
     pub(super) own_typing: super::own_typing::OwnTyping,
+    /// The ring in the popup's composer (UI-52).
+    pub(super) ring: Entity<ComposerRing>,
     /// Where the reader left each conversation, shared with the main pane.
     pub(super) places: super::conversation::Places,
     /// The mentions and the reply of the draft the popup took over from the
@@ -133,7 +136,9 @@ impl DirectDock {
             let models = models.clone();
             cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
         };
+        let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
         let mut dock = Self {
+            ring,
             models,
             chat,
             shell,

@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use owncord_proto::payloads::{
     Attachment, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind, NotificationLevel,
@@ -43,6 +44,11 @@ pub struct ChannelRow {
     pub can_pin: Option<bool>,
     /// The viewer may react; `None` when the server did not say.
     pub can_react: Option<bool>,
+    /// Slow mode: seconds between a member's messages, `0` when off.
+    pub slow_mode: u32,
+    /// Slow mode does not hold the viewer back; `None` when the server did
+    /// not say.
+    pub can_bypass_slow_mode: Option<bool>,
     /// NSFW label.
     pub nsfw: bool,
     /// Lock flag.
@@ -71,6 +77,8 @@ impl ChannelRow {
             can_delete_others: c.can_delete_others,
             can_pin: c.can_pin,
             can_react: c.can_react,
+            slow_mode: c.slow_mode,
+            can_bypass_slow_mode: c.can_bypass_slow_mode,
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
@@ -87,9 +95,18 @@ impl ChannelRow {
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
         next.can_react = next.can_react.or(self.can_react);
+        next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
+    }
+
+    /// How long slow mode holds the viewer back after a message, if it
+    /// does. A server that does not say whether the viewer is exempt is
+    /// left to judge itself.
+    pub fn slow_mode(&self) -> Option<Duration> {
+        (self.slow_mode > 0 && self.can_bypass_slow_mode == Some(false))
+            .then(|| Duration::from_secs(self.slow_mode.into()))
     }
 }
 

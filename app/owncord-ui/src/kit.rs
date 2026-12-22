@@ -48,6 +48,7 @@ gpui_kit::assets::icon_assets!(
         Image,
         ImageOff,
         Download,
+        FileText,
         FileArchive,
         FileCode,
         FileImage,
@@ -279,6 +280,10 @@ impl TextField {
     }
 }
 
+/// Room kept free at the right of a composer drawn with
+/// [`ComposerEditor::render_with`], in px.
+const COMPOSER_END: f32 = 40.;
+
 /// What a [`ComposerEditor`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerEvent {
@@ -484,8 +489,21 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        self.editor(id, None)
+    }
+
+    /// The element with `end` inside the box at its right, on the line of
+    /// the last row. The text always keeps clear of it, so `end` may come
+    /// and go without moving the text.
+    pub fn render_with(&self, id: ElementId, end: gpui::AnyElement) -> impl IntoElement + use<> {
+        self.editor(id, Some(end))
+    }
+
+    fn editor(&self, id: ElementId, end: Option<gpui::AnyElement>) -> impl IntoElement + use<> {
+        let text = Textarea::new(&self.state);
         gpui::div()
             .id(id)
+            .relative()
             .w_full()
             // The kit's submit-on-Enter raises its event and lets the key go
             // on, and a key nothing takes is typed: the Enter would land as a
@@ -498,7 +516,17 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state))
+            .child(match end {
+                Some(_) => text.pr(gpui::px(COMPOSER_END)),
+                None => text,
+            })
+            .children(end.map(|end| {
+                gpui::div()
+                    .absolute()
+                    .right(gpui::px(6.))
+                    .bottom(gpui::px(6.))
+                    .child(end)
+            }))
     }
 
     /// The element of a field made with [`Self::area`].

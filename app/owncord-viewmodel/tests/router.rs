@@ -45,6 +45,8 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         can_delete_others: None,
         can_pin: None,
         can_react: None,
+        slow_mode: 0,
+        can_bypass_slow_mode: None,
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,

@@ -98,6 +98,8 @@ impl WarmStart {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            slow_mode: 0,
+            can_bypass_slow_mode: None,
             ..row.clone()
         }
     }
@@ -132,6 +134,8 @@ impl WarmStart {
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
+                slow_mode: 0,
+                can_bypass_slow_mode: None,
                 nsfw: c.nsfw,
                 private: c.private,
                 nsfw_acknowledged: c.nsfw_acknowledged,
@@ -225,6 +229,8 @@ mod tests {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            slow_mode: 0,
+            can_bypass_slow_mode: None,
             nsfw: true,
             private: false,
             nsfw_acknowledged: true,

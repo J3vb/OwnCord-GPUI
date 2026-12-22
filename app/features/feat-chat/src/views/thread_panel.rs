@@ -16,7 +16,6 @@ use gpui::{
 };
 use owncord_client::types::{
     ChannelId, MessageRow, SavedDraft, SessionId, ThreadAction, ThreadRow, WindowKey,
-    message_too_long,
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, icon};
@@ -26,6 +25,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{Date, Draft, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
+use super::composer_ring::ComposerRing;
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
 use super::rich::relative_text;
@@ -51,6 +51,8 @@ pub struct ThreadPanel {
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
     own_typing: OwnTyping,
+    /// The ring in the composer (UI-52).
+    ring: Entity<ComposerRing>,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -95,7 +97,9 @@ impl ThreadPanel {
             cx.observe(&members, |this, _, cx| this.names_moved(cx)),
             cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
         ];
+        let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
         Self {
+            ring,
             models,
             chat,
             shell,
@@ -171,6 +175,7 @@ impl ThreadPanel {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, text.into()));
         self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
         self.own_typing.put("");
     }
 
@@ -178,6 +183,9 @@ impl ThreadPanel {
     /// draft and tells the others the viewer types.
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
+        if self.ring.update(cx, |r, cx| r.typed(&text, cx)) {
+            cx.notify();
+        }
         if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
@@ -301,11 +309,16 @@ impl ThreadPanel {
         };
         let (session, thread) = (open.session, open.thread);
         let text = self.composer.value(cx).to_string();
-        if text.trim().is_empty() || message_too_long(&text) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
+            cx.notify();
             return;
         }
         if self.chat.send_message(session, thread, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
+            self.ring.update(cx, ComposerRing::cleared);
             self.own_typing.put("");
             self.chat
                 .keep_draft(session, thread, SavedDraft::default(), cx);
@@ -488,7 +501,11 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
-                    .child(self.composer.render("thread-composer".into())),
+                    .children(self.ring.read(cx).bar(cx))
+                    .child(self.composer.render_with(
+                        "thread-composer".into(),
+                        self.ring.clone().into_any_element(),
+                    )),
             )
             .into_any_element()
     }

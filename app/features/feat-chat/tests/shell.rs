@@ -3960,5 +3960,8 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
 #[path = "shell/unread.rs"]
 mod unread;
 
+#[path = "shell/limits.rs"]
+mod limits;
+
 #[path = "shell/rows.rs"]
 mod rows;

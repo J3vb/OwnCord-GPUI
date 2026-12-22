@@ -9,15 +9,14 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
     px,
 };
-use owncord_client::types::{
-    ChannelId, SavedDraft, SessionId, UserStatus, WindowKey, message_too_long,
-};
+use owncord_client::types::{ChannelId, SavedDraft, SessionId, UserStatus, WindowKey};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, now_unix};
 
+use super::composer_ring::ComposerRing;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
 use super::dm_data::{chat_line, dm_title};
@@ -76,12 +75,17 @@ impl DirectDock {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
         self.own_typing.put("");
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
     /// draft and tells the others the viewer types.
     pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
+        let outgoing = self.outgoing(cx);
+        if self.ring.update(cx, |r, cx| r.typed(&outgoing, cx)) {
+            cx.notify();
+        }
         let text = self.composer.value(cx);
         if self.own_typing.edited(&text)
             && let Some(open) = &self.popup
@@ -93,6 +97,11 @@ impl DirectDock {
             let draft = self.draft(cx).into();
             self.chat.keep_draft(session, channel, draft, cx);
         }
+    }
+
+    /// The composer's text as it goes out: picked mentions as id tokens.
+    fn outgoing(&self, cx: &App) -> String {
+        apply_picked_mentions(&self.composer.value(cx), &self.carried.picks)
     }
 
     /// The composer's text, with the mentions and the reply it had in the
@@ -269,8 +278,12 @@ impl DirectDock {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        let text = apply_picked_mentions(&self.composer.value(cx), &self.carried.picks);
-        if text.trim().is_empty() || message_too_long(&text) {
+        let text = self.outgoing(cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
+            cx.notify();
             return;
         }
         if self.chat.send_message(session, channel, text, cx).is_ok() {
@@ -278,6 +291,7 @@ impl DirectDock {
                 p.pane.clone().update(cx, Conversation::show_sent);
             }
             self.composer.set_value("", window, cx);
+            self.ring.update(cx, ComposerRing::cleared);
             self.own_typing.put("");
             self.carried = Draft::default();
             self.chat
@@ -409,7 +423,11 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .child(self.composer.render("dm-composer".into())),
+                        .children(self.ring.read(cx).bar(cx))
+                        .child(self.composer.render_with(
+                            "dm-composer".into(),
+                            self.ring.clone().into_any_element(),
+                        )),
                 )
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),

@@ -1940,6 +1940,28 @@ impl DomainState {
         }
     }
 
+    /// The server took a message of the viewer since the last call: slow
+    /// mode counts from `now` where it holds the viewer back. `counted` is
+    /// false for one it had already stored.
+    pub fn accepted_send(&mut self, counted: bool, now: Instant) -> Vec<DeltaKind> {
+        match self.outbox.take_accepted() {
+            Some(channel) if counted => self.start_slow_mode(channel, now),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Slow mode holds the viewer back in `channel` from `now`.
+    pub fn start_slow_mode(&self, channel: ChannelId, now: Instant) -> Vec<DeltaKind> {
+        self.channel_row(channel)
+            .and_then(ChannelRow::slow_mode)
+            .map(|_| DeltaKind::SlowModeStarted {
+                channel,
+                at: now.into_std(),
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// An `error` answered an outbox send: the echo fails.
     pub fn refuse_send(
         &mut self,
@@ -2050,6 +2072,49 @@ mod tests {
         );
         assert!(s.apply_chat_send_ok(&ok, Some(req), Rev(3)).is_empty());
         assert_eq!(s.window(WindowKey(ch)).unwrap().rows().count(), 1);
+    }
+
+    /// Slow mode counts from the first word that the server took the
+    /// message, once; a send it already had, and a viewer it does not hold
+    /// back, start nothing.
+    #[test]
+    fn slow_mode_starts_once_per_accepted_send() {
+        let ch = ChannelId::new(5).unwrap();
+        let now = Instant::now();
+        let started = [DeltaKind::SlowModeStarted {
+            channel: ch,
+            at: now.into_std(),
+        }];
+        let with = |slow: i64, bypass: bool| {
+            let mut s = state();
+            let c: ReadyChannel = serde_json::from_value(serde_json::json!({
+                "id": 5, "name": "c", "type": "text", "position": 0,
+                "slow_mode": slow, "can_bypass_slow_mode": bypass
+            }))
+            .unwrap();
+            s.channels.insert(ch, Arc::new(ChannelRow::from_wire(&c)));
+            let id = s
+                .outbox_mut()
+                .enqueue(ch, "hello", 1_800_000_000_000, [7; 16])
+                .unwrap();
+            (s, msg(20, 5, 1, "hello", Some(id)))
+        };
+        let (mut s, m) = with(10, false);
+        s.apply_chat_message(&m, Rev(1));
+        assert_eq!(s.accepted_send(true, now), started);
+        s.apply_chat_message(&m, Rev(2));
+        assert!(s.accepted_send(true, now).is_empty());
+
+        let (mut s, m) = with(10, false);
+        s.apply_chat_message(&m, Rev(1));
+        assert!(s.accepted_send(false, now).is_empty());
+        assert!(s.accepted_send(true, now).is_empty(), "forgotten");
+
+        for (slow, bypass) in [(10, true), (0, false)] {
+            let (mut s, m) = with(slow, bypass);
+            s.apply_chat_message(&m, Rev(1));
+            assert!(s.accepted_send(true, now).is_empty());
+        }
     }
 
     #[test]

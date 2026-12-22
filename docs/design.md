@@ -242,6 +242,7 @@ time, so the current client is also the reference for any state not drawn.
 | UI-34 | First-run import | A card in the sign-in server list |
 | UI-50 | Message that was not sent | Faded text, a grey reason, Retry and Delete as links |
 | UI-51 | New messages | A NEW line, an accent bar with Mark as read, a round button back to the newest |
+| UI-52 | Message box limits | A small ring in the box: slow mode counting down, characters left |
 
 ## UI-15 Settings window
 
@@ -494,3 +495,21 @@ time, so the current client is also the reference for any state not drawn.
   bottom centre, "Jump to Present".
 - The reader's own message scrolls into view when it is sent.
 - The same in the DM popup.
+
+## UI-52 Message box limits
+
+![UI-52](design/52C-message-box-ring.png)
+
+- A 26 px ring at the right inside the message box, on the line of the last
+  row. The text always keeps clear of it, so nothing moves when it comes.
+- Slow mode, after a message was sent: the seconds left ("7s", "5m") in an
+  accent ring that empties. Enter keeps the text meanwhile. Whoever slow mode
+  does not hold back sees nothing.
+- From 200 characters left: the count in an accent ring that is as full as
+  the message.
+- Over the limit: a full red ring with how many too many ("-318", "-2k").
+  Enter keeps the text and puts a red line on the box, "318 characters too
+  long.", until it is short enough. "Send as message.txt" on that line comes
+  with file uploads.
+- A tooltip on the ring says the same in words.
+- Also in the DM popup and the thread panel (the length only).
