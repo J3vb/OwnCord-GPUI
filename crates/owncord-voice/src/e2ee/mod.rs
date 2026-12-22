@@ -25,7 +25,7 @@ use owncord_crypto::{
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PeerTrust, PinBook,
+    PinBook,
 };
 use zeroize::Zeroizing;
 
@@ -196,7 +196,7 @@ struct Join {
     snapshot_seen: bool,
     roster: BTreeSet<UserId>,
     announces: BTreeMap<UserId, PeerAnnounce>,
-    trust: BTreeMap<UserId, (PeerTrust, Option<Arc<str>>)>,
+    trust: BTreeMap<UserId, PeerSecurity>,
     peers: BTreeMap<UserId, Peer>,
     retired: VecDeque<(UserId, Arc<str>)>,
     room: Option<Room>,
@@ -533,14 +533,15 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         };
         let checked = trust::check(self.pins.as_ref(), &a);
-        let shown = (checked.trust, checked.safety_number.clone());
+        let shown = PeerSecurity {
+            user,
+            trust: checked.trust,
+            safety_number: checked.safety_number,
+            key: checked.key,
+        };
         if j.trust.get(&user) != Some(&shown) {
-            j.trust.insert(user, shown);
-            out.push(Action::Peer(PeerSecurity {
-                user,
-                trust: checked.trust,
-                safety_number: checked.safety_number,
-            }));
+            j.trust.insert(user, shown.clone());
+            out.push(Action::Peer(shown));
         }
         let Some(verified) = checked.peer else {
             // Fail closed: no key goes to or comes from this peer now, and

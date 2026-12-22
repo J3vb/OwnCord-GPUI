@@ -43,6 +43,7 @@ pub mod types;
 mod unsent;
 pub mod voice;
 pub mod voice_identity;
+mod voice_trust;
 pub mod warm;
 
 pub use account::{Account, AccountApi, AccountError, AccountHooks};
@@ -85,6 +86,7 @@ pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,
     load_identity,
 };
+pub use voice_trust::{KeyChange, TrustedKey};
 pub use warm::{WarmFile, WarmFiles};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

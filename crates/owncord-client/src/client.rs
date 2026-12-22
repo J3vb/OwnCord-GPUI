@@ -63,6 +63,7 @@ use crate::signin::SignOutApi;
 use crate::unsent::{SavedDraft, UnsentStore};
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+use crate::voice_trust::{self, KeyChange, TrustedKey};
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
@@ -2067,6 +2068,59 @@ impl ClientHandle {
     /// How this device plays `user` on `session`'s server.
     pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
         self.inner.voice.peer_sound(session, user)
+    }
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    pub fn trusted_keys(&self, session: SessionId, user: UserId) -> Option<Vec<TrustedKey>> {
+        voice_trust::trusted_keys(&*self.inner.voice.pins(session)?, user)
+    }
+
+    /// Trusts exactly `key` for `user`, whose safety number the user was
+    /// shown and compared. A call held on `session` uses it at once; the
+    /// future ends when the file is written.
+    pub fn confirm_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::confirm(&*pins, user, key),
+            None => KeyChange::Failed,
+        };
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// Forgets an older key of `user`; the one they use in the call now and
+    /// their only one stay ([`KeyChange::Kept`]). The future ends when the
+    /// file is written.
+    pub fn forget_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let in_call = self.inner.voice.key_in_call(session, user);
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
+            None => KeyChange::Failed,
+        };
+        self.pins_saved(change)
+    }
+
+    /// `change` once it is on disk.
+    fn pins_saved(&self, change: KeyChange) -> impl Future<Output = KeyChange> + Send + 'static {
+        let store = lock(&self.inner.peer_pins).clone();
+        async move {
+            match store.filter(|_| change == KeyChange::Done) {
+                Some(store) if store.flush().await.is_err() => KeyChange::NotSaved,
+                _ => change,
+            }
+        }
     }
 
     /// What the user has to be told about voice; `None` when taken before.

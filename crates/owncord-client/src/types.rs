@@ -6,6 +6,7 @@ pub use crate::calls::DmCallOutcome;
 pub use crate::flow::FailureKind;
 pub use crate::unsent::SavedDraft;
 pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
+pub use crate::voice_trust::{KeyChange, TrustedKey};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{
     ActionOutcome, Affordances, CallAction, MessageAction, affordances,
@@ -38,7 +39,7 @@ pub use owncord_proto::{
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerVolume, Traffic,
-    VoiceError, VoiceOwner,
+    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust,
+    PeerVolume, Traffic, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

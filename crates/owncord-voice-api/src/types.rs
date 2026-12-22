@@ -693,6 +693,9 @@ pub struct PeerSecurity {
     /// The safety number (`"AB12 CD34 ..."`) of the key the peer announced
     /// with, when it parsed (for `Blocked`, the new key to compare).
     pub safety_number: Option<Arc<str>>,
+    /// The public identity key (base64) `safety_number` belongs to: what a
+    /// user who compared the number confirms. Set exactly when it is.
+    pub key: Option<Arc<str>>,
 }
 
 /// What kind of E2EE failure happened (mirrors `owncord-crypto`'s error

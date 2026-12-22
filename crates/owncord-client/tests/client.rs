@@ -25,9 +25,9 @@ use std::time::Duration;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
-    ConnectParams, JOIN_ANSWER_WAIT, LOST_SETTLE, PeerPinStore, REFRESH_EVERY, REFRESH_GAP,
-    SignInApi, SignInStep, SignOutApi, TeardownKind, VoiceNotice, connect_then_remember,
-    load_identity, sign_in,
+    ConnectParams, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore, REFRESH_EVERY,
+    REFRESH_GAP, SignInApi, SignInStep, SignOutApi, TeardownKind, VoiceNotice,
+    connect_then_remember, load_identity, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -40,9 +40,9 @@ use owncord_transport::TransportError;
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
     DeviceStatus, DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret,
-    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective,
-    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, PeerSecurity, PeerTrust,
+    TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -3881,5 +3881,107 @@ async fn a_moderator_lift_in_a_resync_restates_the_users_own_state() {
     voice.on_signal(sid, VoiceSignal::State(moderated(true, true, true, true)));
     voice.on_signal(sid, resync(moderated(true, true, false, false)));
     until("deafen restated", || count("deafened=false") == 2).await;
+    h.shutdown().await;
+}
+
+/// A key not seen before is told once per key. Confirming the one the user
+/// was shown has the call check it again; the key in the call is never
+/// forgotten, and what was known about a peer goes when they leave.
+#[tokio::test(start_paused = true)]
+async fn a_changed_key_is_told_once_and_confirmed_for_the_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let key = || {
+        let key = owncord_crypto::IdentityKey::generate().unwrap();
+        key.public().to_base64()
+    };
+    let (old, new) = (key(), key());
+    // What the engine does with a second key of someone already known.
+    assert_eq!(h.confirm_peer_key(sid, uid(8), &old).await, KeyChange::Done);
+    let peer = |trust, key: &str| {
+        VoiceOutputKind::Peer(PeerSecurity {
+            user: uid(8),
+            trust,
+            safety_number: Some(Arc::from("0000")),
+            key: Some(Arc::from(key)),
+        })
+    };
+    let peer_now = || match &*h.call_status().borrow() {
+        CallStatus::Held { media, .. } => media.peers.get(&uid(8)).map(|p| p.trust),
+        _ => None,
+    };
+    for kind in [
+        peer(PeerTrust::Verified, &old),
+        peer(PeerTrust::NewDevice, &new),
+        peer(PeerTrust::Verified, &old),
+        peer(PeerTrust::NewDevice, &new),
+    ] {
+        engine.emit(VoiceOutput { owner, kind }).await.unwrap();
+    }
+    until("checked", || peer_now() == Some(PeerTrust::NewDevice)).await;
+
+    assert_eq!(h.confirm_peer_key(sid, uid(8), &new).await, KeyChange::Done);
+    let rechecks = engine.directives().into_iter().filter(
+        |d| matches!(d, VoiceDirective::PinsChanged { owner: o, user } if *o == owner && *user == uid(8)),
+    );
+    assert_eq!(rechecks.count(), 2, "one per confirmed key");
+    assert_eq!(h.forget_peer_key(sid, uid(8), &new).await, KeyChange::Kept);
+    assert_eq!(h.forget_peer_key(sid, uid(8), &old).await, KeyChange::Done);
+    let kept = h.trusted_keys(sid, uid(8)).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].confirmed && *kept[0].key == *new);
+
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Left {
+            channel: ch(10),
+            user: uid(8),
+        },
+    );
+    assert_eq!(peer_now(), None);
+    let CallStatus::Held { media, .. } = h.call_status().borrow().clone() else {
+        panic!("held")
+    };
+    assert!(media.own_safety.is_some());
+    let changed = VoiceNotice::PeerKeyChanged {
+        session: sid,
+        user: uid(8),
+    };
+    assert_eq!(notices(&h), [changed]);
+    h.shutdown().await;
+}
+
+/// A key that could not be written still counts for this run, and the user
+/// hears that it was not saved.
+#[tokio::test]
+async fn a_confirmed_key_that_cannot_be_written_is_reported() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let (writer, task) = owncord_persist::PersistWriter::spawn();
+    let path = std::env::temp_dir().join(format!("oc-trust-{}.json", std::process::id()));
+    let store = PeerPinStore::open(path, writer.clone());
+    writer.stop().await.unwrap();
+    task.await.unwrap();
+    h.set_peer_pins(store.clone());
+    let security = CallSecurity {
+        pins: store.book("a.example"),
+        ..test_security(uid(7))
+    };
+    h.set_voice_security(sid, security).unwrap();
+    let key = owncord_crypto::IdentityKey::generate().unwrap();
+    let key = key.public().to_base64();
+    assert_eq!(
+        h.confirm_peer_key(sid, uid(8), &key).await,
+        KeyChange::NotSaved
+    );
+    assert_eq!(h.trusted_keys(sid, uid(8)).map(|k| k.len()), Some(1));
     h.shutdown().await;
 }

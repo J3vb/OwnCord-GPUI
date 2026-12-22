@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
 
 use owncord_crypto::{IdentityPublicKey, PinSet, Unwrapped, verify_announce};
-use owncord_voice_api::{IdentitySecret, MemoryPinBook, PinRead, PinWrite};
+use owncord_voice_api::{IdentitySecret, MemoryPinBook, PeerTrust, PinRead, PinWrite};
 use proptest::prelude::*;
 use secrecy::SecretSlice;
 
