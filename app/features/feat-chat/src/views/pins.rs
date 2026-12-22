@@ -18,7 +18,8 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, full_date_time, local_time, now_unix, parse_rfc3339};
 
-use super::rich::ChatResolve;
+use super::messages::EMOJI_DECODE;
+use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
 
 /// The pins list the panel shows.
@@ -180,7 +181,11 @@ impl ServerShell {
 }
 
 /// The pins panel, or `None` while it is closed.
-pub(crate) fn pins_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+pub(crate) fn pins_panel(
+    shell: &ServerShell,
+    scale: f32,
+    cx: &mut Context<ServerShell>,
+) -> Option<AnyElement> {
     let list = shell.pins.as_ref()?;
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -230,7 +235,7 @@ pub(crate) fn pins_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -> 
         Some(rows) if !rows.is_empty() => rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| card(shell, row, ix, cx))
+            .map(|(ix, row)| card(shell, row, ix, scale, cx))
             .collect(),
         Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
         None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
@@ -269,6 +274,7 @@ fn card(
     shell: &ServerShell,
     row: &Arc<MessageRow>,
     ix: usize,
+    scale: f32,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
@@ -284,6 +290,7 @@ fn card(
         index: &index,
         tz: &tz,
         now: now_unix(),
+        emoji: Some((cx, physical(EMOJI_DECODE, scale))),
     };
     let text = RichTextView::new(
         ElementId::NamedInteger("pin-text".into(), ix as u64),

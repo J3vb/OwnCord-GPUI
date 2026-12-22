@@ -3125,6 +3125,93 @@ fn thread_messages_follow_the_parent_channels_rules(cx: &mut TestAppContext) {
     assert!(!own.edit && own.delete, "no edit where posting is refused");
 }
 
+/// A server whose emoji 3 has a picture and whose emoji 4 does not arrive.
+struct EmojiServer;
+
+impl owncord_client::images::MediaFetch for EmojiServer {
+    fn fetch(
+        &self,
+        _: SessionId,
+        path: String,
+        _: u64,
+    ) -> owncord_client::images::BoxFuture<
+        '_,
+        Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
+    > {
+        // A 1 x 1 GIF.
+        const GIF: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        Box::pin(async move {
+            if path == "/api/v1/emoji/3/image" {
+                Ok(owncord_client::images::MediaReply {
+                    bytes: GIF.to_vec(),
+                    content_type: None,
+                })
+            } else {
+                Err(owncord_client::images::TransportError::Closed)
+            }
+        })
+    }
+}
+
+/// `:shortcode:` in a message and in a reaction draws the server emoji's
+/// picture; one whose picture does not arrive, and every one once the
+/// server removes it, reads as its text again.
+#[gpui::test]
+fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppContext) {
+    use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::types::{DeltaGroup, DeltaKind, EmojiRow, Reaction, Rev};
+
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_pictures(Arc::new(EmojiServer), cx);
+    });
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let set = |vcx: &mut VisualTestContext, rev: u64, codes: &[(i64, &str)]| {
+        let emoji = codes
+            .iter()
+            .map(|(id, code)| {
+                Arc::new(EmojiRow {
+                    id: *id,
+                    shortcode: Arc::from(*code),
+                    url: Arc::from(""),
+                })
+            })
+            .collect();
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(session(), Rev(rev), vec![DeltaKind::EmojiChanged { emoji }]),
+                    cx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let mut row = (*fixtures::messages_with(fixtures::GENERAL, &["x"; 13])[12]).clone();
+    row.reactions = Arc::from(vec![Reaction {
+        emoji: Arc::from(":wave:"),
+        count: 2,
+        me: false,
+    }]);
+    let texts = ["x"; 13].map(|_| "both :WAVE: and :lost: and :nosuch:");
+    let with_text = fixtures::messages_with(fixtures::GENERAL, &texts);
+    row.content = with_text[12].content.clone();
+    row.rich = Arc::clone(&with_text[12].rich);
+    append(&models, &mut vcx, 2, Arc::new(row));
+    assert!(vcx.debug_bounds("emoji-layer").is_none(), "no emoji yet");
+    assert!(vcx.debug_bounds("emoji-picture").is_none());
+
+    set(&mut vcx, 3, &[(3, "wave"), (4, "lost")]);
+    assert!(drawn_soon(&mut vcx, "emoji-layer"), "in the message");
+    assert!(drawn_soon(&mut vcx, "emoji-picture"), "in the reaction");
+
+    set(&mut vcx, 4, &[(4, "lost")]);
+    assert!(vcx.debug_bounds("emoji-layer").is_none(), "text again");
+    assert!(vcx.debug_bounds("emoji-picture").is_none());
+    vcx.update(|_, cx| Tokio::shutdown(cx, std::time::Duration::from_secs(1)));
+}
+
 fn msg(n: i64) -> MessageId {
     MessageId::new(n).unwrap()
 }

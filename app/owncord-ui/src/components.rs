@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     ParentElement as _, Pixels, Position, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
+    StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, div, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
 
@@ -832,10 +832,31 @@ impl RenderOnce for ReplyLine {
 pub struct Chip {
     /// The emoji (a Unicode emoji or a custom `:shortcode:`).
     pub emoji: SharedString,
+    /// The picture of a custom emoji; without one the text shows.
+    pub picture: Option<crate::EmojiPicture>,
     /// How many reacted.
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
+}
+
+/// An emoji in a box of `side`: its picture (an empty box while it loads),
+/// or `text` when it has none.
+pub fn emoji_or_text(
+    picture: Option<crate::EmojiPicture>,
+    text: SharedString,
+    side: gpui::Pixels,
+) -> AnyElement {
+    match picture {
+        None => text.into_any_element(),
+        Some(crate::EmojiPicture::Loading) => div().flex_none().size(side).into_any_element(),
+        Some(crate::EmojiPicture::Ready(image)) => gpui::img(image)
+            .debug_selector(|| "emoji-picture".into())
+            .flex_none()
+            .size(side)
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element(),
+    }
 }
 
 /// Called with the index of the chip clicked.
@@ -925,7 +946,7 @@ impl RenderOnce for ReactionChips {
                                 .text_color(c.text_muted)
                         }
                     })
-                    .child(chip.emoji)
+                    .child(emoji_or_text(chip.picture, chip.emoji, px(18.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

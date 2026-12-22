@@ -16,12 +16,14 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, FontStyle, FontWeight, Hsla,
-    InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, FontStyle, FontWeight, Hsla,
+    InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderImage,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
+    StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::{
@@ -53,7 +55,49 @@ pub trait Resolve {
     fn channel_label(&self, id: ChannelId) -> Option<SharedString>;
     /// `<t:unix:style>` in the reader's time zone and region (UI-06).
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString;
+    /// The server emoji `:shortcode:` names; `None` when it names none, or
+    /// its picture will not load, and the text shows as typed.
+    fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
+        None
+    }
 }
+
+/// A server emoji's picture.
+#[derive(Clone)]
+pub enum EmojiPicture {
+    /// On its way: its place is kept empty.
+    Loading,
+    /// Ready to draw.
+    Ready(Arc<RenderImage>),
+}
+
+impl std::fmt::Debug for EmojiPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Loading => "Loading",
+            Self::Ready(_) => "Ready",
+        })
+    }
+}
+
+impl PartialEq for EmojiPicture {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Loading, Self::Loading) => true,
+            (Self::Ready(a), Self::Ready(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// A server emoji's side in message text, in ems (22 px at 16 px text, as
+/// the current client's `.custom-emoji`).
+pub const EMOJI_EMS: f32 = 1.375;
+
+/// What holds a server emoji's place in a line: no-break spaces, so a wrap
+/// never splits it, then a thin space, after which a line may break. About
+/// [`EMOJI_EMS`] wide (G-469).
+const EMOJI_PLACE: &str = "\u{a0}\u{a0}\u{a0}\u{a0}\u{2009}";
 
 /// What a click on link `ix` of `rich` may do, by the link policy
 /// (`owncord_text::link::check_link`). No host is trusted yet.
@@ -185,6 +229,8 @@ pub struct Span {
     pub link: bool,
     /// The spoiler hiding it, if any.
     pub spoiler: Option<u32>,
+    /// The server emoji drawn over it.
+    pub emoji: Option<EmojiPicture>,
     /// What a click does once any spoiler over it is open.
     pub action: Option<RichAction>,
 }
@@ -222,7 +268,14 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
             let mut text = String::new();
             let mut spans = Vec::new();
             for run in rich.block_runs(b) {
-                let (shown, chip, action) = resolve_run(rich, run, mentions, r);
+                let emoji = match &run.kind {
+                    RunKind::CustomEmoji { shortcode } => r.custom_emoji(shortcode),
+                    _ => None,
+                };
+                let (shown, chip, action) = match emoji {
+                    Some(_) => (EMOJI_PLACE.into(), None, None),
+                    None => resolve_run(rich, run, mentions, r),
+                };
                 if shown.is_empty() {
                     continue;
                 }
@@ -235,6 +288,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                     chip,
                     link: run.link.is_some() && chip.is_none(),
                     spoiler: run.spoiler,
+                    emoji,
                     action,
                 });
             }
@@ -326,8 +380,7 @@ fn resolve_run(
         RunKind::Timestamp { unix, style } => {
             (r.timestamp(*unix, *style), Some(Chip::Timestamp), None)
         }
-        // Custom emoji resolve against the emoji store with images (phase
-        // 2); unresolved, a shortcode shows its text.
+        // A shortcode that names no server emoji shows its text.
         _ => (raw(), None, None),
     }
 }
@@ -668,16 +721,17 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         })
         .collect();
     let text = StyledText::new(b.text.clone()).with_runs(runs);
+    let emoji = emoji_layer(ctx, b, text.layout().clone());
     let clickable: Vec<(Range<usize>, RichAction)> = b
         .spans
         .iter()
         .filter_map(|s| s.click(&ctx.revealed).map(|a| (s.range.clone(), a)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return text.into_any_element();
+        return with_layer(text, emoji);
     };
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
-    InteractiveText::new(
+    let text = InteractiveText::new(
         ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
             format!("text-{ix}").into(),
@@ -688,8 +742,87 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         if let Some(a) = actions.get(i) {
             on_action(a.clone(), window, cx);
         }
-    })
-    .into_any_element()
+    });
+    with_layer(text, emoji)
+}
+
+/// `text` with the emoji pictures over it.
+fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
+    match layer {
+        None => text.into_any_element(),
+        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
+    }
+}
+
+/// The server emoji of `b`, painted where the laid-out text keeps their
+/// places; `None` when there is none to paint. A closed spoiler hides its
+/// emoji.
+fn emoji_layer(ctx: &Ctx, b: &LaidBlock, layout: TextLayout) -> Option<AnyElement> {
+    let pictures: Vec<(Range<usize>, Arc<RenderImage>)> = b
+        .spans
+        .iter()
+        .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
+        .filter_map(|s| match &s.emoji {
+            Some(EmojiPicture::Ready(image)) => Some((s.range.clone(), Arc::clone(image))),
+            _ => None,
+        })
+        .collect();
+    if pictures.is_empty() {
+        return None;
+    }
+    let layer = canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            // The element's own text size: a heading's emoji are larger.
+            let side = window.text_style().font_size.to_pixels(window.rem_size()) * EMOJI_EMS;
+            for (range, image) in pictures {
+                let (Some(from), Some(to)) = (
+                    layout.position_for_index(range.start),
+                    layout.position_for_index(range.end),
+                ) else {
+                    continue;
+                };
+                // A line that wraps right after it ends on the next one.
+                let width = if to.y == from.y { to.x - from.x } else { side };
+                let side = side.min(width);
+                let origin = point(
+                    from.x + (width - side) / 2.,
+                    from.y + (layout.line_height() - side) / 2.,
+                );
+                let place = Bounds::new(origin, size(side, side));
+                let bounds = contain(place, &image);
+                drop(window.paint_image(place, bounds, Corners::default(), image, 0, false));
+            }
+        },
+    )
+    .size_full();
+    Some(
+        div()
+            .debug_selector(|| "emoji-layer".into())
+            .absolute()
+            .inset_0()
+            .child(layer)
+            .into_any_element(),
+    )
+}
+
+/// `image` as large as fits in `place`, centred, its shape kept.
+fn contain(place: Bounds<gpui::Pixels>, image: &RenderImage) -> Bounds<gpui::Pixels> {
+    let natural = image.size(0);
+    #[allow(clippy::cast_precision_loss)]
+    let (w, h) = (
+        natural.width.0.max(1) as f32,
+        natural.height.0.max(1) as f32,
+    );
+    let scale = (f32::from(place.size.width) / w).min(f32::from(place.size.height) / h);
+    let drawn = size(px(w * scale), px(h * scale));
+    Bounds::new(
+        point(
+            place.origin.x + (place.size.width - drawn.width) / 2.,
+            place.origin.y + (place.size.height - drawn.height) / 2.,
+        ),
+        drawn,
+    )
 }
 
 /// `blocks` with `label` appended as an [`Chip::Edited`] span.
@@ -701,6 +834,7 @@ pub fn with_edited(blocks: &[LaidBlock], label: &str) -> Vec<LaidBlock> {
         chip: Some(Chip::Edited),
         link: false,
         spoiler: None,
+        emoji: None,
         action: None,
     };
     let inline = out.last_mut().filter(|b| {
@@ -743,6 +877,54 @@ fn mix(a: Hsla, b: Hsla, p: f32) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `:wave:` is a server emoji whose picture is on its way.
+    struct Emoji;
+
+    impl Resolve for Emoji {
+        fn user(&self, id: UserId) -> Option<SharedString> {
+            NoResolve.user(id)
+        }
+        fn user_by_name(&self, name: &str, among: &[UserId]) -> Option<(UserId, SharedString)> {
+            NoResolve.user_by_name(name, among)
+        }
+        fn is_me(&self, _: UserId) -> bool {
+            false
+        }
+        fn role(&self, _: RoleId) -> Option<(SharedString, Option<Hsla>)> {
+            None
+        }
+        fn holds_role(&self, _: RoleId) -> bool {
+            false
+        }
+        fn channel_by_name(&self, _: &str) -> Option<ChannelId> {
+            None
+        }
+        fn channel_label(&self, _: ChannelId) -> Option<SharedString> {
+            None
+        }
+        fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
+            NoResolve.timestamp(unix, style)
+        }
+        fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
+            (shortcode == "wave").then_some(EmojiPicture::Loading)
+        }
+    }
+
+    #[test]
+    fn a_server_emoji_keeps_a_place_and_an_unknown_one_stays_text() {
+        let rich = owncord_text::parse("hi :wave: :nosuch:");
+        let blocks = lay_out(&rich, &Mentions::default(), &Emoji);
+        assert_eq!(blocks[0].text, format!("hi {EMOJI_PLACE} :nosuch:"));
+        let drawn: Vec<&Span> = blocks[0]
+            .spans
+            .iter()
+            .filter(|s| s.emoji.is_some())
+            .collect();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(&blocks[0].text[drawn[0].range.clone()], EMOJI_PLACE);
+        assert_eq!(drawn[0].action, None);
+    }
 
     struct Members;
 

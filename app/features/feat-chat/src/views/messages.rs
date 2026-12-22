@@ -28,7 +28,7 @@ use owncord_viewmodel::{
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
-use super::rich::{ChatResolve, NameIndex};
+use super::rich::{ChatResolve, NameIndex, physical};
 use super::shell::ServerShell;
 
 fn delivery(state: &RowState) -> Delivery {
@@ -49,6 +49,10 @@ pub(crate) fn time_text(label: TimeLabel) -> SharedString {
 
 /// Spoilers the reader opened, per message; one open window's worth.
 pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
+
+/// The side a server emoji's picture is decoded for, in points: a heading's
+/// (24 px text) is the largest a message draws.
+pub(super) const EMOJI_DECODE: f32 = 24. * owncord_ui::EMOJI_EMS;
 
 /// The names rows resolve; the shell swaps in a new index when they change.
 pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
@@ -105,16 +109,31 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
     })
 }
 
+/// The code of a `:shortcode:` reaction.
+fn shortcode(emoji: &str) -> Option<&str> {
+    emoji.strip_prefix(':')?.strip_suffix(':')
+}
+
 /// The reaction chips under `row`; a click toggles the viewer's reaction,
 /// and the + chip (when the viewer may react) opens the picker.
-fn reactions(row: &MessageRow, ix: usize, react: bool, ctx: &Rc<RowContext>) -> Option<AnyElement> {
+fn reactions(
+    row: &MessageRow,
+    ix: usize,
+    react: bool,
+    ctx: &Rc<RowContext>,
+    scale: f32,
+    cx: &App,
+) -> Option<AnyElement> {
     if row.reactions.is_empty() {
         return None;
     }
+    let names = Rc::clone(&ctx.names.borrow());
     let chips: Vec<Chip> = row
         .reactions
         .iter()
         .map(|r| Chip {
+            picture: shortcode(&r.emoji)
+                .and_then(|code| names.emoji_picture(code, physical(EMOJI_DECODE, scale), cx)),
             emoji: r.emoji.to_string().into(),
             count: r.count,
             mine: r.me,
@@ -259,6 +278,7 @@ fn row(
             index: &index,
             tz: ctx.models.read(cx).tz(),
             now: now_unix(),
+            emoji: Some((cx, physical(EMOJI_DECODE, window.scale_factor()))),
         };
         let view = RichTextView::new(
             ElementId::NamedInteger("message-body".into(), ix as u64),
@@ -385,7 +405,14 @@ fn row(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
                 toolbar,
             )
-            .footer(reactions(&r.row, ix, gates.react, ctx))
+            .footer(reactions(
+                &r.row,
+                ix,
+                gates.react,
+                ctx,
+                window.scale_factor(),
+                cx,
+            ))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),

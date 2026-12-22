@@ -47,6 +47,8 @@ pub enum ImageSource {
     },
     /// A link card's thumbnail.
     LinkCard(ImageHash),
+    /// One of the server's own emoji, by id.
+    Emoji(i64),
     /// An image on another site, fetched through the external-content
     /// broker; never kept on disk.
     External(Arc<str>),
@@ -103,6 +105,7 @@ impl ImageSource {
                 ))
             }
             Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
+            Self::Emoji(id) => Some(format!("e-{id}")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
@@ -113,6 +116,7 @@ impl ImageSource {
             Self::Attachment { id, thumb: true } => Some(format!("/api/v1/files/{id}/thumb")),
             Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
             Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
+            Self::Emoji(id) => Some(format!("/api/v1/emoji/{id}/image")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }

@@ -11,7 +11,7 @@ use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, ServerPolicies, SessionId,
+    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, EmojiRow, ServerPolicies, SessionId,
     SharedAccumulator, UserId, WindowKey,
 };
 
@@ -89,6 +89,8 @@ pub struct ViewModels {
     rosters: HashMap<SessionId, VoiceRoster>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
+    /// Each session's custom emoji.
+    emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -124,6 +126,7 @@ impl ViewModels {
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             policies: HashMap::new(),
+            emoji: HashMap::new(),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
@@ -146,6 +149,11 @@ impl ViewModels {
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
         self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
+    /// The custom emoji of `session`'s server; empty until they are read.
+    pub fn emoji(&self, session: SessionId) -> &[Arc<EmojiRow>] {
+        self.emoji.get(&session).map_or(&[], |e| &**e)
     }
 
     /// The time zone message times are shown in.
@@ -213,6 +221,7 @@ impl ViewModels {
         let mut voice = false;
         let mut names = false;
         let mut pins = false;
+        let mut emoji_set = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster } => {
@@ -261,6 +270,18 @@ impl ViewModels {
                         }
                     }
                 }
+                DeltaKind::EmojiChanged { emoji } => {
+                    self.emoji.insert(session, Arc::clone(emoji));
+                    emoji_set = true;
+                    // A shortcode in a message or a reaction turns into its
+                    // picture, or back into text.
+                    for (key, w) in &self.windows {
+                        w.update(cx, |w, _| w.redraw_all());
+                        if !touched.contains(key) {
+                            touched.push(*key);
+                        }
+                    }
+                }
                 DeltaKind::PinsChanged { channel } => {
                     self.pins.update(cx, |p, _| p.changed(session, *channel));
                     pins = true;
@@ -273,6 +294,7 @@ impl ViewModels {
                         cx.notify();
                     });
                     self.policies.remove(&session);
+                    self.emoji.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
@@ -326,7 +348,8 @@ impl ViewModels {
             out.tree |= self.refresh_voice(cx);
             self.refresh_moderation(cx);
         }
-        if out.tree {
+        // The tree's observers index the names rows show, emoji included.
+        if out.tree || emoji_set {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         if out.members {

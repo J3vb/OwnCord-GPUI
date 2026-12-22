@@ -7,9 +7,10 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{App, Hsla, SharedString};
-use owncord_client::types::{ChannelId, RoleId, UserId};
+use owncord_client::images::ImageState;
+use owncord_client::types::{ChannelId, RoleId, SessionId, UserId};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Resolve, Text, TimestampStyle};
+use owncord_ui::{EmojiPicture, Key, Resolve, Text, TimestampStyle};
 use owncord_viewmodel::{RelUnit, TimeZone, ViewModels, local_time, relative};
 
 /// What message bodies look up, indexed once per change of the names in
@@ -26,6 +27,9 @@ pub(crate) struct NameIndex {
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
+    session: Option<SessionId>,
+    /// The server's own emoji, by shortcode.
+    emoji: HashMap<Arc<str>, i64>,
 }
 
 impl NameIndex {
@@ -45,12 +49,34 @@ impl NameIndex {
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
         }
+        let session = m.tree.read(cx).session();
+        session.hash(&mut h);
+        for e in session.map(|s| m.emoji(s)).unwrap_or_default() {
+            (e.id, &*e.shortcode).hash(&mut h);
+        }
         h.finish()
     }
 
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The picture of the server emoji `shortcode` (without colons), decoded
+    /// for `side` physical pixels; `None` when the server has no such emoji
+    /// or its picture did not load.
+    pub(crate) fn emoji_picture(
+        &self,
+        shortcode: &str,
+        side: u32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        let id = *self.emoji.get(shortcode.to_lowercase().as_str())?;
+        match crate::Pictures::emoji(self.session?, id, side, cx) {
+            ImageState::Loading => Some(EmojiPicture::Loading),
+            ImageState::Ready(image) => Some(EmojiPicture::Ready(image)),
+            ImageState::Failed(_) => None,
+        }
     }
 
     /// The viewer.
@@ -79,9 +105,17 @@ impl NameIndex {
     pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);
         let members = m.members.read(cx);
+        let session = m.tree.read(cx).session();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
             me,
+            session,
+            emoji: session
+                .map(|s| m.emoji(s))
+                .unwrap_or_default()
+                .iter()
+                .map(|e| (Arc::clone(&e.shortcode), e.id))
+                .collect(),
             ..Self::default()
         };
         for member in members.members() {
@@ -124,6 +158,16 @@ pub(crate) struct ChatResolve<'a> {
     pub(crate) index: &'a NameIndex,
     pub(crate) tz: &'a TimeZone,
     pub(crate) now: i64,
+    /// Where server emoji pictures come from and the side they are decoded
+    /// for, in physical pixels; without it shortcodes show as text.
+    pub(crate) emoji: Option<(&'a App, u32)>,
+}
+
+/// `points` as physical pixels at `scale`.
+pub(crate) fn physical(points: f32, scale: f32) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px = (points * scale).ceil().clamp(1.0, 1024.0) as u32;
+    px
 }
 
 /// The username spellings `@token` may mean, as the current client tries
@@ -176,6 +220,11 @@ impl Resolve for ChatResolve<'_> {
 
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
         timestamp_text(unix, style, self.tz, self.now)
+    }
+
+    fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
+        let (cx, side) = self.emoji?;
+        self.index.emoji_picture(shortcode, side, cx)
     }
 }
 
@@ -263,6 +312,7 @@ mod tests {
             index: &index,
             tz: &TimeZone::UTC,
             now: 0,
+            emoji: None,
         };
         assert_eq!(r.user_by_name("bob.", &[]), None);
         assert_eq!(

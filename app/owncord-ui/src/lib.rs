@@ -36,7 +36,8 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
-    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
+    EMOJI_EMS, EmojiPicture, LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView,
+    link_to_open,
 };
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens, parse_hex};

@@ -1055,7 +1055,7 @@ impl Render for ServerShell {
         let right_panel = if searching {
             None
         } else {
-            super::pins::pins_panel(self, cx).or_else(|| {
+            super::pins::pins_panel(self, window.scale_factor(), cx).or_else(|| {
                 self.thread_panel
                     .read(cx)
                     .thread()
