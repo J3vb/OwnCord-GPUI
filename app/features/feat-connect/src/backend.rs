@@ -6,6 +6,7 @@
 use gpui::{App, SharedString, Task};
 use owncord_client::types::{ChannelId, FailureKind, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
+pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 
 /// What the form submits.
 #[derive(Debug)]
@@ -93,47 +94,6 @@ impl SavedFileNotice {
     #[must_use]
     pub fn blocks_sign_in(&self) -> bool {
         matches!(self, Self::PinsUnreadable(_))
-    }
-}
-
-/// A server the current client has saved, offered for import (UI-34).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportServer {
-    /// Its server key.
-    pub key: SharedString,
-    /// The name it has there.
-    pub name: SharedString,
-    /// Its address.
-    pub address: SharedString,
-}
-
-/// What an import did with one offered server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportRowState {
-    /// Added to the saved servers.
-    Imported,
-    /// Already saved here; left as it is.
-    AlreadyHere,
-    /// Not added (the list is full, or its file is not saved this run).
-    Skipped,
-}
-
-/// The result of an import, per offered server in offer order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportDone {
-    /// Each offered server and what happened to it.
-    pub rows: Vec<(ImportServer, ImportRowState)>,
-    /// Some trusted certificates or voice keys could not be read or kept.
-    pub pins_missed: bool,
-    /// How many settings came over from the current client.
-    pub settings: usize,
-}
-
-impl ImportDone {
-    /// How many rows are in `state`.
-    #[must_use]
-    pub fn count(&self, state: ImportRowState) -> usize {
-        self.rows.iter().filter(|(_, s)| *s == state).count()
     }
 }
 

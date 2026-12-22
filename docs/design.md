@@ -457,6 +457,11 @@ time, so the current client is also the reference for any state not drawn.
 - Done: "N servers imported, M already here", each row marked, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
+- In Settings > Advanced the entry is a row with an Import… button; pressing it
+  swaps the row for the same card inside the tab, and Not now or Done brings
+  the row back (picked 2026-12-22).
+
+![UI-34 in Settings](design/34E-import-in-settings.png)
 
 ## UI-35 Short messages (toasts)
 

@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use owncord_proto::UserId;
-use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
+use owncord_voice_api::{
+    DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, PeerVolume,
+};
 
 use super::backend::{
     Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
@@ -629,6 +631,7 @@ fn a_chosen_device_is_used_and_a_missing_one_falls_back_to_the_default() {
 fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     let rig = rig();
     let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
     a.select(&DeviceSelection {
         input: Some(id("mic-2")),
         output: Some(id("spk-2")),
@@ -664,6 +667,22 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     wait_until("back on the chosen mic", || {
         open_input(&rig).as_deref() == Some("mic-2")
     });
+    // Losing the chosen devices is told as a switch, once per lane; going
+    // back to the chosen one is not a loss.
+    let mut switched = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        if matches!(e, AudioEvent::Device(_)) {
+            switched.push(e);
+        }
+    }
+    assert_eq!(switched.len(), 2, "{switched:?}");
+    assert!(switched.iter().all(|e| matches!(
+        e,
+        AudioEvent::Device(DeviceReport {
+            status: DeviceStatus::Switched,
+            ..
+        })
+    )));
     drop(a);
     assert!(open_input(&rig).is_none() && open_output(&rig).is_none());
 }
@@ -686,7 +705,10 @@ fn no_device_that_opens_is_reported_once_and_tried_again_after_the_expiry() {
     wait_until("a failure report", || {
         matches!(
             events.try_recv(),
-            Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
+            Ok(AudioEvent::Device(DeviceReport {
+                kind: DeviceKind::AudioOutput,
+                status: DeviceStatus::Failed
+            }))
         )
     });
     let tries = || {
@@ -740,11 +762,35 @@ fn a_brief_failure_of_every_device_at_call_start_recovers_on_its_own() {
     }
     assert_eq!(
         seen.iter()
-            .filter(|e| matches!(e, AudioEvent::DeviceFailed(_)))
+            .filter(|e| matches!(
+                e,
+                AudioEvent::Device(DeviceReport {
+                    status: DeviceStatus::Failed,
+                    ..
+                })
+            ))
             .count(),
         2,
         "one report per lane: {seen:?}"
     );
+    // Once both have run for a while, both are reported working.
+    let mut working = seen.len() - 2;
+    wait_until("both reported working", || {
+        while let Ok(e) = events.try_recv() {
+            assert!(
+                matches!(
+                    e,
+                    AudioEvent::Device(DeviceReport {
+                        status: DeviceStatus::Working,
+                        ..
+                    })
+                ),
+                "{e:?}"
+            );
+            working += 1;
+        }
+        working == 2
+    });
 }
 
 /// The chosen output does not open while the default already plays: the
@@ -805,7 +851,7 @@ fn a_chosen_device_that_does_not_open_is_not_retried_every_follow_period() {
 }
 
 /// A stream that opens and then keeps stopping is reopened with a growing
-/// delay, then given up for the default, with one report.
+/// delay, then given up for the default, with one report of the switch.
 #[test]
 fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     let rig = rig();
@@ -844,11 +890,43 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS);
     assert!(matches!(
         events.try_recv(),
-        Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
+        Ok(AudioEvent::Device(DeviceReport {
+            kind: DeviceKind::AudioOutput,
+            status: DeviceStatus::Switched
+        }))
     ));
     assert!(events.try_recv().is_err(), "reported once");
     std::thread::park_timeout(FOLLOW_EVERY + CHECK_EVERY);
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS, "given up");
+}
+
+/// With no output device at all the report says so, and one that is plugged
+/// in is reported working once it has played for a while.
+#[test]
+fn a_missing_output_is_reported_and_then_working_once_plugged_in() {
+    let rig = rig();
+    let spare = std::mem::take(&mut rig.lock().unwrap().outputs);
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.start_call();
+    let mut next = |what: &str| {
+        let mut got = None;
+        wait_until(what, || {
+            if let Ok(AudioEvent::Device(r)) = events.try_recv() {
+                got = Some(r);
+            }
+            got.is_some()
+        });
+        got.unwrap()
+    };
+    let report = |status| DeviceReport {
+        kind: DeviceKind::AudioOutput,
+        status,
+    };
+    assert_eq!(next("missing"), report(DeviceStatus::Missing));
+    rig.lock().unwrap().outputs = spare;
+    assert_eq!(next("working"), report(DeviceStatus::Working));
+    assert!(open_output(&rig).is_some());
 }
 
 /// An underrun is counted and the stream runs on; a lost device ends it.
@@ -926,7 +1004,7 @@ fn between_calls_a_device_list_request_is_still_answered() {
     assert!(rig.lock().unwrap().opened.is_empty(), "nothing opened");
 }
 
-/// The device thread is gone: the engine is told once.
+/// The device thread is gone: the engine is told once per call.
 #[test]
 fn a_device_thread_that_stopped_is_reported() {
     let rig = rig();
@@ -938,15 +1016,24 @@ fn a_device_thread_that_stopped_is_reported() {
         let _ = a.devices();
         matches!(
             events.try_recv(),
-            Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
+            Ok(AudioEvent::Device(DeviceReport {
+                kind: DeviceKind::AudioOutput,
+                status: DeviceStatus::Failed
+            }))
         )
     });
     assert!(matches!(
         events.try_recv(),
-        Ok(AudioEvent::DeviceFailed(DeviceKind::AudioInput))
+        Ok(AudioEvent::Device(DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status: DeviceStatus::Failed
+        }))
     ));
-    a.start_call();
+    let _ = a.devices();
     assert!(events.try_recv().is_err(), "reported once");
+    // A new call is told again: its user has not seen it.
+    a.start_call();
+    assert!(events.try_recv().is_ok() && events.try_recv().is_ok());
 }
 
 /// Capture on a 44.1 kHz device: 10 ms there becomes whole 48 kHz frames.

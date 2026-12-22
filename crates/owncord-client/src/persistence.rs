@@ -1,10 +1,11 @@
 //! The app's saved state on disk (section 11): certificate pins
 //! (`pins.json`), saved servers (`profiles.json`), voice peer pins
 //! (`identity_pins.json`, [`PeerPinStore`]), notification choices
-//! (`notifications.json`, [`NotifyChoices`]) and settings (`settings.json`,
+//! (`notifications.json`, [`NotifyChoices`]), call volumes
+//! (`peer_volumes.json`, [`PeerVolumeStore`]) and settings (`settings.json`,
 //! [`Persistence::attach_settings`]), loaded at start and written through
-//! one [`PersistWriter`]. Settings changes wait [`SETTINGS_DEBOUNCE`] so a
-//! slider drag writes the file once.
+//! one [`PersistWriter`]. Settings and volume changes wait
+//! [`SETTINGS_DEBOUNCE`] so a slider drag writes the file once.
 //!
 //! The stores call their sinks with their write lock held; a sink encodes
 //! the document and leaves the bytes in a slot per file (a newer change
@@ -24,8 +25,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PersistWriter, PinFile, ProfileFile,
-    SettingsFile, WriterHandle,
+    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistWriter, PinFile,
+    ProfileFile, SettingsFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -34,6 +35,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
+use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
 use crate::voice_identity::PeerPinStore;
@@ -128,12 +130,13 @@ impl ProfileSink for DocSink<ProfileFile> {
 /// that time join the same write (section 11.2).
 pub const SETTINGS_DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// Saves `settings.json`: the store's sink keeps the newest values and wakes
-/// a task that writes them [`SETTINGS_DEBOUNCE`] later; the quit step writes
-/// what is still waiting.
-struct SettingsSaver {
-    doc: Mutex<DocFile<SettingsFile>>,
-    pending: Mutex<Option<Map<String, Value>>>,
+/// Saves a file a slider can change many times a second (`settings.json`,
+/// `peer_volumes.json`): the store's sink keeps the newest value and wakes a
+/// task that writes it [`SETTINGS_DEBOUNCE`] later; the quit step writes what
+/// is still waiting.
+struct DebouncedSaver<T: owncord_persist::Document> {
+    doc: Mutex<DocFile<T>>,
+    pending: Mutex<Option<T>>,
     wake: Notify,
     outbox: Arc<Outbox>,
     /// The quit step ran: later changes stay in memory and the debounce
@@ -141,14 +144,35 @@ struct SettingsSaver {
     stopped: AtomicBool,
 }
 
-impl SettingsSaver {
-    /// Encodes the waiting values, if any, and leaves the bytes for the
+impl<T: owncord_persist::Document + Send + 'static> DebouncedSaver<T> {
+    /// A saver of `doc` and its debounce task, on the current runtime.
+    fn spawn(doc: DocFile<T>, outbox: &Arc<Outbox>) -> Arc<Self> {
+        let saver = Arc::new(Self {
+            doc: Mutex::new(doc),
+            pending: Mutex::new(None),
+            wake: Notify::new(),
+            outbox: Arc::clone(outbox),
+            stopped: AtomicBool::new(false),
+        });
+        tokio::spawn(debounce(Arc::clone(&saver)));
+        saver
+    }
+
+    fn changed(&self, value: T) {
+        if self.stopped.load(Ordering::Acquire) {
+            return;
+        }
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+        self.wake.notify_one();
+    }
+
+    /// Encodes the waiting value, if any, and leaves the bytes for the
     /// writer. The document lock is held throughout, so a flush that runs
     /// at quit waits for one already encoding and its bytes are in the
     /// outbox before the writer is told to stop.
     fn flush(&self) {
         let mut doc = self.doc.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(global) = self
+        let Some(value) = self
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -156,10 +180,10 @@ impl SettingsSaver {
         else {
             return;
         };
-        doc.value.global = global;
+        doc.value = value;
         match doc.encode() {
             Ok(bytes) => self.outbox.put(doc.path().to_owned(), bytes),
-            Err(e) => tracing::warn!(error = %e, "settings could not be encoded"),
+            Err(e) => tracing::warn!(error = %e, "a saved file could not be encoded"),
         }
     }
 
@@ -171,17 +195,21 @@ impl SettingsSaver {
     }
 }
 
-impl SettingsSink for SettingsSaver {
+impl SettingsSink for DebouncedSaver<SettingsFile> {
     fn settings_changed(&self, saved: &Map<String, Value>) {
-        if self.stopped.load(Ordering::Acquire) {
-            return;
-        }
-        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved.clone());
-        self.wake.notify_one();
+        self.changed(SettingsFile {
+            global: saved.clone(),
+        });
     }
 }
 
-async fn debounce_settings(saver: Arc<SettingsSaver>) {
+impl PeerVolumeSink for DebouncedSaver<PeerVolumeFile> {
+    fn volumes_changed(&self, file: &PeerVolumeFile) {
+        self.changed(file.clone());
+    }
+}
+
+async fn debounce<T: owncord_persist::Document + Send + 'static>(saver: Arc<DebouncedSaver<T>>) {
     loop {
         saver.wake.notified().await;
         if saver.stopped.load(Ordering::Acquire) {
@@ -247,7 +275,12 @@ pub struct Persistence {
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
-    settings_saver: Option<Arc<SettingsSaver>>,
+    settings_saver: Option<Arc<DebouncedSaver<SettingsFile>>>,
+    /// How loud each person is played, for
+    /// `ClientHandle::set_peer_volumes`.
+    pub peer_volumes: Arc<PeerVolumeStore>,
+    /// `None` when they are not saved this run.
+    volumes_saver: Option<Arc<DebouncedSaver<PeerVolumeFile>>>,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -275,6 +308,8 @@ impl Persistence {
             layout: (LayoutFile::default(), None),
             settings: Map::new(),
             settings_saver: None,
+            peer_volumes: Arc::default(),
+            volumes_saver: None,
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -330,9 +365,7 @@ impl Persistence {
         }
         let (settings, settings_saver) =
             load_settings(paths.settings_file(), &outbox, &mut problems);
-        if let Some(saver) = &settings_saver {
-            tokio::spawn(debounce_settings(Arc::clone(saver)));
-        }
+        let (peer_volumes, volumes_saver) = load_peer_volumes(&paths.peer_volumes_file(), &outbox);
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
@@ -343,6 +376,8 @@ impl Persistence {
             layout,
             settings,
             settings_saver,
+            peer_volumes: Arc::new(peer_volumes),
+            volumes_saver,
             stop: Some(stop),
             disk: Some((paths, writer)),
             problems,
@@ -401,11 +436,15 @@ impl Persistence {
         let stop = self.stop.clone();
         let peer_pins = Arc::clone(&self.peer_pins);
         let settings = self.settings_saver.clone();
+        let volumes = self.volumes_saver.clone();
         async move {
             let Some(stop) = stop else { return };
-            // Settings still inside their debounce wait go out now.
+            // Changes still inside their debounce wait go out now.
             if let Some(settings) = settings {
                 settings.finish();
+            }
+            if let Some(volumes) = volumes {
+                volumes.finish();
             }
             // A failure is counted and logged by the store; the pins stay
             // in memory and the stop goes on.
@@ -562,7 +601,10 @@ fn load_settings(
     path: PathBuf,
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
-) -> (Map<String, Value>, Option<Arc<SettingsSaver>>) {
+) -> (
+    Map<String, Value>,
+    Option<Arc<DebouncedSaver<SettingsFile>>>,
+) {
     let doc = match SettingsFile::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
@@ -581,14 +623,30 @@ fn load_settings(
         problems.push(problem(SavedDoc::Settings, LoadIssue::Newer, path));
         return (global, None);
     }
-    let saver = Arc::new(SettingsSaver {
-        doc: Mutex::new(doc),
-        pending: Mutex::new(None),
-        wake: Notify::new(),
-        outbox: Arc::clone(outbox),
-        stopped: AtomicBool::new(false),
-    });
-    (global, Some(saver))
+    (global, Some(DebouncedSaver::spawn(doc, outbox)))
+}
+
+/// The saved call volumes. A file that does not load is left as it is:
+/// everyone plays at the default, and changes last for this run only. Not
+/// one of [`Persistence::problems`]: a call still works without it.
+fn load_peer_volumes(
+    path: &std::path::Path,
+    outbox: &Arc<Outbox>,
+) -> (PeerVolumeStore, Option<Arc<DebouncedSaver<PeerVolumeFile>>>) {
+    let doc = match PeerVolumeFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "saved volumes not loaded; the file is left as it is");
+            return (PeerVolumeStore::default(), None);
+        }
+    };
+    let file = doc.value.clone();
+    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
+        .then(|| DebouncedSaver::spawn(doc, outbox));
+    let sink = saver
+        .as_ref()
+        .map(|s| Arc::clone(s) as Arc<dyn PeerVolumeSink>);
+    (PeerVolumeStore::new(file, sink), saver)
 }
 
 async fn forward(
@@ -874,6 +932,44 @@ mod tests {
 
     fn theme(name: &str) -> crate::SettingValue {
         crate::SettingValue::Text(Arc::from(name))
+    }
+
+    /// Edge case: a volume dragged right before quit is saved for the next
+    /// run; a file from a newer version is used and left as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_volume_changed_just_before_quit_is_saved() {
+        use owncord_voice_api::PeerVolume;
+        let dir = Scratch::new("volumes");
+        let root = PersistRoot::At(dir.path().to_owned());
+        {
+            let p = Persistence::open(&root);
+            let volumes = p.peer_volumes.server("chat.example.org");
+            for percent in [90, 70, 30] {
+                volumes.set(uid(7), PeerVolume::new(percent));
+            }
+            p.stop().await;
+        }
+        let path = AppPaths::from_root(dir.path()).peer_volumes_file();
+        {
+            let p = Persistence::open(&root);
+            let volumes = p.peer_volumes.server("chat.example.org");
+            assert_eq!(volumes.get(uid(7)).percent(), 30);
+            p.stop().await;
+        }
+        let newer = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"version\":1", "\"version\":9")
+            .replace("\"version\": 1", "\"version\": 9");
+        assert!(newer.contains('9'));
+        std::fs::write(&path, &newer).unwrap();
+        {
+            let p = Persistence::open(&root);
+            let volumes = p.peer_volumes.server("chat.example.org");
+            assert_eq!(volumes.get(uid(7)).percent(), 30);
+            volumes.set(uid(7), PeerVolume::new(10));
+            p.stop().await;
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
     }
 
     /// Edge case: a change made inside the debounce wait, right before

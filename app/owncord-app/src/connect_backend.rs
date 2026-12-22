@@ -258,6 +258,14 @@ impl ClientConnect {
         }
     }
 
+    /// Removes the pictures kept on this PC, of every account
+    /// (Settings > Advanced). `false` when a file could not be removed.
+    pub fn clear_image_cache(&self, cx: &mut App) -> gpui::Task<bool> {
+        let (client, paths) = (self.client.clone(), self.paths.clone());
+        cx.background_executor()
+            .spawn(async move { client.clear_image_cache(paths.as_ref()) })
+    }
+
     /// Logs out of `session` (UI-17): this account's remembered password
     /// and Auto connect for its server are cleared first, so no later
     /// launch signs in with them, then the session is torn down as a

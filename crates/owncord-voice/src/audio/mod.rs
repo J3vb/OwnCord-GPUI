@@ -28,7 +28,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::UserId;
-use owncord_voice_api::{DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
+use owncord_voice_api::{DeviceInfo, DeviceReport, DeviceSelection, PeerVolume};
 use tokio::sync::mpsc;
 
 pub use capture::{CaptureStage, FrameSink, PassThrough};
@@ -49,12 +49,12 @@ pub enum AudioEvent {
     /// The voice gate's verdict on the microphone changed (`None`: no gate
     /// runs, so this client has no speaking verdict of its own).
     Ring(Option<bool>),
-    /// No device of this kind can be used (none listed, none opens, or its
-    /// stream keeps stopping), or the device thread is gone (sent for both
-    /// kinds). Sent once; devices are tried again as they are listed anew,
-    /// 15 s later while nothing plays, when the selection changes or when
-    /// the next call starts.
-    DeviceFailed(DeviceKind),
+    /// Capture or playout failed, moved to another device because its own
+    /// went away, or works again. Sent once per change within a call; a
+    /// failed one is tried again as devices are listed anew, 15 s later,
+    /// when the selection changes or when the next call starts. When the
+    /// device thread is gone, both kinds are sent as failed.
+    Device(DeviceReport),
 }
 
 /// What the engine learned about remote media: diagnostics and tests, never

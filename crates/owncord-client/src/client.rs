@@ -33,7 +33,7 @@ use owncord_core::{
     SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
     WallClock, Warm, WindowKey, new_request_id,
 };
-use owncord_persist::BlobCache;
+use owncord_persist::{AppPaths, BlobCache};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
@@ -51,10 +51,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
+use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
-use crate::voice::{OwnershipMap, VoiceOrchestrator};
+use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
@@ -350,6 +351,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The saved call volumes; for this run only until set.
+    peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
     /// Content from other sites (D-159): one partition per session in
@@ -472,6 +475,7 @@ impl Client {
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
+            peer_volumes: Mutex::default(),
             servers,
             broker: Arc::new(Broker::new()),
             #[cfg(test)]
@@ -685,6 +689,27 @@ impl ClientHandle {
         self.inner.engine.devices()
     }
 
+    /// Removes the pictures kept on disk: those of the live sessions, whose
+    /// caches stay open, and those of every other account under `paths`.
+    /// Pictures already on screen stay in memory. Reports whether every
+    /// file went. Blocking file I/O: call it off the UI thread.
+    pub fn clear_image_cache(&self, paths: Option<&AppPaths>) -> bool {
+        let live: Vec<Arc<BlobCache>> = lock(&self.inner.registry)
+            .sessions
+            .values()
+            .filter_map(|e| e.blobs.clone())
+            .collect();
+        let mut all = true;
+        for blobs in &live {
+            all &= blobs.clear();
+        }
+        if let Some(paths) = paths {
+            // Every folder, also a live one: its cache may have closed since.
+            all &= owncord_persist::clear_blob_folders(paths);
+        }
+        all
+    }
+
     /// The voice orchestrator (diagnostics and tests).
     pub fn voice(&self) -> Arc<VoiceOrchestrator> {
         Arc::clone(&self.inner.voice)
@@ -804,9 +829,15 @@ impl ClientHandle {
             // Registered and routed before the entry is visible, so a
             // teardown always finds both. Lock order: registry, then the
             // orchestrator's state (never the reverse).
+            let volumes = params
+                .server
+                .as_ref()
+                .map_or_else(ServerVolumes::in_memory, |s| {
+                    lock(&inner.peer_volumes).server(s.key().as_str())
+                });
             inner
                 .voice
-                .register(id, session.handle(), params.identity_public_key);
+                .register(id, session.handle(), params.identity_public_key, volumes);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
             if let Some(server) = params.server {
                 // Visible to the engine before any join can name the session.
@@ -910,6 +941,12 @@ impl ClientHandle {
     /// start). Sessions connected before it is set get no call security.
     pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
         *lock(&self.inner.peer_pins) = Some(pins);
+    }
+
+    /// Sets the saved call volumes that sessions connected from now on use;
+    /// call it once at start.
+    pub fn set_peer_volumes(&self, volumes: Arc<PeerVolumeStore>) {
+        *lock(&self.inner.peer_volumes) = volumes;
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -1653,7 +1690,7 @@ impl ClientHandle {
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the
-    /// held call and every later call of the session.
+    /// held call and every later call on that server.
     ///
     /// # Errors
     ///
@@ -1665,6 +1702,16 @@ impl ClientHandle {
         volume: PeerVolume,
     ) -> Result<(), ClientError> {
         self.inner.voice.set_peer_volume(session, user, volume)
+    }
+
+    /// The playback volume of `user` on `session`'s server.
+    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
+        self.inner.voice.peer_volume(session, user)
+    }
+
+    /// What the user has to be told about voice; `None` when taken before.
+    pub fn take_voice_notices(&self) -> Option<mpsc::Receiver<VoiceNotice>> {
+        self.inner.voice.take_notices()
     }
 
     /// The UI pump applied the `SessionEnded` barrier of `session`.

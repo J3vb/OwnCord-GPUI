@@ -10,22 +10,23 @@ use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, DeviceSelection, DisconnectReason, E2eeFailure, EngineState, KeyRole,
-    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
-    VoiceOwner, VoiceToken,
+    OutboundSignal, VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOutputSender, VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use zeroize::Zeroizing;
 
 use super::SessionServers;
 use super::ring::RingAnnouncer;
+use super::speakers::Speakers;
 use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PcmStream, PublishFailed, RemoteAudio,
-    RoomConnector, RoomRequest, RoomSignal, SlotKey, signal_url,
+    RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter, signal_url,
 };
 
 /// Codecs this engine announces it decodes.
@@ -38,6 +39,9 @@ pub(crate) const MAX_JOIN_TRIES: u32 = 4;
 
 /// How long a room must stay up before a loss starts a fresh retry budget.
 pub(crate) const STABLE_AFTER: Duration = Duration::from_secs(30);
+
+/// How often the call's statistics are read and sent.
+pub(crate) const STATS_EVERY: Duration = Duration::from_secs(2);
 
 /// Wait before the n-th retry (n from 1): 1 s, 2 s, 4 s.
 pub(crate) fn retry_delay(n: u32) -> Duration {
@@ -58,7 +62,28 @@ enum Media {
         events: mpsc::Receiver<RoomSignal>,
         since: Instant,
         audio: LiveAudio,
+        stats: LiveStats,
     },
+}
+
+/// The statistics of a live room.
+struct LiveStats {
+    meter: StatsMeter,
+    /// The next reading; `None` while one runs.
+    due: Option<Instant>,
+    /// Ends a running reading with the room.
+    stop: DropGuard,
+}
+
+impl LiveStats {
+    fn new(stop: &CancellationToken) -> Self {
+        let now = Instant::now();
+        Self {
+            meter: StatsMeter::new(now),
+            due: Some(now + STATS_EVERY),
+            stop: stop.child_token().drop_guard(),
+        }
+    }
 }
 
 /// The microphone of a live room.
@@ -147,6 +172,10 @@ impl LiveRoom {
         self.0.as_ref().map(|r| r.publish_microphone())
     }
 
+    fn counters(&self) -> Option<BoxFuture<Option<RoomCounters>>> {
+        self.0.as_ref().map(|r| r.counters())
+    }
+
     /// Closes the room; the room stays inside until the close has finished.
     async fn close(mut self) {
         if let Some(room) = &self.0 {
@@ -188,6 +217,8 @@ struct Call {
     /// The voice gate's verdict (`None`: no gate runs).
     verdict: Option<bool>,
     ring: RingAnnouncer,
+    /// Who speaks in the call.
+    speakers: Speakers,
     /// Failed microphone publishes in a row in the current room.
     publish_tries: u32,
 }
@@ -235,6 +266,11 @@ enum Done {
     Published {
         id: u64,
         result: Result<Box<dyn LocalMic>, PublishFailed>,
+    },
+    /// A reading of room `id`'s counters ended.
+    Counted {
+        id: u64,
+        counters: Option<RoomCounters>,
     },
     Closed,
 }
@@ -364,6 +400,8 @@ impl EngineTask {
             }
             VoiceDirective::Signal { owner, event } => {
                 if self.current(&owner) {
+                    self.note_members(&event);
+                    self.speaking().await;
                     for input in self.inputs(event) {
                         self.feed(input).await;
                     }
@@ -404,6 +442,13 @@ impl EngineTask {
             } => {
                 if self.current(&owner) {
                     self.audio.set_volume(user, volume);
+                }
+            }
+            VoiceDirective::SetPeerVolumes { owner, volumes } => {
+                if self.current(&owner) {
+                    for (user, volume) in volumes.iter() {
+                        self.audio.set_volume(*user, *volume);
+                    }
                 }
             }
             VoiceDirective::SetDevices(devices) => self.audio.select(&devices),
@@ -469,12 +514,41 @@ impl EngineTask {
             deafened: true,
             verdict: None,
             ring: RingAnnouncer::default(),
+            speakers: Speakers::new(security.me),
             publish_tries: 0,
         });
         self.audio.start_call();
         self.audio.set_muted(true);
         self.audio.set_deafened(true);
         self.feed(Input::JoinStarted { role }).await;
+    }
+
+    /// Keeps the speaking rings in step with the call's members and what
+    /// they report for themselves.
+    fn note_members(&mut self, event: &VoiceInboundEvent) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let channel = call.owner.channel;
+        let speakers = &mut call.speakers;
+        match event {
+            VoiceInboundEvent::State(p) if p.channel == channel => speakers.member(p),
+            VoiceInboundEvent::State(p) => speakers.left(p.user),
+            VoiceInboundEvent::Left { channel: c, user } if *c == channel => speakers.left(*user),
+            VoiceInboundEvent::Roster {
+                channel: c,
+                participants,
+            }
+            | VoiceInboundEvent::Resync {
+                channel: c,
+                participants,
+                ..
+            } if *c == channel => speakers.roster(participants),
+            VoiceInboundEvent::Speaking { user, speaking } => {
+                speakers.report(*user, *speaking, Instant::now());
+            }
+            _ => {}
+        }
     }
 
     /// The machine inputs of one signalling event for the current call.
@@ -686,6 +760,7 @@ impl EngineTask {
                 self.join_if_due();
             }
             Done::Published { id, result } => self.published(id, result).await,
+            Done::Counted { id, counters } => self.counted(id, counters).await,
             Done::Joined { id, result } => {
                 let current = self
                     .call
@@ -726,7 +801,9 @@ impl EngineTask {
             events,
             since: Instant::now(),
             audio: LiveAudio::default(),
+            stats: LiveStats::new(&self.stop),
         };
+        call.speakers.reset();
         call.was_live = true;
         let owner = call.owner;
         let secured = call.secured;
@@ -832,7 +909,7 @@ impl EngineTask {
                 // Told once per run of failures.
                 if tries == 1 {
                     let owner = call.owner;
-                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
+                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Microphone))
                         .await;
                 }
             }
@@ -864,7 +941,7 @@ impl EngineTask {
     }
 
     /// Sends the ring report the call has not heard (`repeat`: the repeat
-    /// timer fired).
+    /// timer fired), and the call's speakers when this changed them.
     async fn ring(&mut self, repeat: bool) {
         let Some(call) = self.call.as_mut() else {
             return;
@@ -874,9 +951,81 @@ impl EngineTask {
         if let Some(speaking) = call.ring.update(state, Instant::now(), repeat) {
             self.emit(
                 owner,
-                VoiceOutputKind::Frame(owncord_voice_api::OutboundSignal::Speak(speaking)),
+                VoiceOutputKind::Frame(OutboundSignal::Speak(speaking)),
             )
             .await;
+        }
+        self.speaking().await;
+    }
+
+    /// Tells the client who speaks now, when that changed. Only while in the
+    /// room: outside it nobody is heard.
+    async fn speaking(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if !matches!(call.media, Media::Live { .. }) {
+            return;
+        }
+        let (own, muted) = (call.ring_state(), call.mic_muted());
+        let owner = call.owner;
+        if let Some(lit) = call.speakers.update(own, muted, Instant::now()) {
+            self.emit(owner, VoiceOutputKind::Speaking(lit)).await;
+        }
+    }
+
+    // ── Statistics ──────────────────────────────────────────────────────────
+
+    /// Starts reading the live room's counters when that is due.
+    fn count_if_due(&mut self) {
+        let Some(Call {
+            media: Media::Live {
+                id, room, stats, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if stats.due.is_none_or(|at| at > Instant::now()) {
+            return;
+        }
+        stats.due = None;
+        let Some(counters) = room.counters() else {
+            return;
+        };
+        let id = *id;
+        let stop = stats.stop.token().clone();
+        self.work.spawn(async move {
+            let counters = tokio::select! {
+                c = AssertUnwindSafe(counters).catch_unwind() => c.unwrap_or(None),
+                () = stop.cancelled() => None,
+            };
+            Done::Counted { id, counters }
+        });
+    }
+
+    /// A reading ended: the statistics go out, and the next one is planned.
+    async fn counted(&mut self, id: u64, counters: Option<RoomCounters>) {
+        let Some(Call {
+            owner,
+            media: Media::Live {
+                id: live, stats, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if *live != id {
+            return;
+        }
+        let now = Instant::now();
+        stats.due = Some(now + STATS_EVERY);
+        if let Some(counters) = counters {
+            let owner = *owner;
+            let stats = stats.meter.next(counters, now);
+            self.emit(owner, VoiceOutputKind::Stats(stats)).await;
         }
     }
 
@@ -888,10 +1037,9 @@ impl EngineTask {
                     self.ring(false).await;
                 }
             }
-            AudioEvent::DeviceFailed(_) => {
+            AudioEvent::Device(report) => {
                 if let Some(owner) = self.call.as_ref().map(|c| c.owner) {
-                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
-                        .await;
+                    self.emit(owner, VoiceOutputKind::Device(report)).await;
                 }
             }
         }
@@ -1010,6 +1158,15 @@ impl EngineTask {
             Some(RoomSignal::E2ee { user, ok, state }) => {
                 return self.e2ee_state(id, user, ok, state);
             }
+            Some(RoomSignal::Speakers(users)) => {
+                if self.is_live_room(id)
+                    && let Some(call) = self.call.as_mut()
+                {
+                    call.speakers.detected(&users, Instant::now());
+                    self.speaking().await;
+                }
+                return;
+            }
             other => other,
         };
         let Some(call) = self.call.as_mut() else {
@@ -1021,9 +1178,14 @@ impl EngineTask {
         let owner = call.owner;
         let secured = call.secured;
         match signal {
-            Some(RoomSignal::Reconnecting) => self.state(owner, EngineState::Reconnecting).await,
+            Some(RoomSignal::Reconnecting) => {
+                call.speakers.reset();
+                self.state(owner, EngineState::Reconnecting).await;
+            }
             Some(RoomSignal::Reconnected) => {
+                call.speakers.reset();
                 self.state(owner, EngineState::Connected { secured }).await;
+                self.speaking().await;
             }
             Some(RoomSignal::Removed) => {
                 if let Some(owner) = self.end() {
@@ -1051,6 +1213,7 @@ impl EngineTask {
                 RoomSignal::RemoteAudio(_)
                 | RoomSignal::RemoteAudioEnded { .. }
                 | RoomSignal::RemoteAudioRefused { .. }
+                | RoomSignal::Speakers(_)
                 | RoomSignal::E2ee { .. },
             ) => {}
         }
@@ -1081,11 +1244,16 @@ impl EngineTask {
             } => *retry_at,
             _ => None,
         };
+        let live = match &call.media {
+            Media::Live { stats, .. } => [stats.due, call.speakers.deadline()],
+            _ => [None, None],
+        };
         machine
             .into_iter()
             .chain(backoff)
             .chain(call.ring.deadline())
             .chain(publish)
+            .chain(live.into_iter().flatten())
             .min()
     }
 
@@ -1116,6 +1284,8 @@ impl EngineTask {
         if ring_due {
             self.ring(true).await;
         }
+        self.speaking().await;
+        self.count_if_due();
         self.publish_if_due(false);
     }
 

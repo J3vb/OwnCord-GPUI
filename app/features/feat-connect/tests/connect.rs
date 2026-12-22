@@ -41,7 +41,7 @@ struct Fake {
     choices: RefCell<Vec<(bool, bool, bool)>>,
     auto: RefCell<Option<String>>,
     /// The current client's servers the import offers.
-    offer: Vec<ImportServer>,
+    offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
 }
 
@@ -144,7 +144,7 @@ impl ConnectBackend for Shared {
         self.0.auto.borrow_mut().take()
     }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
-        Task::ready(self.0.offer.clone())
+        Task::ready(self.0.offer.borrow().clone())
     }
     fn import_answered(&self) -> bool {
         self.0.answered.get()
@@ -155,6 +155,7 @@ impl ConnectBackend for Shared {
         let rows = self
             .0
             .offer
+            .borrow()
             .iter()
             .map(|o| {
                 let state = if servers.iter().any(|s| s.key == o.key.as_ref()) {
@@ -830,9 +831,11 @@ fn card(view: &Entity<ConnectView>, vcx: &mut VisualTestContext) -> ImportCard {
 #[gpui::test]
 fn a_first_start_offers_the_import_once_and_the_link_brings_it_back(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake {
-        offer: (0..7)
-            .map(|i| offered(&format!("s{i}.example"), &format!("Server {i}")))
-            .collect(),
+        offer: RefCell::new(
+            (0..7)
+                .map(|i| offered(&format!("s{i}.example"), &format!("Server {i}")))
+                .collect(),
+        ),
         ..Fake::default()
     });
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
@@ -872,7 +875,7 @@ fn a_first_start_offers_the_import_once_and_the_link_brings_it_back(cx: &mut Tes
 #[gpui::test]
 fn saved_servers_keep_the_card_closed_but_leave_the_link(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake {
-        offer: vec![offered("home.example", "Home")],
+        offer: RefCell::new(vec![offered("home.example", "Home")]),
         ..Fake::default()
     });
     fake.servers
@@ -903,7 +906,7 @@ fn saved_servers_keep_the_card_closed_but_leave_the_link(cx: &mut TestAppContext
 #[gpui::test]
 fn an_import_keeps_a_typed_form(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake {
-        offer: vec![offered("home.example", "Home")],
+        offer: RefCell::new(vec![offered("home.example", "Home")]),
         ..Fake::default()
     });
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
@@ -916,4 +919,39 @@ fn an_import_keeps_a_typed_form(cx: &mut TestAppContext) {
     });
     assert_eq!(host.as_ref(), "typed.example");
     assert_eq!(selected, None);
+}
+
+/// The screen is kept while a server is open: servers imported in Settings
+/// meanwhile are listed when it shows again, and the answered card is gone.
+#[gpui::test]
+fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        offer: RefCell::new(vec![offered("home.example", "Home")]),
+        ..Fake::default()
+    });
+    fake.health
+        .borrow_mut()
+        .insert("home.example:8443".into(), ServerHealth::Unreachable);
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(card(&view, &mut vcx), ImportCard::Offer);
+    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    navigator.update(&mut vcx, |n, cx| {
+        n.open_server(session());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx));
+    // A server added in the current client since the start.
+    fake.offer.borrow_mut().push(offered("new.example", "New"));
+    navigator.update(&mut vcx, |n, cx| {
+        n.show_connect();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
+    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
+    assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
+    let offer = vcx.read_entity(&view, |v, _| v.import_offer().len());
+    assert_eq!(offer, 2, "the offer lists what an import would take now");
 }

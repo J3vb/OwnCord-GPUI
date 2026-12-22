@@ -6,6 +6,7 @@
 //! Tabs appear only once their page works (no dead UI).
 
 pub mod actions;
+pub mod advanced;
 pub mod keybinds;
 pub mod notifications;
 mod notify_lists;
@@ -23,6 +24,7 @@ use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
+use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use window::SettingsWindow;
@@ -81,6 +83,18 @@ pub trait SettingsActions: 'static {
     /// Cuts the sound `id` of [`Self::play_sound`]; one that ended is left
     /// alone.
     fn stop_sound(&self, id: u64, cx: &mut App);
+
+    /// Reads the current client's saved servers off the UI thread (UI-34);
+    /// empty when it is not on this PC or has none.
+    fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>>;
+
+    /// Imports what [`Self::import_offer`] last read; `None` when there is
+    /// nothing to import.
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone>;
+
+    /// Removes the pictures kept on this PC, of every account. `false`
+    /// when a file could not be removed.
+    fn clear_image_cache(&self, cx: &mut App) -> Task<bool>;
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;

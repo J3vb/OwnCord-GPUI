@@ -20,6 +20,7 @@ use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
+use owncord_proto::UserId;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
-    RemoteAudio, RoomConnector, RoomRequest, RoomSignal, identity_user,
+    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal, identity_user, stats,
 };
 use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
@@ -39,6 +40,9 @@ pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The longest publishing the microphone may take.
 pub(crate) const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The longest reading the room's counters may take.
+pub(crate) const COUNTERS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Joins LiveKit rooms through the pinned signalling clients.
 #[derive(Debug, Default, Clone, Copy)]
@@ -218,10 +222,14 @@ async fn forward(
     provider: KeyProvider,
     send: Arc<SendSlot>,
 ) {
+    let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
         let signal = match event {
             RoomEvent::Reconnecting => RoomSignal::Reconnecting,
-            RoomEvent::Reconnected => RoomSignal::Reconnected,
+            RoomEvent::Reconnected => {
+                flags.reconnected(speaking(&room));
+                RoomSignal::Reconnected
+            }
             RoomEvent::Disconnected { reason } => classify(reason),
             RoomEvent::LocalTrackPublished { .. } => {
                 send.apply(None, |slot| use_slot(&room, &provider, slot));
@@ -258,6 +266,12 @@ async fn forward(
                     })
                 }
             }
+            // The event lists only the speakers of the update at hand, not
+            // everyone still speaking (G-610): the participants know.
+            RoomEvent::ActiveSpeakersChanged { speakers } => {
+                let named: Vec<_> = speakers.iter().map(|p| p.identity().to_string()).collect();
+                RoomSignal::Speakers(flags.speakers(&named, speaking(&room)))
+            }
             RoomEvent::E2eeStateChanged { participant, state } => {
                 let (ok, name) = e2ee_state(state);
                 RoomSignal::E2ee {
@@ -274,6 +288,45 @@ async fn forward(
         if tx.send(signal).await.is_err() {
             return;
         }
+    }
+}
+
+/// The identity of every participant whose speaking flag is set.
+fn speaking(room: &Room) -> Vec<String> {
+    let local = room.local_participant();
+    let me = local.is_speaking().then(|| local.identity().to_string());
+    room.remote_participants()
+        .values()
+        .filter(|p| p.is_speaking())
+        .map(|p| p.identity().to_string())
+        .chain(me)
+        .collect()
+}
+
+/// Reads the participants' speaking flags, which the SDK keeps over a
+/// reconnect although a "stopped" update sent meanwhile never came: a flag
+/// from before it counts again once an update names its participant (G-610).
+#[derive(Debug, Default)]
+struct SpeakingFlags {
+    stale: Vec<String>,
+}
+
+impl SpeakingFlags {
+    /// The room reconnected with these flags set.
+    fn reconnected(&mut self, speaking: Vec<String>) {
+        self.stale = speaking;
+    }
+
+    /// The users who speak after an update that names `named` as speaking
+    /// and leaves the flags of `speaking` set.
+    fn speakers(&mut self, named: &[String], speaking: Vec<String>) -> Vec<UserId> {
+        self.stale
+            .retain(|id| speaking.contains(id) && !named.contains(id));
+        speaking
+            .iter()
+            .filter(|id| !self.stale.contains(id))
+            .filter_map(|id| identity_user(id))
+            .collect()
     }
 }
 
@@ -397,6 +450,19 @@ impl MediaRoom for LiveKitRoom {
         })
     }
 
+    fn counters(&self) -> BoxFuture<Option<RoomCounters>> {
+        let room = self.room.clone();
+        Box::pin(async move {
+            let reports = tokio::time::timeout(COUNTERS_TIMEOUT, room.get_stats())
+                .await
+                .ok()?
+                .ok()?;
+            let mut all = reports.publisher_stats;
+            all.extend(reports.subscriber_stats);
+            Some(stats::read(&all))
+        })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let forward = self.take_forward();
         let room = self.room.clone();
@@ -466,6 +532,23 @@ impl Drop for LiveKitRoom {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_speaking_flag_from_before_a_reconnect_counts_once_named_again() {
+        let ids = |users: &[i64]| -> Vec<String> {
+            users.iter().map(|u| format!("user-{u}:join")).collect()
+        };
+        let users = |set: Vec<UserId>| -> Vec<i64> { set.into_iter().map(|u| u.get()).collect() };
+        let mut flags = SpeakingFlags::default();
+        assert_eq!(users(flags.speakers(&ids(&[2]), ids(&[2, 3]))), [2, 3]);
+        // 2 and 3 were speaking when the connection dropped.
+        flags.reconnected(ids(&[2, 3]));
+        assert_eq!(users(flags.speakers(&ids(&[4]), ids(&[2, 3, 4]))), [4]);
+        assert_eq!(users(flags.speakers(&ids(&[3]), ids(&[2, 3, 4]))), [3, 4]);
+        // 2 is reported silent, then speaks.
+        assert_eq!(users(flags.speakers(&[], ids(&[3]))), [3]);
+        assert_eq!(users(flags.speakers(&ids(&[2]), ids(&[2, 3]))), [2, 3]);
+    }
 
     async fn given_up_after(stopping: bool) -> Duration {
         let (cancel, stop) = (CancellationToken::new(), CancellationToken::new());

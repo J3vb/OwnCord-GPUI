@@ -30,6 +30,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
+use crate::advanced::AdvancedState;
 use crate::keybinds;
 use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -60,7 +61,7 @@ enum Leave {
 /// The settings window.
 pub struct SettingsWindow {
     models: Entity<ViewModels>,
-    actions: Rc<dyn SettingsActions>,
+    pub(crate) actions: Rc<dyn SettingsActions>,
     search: TextField,
     focus: FocusHandle,
     overlay: Entity<OverlayHost>,
@@ -83,6 +84,8 @@ pub struct SettingsWindow {
     privacy_focus: [[FocusHandle; 2]; 2],
     /// Each blocked user's Unblock button.
     block_focus: HashMap<UserId, FocusHandle>,
+    /// Advanced.
+    pub(crate) advanced: AdvancedState,
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -178,6 +181,7 @@ impl SettingsWindow {
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
+            advanced: AdvancedState::default(),
             profile,
             was_open: false,
             _subscriptions: subs,
@@ -198,6 +202,7 @@ impl SettingsWindow {
         self.search.set_value("", window, cx);
         self.reload_devices(cx);
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
+        self.read_import_offer(cx);
         self.sync_profile(window, cx);
     }
 
@@ -210,6 +215,7 @@ impl SettingsWindow {
         // Asked again on the next visit: another device may have changed it.
         self.privacy_gen += 1;
         self.privacy = PrivacyState::default();
+        self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
         }
@@ -407,7 +413,7 @@ impl SettingsWindow {
         BUILT
             .iter()
             .copied()
-            .filter(|t| pages::matches(*t, &q))
+            .filter(|t| pages::matches(*t, &q) || self.advanced.matches(*t, &q))
             .collect()
     }
 
@@ -1639,6 +1645,7 @@ impl SettingsWindow {
                 .collect(),
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Keybinds => keybinds_page(cx),
+            SettingsTab::Advanced => self.advanced_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {
                 let tiles = self.theme_tiles(window, cx).into_any_element();
