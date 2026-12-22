@@ -18,8 +18,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
+    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -285,6 +285,26 @@ pub trait ChatActions: 'static {
         request: DmRequestId,
         how: Dismissal,
         done: DmDone,
+        cx: &mut App,
+    );
+
+    /// Runs one page of a message search in `session` (UI-32). The task
+    /// resolves with the page or why it failed; dropping it gives the
+    /// request up. The shell drops replies of searches it has replaced.
+    fn search(
+        &self,
+        session: SessionId,
+        request: SearchRequest,
+        cx: &mut App,
+    ) -> gpui::Task<Result<SearchPage, SearchFailure>>;
+
+    /// Shows `window` around `message` (a search hit); the shell opens the
+    /// channel first. The message list flashes it when it arrives.
+    fn jump_to_message(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+        message: MessageId,
         cx: &mut App,
     );
 }
