@@ -3,6 +3,7 @@
 //! how a server treats such content, and a link to an image shown as a
 //! picture (UI-18) once it may load.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -20,8 +21,9 @@ use owncord_viewmodel::embeds::{LoadPress, load_press};
 use owncord_viewmodel::media_layout::{self, MAX_HEIGHT, MAX_WIDTH};
 
 use super::group_dialogs::{frame, help, present};
-use super::pictures::picture_box;
+use super::pictures::{OnOpen, picture_box};
 use super::shell::ServerShell;
+use super::viewer::{Opener, Target};
 use crate::{ExternalContent, Pictures};
 
 /// One item from another site under a message: the Load button while it is
@@ -34,13 +36,18 @@ pub(super) fn external_image(
     url: &Arc<str>,
     host: &str,
     shell: &WeakEntity<ServerShell>,
+    opener: &dyn Fn() -> Opener,
     scale: f32,
     cx: &mut App,
 ) -> AnyElement {
     if ExternalContent::concealed(key, url, cx) {
         load_button(key, (row, ix), url, host, shell)
     } else {
-        picture(session, (row, ix), url, scale, cx)
+        let open = {
+            let (opener, target) = (opener(), Target::External(Arc::clone(url)));
+            Rc::new(move |w: &mut Window, cx: &mut App| opener.open(&target, w, cx)) as OnOpen
+        };
+        picture(session, (row, ix), url, scale, open, cx)
     }
 }
 
@@ -125,20 +132,28 @@ fn logical_size((pw, ph): (i32, i32), (bw, bh): (u32, u32), scale: f32) -> (u32,
     (logical(pw), logical(ph))
 }
 
+/// The box, in physical pixels, an image link's picture is decoded for:
+/// the single-picture box (420 x 320).
+pub(super) fn decode_box(scale: f32) -> (u32, u32) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px_of = |v: f32| (v * scale).ceil().clamp(1.0, 16_384.0) as u32;
+    (px_of(MAX_WIDTH), px_of(MAX_HEIGHT))
+}
+
 /// The picture of an admitted image link. Its size is known only once it
 /// is decoded, so it is decoded to fit the single-picture box (420 x 320)
 /// and, until then, reserves the box of a picture of unknown size
-/// (320 x 240, as an attachment without dimensions does).
+/// (320 x 240, as an attachment without dimensions does). A click opens
+/// the viewer (`open`).
 fn picture(
     session: SessionId,
     (row, ix): (usize, usize),
     url: &Arc<str>,
     scale: f32,
+    open: OnOpen,
     cx: &mut App,
 ) -> AnyElement {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let px_of = |v: f32| (v * scale).ceil().clamp(1.0, 16_384.0) as u32;
-    let (w, h) = (px_of(MAX_WIDTH), px_of(MAX_HEIGHT));
+    let (w, h) = decode_box(scale);
     let state = Pictures::external(session, url, w, h, cx);
     let shown = match &state {
         ImageState::Ready(image) => {
@@ -167,6 +182,11 @@ fn picture(
             ObjectFit::Contain,
             ElementId::NamedInteger(format!("external-retry-{ix}").into(), row as u64),
             move |cx| Pictures::retry_external(session, &url, w, h, cx),
+            Some((
+                ElementId::NamedInteger(format!("external-open-{ix}").into(), row as u64),
+                format!("external-open-{row}-{ix}"),
+                open,
+            )),
             cx,
         ))
         .into_any_element()

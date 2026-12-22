@@ -32,8 +32,11 @@ use owncord_viewmodel::{
 use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
+use super::search_panel::SearchMode;
 use crate::ChatActions;
-use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
+use crate::actions::{
+    FocusMessageSearch, FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers,
+};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
@@ -85,6 +88,10 @@ pub struct ServerShell {
     /// The top bar's search field and its picked result (UI-09).
     pub(crate) search: TextField,
     pub(crate) search_pick: usize,
+    /// What Enter in the field does (Ctrl+K jumps, Ctrl+F searches).
+    pub(crate) search_mode: super::search_panel::SearchMode,
+    /// The message search results, in the right panel while open (UI-32).
+    pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     pub(crate) names: Names,
@@ -125,6 +132,8 @@ pub struct ServerShell {
     pub(crate) confirm_session: Option<SessionId>,
     /// The external-content dialog last opened (UI-21).
     pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
+    /// The image viewer, while it is open (UI-22).
+    pub(crate) viewer: Option<gpui::WeakEntity<super::viewer::ImageViewer>>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -192,7 +201,10 @@ impl ServerShell {
                 }
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
-                FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
+                FieldEvent::Submit => match this.search_mode {
+                    SearchMode::Jump => this.open_jump(this.search_pick, window, cx),
+                    SearchMode::Messages => this.submit_message_search(window, cx),
+                },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
                     cx.notify();
@@ -385,6 +397,8 @@ impl ServerShell {
             search,
             search_pick: 0,
             names,
+            search_mode: SearchMode::Jump,
+            search_panel: None,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
@@ -393,6 +407,7 @@ impl ServerShell {
             overlay: cx.new(OverlayHost::new),
             confirm: None,
             consent: None,
+            viewer: None,
             confirm_session: None,
             typing,
             offline,
@@ -501,6 +516,20 @@ impl ServerShell {
                 });
                 channel = Some(first);
             }
+        }
+        if self
+            .search_panel
+            .as_ref()
+            .is_some_and(|p| Some(p.session) != session)
+        {
+            self.search_panel = None;
+        }
+        // Pins or a thread opened over the results take their place.
+        let nav = navigator.read(cx);
+        if self.search_panel.is_some()
+            && (nav.pins_channel().is_some() || nav.thread_panel().is_some())
+        {
+            self.replace_search_panel(window, cx);
         }
         let target = session.zip(channel);
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
@@ -901,6 +930,25 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // With the results open the toggle shows the member list instead,
+        // also one that was hidden before the search.
+        if self.search_panel.is_some() {
+            self.replace_search_panel(window, cx);
+            if Self::fold(window) != Fold::Wide {
+                self.members_overlay = true;
+                self.sidebar_overlay = false;
+            } else {
+                let navigator = self.models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if n.side_panel().is_none() {
+                        n.toggle_side_panel();
+                        cx.notify();
+                    }
+                });
+            }
+            cx.notify();
+            return;
+        }
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
@@ -940,9 +988,14 @@ impl ServerShell {
             // The input method's own Escape: it ended the composition only.
             return;
         }
+        let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
         if self.close_reaction_picker(window, cx) {
             cx.stop_propagation();
-        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
+        {
+            if search_overlay {
+                self.close_search_panel(window, cx);
+            }
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;
@@ -995,14 +1048,23 @@ impl Render for ServerShell {
             .read(cx)
             .side_panel()
             .is_some();
-        let pins_panel = super::pins::pins_panel(self, cx).or_else(|| {
-            self.thread_panel
-                .read(cx)
-                .thread()
-                .map(|_| self.thread_panel.clone().into_any_element())
-        });
-        let members_in_layout = fold == Fold::Wide && side_panel && pins_panel.is_none();
-        let (pins_docked, pins_over) = match pins_panel {
+        let searching = self.search_panel.is_some();
+        // One panel at a time on the right: the search results, else the
+        // pins or a thread, else the members.
+        let right_panel = if searching {
+            None
+        } else {
+            super::pins::pins_panel(self, cx).or_else(|| {
+                self.thread_panel
+                    .read(cx)
+                    .thread()
+                    .map(|_| self.thread_panel.clone().into_any_element())
+            })
+        };
+        let search_in_layout = fold == Fold::Wide && searching;
+        let members_in_layout =
+            fold == Fold::Wide && side_panel && !searching && right_panel.is_none();
+        let (pins_docked, pins_over) = match right_panel {
             Some(p) if fold == Fold::Wide => (Some(p), None),
             p => (None, p),
         };
@@ -1024,6 +1086,9 @@ impl Render for ServerShell {
             .on_action(cx.listener(Self::toggle_members))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.focus_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
+                this.focus_message_search(window, cx);
             }))
             .on_key_down(cx.listener(Self::close_overlays))
             .relative()
@@ -1055,6 +1120,17 @@ impl Render for ServerShell {
                                 .debug_selector(|| "pins-overlay".into())
                                 .right(t.space.s2)
                                 .child(p),
+                        )
+                    })
+                    .when(search_in_layout, |d| {
+                        d.child(super::search_panel::search_panel(self, cx))
+                    })
+                    .when(searching && !search_in_layout, |d| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "search-overlay".into())
+                                .right(t.space.s2)
+                                .child(super::search_panel::search_panel(self, cx)),
                         )
                     })
                     .when(self.members_overlay, |d| {
@@ -1191,6 +1267,17 @@ mod tests {
             _: &mut gpui::App,
         ) {
         }
+        fn search(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::SearchRequest,
+            _: &mut gpui::App,
+        ) -> gpui::Task<
+            Result<owncord_client::types::SearchPage, owncord_client::types::SearchFailure>,
+        > {
+            gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
+        }
+        fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did
