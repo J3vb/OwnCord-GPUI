@@ -29,7 +29,8 @@ use gpui::{
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
 use owncord_text::{
-    BlockKind, HeadingLevel, LinkForm, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
+    BlockKind, HeadingLevel, LinkForm, ListMarker, MAX_BLOCKS, RichText, Run, RunKind, Style,
+    TimestampStyle,
 };
 
 use crate::selectable::{Selectable, ends_a_selection};
@@ -629,8 +630,8 @@ struct Ctx {
     jumbo: bool,
 }
 
-/// The block orders one body can use; blocks past them share the last.
-const BLOCK_ORDERS: u64 = 256;
+/// The block orders one body can use: one for each block it may have.
+const BLOCK_ORDERS: u64 = (MAX_BLOCKS as u64).next_power_of_two();
 
 /// The text the mouse selected, when all of it is in the body drawn with
 /// [`RichTextView::selectable`]`(order)`.

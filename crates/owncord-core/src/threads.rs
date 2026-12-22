@@ -15,6 +15,7 @@ use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo};
 use owncord_proto::{ChannelId, MessageId, UserId};
 
 use crate::delta::DeltaKind;
+use crate::rows::clean_name;
 
 /// What the user asked to do to a thread.
 #[derive(Clone, PartialEq, Eq)]
@@ -185,7 +186,7 @@ impl ThreadRow {
         Self {
             id: t.id,
             parent: t.parent_id,
-            name: Arc::from(t.name.as_str()),
+            name: clean_name(&t.name),
             owner: t.owner_id,
             starter: t.starter_message_id,
             archived: t.archived,

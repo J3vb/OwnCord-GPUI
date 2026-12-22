@@ -24,6 +24,8 @@ use owncord_proto::payloads::{DmRequest, DmRequestItem, DmRequestPreview, DmRequ
 use owncord_proto::{ChannelId, DmRequestId, MessageId, UserId};
 use owncord_text::RichText;
 
+use crate::rows::clean_name;
+
 use crate::rows::rich_of;
 
 /// Who sent a request. The sender's avatar is not kept on purpose: it can
@@ -43,8 +45,8 @@ impl RequestSender {
     fn from_wire(s: &DmRequestSender) -> Self {
         Self {
             id: s.id,
-            username: Arc::from(s.username.as_str()),
-            display_name: Arc::from(s.display_name.as_str()),
+            username: clean_name(&s.username),
+            display_name: clean_name(&s.display_name),
         }
     }
 }

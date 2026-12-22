@@ -17,6 +17,7 @@ use owncord_proto::{
     ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
 };
 
+use owncord_text::is_blank;
 use tokio::time::Instant;
 
 use crate::blocks::{BlockRead, BlockState};
@@ -27,8 +28,8 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CardOffer, ChannelRow, DmRow, Mentions, MessageKey, MessageRow, ReplyRef, RowState,
-    UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, MAX_ROW_ATTACHMENTS, MAX_ROW_MENTIONS, Mentions,
+    MessageKey, MessageRow, ReplyRef, RowState, UnreadRow, capped, clean_name,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -304,12 +305,12 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.mentions = Mentions {
         everyone: e.mentions_everyone,
         here: e.mentions_here,
-        users: e.mentions.as_slice().into(),
-        roles: e.mention_roles.as_slice().into(),
+        users: capped(&e.mentions, MAX_ROW_MENTIONS),
+        roles: capped(&e.mention_roles, MAX_ROW_MENTIONS),
     };
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
-        row.attachments = list.as_slice().into();
+        row.attachments = capped(list, MAX_ROW_ATTACHMENTS);
     }
     if let Some(call) = &e.call {
         row.call = Some(Arc::new(call.clone()));
@@ -517,8 +518,8 @@ impl DomainState {
             // From the frame itself: the member list may not hold the
             // signed-in user (an empty or older `ready`).
             me.name = match &u.display_name {
-                Some(Some(n)) if !n.trim().is_empty() => Arc::from(n.as_str()),
-                Some(_) => Arc::from(u.username.as_str()),
+                Some(Some(n)) if !is_blank(&clean_name(n)) => clean_name(n),
+                Some(_) => clean_name(&u.username),
                 None => self
                     .members
                     .get(u.user_id)
