@@ -13,10 +13,11 @@ use gpui::{App, Context, Global, Task, Window};
 use owncord_client::event_log::{Event, EventLog};
 use owncord_client::platform::{ErrorFile, memory_mib};
 
-/// How often the UI thread says that it runs.
-const BEAT: Duration = Duration::from_secs(1);
+/// How often the UI thread says that it runs. Each wakes an idle app, also
+/// one in the tray: no more often than [`FROZEN`] needs.
+const BEAT: Duration = Duration::from_secs(2);
 /// How often the watching thread looks.
-const LOOK: Duration = Duration::from_millis(500);
+const LOOK: Duration = Duration::from_secs(2);
 /// Without a beat for this long, the window hangs.
 const FROZEN: Duration = Duration::from_secs(3);
 /// When this much time of day passed between two looks, the computer slept.

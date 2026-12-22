@@ -577,3 +577,26 @@ fn an_unreadable_message_in_a_page_is_not_taken_as_deleted() {
     s.finish_fetch(t, &[p], true, true, Rev(2));
     assert_eq!(ids(&s), [1, 2, 3]);
 }
+
+/// The view holds the same rows as the recent cache, so it is told what the
+/// cache trims or drops.
+#[test]
+fn a_hidden_window_trimmed_or_dropped_tells_the_view() {
+    let gone = |d: &[DeltaKind]| {
+        d.iter()
+            .filter_map(|d| match d {
+                DeltaKind::MessagesUnloaded { window, keys } if *window == w() => Some(keys.len()),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    let mut s = opened(1_000, 300);
+    let trimmed = s.mark_stale(w(), &[]);
+    assert_eq!(gone(&trimmed), 300 - CACHED_ROWS);
+    for c in 10..=10 + i64::try_from(CACHED_WINDOWS).unwrap() {
+        s.open_window(WindowKey(ChannelId::new(c).unwrap()), false);
+    }
+    let dropped = s.mark_stale(w(), &[]);
+    assert!(s.window(w()).is_none());
+    assert_eq!(gone(&dropped), CACHED_ROWS);
+}

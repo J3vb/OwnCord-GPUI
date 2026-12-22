@@ -79,6 +79,11 @@ impl gpui::Global for FocusLost {}
 
 /// Notes when `window`, the main one, loses the focus.
 pub fn watch_focus(window: &mut gpui::Window, cx: &mut gpui::Context<crate::shell::AppShell>) {
+    feat_chat::set_pictures_in_view(window.is_visible(), cx);
+    cx.observe_window_visibility(window, |_, visibility, _, cx| {
+        feat_chat::set_pictures_in_view(visibility.is_visible(), cx);
+    })
+    .detach();
     cx.observe_window_activation(window, |_, window, cx| {
         if !window.is_window_active() {
             note_focus_lost(cx);
@@ -374,6 +379,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
         // Not `MainWindow::opened`: only the step below may quit, so a
         // recovery secret that holds it is asked about.
         cx.set_global(MainWindow::default());
+        feat_chat::set_pictures_in_view(false, cx);
     }
     if main || cx.windows().is_empty() {
         // Later: the closed window lets go of what it showed first.

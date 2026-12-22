@@ -109,6 +109,13 @@ struct Index {
     entries: HashMap<String, Meta>,
 }
 
+/// What the one writer at a time knows.
+#[derive(Debug, Default)]
+struct Writing {
+    /// The folder was made owner-only since the cache opened.
+    restricted: bool,
+}
+
 /// One account's blob cache. Methods do blocking file I/O: call them off
 /// the async threads.
 #[derive(Debug)]
@@ -118,7 +125,7 @@ pub struct BlobCache {
     index: Mutex<Index>,
     /// Held across a write, so reads never wait on a disk sync and
     /// [`BlobCache::close`] waits for a write under way.
-    writing: Mutex<()>,
+    writing: Mutex<Writing>,
 }
 
 impl BlobCache {
@@ -183,7 +190,7 @@ impl BlobCache {
             dir,
             cap,
             index: Mutex::new(index),
-            writing: Mutex::new(()),
+            writing: Mutex::default(),
         })
     }
 
@@ -240,19 +247,25 @@ impl BlobCache {
         if !valid_blob_key(key) || size > MAX_BLOB_BYTES || size > self.cap / 8 {
             return Ok(());
         }
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.lock().open {
             return Ok(());
         }
         // `close` waits on `writing`, so the folder cannot be removed
         // between this check and the write.
+        // Restricting walks the whole folder on Windows: once is enough,
+        // and again when the folder had to be made anew.
+        let made = !self.dir.is_dir();
         std::fs::create_dir_all(&self.dir).map_err(io_err(&self.dir))?;
-        owncord_platform::restrict_to_owner(&self.dir).map_err(|source| {
-            PersistError::Permissions {
-                file: crate::error::file_name(&self.dir),
-                source,
-            }
-        })?;
+        if made || !writing.restricted {
+            owncord_platform::restrict_to_owner(&self.dir).map_err(|source| {
+                PersistError::Permissions {
+                    file: crate::error::file_name(&self.dir),
+                    source,
+                }
+            })?;
+            writing.restricted = true;
+        }
         write_atomic(&self.path(key), bytes)?;
         let mut index = self.lock();
         index.tick = index.tick.saturating_add(1);
