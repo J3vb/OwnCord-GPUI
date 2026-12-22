@@ -1477,6 +1477,44 @@ pub enum Key {
     LinkNoPackets,
     /// Before the totals.
     LinkSession,
+    /// The Room Info block's title (UI-66): `{name}`, in capitals.
+    RoomInfoTitle,
+    /// The row of how many people are in it.
+    RoomInfoUsers,
+    /// People in a channel with a limit: `{count}`, `{max}`.
+    RoomInfoUsersOf,
+    /// The row of the microphone's sound.
+    RoomInfoAudio,
+    /// The server's name for the least data.
+    RoomInfoAudioLow,
+    /// The server's name for the default sound.
+    RoomInfoAudioMedium,
+    /// The server's name for the best sound.
+    RoomInfoAudioHigh,
+    /// A bit rate: `{kbps}`.
+    RoomInfoKbps,
+    /// No sound setting came.
+    RoomInfoNotKnown,
+    /// The row of how the call is secured.
+    RoomInfoSecurity,
+    /// The call has no end-to-end encryption.
+    RoomInfoUnsecured,
+    /// The row of the connection's quality.
+    RoomInfoQuality,
+    /// Lost audio: `{percent}`.
+    RoomInfoLoss,
+    /// No quality yet.
+    RoomInfoNotMeasured,
+    /// The row of who shows what.
+    RoomInfoStreams,
+    /// Nobody shows anything.
+    RoomInfoNoStreams,
+    /// Somebody's screen: `{name}`.
+    RoomInfoScreen,
+    /// Somebody's camera: `{name}`.
+    RoomInfoCamera,
+    /// The user among the streams.
+    RoomInfoYou,
     /// A voice participant a moderator muted (UI-56).
     ParticipantMutedByModerator,
     /// A voice participant a moderator deafened.
@@ -3146,6 +3184,25 @@ fn english(key: Key) -> &'static str {
         Key::LinkPackets => "{count} packets",
         Key::LinkNoPackets => "no packets",
         Key::LinkSession => "This session",
+        Key::RoomInfoTitle => "INFO \u{b7} {name}",
+        Key::RoomInfoUsers => "Users",
+        Key::RoomInfoUsersOf => "{count} / {max}",
+        Key::RoomInfoAudio => "Audio",
+        Key::RoomInfoAudioLow => "Low",
+        Key::RoomInfoAudioMedium => "Medium",
+        Key::RoomInfoAudioHigh => "High",
+        Key::RoomInfoKbps => "{kbps} kbps",
+        Key::RoomInfoNotKnown => "Not known",
+        Key::RoomInfoSecurity => "Security",
+        Key::RoomInfoUnsecured => "Unsecured",
+        Key::RoomInfoQuality => "Quality",
+        Key::RoomInfoLoss => "{percent}% loss",
+        Key::RoomInfoNotMeasured => "Not measured",
+        Key::RoomInfoStreams => "Streams",
+        Key::RoomInfoNoStreams => "None",
+        Key::RoomInfoScreen => "{name} \u{b7} screen",
+        Key::RoomInfoCamera => "{name} \u{b7} camera",
+        Key::RoomInfoYou => "You",
         Key::QualityGood => "Good",
         Key::QualityFair => "Fair",
         Key::QualityPoor => "Poor",

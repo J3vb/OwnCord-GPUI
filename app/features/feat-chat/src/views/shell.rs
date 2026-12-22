@@ -157,6 +157,8 @@ pub struct ServerShell {
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
+    /// The Room Info block under the member list (UI-66).
+    pub(crate) room_info: Entity<super::room_info::RoomInfoView>,
     /// The held call in the bottom bar of the narrow layout.
     pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
     /// The top bar's ping.
@@ -411,6 +413,10 @@ impl ServerShell {
             let models = models.clone();
             cx.new(|cx| super::ping::PingView::new(models, cx))
         };
+        let room_info = {
+            let models = models.clone();
+            cx.new(|cx| super::room_info::RoomInfoView::new(models, cx))
+        };
         // The user bar's mic and deafen follow the user's own controls and
         // a moderator's mute or deafen; nothing else of the call shows here.
         let voice = models.read(cx).voice.clone();
@@ -488,6 +494,7 @@ impl ServerShell {
             thread_panel,
             pending_thread: None,
             voice_panel,
+            room_info,
             voice_strip,
             ping,
             rooms: super::voice_rooms::Rooms::default(),

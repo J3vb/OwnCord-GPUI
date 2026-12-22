@@ -1,5 +1,5 @@
 //! The connection of a call in the whole window: the card over the voice
-//! panel (UI-66).
+//! panel and the Room Info block (UI-66).
 
 #![allow(
     clippy::unwrap_used,
@@ -17,9 +17,9 @@ use gpui::{
     AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_app::shell::AppShell;
-use owncord_client::types::{CallStatus, SessionId};
+use owncord_client::types::{CallStatus, SessionId, VoiceQuality};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{CallQuality, StreamKind, TimeZone, ViewModels, fixtures};
 
 const CARD: &str = "connection-card";
 
@@ -94,7 +94,7 @@ fn a_click_on_the_ping_opens_and_closes_the_card(cx: &mut TestAppContext) {
     rig.vcx.simulate_keystrokes("escape");
     assert!(rig.at(CARD).is_none());
     rig.click("voice-ping");
-    rig.click("member-list");
+    rig.click("member-rows");
     assert!(rig.at(CARD).is_none());
 }
 
@@ -120,4 +120,46 @@ fn the_card_goes_with_the_call(cx: &mut TestAppContext) {
     rig.measure(&[30]);
     assert!(rig.at("voice-ping").is_some());
     assert!(rig.at(CARD).is_none());
+}
+
+#[gpui::test]
+fn room_info_stands_under_the_member_list_during_a_call(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    let (session, models) = (SessionId::new(1).unwrap(), rig.models.clone());
+    (rig.vcx).update(|_, cx| fixtures::set_rooms(&models, session, 5, cx));
+    rig.vcx.run_until_parked();
+    let info = |rig: &mut Rig| {
+        let models = rig.models.clone();
+        rig.vcx.update(|_, cx| models.read(cx).room_info(cx))
+    };
+    let now = info(&mut rig).unwrap();
+    assert_eq!((&*now.name, now.people, now.limit), ("Lounge", 3, 5));
+    assert_eq!((now.sound, now.quality), (None, None));
+    assert_eq!(now.streams, [(StreamKind::Screen, Some("fox".into()))]);
+    rig.measure(&[24, 30]);
+    let now = info(&mut rig).unwrap();
+    assert_eq!(now.sound, Some((128, VoiceQuality::High)));
+    assert_eq!(
+        (now.quality, now.ping_ms),
+        (Some(CallQuality::Good), Some(30))
+    );
+
+    let (list, block) = (rig.at("member-rows").unwrap(), rig.at("room-info").unwrap());
+    assert!(list.bottom() <= block.top(), "{list:?} over {block:?}");
+    assert!(rig.at("room-info-streams").is_some());
+
+    // A short window has room for one line.
+    rig.vcx.simulate_resize(size(px(1280.), px(600.)));
+    rig.vcx.run_until_parked();
+    assert!(rig.at("room-info-line").is_some());
+    assert!(rig.at("room-info-streams").is_none());
+
+    // It goes with the call.
+    rig.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.set_call_status(CallStatus::Idle, Instant::now(), cx);
+        });
+    });
+    rig.vcx.run_until_parked();
+    assert!(rig.at("room-info").is_none());
 }

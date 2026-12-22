@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceStateRow,
-    WsErrorCode,
+    CallMedia, CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceQuality,
+    VoiceStateRow, WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
@@ -529,6 +529,15 @@ impl VoiceCall {
             ms,
             quality: quality(media),
         })
+    }
+
+    /// The sound the server set for the held call's channel: its bit rate in
+    /// bit/s and the server's name for it.
+    pub fn sound(&self) -> Option<(u32, VoiceQuality)> {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.sound,
+            _ => None,
+        }
     }
 
     /// The held call's connection in numbers; `None` while there is none.

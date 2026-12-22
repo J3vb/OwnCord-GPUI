@@ -419,7 +419,11 @@ fn a_timed_mute_ends_by_itself(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| levels.read_with(cx, |l, _| l.choices().mutes(SERVER, 0).len());
     assert_eq!((muted(cx), changes.get()), (2, 2));
     // The end is measured on the real clock, the wait on the test's.
-    std::thread::park_timeout(Duration::from_millis(60));
+    let over = Instant::now() + Duration::from_millis(60);
+    while let Some(left) = over.checked_duration_since(Instant::now()) {
+        // G-663: it may return early.
+        std::thread::park_timeout(left);
+    }
     cx.executor().advance_clock(Duration::from_secs(60));
     cx.run_until_parked();
     assert_eq!((muted(cx), changes.get()), (1, 3), "one left, for good");

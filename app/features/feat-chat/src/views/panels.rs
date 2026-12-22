@@ -301,15 +301,11 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         }
     }
     let empty = rows.is_empty();
-    div()
+    let list = div()
         .id("member-list")
-        .debug_selector(|| "member-list".into())
-        .w(t.layout.member_list_width)
-        .flex_none()
-        .rounded(t.radius.lg)
-        .bg(c.bg_secondary)
-        .border_1()
-        .border_color(c.border)
+        .debug_selector(|| "member-rows".into())
+        .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .pb(t.space.s2)
         .children(rows)
@@ -322,7 +318,19 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
                         .text_color(c.text_muted)
                         .child(Text::new(Key::MembersEmpty).resolve()),
                 )
-        })
+        });
+    div()
+        .debug_selector(|| "member-list".into())
+        .w(t.layout.member_list_width)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(t.radius.lg)
+        .bg(c.bg_secondary)
+        .border_1()
+        .border_color(c.border)
+        .child(list)
+        .child(shell.room_info.clone())
         .into_any_element()
 }
 

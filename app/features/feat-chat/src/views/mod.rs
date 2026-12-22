@@ -36,6 +36,7 @@ pub(crate) mod posting;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rich;
+pub mod room_info;
 pub mod search;
 pub mod search_panel;
 pub mod search_suggest;

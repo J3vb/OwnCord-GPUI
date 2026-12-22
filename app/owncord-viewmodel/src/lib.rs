@@ -37,6 +37,7 @@ pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod requests;
+pub mod room_info;
 pub mod router;
 pub mod search;
 pub mod search_suggest;
@@ -71,6 +72,7 @@ pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
+pub use room_info::{RoomInfo, StreamKind};
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,

@@ -12,8 +12,8 @@ use owncord_client::types::{
     DmRow, EngineState, GroupEvent, IncomingCall, JoinAttempt, MemberRow, MessageId, MessageKey,
     MessageKind, MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
     RequestSender, Rev, RowState, SearchHit, SearchPage, SearchUser, SessionId,
-    Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceRoom,
-    VoiceRules, VoiceStateRow, WindowKey,
+    Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceQuality,
+    VoiceRoom, VoiceRules, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -265,6 +265,7 @@ pub fn measure(models: &Entity<ViewModels>, pings: &[u32], cx: &mut App) {
         return;
     };
     for ms in pings {
+        media.sound = Some((128_000, VoiceQuality::High));
         media.measured += 1;
         media.rtt_ms = Some(*ms);
         let traffic = |bytes_per_sec, packets, total_bytes| Traffic {
@@ -644,7 +645,10 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
         },
         DeltaKind::VoiceRosterChanged {
             roster: Arc::from([
-                voice_state(LOUNGE, 2),
+                VoiceStateRow {
+                    screenshare: true,
+                    ..voice_state(LOUNGE, 2)
+                },
                 voice_state(LOUNGE, 3),
                 voice_state(LOUNGE, 1),
                 voice_state(11, 5),

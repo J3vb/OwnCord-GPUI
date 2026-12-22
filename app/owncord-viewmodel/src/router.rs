@@ -30,6 +30,7 @@ use crate::navigator::{GonePlace, Navigator};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
+use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
@@ -691,6 +692,15 @@ impl ViewModels {
         user: UserId,
     ) -> Option<&owncord_client::types::VoiceStateRow> {
         self.rosters.get(&session)?.row(user)
+    }
+
+    /// The Room Info block: the voice channel the user is in, while the tree
+    /// shows its server.
+    pub fn room_info(&self, cx: &App) -> Option<RoomInfo> {
+        let voice = self.voice.read(cx);
+        let session = voice.place()?.0;
+        let roster = self.rosters.get(&session)?;
+        room_info(self.tree.read(cx), roster, voice, self.me(session, cx))
     }
 
     /// What the user may do to `user` in the voice channel they are in on
