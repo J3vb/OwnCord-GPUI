@@ -57,8 +57,8 @@ impl Hooks {
 
     async fn leave(&self) {
         let session = self.account.session;
-        if self.backend.forget_login(session).is_some() {
-            self.backend.end_sign_in(session).await;
+        if let Some(account) = self.backend.forget_login(session) {
+            self.backend.end_sign_in(session, &account).await;
         }
     }
 

@@ -37,12 +37,17 @@ struct Fake {
     replies: RefCell<VecDeque<Result<BackendStep, StepFailure>>>,
     retry_delay: Duration,
     totp_delay: Duration,
+    sign_in_delay: Duration,
+    /// How often an attempt was let go.
+    let_go: Rc<std::cell::Cell<u32>>,
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<std::collections::HashMap<String, ServerHealth>>,
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     auto: RefCell<Option<String>>,
+    /// How often the launch sign-in was given back.
+    returned: std::cell::Cell<u32>,
     /// The current client's servers the import offers.
     offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
@@ -76,7 +81,7 @@ impl Fake {
 struct Shared(Rc<Fake>);
 
 impl ConnectBackend for Shared {
-    fn sign_in(&self, req: SignInRequest, _cx: &mut App) -> StepTask {
+    fn sign_in(&self, req: SignInRequest, cx: &mut App) -> StepTask {
         self.0.calls.borrow_mut().push(format!(
             "sign_in {} {} {}",
             req.address,
@@ -87,7 +92,19 @@ impl ConnectBackend for Shared {
             .choices
             .borrow_mut()
             .push((req.use_saved, req.remember, req.auto_login));
-        Task::ready(self.0.next())
+        let r = self.0.next();
+        if self.0.sign_in_delay.is_zero() {
+            return Task::ready(r);
+        }
+        let timer = cx.background_executor().timer(self.0.sign_in_delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            r
+        })
+    }
+    fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
+        let count = Rc::clone(&self.0.let_go);
+        Box::new(move |_| count.set(count.get() + 1))
     }
     fn come_back(
         &self,
@@ -190,6 +207,9 @@ impl ConnectBackend for Shared {
     fn take_auto_connect(&self) -> Option<String> {
         self.0.auto.borrow_mut().take()
     }
+    fn return_auto_connect(&self) {
+        self.0.returned.set(self.0.returned.get() + 1);
+    }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
     }
@@ -241,6 +261,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         username: username.into(),
         last_connected: None,
         accounts: Vec::new(),
+        unremoved: Vec::new(),
         remembered: None,
         auto_login: false,
         external_content: None,
@@ -1693,4 +1714,108 @@ fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
     let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
+}
+
+/// Edge case: the window closes to the tray while a sign-in is under way. It
+/// goes on, and the session gets its tab.
+#[gpui::test]
+fn a_sign_in_outlives_its_window(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat.example:8443");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("hunter2");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let signed_in = |cx: &mut TestAppContext| {
+        cx.read_entity(&models, |m, cx| {
+            m.servers.read(cx).active().and_then(|e| e.session)
+        })
+    };
+    assert_eq!(signed_in(cx), None, "the answer is still on its way");
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(signed_in(cx), Some(session()));
+}
+
+/// An answer that waits for the user when nobody can give it is dropped.
+#[gpui::test]
+fn a_code_asked_after_the_window_closed_is_let_go(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::NeedsTotp));
+    let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat.example:8443");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("hunter2");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    // Once by the closing screen, once by the answer that came after it.
+    assert_eq!(fake.let_go.get(), 2);
+}
+
+/// The launch sign-in whose window closed while its first step ran is handed
+/// on when that step fails.
+#[gpui::test]
+fn a_launch_sign_in_that_fails_unseen_is_tried_again(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(1),
+        servers: RefCell::new(vec![remembered("chat.example:8443", "Chat", "alice", true)]),
+        auto: RefCell::new(Some("chat.example:8443".into())),
+        ..Fake::default()
+    });
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::Unreachable.into()));
+    let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.run_until_parked();
+    assert_eq!(fake.returned.get(), 0, "the step still runs");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(fake.returned.get(), 1);
+}
+
+/// Auto connect that did not get through before the window closed is handed
+/// to the next sign-in screen.
+#[gpui::test]
+fn an_unfinished_auto_connect_is_tried_again(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        retry_delay: Duration::from_secs(1),
+        servers: RefCell::new(vec![remembered("chat.example:8443", "Chat", "alice", true)]),
+        auto: RefCell::new(Some("chat.example:8443".into())),
+        ..Fake::default()
+    });
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::Unreachable.into()));
+    let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(fake.returned.get(), 1);
 }

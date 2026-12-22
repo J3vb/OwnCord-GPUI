@@ -288,3 +288,17 @@ async fn a_failed_save_is_tried_again() {
     assert_eq!(h.saves.all().len(), 2);
     h.finish().await;
 }
+
+/// A dial that hangs holds nothing up: a message typed meanwhile is taken.
+#[tokio::test(start_paused = true)]
+async fn a_message_is_taken_while_the_session_dials() {
+    let mut h = Harness::with(Some(seed()), Arc::new(Unreachable));
+    h.until("the seed", |h| !h.tree().is_empty()).await;
+    let ticket = h
+        .handle
+        .send_message(ch(1), "typed offline".to_owned())
+        .unwrap();
+    let taken = tokio::time::timeout(Duration::from_secs(5), ticket.result).await;
+    assert!(matches!(taken, Ok(Ok(_))), "{taken:?}");
+    h.finish().await;
+}

@@ -58,6 +58,8 @@ pub struct SavedServer {
     /// The accounts that signed in here, oldest first; removing the server
     /// clears their keychain entries.
     pub accounts: Vec<UserId>,
+    /// Accounts whose sign-in is still to be removed from the keychain.
+    pub unremoved: Vec<UserId>,
     /// The account whose password the keychain remembers here, if any.
     pub remembered: Option<UserId>,
     /// Sign in with the remembered password at launch.
@@ -95,6 +97,7 @@ impl From<ProfileEntry> for SavedServer {
             username: e.username,
             last_connected: e.last_connected,
             accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
+            unremoved: e.unremoved.into_iter().filter_map(UserId::new).collect(),
             remembered: e.remembered.and_then(UserId::new),
             auto_login: e.auto_login && e.remembered.and_then(UserId::new).is_some(),
             external_content: e
@@ -116,6 +119,7 @@ impl From<&SavedServer> for ProfileEntry {
             username: s.username.clone(),
             last_connected: s.last_connected,
             accounts: s.accounts.iter().map(|u| u.get()).collect(),
+            unremoved: s.unremoved.iter().map(|u| u.get()).collect(),
             remembered: s.remembered.map(UserId::get),
             auto_login: s.auto_login,
             external_content: s.external_content.map(|c| c.as_str().to_owned()),
@@ -293,6 +297,7 @@ impl ProfileStore {
                 username: String::new(),
                 last_connected: None,
                 accounts: Vec::new(),
+                unremoved: Vec::new(),
                 remembered: None,
                 auto_login: false,
                 external_content: None,
@@ -308,6 +313,7 @@ impl ProfileStore {
     /// in place (its name and position stay) or adds one at the end, named
     /// after `key` until the user renames it. `user`, when known, joins the
     /// server's accounts (the oldest leaves past [`MAX_PROFILE_ACCOUNTS`]).
+    /// Returns the accounts that left, so their keychain entries can go too.
     ///
     /// # Errors
     ///
@@ -320,13 +326,14 @@ impl ProfileStore {
         username: &str,
         user: Option<UserId>,
         now: i64,
-    ) -> Result<(), ProfileError> {
-        let add_user = |accounts: &mut Vec<UserId>| {
+    ) -> Result<Vec<UserId>, ProfileError> {
+        let mut dropped = Vec::new();
+        let mut add_user = |accounts: &mut Vec<UserId>| {
             if let Some(u) = user {
                 accounts.retain(|a| *a != u);
                 accounts.push(u);
                 if accounts.len() > MAX_PROFILE_ACCOUNTS {
-                    accounts.remove(0);
+                    dropped.push(accounts.remove(0));
                 }
             }
         };
@@ -339,6 +346,8 @@ impl ProfileStore {
                 username.clone_into(&mut entry.username);
                 entry.last_connected = Some(now);
                 add_user(&mut entry.accounts);
+                // A new sign-in replaces what was still to be removed.
+                entry.unremoved.retain(|a| Some(*a) != user);
                 return Ok(());
             }
             if list.len() >= MAX_PROFILES {
@@ -353,12 +362,37 @@ impl ProfileStore {
                 username: username.to_owned(),
                 last_connected: Some(now),
                 accounts,
+                unremoved: Vec::new(),
                 remembered: None,
                 auto_login: false,
                 external_content: None,
                 own_name: String::new(),
                 icon: None,
             });
+            Ok(())
+        })?;
+        Ok(dropped)
+    }
+
+    /// Records whether the sign-in of `user` at the server `key` is still to
+    /// be removed from the keychain.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn set_unremoved(&self, key: &str, user: UserId, left: bool) -> Result<(), ProfileError> {
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            entry.unremoved.retain(|a| *a != user);
+            if left {
+                if entry.unremoved.len() >= MAX_PROFILE_ACCOUNTS {
+                    entry.unremoved.remove(0);
+                }
+                entry.unremoved.push(user);
+            }
             Ok(())
         })
     }
@@ -603,6 +637,7 @@ impl ProfileStore {
                         username: s.username.clone(),
                         last_connected: s.last_connected,
                         accounts: Vec::new(),
+                        unremoved: Vec::new(),
                         remembered: None,
                         auto_login: false,
                         external_content: None,
@@ -668,6 +703,7 @@ mod tests {
             username: "alice".into(),
             last_connected: Some(5),
             accounts: vec![UserId::new(9).unwrap()],
+            unremoved: Vec::new(),
             remembered: UserId::new(9),
             auto_login: true,
             external_content: Some(ExternalChoice::Auto),
@@ -828,7 +864,7 @@ mod tests {
             store.remember("new", "x", "u", None, 0),
             Err(ProfileError::Full)
         );
-        assert_eq!(store.remember("s0", "x", "u", None, 9), Ok(()));
+        assert_eq!(store.remember("s0", "x", "u", None, 9), Ok(Vec::new()));
         assert_eq!(
             store.remember("", "x", "u", None, 0),
             Err(ProfileError::Invalid)
@@ -946,5 +982,25 @@ mod tests {
         let old = ProfileStore::from_file(old, None);
         assert_eq!(old.external_content("o"), None, "a file from before");
         assert_eq!(old.external_content("x"), None, "an unknown value");
+    }
+
+    /// The account pushed off a full list is handed back, and a left-over
+    /// mark goes with the account's next sign-in.
+    #[test]
+    fn dropped_accounts_are_returned_and_a_sign_in_clears_the_mark() {
+        let store = ProfileStore::new(None);
+        let id = |n| UserId::new(n).unwrap();
+        for n in 1..=16 {
+            let dropped = store.remember("s", "x", "u", Some(id(n)), 0).unwrap();
+            assert!(dropped.is_empty());
+        }
+        assert_eq!(
+            store.remember("s", "x", "u", Some(id(17)), 0),
+            Ok(vec![id(1)])
+        );
+        store.set_unremoved("s", id(17), true).unwrap();
+        assert_eq!(store.list()[0].unremoved, [id(17)]);
+        store.remember("s", "x", "u", Some(id(17)), 1).unwrap();
+        assert!(store.list()[0].unremoved.is_empty());
     }
 }

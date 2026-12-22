@@ -2594,10 +2594,18 @@ async fn teardown_steps(
         let blobs = Arc::clone(blobs);
         let _ = tokio::task::spawn_blocking(move || blobs.close()).await;
     }
-    if kind != TeardownKind::SwitchServer
-        && let Some(account) = entry.account
-    {
-        remove_account(&inner.timings, kind, &account, entry.token, &mut report).await;
+    if kind != TeardownKind::SwitchServer {
+        if let Some(account) = entry.account {
+            remove_account(&inner.timings, kind, &account, entry.token, &mut report).await;
+        } else if let Some(server) = entry.media {
+            // Without a keychain nothing is kept here; the server is still
+            // told to end the sign-in.
+            let logout = server.logout(&entry.token);
+            report.logout_failed = !matches!(
+                tokio::time::timeout(inner.timings.logout, logout).await,
+                Ok(Ok(()))
+            );
+        }
     }
 
     // 5. Domain: the barrier delta; the next session of this profile waits
@@ -2610,8 +2618,13 @@ async fn teardown_steps(
     report
 }
 
+/// How long the local removal of a sign-out may take before the server is
+/// told beside it.
+const LOGOUT_WAITS: Duration = Duration::from_secs(1);
+
 /// Removes the account's keychain entries and directories, then asks the
-/// server to end the sign-in with the session's token.
+/// server to end the sign-in with the session's token. A slow keychain does
+/// not hold the server call back.
 async fn remove_account(
     timings: &ClientTimings,
     kind: TeardownKind,
@@ -2627,30 +2640,35 @@ async fn remove_account(
     if kind == TeardownKind::Forget {
         kinds.push(AccountKind::Identity);
     }
-    for k in kinds {
-        let removed = match KeychainAccount::new(k, account.user, &account.host) {
-            Ok(name) => account.keychain.delete(&name).await.is_ok(),
-            Err(_) => false,
-        };
-        report.cleanup_failed |= !removed;
-    }
-    let dirs = account.dirs.clone();
-    let warm = account.warm.clone();
-    let removed = tokio::task::spawn_blocking(move || {
-        if let Some(w) = &warm {
-            w.close();
+    let local = async {
+        let mut all = true;
+        for k in kinds {
+            all &= match KeychainAccount::new(k, account.user, &account.host) {
+                Ok(name) => account.keychain.delete(&name).await.is_ok(),
+                Err(_) => false,
+            };
         }
-        // Every folder is tried, even after one fails; emptied parents go too.
-        owncord_persist::remove_account_dirs(&dirs)
-    })
-    .await
-    .unwrap_or(false);
+        let dirs = account.dirs.clone();
+        let warm = account.warm.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            if let Some(w) = &warm {
+                w.close();
+            }
+            // Every folder is tried, even after one fails; emptied parents go too.
+            owncord_persist::remove_account_dirs(&dirs)
+        })
+        .await
+        .unwrap_or(false);
+        all && removed
+    };
+    tokio::pin!(local);
+    let logout = async { tokio::time::timeout(timings.logout, account.api.logout(token)).await };
+    let (logout, removed) = match tokio::time::timeout(LOGOUT_WAITS, &mut local).await {
+        Ok(removed) => (logout.await, removed),
+        Err(_) => tokio::join!(logout, local),
+    };
     report.cleanup_failed |= !removed;
-    let logout = account.api.logout(token);
-    report.logout_failed = !matches!(
-        tokio::time::timeout(timings.logout, logout).await,
-        Ok(Ok(()))
-    );
+    report.logout_failed = !matches!(logout, Ok(Ok(())));
 }
 
 /// Opens the account's blob cache off the async threads; a cache that does

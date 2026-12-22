@@ -1194,6 +1194,54 @@ async fn the_users_return_cuts_a_backoff_wait_short() {
     h.finish().await;
 }
 
+/// A dial that takes a second.
+struct SlowDial(MemConnector);
+
+impl Connector for SlowDial {
+    fn connect(
+        &self,
+    ) -> owncord_core::connection::BoxFuture<
+        'static,
+        Result<owncord_core::Socket, owncord_transport::TransportError>,
+    > {
+        let dial = self.0.connect();
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            dial.await
+        })
+    }
+}
+
+/// The user comes back while a dial that is going to fail runs: the next one
+/// does not wait.
+#[tokio::test(start_paused = true)]
+async fn a_return_during_a_dial_redials_at_once() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.fail_next_dials(10);
+    let dial = Arc::new(SlowDial(conn.clone()));
+    let mut h = Harness::with(server.clone(), dial, server.history());
+    h.conn = Some(conn);
+    h.until("the fourth dial", Duration::from_secs(120), |h| {
+        h.conn().dials() == 4
+    })
+    .await;
+    for away in [true, false] {
+        h.handle.command(SessionCommand::Away(away)).unwrap();
+    }
+    h.until("the next dial", Duration::from_secs(120), |h| {
+        h.conn().dials() == 5
+    })
+    .await;
+    let t = h.conn().dial_times();
+    assert!(
+        t[4] - t[3] < Duration::from_millis(1_500),
+        "{:?}",
+        t[4] - t[3]
+    );
+    h.finish().await;
+}
+
 /// A full server names its wait: the session shows it as busy, keeps to the
 /// wait and counts no failure, on a first sign-in too.
 #[tokio::test(start_paused = true)]

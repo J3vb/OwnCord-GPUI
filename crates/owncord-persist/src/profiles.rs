@@ -37,6 +37,10 @@ pub struct ProfileEntry {
     /// their keychain entries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<i64>,
+    /// Accounts whose sign-in a log out could not remove from the keychain:
+    /// tried again at the next start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unremoved: Vec<i64>,
     /// The account whose password the keychain remembers for this server
     /// (Remember password), if any. The password itself is never here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +106,7 @@ impl ProfileFile {
         self.servers.iter().all(|e| {
             !e.key.is_empty()
                 && e.accounts.len() <= MAX_PROFILE_ACCOUNTS
+                && e.unremoved.len() <= MAX_PROFILE_ACCOUNTS
                 && [&e.key, &e.address, &e.name, &e.username, &e.own_name]
                     .iter()
                     .all(|f| f.len() <= MAX_PROFILE_FIELD_BYTES)
@@ -140,6 +145,7 @@ mod tests {
             username: "alice".into(),
             last_connected: Some(1_700_000_000),
             accounts: vec![7],
+            unremoved: vec![8],
             remembered: Some(7),
             auto_login: true,
             external_content: Some("ask".into()),
