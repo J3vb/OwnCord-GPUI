@@ -15,6 +15,7 @@ use gpui::{
     Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_ui::kit::menu_focused;
 use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
 use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
@@ -508,8 +509,16 @@ impl DirectDock {
 
     /// A press outside the Direct panel closes it, unless it landed on the
     /// Direct button (whose click toggles it).
-    pub(super) fn press_outside_panel(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        if self.direct_bounds.get().contains(&ev.position) || on_card(ev.position, cx) {
+    pub(super) fn press_outside_panel(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.direct_bounds.get().contains(&ev.position)
+            || on_card(ev.position, cx)
+            || menu_focused(window, cx)
+        {
             return;
         }
         // A Delete or Block confirm opened from the panel is over it: a press
@@ -536,9 +545,15 @@ impl DirectDock {
     /// G-402) and the panel and menu they open. A press on another tab
     /// minimises too, and that tab's click then shows its popup. A press on
     /// a dialog or the image viewer over the window is not a click away.
-    pub(super) fn press_outside_popup(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn press_outside_popup(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let on = |b: &Rc<Cell<Bounds<Pixels>>>| b.get().contains(&ev.position);
         if self.covered(cx)
+            || menu_focused(window, cx)
             || on_card(ev.position, cx)
             || self.drag.is_some()
             || self

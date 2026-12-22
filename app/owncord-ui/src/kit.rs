@@ -1393,7 +1393,32 @@ fn fill_menu(
         };
     }
     menu_keys(items, window, cx);
+    remember_menu(cx);
     menu
+}
+
+/// The menus built and not yet dropped.
+#[derive(Default)]
+struct Menus(Vec<gpui::WeakEntity<PopupMenu>>);
+
+impl gpui::Global for Menus {}
+
+fn remember_menu(cx: &mut gpui::Context<PopupMenu>) {
+    let menu = cx.entity().downgrade();
+    let menus = &mut cx.default_global::<Menus>().0;
+    menus.retain(|m| m.upgrade().is_some());
+    menus.push(menu);
+}
+
+/// Whether a menu has the focus. A press then belongs to it, also where it
+/// reaches past the surface it was opened on.
+pub fn menu_focused(window: &Window, cx: &App) -> bool {
+    use gpui::Focusable as _;
+    cx.try_global::<Menus>().is_some_and(|menus| {
+        (menus.0.iter())
+            .filter_map(gpui::WeakEntity::upgrade)
+            .any(|m| m.focus_handle(cx).contains_focused(window, cx))
+    })
 }
 
 /// Runs the entry whose key is pressed while the menu has the focus, then
