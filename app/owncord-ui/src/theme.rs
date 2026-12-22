@@ -8,7 +8,11 @@
 //! text colours) and `Client/src/styles/theme-gunmetal.css` (the accent
 //! block). Gunmetal is the default theme of new installs there and here.
 
+mod adjust;
+mod contrast;
 mod palettes;
+
+pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
@@ -104,6 +108,25 @@ pub struct Colors {
     pub scrollbar_thumb: Hsla,
 }
 
+impl Colors {
+    /// The fill of what picks up a call: the green, dark enough for the
+    /// label on it.
+    pub fn call_fill(&self) -> Hsla {
+        Hsla {
+            l: self.green.l * 0.78,
+            ..self.green
+        }
+    }
+
+    /// [`Colors::call_fill`] hovered.
+    pub fn call_fill_hover(&self) -> Hsla {
+        Hsla {
+            l: self.green.l * 0.7,
+            ..self.green
+        }
+    }
+}
+
 /// The 4 px spacing scale (`--space-1` .. `--space-8`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spacing {
@@ -197,6 +220,8 @@ pub struct ThemeTokens {
     pub text: FontSizes,
     /// Shell sizes.
     pub layout: Layout,
+    /// The settings these tokens were drawn with.
+    pub adjust: Adjust,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -320,6 +345,7 @@ impl ThemeTokens {
                 message_group_spacing: px(17.),
                 form_width: px(400.),
             },
+            adjust: Adjust::default(),
         }
     }
 }
@@ -379,6 +405,7 @@ impl Theme {
     /// Installs `tokens` and maps them onto the widget kit's theme once.
     pub fn install(tokens: ThemeTokens, cx: &mut App) {
         let epoch = cx.try_global::<Self>().map_or(0, |t| t.epoch + 1);
+        cx.set_global(adjust::NameColors::default());
         cx.set_global(Self { tokens, epoch });
         crate::kit::apply_theme(&tokens, cx);
     }

@@ -1,0 +1,196 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use livekit::webrtc::prelude::VideoBuffer;
+use tokio::sync::mpsc;
+
+use super::fake::{COLOURS, FakeCameras};
+use super::*;
+
+fn size(width: u32, height: u32) -> PictureSize {
+    PictureSize { width, height }
+}
+
+fn request(quality: CameraQuality) -> CaptureRequest {
+    CaptureRequest {
+        device: Some(DeviceId("cam-1".into())),
+        quality,
+    }
+}
+
+/// Reports the size and first bytes of every picture.
+struct Sink(mpsc::UnboundedSender<(PictureSize, [u8; 3])>);
+
+impl PictureSink for Sink {
+    fn picture(&self, frame: &VideoFrame<I420Buffer>) {
+        let (y, u, v) = frame.buffer.data();
+        let of = size(frame.buffer.width(), frame.buffer.height());
+        let _ = self.0.send((of, [y[0], u[0], v[0]]));
+    }
+}
+
+async fn reaches(capture: &mut Capture, want: impl Fn(CaptureState) -> bool) -> CaptureState {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let state = capture.state();
+            if want(state) {
+                return state;
+            }
+            capture.changed().await;
+        }
+    })
+    .await
+    .expect("the state in time")
+}
+
+async fn join(thread: Option<JoinHandle<()>>) {
+    let thread = thread.expect("a thread");
+    tokio::task::spawn_blocking(move || thread.join().unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_capture_opens_the_chosen_camera_and_sends_its_pictures() {
+    let cameras = FakeCameras::default();
+    let mut capture = Capture::start(Arc::new(cameras.clone()), request(CameraQuality::Low), None);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    capture.send_to(Some(Arc::new(Sink(tx))));
+    let state = reaches(&mut capture, |s| s != CaptureState::Opening).await;
+    assert_eq!(state, CaptureState::Running(size(640, 360)));
+    let (of, colour) = rx.recv().await.unwrap();
+    assert_eq!(of, size(640, 360));
+    assert!(COLOURS.contains(&colour));
+    let asked = CameraRequest {
+        device: Some("cam-1".into()),
+        width: 640,
+        height: 360,
+        fps: 15,
+    };
+    assert_eq!(cameras.opened(), [asked]);
+    join(capture.end()).await;
+    assert_eq!(cameras.open_now(), 0);
+}
+
+/// Another quality opens the same device again: only after the first capture
+/// let go of it, or the camera would be busy.
+#[tokio::test]
+async fn a_new_capture_waits_until_the_old_one_let_go() {
+    struct OneAtATime(FakeCameras);
+    impl Cameras for OneAtATime {
+        fn list(&self) -> Vec<DeviceInfo> {
+            Vec::new()
+        }
+        fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
+            if self.0.open_now() > 0 {
+                return Err(CameraError::Busy);
+            }
+            self.0.open(request)
+        }
+    }
+    let cameras = FakeCameras::default();
+    let one: Arc<dyn Cameras> = Arc::new(OneAtATime(cameras.clone()));
+    let mut first = Capture::start(one.clone(), request(CameraQuality::Low), None);
+    reaches(&mut first, |s| s != CaptureState::Opening).await;
+    let mut second = Capture::start(one, request(CameraQuality::Medium), first.end());
+    let state = reaches(&mut second, |s| s != CaptureState::Opening).await;
+    assert_eq!(state, CaptureState::Running(size(1280, 720)));
+    join(second.end()).await;
+}
+
+#[tokio::test]
+async fn a_camera_that_cannot_be_used_or_goes_away_says_why() {
+    let cameras = FakeCameras::default();
+    cameras.refuse(Some(CameraError::Busy));
+    let start = || {
+        Capture::start(
+            Arc::new(cameras.clone()),
+            request(CameraQuality::Medium),
+            None,
+        )
+    };
+    let ended = |s| matches!(s, CaptureState::Ended(_));
+    let mut capture = start();
+    let state = reaches(&mut capture, ended).await;
+    assert_eq!(state, CaptureState::Ended(CameraProblem::Busy));
+    cameras.refuse(None);
+    let mut capture = start();
+    reaches(&mut capture, |s| matches!(s, CaptureState::Running(_))).await;
+    cameras.end(Some(CameraError::Gone));
+    let state = reaches(&mut capture, ended).await;
+    assert_eq!(state, CaptureState::Ended(CameraProblem::Stopped));
+}
+
+#[test]
+fn a_faster_camera_is_thinned_out_evenly() {
+    let start = Instant::now();
+    let taken = |camera_fps: u32, fps: u32| {
+        let mut pace = Pace::new(fps);
+        (0..camera_fps * 2)
+            .filter(|i| pace.takes(start + Duration::from_secs(1) * *i / camera_fps))
+            .count()
+    };
+    assert_eq!(taken(30, 30), 60);
+    assert_eq!(taken(60, 30), 60);
+    assert_eq!(taken(30, 15), 30);
+    assert_eq!(taken(24, 30), 48);
+    // After a pause, no burst to catch up.
+    let mut pace = Pace::new(10);
+    let at = |ms| start + Duration::from_millis(ms);
+    assert!(pace.takes(at(0)));
+    assert!(pace.takes(at(1000)));
+    assert!(!pace.takes(at(1010)));
+    assert!(pace.takes(at(1100)));
+}
+
+#[test]
+fn a_picture_keeps_its_shape_in_even_numbers() {
+    let box720 = size(1280, 720);
+    for (sent, want) in [
+        (size(1280, 720), size(1280, 720)),
+        (size(1920, 1080), size(1280, 720)),
+        (size(640, 480), size(640, 480)),
+        (size(1600, 1200), size(960, 720)),
+        (size(641, 481), size(640, 480)),
+        (size(4000, 3), size(1280, 2)),
+    ] {
+        assert_eq!(fitted(sent, box720), want, "{sent:?}");
+    }
+}
+
+#[test]
+fn both_kinds_of_colour_planes_come_out_alike() {
+    // 5 by 3 with padded rows; the last row of each plane has no padding.
+    let y: Vec<u8> = (0..6 * 2 + 5).collect();
+    let uv = [1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12];
+    let (u, v) = ([1, 3, 5, 0, 7, 9, 11], [2, 4, 6, 0, 8, 10, 12]);
+    let frame = |chroma| CameraFrame {
+        width: 5,
+        height: 3,
+        y: &y,
+        y_stride: 6,
+        chroma,
+    };
+    let planar = Chroma::Planar {
+        u: &u,
+        u_stride: 4,
+        v: &v,
+        v_stride: 4,
+    };
+    let pairs = Chroma::Interleaved {
+        uv: &uv,
+        uv_stride: 8,
+    };
+    // Read before the shape is made even, which scales.
+    for chroma in [planar, pairs] {
+        let mut out = I420Buffer::new(5, 3);
+        let (y_to, u_to, v_to) = out.strides();
+        copy(&frame(chroma), &mut out);
+        let (to_y, to_u, to_v) = out.data();
+        assert_eq!(to_y[y_to as usize * 2..][..5], [12, 13, 14, 15, 16]);
+        assert_eq!(to_u[u_to as usize..][..3], [7, 9, 11]);
+        assert_eq!(to_v[v_to as usize..][..3], [8, 10, 12]);
+    }
+}

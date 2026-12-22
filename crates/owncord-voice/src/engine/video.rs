@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use owncord_proto::SessionId;
-use owncord_voice_api::{PictureSize, VideoSource, VideoStage};
+use owncord_proto::{SessionId, UserId};
+use owncord_voice_api::{CameraProblem, PictureSize, VideoKind, VideoSource, VideoStage};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -20,6 +20,11 @@ use crate::video::{Painter, TrackFrames};
 /// window's edge or moving a tile to a window of its own then changes
 /// nothing. More is asked for at once.
 pub(crate) const LESS_AFTER: Duration = Duration::from_millis(500);
+
+/// The painter's names for the two tracks that come from this computer: no
+/// track id of a room.
+const OWN_CAMERA: &str = "own camera";
+const PREVIEW: &str = "preview";
 
 /// Sizes are asked for in steps of this many pixels.
 const SIZE_STEP: u32 = 32;
@@ -153,8 +158,17 @@ impl Video {
 
     /// Asks the live `room` of a call in `session` for what the views want,
     /// when that changes now.
-    pub(super) fn ask(&self, session: SessionId, live: &mut LiveVideo, room: &LiveRoom) {
-        let Some(plan) = live.plan(&self.stage.wanted(session), Instant::now()) else {
+    /// This client's own (`me`) come from here, not from the room.
+    pub(super) fn ask(
+        &self,
+        session: SessionId,
+        me: UserId,
+        live: &mut LiveVideo,
+        room: &LiveRoom,
+    ) {
+        let mut wanted = self.stage.wanted(session);
+        wanted.retain(|source, _| source.user != me);
+        let Some(plan) = live.plan(&wanted, Instant::now()) else {
             return;
         };
         // What still comes of a hidden source is black: dropped from before
@@ -248,6 +262,39 @@ impl Video {
         }
     }
 
+    /// Shows `me`'s own camera, for as long as [`Self::no_own_camera`] is not
+    /// called.
+    pub(super) fn own_camera(&mut self, session: SessionId, me: UserId) -> TrackFrames {
+        let source = VideoSource {
+            user: me,
+            kind: VideoKind::Camera,
+        };
+        let feed = self.stage.feed(session, source);
+        self.painter.add(OWN_CAMERA.into(), feed)
+    }
+
+    pub(super) fn no_own_camera(&self) {
+        self.painter.remove(OWN_CAMERA);
+    }
+
+    /// Whether the screen shows a preview of the camera.
+    pub(super) fn preview_wanted(&self) -> bool {
+        self.stage.preview_wanted()
+    }
+
+    pub(super) fn preview(&mut self) -> TrackFrames {
+        let feed = self.stage.preview();
+        self.painter.add(PREVIEW.into(), feed)
+    }
+
+    pub(super) fn no_preview(&self) {
+        self.painter.remove(PREVIEW);
+    }
+
+    pub(super) fn preview_problem(&self, problem: Option<CameraProblem>) {
+        self.stage.preview_problem(problem);
+    }
+
     /// The room is left: its views wait again.
     pub(super) fn release(&self, live: LiveVideo) {
         for (sid, track) in live.tracks {
@@ -269,9 +316,6 @@ impl Video {
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 mod tests {
-    use owncord_proto::UserId;
-    use owncord_voice_api::VideoKind;
-
     use super::*;
 
     fn camera(user: i64) -> VideoSource {

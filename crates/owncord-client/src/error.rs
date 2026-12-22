@@ -4,15 +4,9 @@ use owncord_core::Busy;
 use owncord_text::profile_input::{AboutError, BannerColorError, DisplayNameError};
 use owncord_transport::TransportError;
 
-/// A sign-in step failed.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum SignInError {
-    /// Transport, HTTP or decode failure, or the server refused the
-    /// credentials or the code (the HTTP error carries the server code).
-    #[error("sign-in failed: {0}")]
-    Transport(#[from] TransportError),
-}
+/// A sign-in, registration or recovery call failed: a transport, HTTP or
+/// decode failure, or the server refused it (then with what it said).
+pub use owncord_transport::SignInError;
 
 /// A client command failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -16,6 +16,7 @@
 //! on the session that asked (as the new message picker's, G-414).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -23,10 +24,10 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::DmError;
-use owncord_client::types::{DmRequestId, RequestRow, SessionId};
+use owncord_client::types::{DmRequestId, InboxState, RequestRow, SessionId};
 use owncord_ui::components::Avatar;
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
-use owncord_viewmodel::now_unix;
+use owncord_viewmodel::{ConnectionBadge, now_unix};
 
 use super::direct::DirectDock;
 use super::dm_data::ago_text;
@@ -54,6 +55,15 @@ impl Decision {
             (Self::Delete, true) => Key::RequestDeleting,
             (Self::Block, false) => Key::RequestBlock,
             (Self::Block, true) => Key::RequestBlocking,
+        }
+    }
+
+    fn done(self) -> Key {
+        match self {
+            Self::Accept => Key::RequestAccepted,
+            Self::Ignore => Key::RequestIgnored,
+            Self::Delete => Key::RequestDeleted,
+            Self::Block => Key::RequestBlocked,
         }
     }
 
@@ -94,6 +104,8 @@ pub(super) struct RequestsUi {
     session: Option<SessionId>,
     rows: HashMap<DmRequestId, RowUi>,
     confirm: Option<Confirm>,
+    /// What the last decision did, until the next one or the panel closes.
+    outcome: Option<Text>,
 }
 
 /// One request as the tab draws it.
@@ -164,10 +176,7 @@ impl DirectDock {
                     name,
                     handle,
                     time: at.and_then(|at| ago_text(at, now)),
-                    preview: r
-                        .preview
-                        .as_ref()
-                        .map(|p| SharedString::from(p.content.replace(['\n', '\r'], " "))),
+                    preview: r.preview.as_ref().map(super::dm_data::held_line),
                     busy: state.and_then(|s| s.busy),
                     error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
                 }
@@ -221,11 +230,15 @@ impl DirectDock {
             .confirm
             .as_ref()
             .is_some_and(|c| !still(c.session, c.request));
+        if !m.navigator.read(cx).direct_open() {
+            self.requests_ui.outcome = None;
+        }
         let live: Vec<DmRequestId> = session
             .map(|s| m.requests.read(cx).rows(s).iter().map(|r| r.id).collect())
             .unwrap_or_default();
         if self.requests_ui.session != session {
             self.requests_ui.rows.clear();
+            self.requests_ui.outcome = None;
             self.requests_ui.session = session;
         } else {
             self.requests_ui.rows.retain(|id, _| live.contains(id));
@@ -372,6 +385,7 @@ impl DirectDock {
         }
         ui.busy = Some(how);
         ui.error = None;
+        self.requests_ui.outcome = None;
         cx.notify();
         let name = sender_name(&row);
         let dock = cx.entity().downgrade();
@@ -381,7 +395,9 @@ impl DirectDock {
                 id,
                 Box::new(move |result, cx| {
                     let channel = result.as_ref().ok().copied();
-                    drop(dock.update(cx, |d, cx| d.answered(session, id, result.err(), &name, cx)));
+                    drop(dock.update(cx, |d, cx| {
+                        d.answered(session, id, how, result.err(), &name, cx)
+                    }));
                     if let Some(channel) = channel {
                         // The DM opens in a later step (the answer may come
                         // from inside a window update, G-413), and only while
@@ -399,7 +415,7 @@ impl DirectDock {
                 cx,
             ),
             Decision::Ignore | Decision::Delete | Decision::Block => {
-                let how = match how {
+                let dismissal = match how {
                     Decision::Ignore => Dismissal::Ignore,
                     Decision::Delete => Dismissal::Delete,
                     _ => Dismissal::Block,
@@ -407,13 +423,11 @@ impl DirectDock {
                 self.chat.dismiss_request(
                     session,
                     id,
-                    how,
+                    dismissal,
                     Box::new(move |result, cx| {
-                        drop(
-                            dock.update(cx, |d, cx| {
-                                d.answered(session, id, result.err(), &name, cx)
-                            }),
-                        );
+                        drop(dock.update(cx, |d, cx| {
+                            d.answered(session, id, how, result.err(), &name, cx)
+                        }));
                     }),
                     cx,
                 );
@@ -423,13 +437,14 @@ impl DirectDock {
 
     /// A decision's answer. A refusal frees the row and shows its words; a
     /// yes keeps the row busy until the list drops it (core removes the
-    /// request in the same group of deltas, so that is at once). The answer
-    /// of a request the tab no longer holds, or of another server, changes
-    /// nothing.
+    /// request in the same group of deltas, so that is at once). The outcome
+    /// line says it for a row that is gone. An answer for another server
+    /// changes nothing.
     fn answered(
         &mut self,
         session: SessionId,
         id: DmRequestId,
+        how: Decision,
         refused: Option<DmError>,
         name: &SharedString,
         cx: &mut Context<Self>,
@@ -437,19 +452,77 @@ impl DirectDock {
         if self.requests_ui.session != Some(session) {
             return;
         }
-        let Some(ui) = self.requests_ui.rows.get_mut(&id) else {
-            return;
-        };
-        if let Some(e) = refused {
-            ui.busy = None;
-            let key = if e == DmError::Stale {
-                Key::RequestStale
-            } else {
-                Key::RequestFailed
-            };
-            ui.error = Some(Text::new(key).arg("name", name.clone()));
+        let row = self.requests_ui.rows.get_mut(&id);
+        match refused {
+            None => {
+                self.requests_ui.outcome = Some(Text::new(how.done()).arg("name", name.clone()));
+            }
+            Some(e) => {
+                let stale = e == DmError::Stale;
+                let key = if stale {
+                    Key::RequestStale
+                } else {
+                    Key::RequestFailed
+                };
+                let words = Text::new(key).arg("name", name.clone());
+                // A request handled elsewhere leaves the list on the next
+                // read, so its words stand above the list.
+                if stale {
+                    self.requests_ui.outcome = Some(words.clone());
+                }
+                if let Some(row) = row {
+                    row.busy = None;
+                    row.error = (!stale).then_some(words);
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// Why the list may be missing or old, `None` when it is neither.
+    fn requests_status(&self, session: SessionId, cx: &App) -> Option<Key> {
+        let m = self.models.read(cx);
+        let connected = m
+            .servers
+            .read(cx)
+            .entry(session)
+            .is_some_and(|e| e.badge == ConnectionBadge::Connected);
+        if !connected {
+            return Some(Key::RequestsReconnecting);
+        }
+        match m.requests.read(cx).inbox(session) {
+            InboxState::Reading => Some(Key::RequestsLoading),
+            InboxState::Failed => Some(Key::RequestsUnavailable),
+            InboxState::Ready => None,
+        }
+    }
+
+    /// The tab's status and outcome lines (tests).
+    pub fn requests_lines(&self, cx: &App) -> (Option<String>, Option<String>) {
+        let session = self.models.read(cx).navigator.read(cx).session();
+        let status = session.and_then(|s| self.requests_status(s, cx));
+        let words = |t: Text| t.resolve().to_string();
+        (
+            status.map(|k| words(Text::new(k))),
+            self.requests_ui.outcome.clone().map(words),
+        )
+    }
+
+    fn requests_retry(&self, session: SessionId) -> AnyElement {
+        let chat = Rc::clone(&self.chat);
+        div()
+            .debug_selector(|| "requests-retry".into())
+            .self_start()
+            .child(
+                Button::new(
+                    "requests-retry",
+                    ButtonKind::Secondary,
+                    Text::new(Key::RequestsRetry),
+                )
+                .small()
+                .on_click(move |_, cx| chat.read_requests(session, cx)),
+            )
+            .into_any_element()
     }
 
     /// The Requests tab: its intro, the rows or the empty line.
@@ -460,6 +533,11 @@ impl DirectDock {
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let session = self.models.read(cx).navigator.read(cx).session();
+        let status = session.and_then(|s| self.requests_status(s, cx));
+        let retry = session
+            .filter(|_| status == Some(Key::RequestsUnavailable))
+            .map(|s| self.requests_retry(s));
         let rows: Vec<AnyElement> = lines
             .iter()
             .enumerate()
@@ -478,10 +556,34 @@ impl DirectDock {
                     .py(t.space.s2)
                     .text_size(t.text.xs)
                     .text_color(c.text_muted)
-                    .child(Text::new(Key::RequestsIntro).resolve()),
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s1)
+                    .child(Text::new(Key::RequestsIntro).resolve())
+                    .child(Text::new(Key::RequestsHelp).resolve())
+                    .when_some(status, |d, k| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "requests-status".into())
+                                .text_color(c.text_normal)
+                                .child(Text::new(k).resolve()),
+                        )
+                    })
+                    .children(retry)
+                    .when_some(self.requests_ui.outcome.as_ref(), |d, words| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "requests-outcome".into())
+                                .text_color(c.text_normal)
+                                .child(words.resolve()),
+                        )
+                    }),
             )
             .map(|d| {
-                if rows.is_empty() {
+                if rows.is_empty() && status.is_some() {
+                    // The list is not known to be empty.
+                    d
+                } else if rows.is_empty() {
                     d.child(
                         div()
                             .debug_selector(|| "requests-empty".into())

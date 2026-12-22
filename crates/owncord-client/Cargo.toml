@@ -9,7 +9,7 @@ repository.workspace = true
 [features]
 # Test helpers for the crates above (SlowAccount, FakeSignIn); dev crates
 # and dev-dependencies only.
-test-support = []
+test-support = ["owncord-voice-api/test-support"]
 
 [dependencies]
 owncord-proto.workspace = true
@@ -26,6 +26,7 @@ image.workspace = true
 jiff.workspace = true
 quick_cache.workspace = true
 secrecy.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 symphonia.workspace = true
@@ -33,6 +34,7 @@ opus-pure.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 owncord-testserver.workspace = true

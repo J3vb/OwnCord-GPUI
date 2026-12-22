@@ -7,7 +7,9 @@
 //! [`secrecy::SecretString`] and content-bearing types have a hand-written
 //! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
 
+mod account;
 mod actions;
+mod calls;
 mod channels;
 mod chat;
 mod connection;
@@ -16,6 +18,7 @@ mod dms;
 mod link_preview;
 mod members;
 mod moderation;
+mod my_uploads;
 mod polls;
 mod presence;
 mod read_state;
@@ -27,15 +30,24 @@ mod threads;
 mod voice;
 mod wire;
 
+pub use account::{
+    ApiToken, ApiTokens, ChangePasswordRequest, ConfirmTotpRequest, PartialChangeReply,
+    PasswordRequest, RecoveryCodesReply, RecoveryKitReply, RecoveryKitStatus,
+    SignOutEverywhereReply, SignedInDevice, SignedInDevices, TotpSetupReply,
+};
 pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
     ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,
 };
+pub use calls::{
+    CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, VoiceChannelSession,
+    VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceRoomWarning, VoiceStatusSet,
+};
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
-    Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
-    ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
+    Attachment, CallLog, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
+    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, MessageSticker,
+    ReferencedAuthor, ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
@@ -61,23 +73,29 @@ pub use moderation::{
     AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
     QueueState,
 };
+pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
     UserStatus, WireActivity, WireListening,
 };
-pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
+pub use read_state::{
+    ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,
+};
 pub use ready::{
     Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
 };
 pub use rest::{
     AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
-    ReactionUsers, RestError, RestUser, VerifyTotpRequest,
+    ReactionUsers, RecoverRequest, RegisterOutcome, RegisterReply, RegisterRequest,
+    RegistrationMode, RestError, RestUser, ServerInfo, ServerRetention, UploadReply,
+    VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{
-    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
-    SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
+    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk,
+    SidebarPins, SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji,
+    WireSticker,
 };
 pub use threads::{
     AUTO_ARCHIVE_MINUTES, MAX_THREAD_NAME_CHARS, ThreadChanged, ThreadCreate, ThreadCreateOk,
@@ -85,10 +103,10 @@ pub use threads::{
     ThreadPage, ThreadUpdate, ThreadUpdateOk,
 };
 pub use voice::{
-    VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
-    VoiceTokenRefresh, VoiceWatch, VoiceWatching,
+    VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 pub use wire::Entries;
 

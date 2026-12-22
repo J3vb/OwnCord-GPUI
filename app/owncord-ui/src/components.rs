@@ -11,16 +11,18 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    ParentElement as _, Pixels, Position, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _, px, relative, size,
+    MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 
-use owncord_client::types::UserStatus;
+use owncord_client::types::{Byline, UserStatus};
+use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
+use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -30,6 +32,30 @@ pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
         UserStatus::Idle => c.yellow,
         UserStatus::Dnd => c.red,
         UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
+    }
+}
+
+/// The name of a status.
+pub const fn status_label(status: UserStatus) -> Key {
+    match status {
+        UserStatus::Online => Key::Online,
+        UserStatus::Idle => Key::StatusIdle,
+        UserStatus::Dnd => Key::StatusDnd,
+        UserStatus::Invisible => Key::StatusInvisible,
+        UserStatus::Offline => Key::Offline,
+    }
+}
+
+/// The icon of a kind of file (UI-19).
+pub fn file_icon(kind: FileKind) -> IconName {
+    match kind {
+        FileKind::Archive => IconName::FileArchive,
+        FileKind::Document => IconName::FileText,
+        FileKind::Audio => IconName::Headphones,
+        FileKind::Video => IconName::FileVideoCamera,
+        FileKind::Image => IconName::FileImage,
+        FileKind::Code => IconName::FileCode,
+        FileKind::Other => IconName::File,
     }
 }
 
@@ -102,23 +128,101 @@ impl RenderOnce for Avatar {
     }
 }
 
+/// The label beside the name of an author who is no member: BOT for a
+/// webhook, IMPORTED for a message brought over from elsewhere (D-276). One
+/// piece for every place that names an author: messages, search results and
+/// the line above a reply.
+#[derive(IntoElement)]
+pub struct AuthorTag {
+    id: ElementId,
+    label: Key,
+    title: Key,
+}
+
+impl AuthorTag {
+    /// A webhook's label. `id` must be unique in its list: hovering the
+    /// label says what it means.
+    pub fn webhook(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagWebhook,
+            title: Key::TagWebhookTitle,
+        }
+    }
+
+    /// The label of an imported message's author; `id` as in
+    /// [`AuthorTag::webhook`].
+    pub fn imported(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagImported,
+            title: Key::TagImportedTitle,
+        }
+    }
+
+    /// Whether this is the label of an imported message.
+    pub(crate) fn is_imported(&self) -> bool {
+        self.label == Key::TagImported
+    }
+
+    /// The label for `byline`, `None` for a member.
+    pub fn of(byline: &Byline, id: impl Into<ElementId>) -> Option<Self> {
+        match byline {
+            Byline::Member => None,
+            Byline::Webhook { .. } => Some(Self::webhook(id)),
+            Byline::Imported { .. } => Some(Self::imported(id)),
+        }
+    }
+}
+
+impl RenderOnce for AuthorTag {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .id(self.id)
+            .debug_selector(|| "author-tag".into())
+            .flex_none()
+            .px(t.space.s1)
+            .rounded(t.radius.sm)
+            .bg(c.bg_tertiary)
+            .text_size(t.text.xxs)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.text_muted)
+            .tooltip(crate::kit::tooltip(Text::new(self.title).resolve()))
+            .child(Text::new(self.label).resolve())
+    }
+}
+
 /// A category header in the channel tree.
 #[derive(IntoElement)]
 pub struct CategoryHeader {
     label: SharedString,
+    folded: bool,
 }
 
 impl CategoryHeader {
     /// A header showing a server-provided category name.
     pub fn named(name: UserText) -> Self {
-        Self { label: name.0 }
+        Self {
+            label: name.0,
+            folded: false,
+        }
     }
 
     /// A header with catalog text (the synthetic Voice group).
     pub fn text(text: Text) -> Self {
         Self {
             label: text.resolve(),
+            folded: false,
         }
+    }
+
+    /// Whether its channels are folded away (the arrow points right).
+    #[must_use]
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
     }
 }
 
@@ -136,8 +240,15 @@ impl RenderOnce for CategoryHeader {
             .text_size(t.text.xs)
             .font_weight(FontWeight::BOLD)
             .text_color(t.colors.text_faint)
-            .child(icon(IconName::ChevronDown).size(px(12.)))
-            .child(self.label.to_uppercase())
+            .child(
+                icon(if self.folded {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .size(px(12.)),
+            )
+            .child(div().min_w_0().truncate().child(self.label.to_uppercase()))
     }
 }
 
@@ -151,6 +262,11 @@ pub enum ChannelGlyph {
     Text,
     /// A speaker.
     Voice,
+    /// A moon: the server moves idle people here.
+    Afk,
+    /// Two speech bubbles: a followed thread, drawn smaller and indented
+    /// under its channel.
+    Thread,
 }
 
 /// One channel in the tree.
@@ -162,6 +278,10 @@ pub struct ChannelRowView {
     active: bool,
     unread: bool,
     mentions: u32,
+    muted: bool,
+    in_call: bool,
+    trailing: Vec<AnyElement>,
+    hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -175,8 +295,19 @@ impl ChannelRowView {
             active: false,
             unread: false,
             mentions: 0,
+            muted: false,
+            in_call: false,
+            trailing: Vec::new(),
+            hint: None,
             on_click: None,
         }
+    }
+
+    /// Dims the row of a muted channel; a mention still brightens it.
+    #[must_use]
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
     }
 
     /// Unread messages (bright name and a pip) and the mention count (a red
@@ -185,6 +316,27 @@ impl ChannelRowView {
     pub fn unread(mut self, unread: bool, mentions: u32) -> Self {
         self.unread = unread || mentions > 0;
         self.mentions = mentions;
+        self
+    }
+
+    /// Marks the voice channel of the user's call (UI-65).
+    #[must_use]
+    pub fn in_call(mut self, in_call: bool) -> Self {
+        self.in_call = in_call;
+        self
+    }
+
+    /// Adds something small at the right end, after what is there.
+    #[must_use]
+    pub fn trailing(mut self, e: AnyElement) -> Self {
+        self.trailing.push(e);
+        self
+    }
+
+    /// What the row says on hover.
+    #[must_use]
+    pub fn hint(mut self, text: SharedString) -> Self {
+        self.hint = Some(text);
         self
     }
 
@@ -210,9 +362,20 @@ impl RenderOnce for ChannelRowView {
         let glyph: AnyElement = match self.glyph {
             ChannelGlyph::Text => div().child("#").into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
+            ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
+            ChannelGlyph::Thread => icon(IconName::MessagesSquare)
+                .size(px(14.))
+                .into_any_element(),
         };
+        let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
-        let bright = self.unread && !self.active;
+        let lit = self.active || self.in_call;
+        let bright = self.unread && !lit;
+        let quiet = if self.muted {
+            c.text_faint
+        } else {
+            c.text_muted
+        };
         div()
             .id(self.id)
             .relative()
@@ -226,20 +389,21 @@ impl RenderOnce for ChannelRowView {
             .items_center()
             .gap(px(6.))
             .text_size(t.text.lg)
+            .when(thread, |d| d.ml(px(32.)).py(px(3.)).text_size(t.text.sm))
             .cursor_pointer()
             .map(|d| {
-                if self.active {
+                if lit {
                     d.bg(c.bg_active).text_color(c.header_primary)
                 } else if bright {
                     d.text_color(c.header_primary)
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(move |s| s.bg(c.bg_hover))
                 } else {
-                    d.text_color(c.text_muted)
+                    d.text_color(quiet)
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })
-            .when(bright, |d| {
+            .when(bright && !thread, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -265,10 +429,25 @@ impl RenderOnce for ChannelRowView {
                     .text_color(c.channel_icon)
                     .child(glyph),
             )
+            .when(self.in_call, |d| {
+                d.font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .debug_selector(|| "channel-in-call".into())
+                        .absolute()
+                        .left_0()
+                        .top(px(3.))
+                        .bottom(px(3.))
+                        .w(px(3.))
+                        .rounded_r(px(3.))
+                        .bg(c.accent),
+                )
+            })
             .child(div().flex_1().truncate().child(self.name))
+            .children(self.trailing)
             .when(self.mentions > 0, |d| {
                 d.child(mention_pill(self.mentions, cx))
             })
+            .when_some(self.hint, |d, text| d.tooltip(crate::kit::tooltip(text)))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
 }
@@ -297,13 +476,33 @@ pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
         .child(label)
 }
 
+/// A small icon at the right of a voice participant's row (UI-56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParticipantMark {
+    /// The glyph.
+    pub icon: IconName,
+    /// A moderator's doing: red.
+    pub danger: bool,
+    /// What it says on hover.
+    pub tooltip: Option<Key>,
+}
+
 /// A voice participant under its channel (option D).
 #[derive(IntoElement)]
 pub struct VoiceParticipantRow {
     id: ElementId,
     name: SharedString,
     speaking: bool,
+    marks: Vec<ParticipantMark>,
+    end: Option<AnyElement>,
+    menu: Option<OpenMenu>,
+    camera: bool,
+    live: bool,
+    on_click: Option<ClickHandler>,
 }
+
+/// Opens a menu at a window point.
+type OpenMenu = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App) + 'static>;
 
 impl VoiceParticipantRow {
     /// A participant row.
@@ -312,8 +511,64 @@ impl VoiceParticipantRow {
             id: id.into(),
             name: name.0,
             speaking,
+            marks: Vec::new(),
+            end: None,
+            menu: None,
+            camera: false,
+            live: false,
+            on_click: None,
         }
     }
+
+    /// Adds an icon after the name.
+    #[must_use]
+    pub fn mark(mut self, mark: ParticipantMark) -> Self {
+        self.marks.push(mark);
+        self
+    }
+
+    /// What stands at the far right, after the icons.
+    #[must_use]
+    pub fn end(mut self, end: AnyElement) -> Self {
+        self.end = Some(end);
+        self
+    }
+
+    /// A right click opens a menu where the pointer is.
+    #[must_use]
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.menu = Some(Box::new(f));
+        self
+    }
+
+    /// The handler for a click (their video opens).
+    #[must_use]
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// Their camera is on, and they share their screen (UI-74).
+    #[must_use]
+    pub fn video(mut self, camera: bool, live: bool) -> Self {
+        (self.camera, self.live) = (camera, live);
+        self
+    }
+}
+
+/// The red "LIVE" of someone who shares their screen.
+pub fn live_badge(cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "live-badge".into())
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(t.colors.danger_fill)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(Text::new(Key::Live).resolve())
 }
 
 impl RenderOnce for VoiceParticipantRow {
@@ -323,8 +578,10 @@ impl RenderOnce for VoiceParticipantRow {
         if self.speaking {
             avatar = avatar.ring(t.colors.green);
         }
+        let selector = self.id.to_string();
         div()
             .id(self.id)
+            .debug_selector(move || selector)
             .ml(px(36.))
             .mr(t.space.s2)
             .py(px(3.))
@@ -333,8 +590,47 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
+            .when(self.menu.is_some() || self.on_click.is_some(), |d| {
+                let hover = t.colors.bg_hover;
+                d.rounded(t.radius.sm).hover(move |s| s.bg(hover))
+            })
+            .when_some(self.menu, |d, open| {
+                d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    open(ev.position, window, cx);
+                })
+            })
             .child(avatar)
-            .child(div().truncate().child(self.name))
+            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .children(self.marks.into_iter().enumerate().map(|(n, m)| {
+                div()
+                    .id(("participant-mark", n))
+                    .debug_selector(|| "participant-mark".into())
+                    .flex_none()
+                    .text_color(if m.danger {
+                        t.colors.red
+                    } else {
+                        t.colors.text_muted
+                    })
+                    .child(icon(m.icon).size(px(14.)))
+                    .when_some(m.tooltip, |d, key| {
+                        d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
+                    })
+            }))
+            .when(self.camera, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "participant-camera".into())
+                        .flex_none()
+                        .child(icon(IconName::Video).size(px(14.))),
+                )
+            })
+            .when(self.live, |d| d.child(live_badge(cx)))
+            .children(self.end)
+            .when_some(self.on_click, |d, f| {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| f(window, cx))
+            })
     }
 }
 
@@ -345,7 +641,7 @@ pub enum Delivery {
     Delivered,
     /// Waiting for the server (dimmed).
     Pending,
-    /// Failed (danger colour).
+    /// Failed: the row fades the body and says why under it (UI-50).
     Failed,
 }
 
@@ -353,216 +649,8 @@ impl Delivery {
     /// The body text colour for this state.
     pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
         match self {
-            Self::Delivered => c.text_normal,
+            Self::Delivered | Self::Failed => c.text_normal,
             Self::Pending => c.text_muted,
-            Self::Failed => c.text_danger,
-        }
-    }
-}
-
-/// One message row: the body, with author, avatar and time when it starts
-/// a group.
-#[derive(IntoElement)]
-pub struct MessageRowView {
-    author: SharedString,
-    body: AnyElement,
-    time: SharedString,
-    starts_group: bool,
-    day: Option<SharedString>,
-    detail: Option<(ElementId, SharedString)>,
-    reply: Option<AnyElement>,
-    footer: Option<AnyElement>,
-    toolbar: Option<HoverSlot>,
-}
-
-impl MessageRowView {
-    /// A row. `body` is the drawn content (a `RichTextView`); `time` is the
-    /// formatted time (`Today at 18:02` for a group head, `18:02` for the
-    /// rest, which show it on hover).
-    pub fn new(
-        author: UserText,
-        body: impl IntoElement,
-        time: SharedString,
-        starts_group: bool,
-    ) -> Self {
-        Self {
-            author: author.0,
-            body: body.into_any_element(),
-            time,
-            starts_group,
-            day: None,
-            detail: None,
-            reply: None,
-            footer: None,
-            toolbar: None,
-        }
-    }
-
-    /// The hover bar at the row's top right, shown while the pointer is over
-    /// the row. `build` runs only then (and while the bar's menu is open), so
-    /// a list full of rows lays out one bar and not one per row. `id` must be
-    /// unique in the list.
-    pub fn toolbar(
-        mut self,
-        id: impl Into<ElementId>,
-        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
-    ) -> Self {
-        self.toolbar = Some(HoverSlot {
-            id: id.into(),
-            build: Some(Box::new(build)),
-        });
-        self
-    }
-
-    /// The quote of the message this row replies to, above its head (a
-    /// [`ReplyLine`]); a reply always starts a group.
-    pub fn reply(mut self, quote: Option<AnyElement>) -> Self {
-        self.reply = quote;
-        self
-    }
-
-    /// Content under the body (the [`ReactionChips`]).
-    pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
-        self.footer = footer;
-        self
-    }
-
-    /// A day divider labelled `label` above the row.
-    pub fn day(mut self, label: Option<SharedString>) -> Self {
-        self.day = label;
-        self
-    }
-
-    /// Hovering the time shows `full` (the full date and time); `id` must be
-    /// unique in the list.
-    pub fn time_detail(mut self, id: impl Into<ElementId>, full: SharedString) -> Self {
-        self.detail = Some((id.into(), full));
-        self
-    }
-}
-
-const ROW_GROUP: &str = "message-row";
-
-/// The line with a day's name that opens a day in a message list.
-pub fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
-    let c = t.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.border);
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .mt(t.layout.message_group_spacing)
-        .ml(t.space.s4)
-        .mr(t.layout.message_content_right)
-        .child(line())
-        .child(
-            div()
-                .text_size(t.text.xs)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text_muted)
-                .child(label),
-        )
-        .child(line())
-}
-
-impl RenderOnce for MessageRowView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let c = t.colors;
-        let l = t.layout;
-        let body = div()
-            .text_size(t.text.lg)
-            .line_height(relative(1.45))
-            .child(self.body)
-            .children(self.footer);
-        let detail = self.detail.clone();
-        let time = move |d: gpui::Div| match detail.clone() {
-            Some((id, full)) => d
-                .id(id)
-                .tooltip(crate::kit::tooltip(full))
-                .into_any_element(),
-            None => d.into_any_element(),
-        };
-        let row = div()
-            .group(ROW_GROUP)
-            .relative()
-            .w_full()
-            .pl(l.message_content_left)
-            .pr(l.message_content_right)
-            .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover))
-            .children(self.toolbar);
-        let row = if self.starts_group {
-            row.mt(if self.day.is_some() {
-                t.space.s2
-            } else {
-                l.message_group_spacing
-            })
-            .min_h(px(44.))
-            .children(self.reply)
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(t.space.s4 - l.message_content_left)
-                            .top(px(2.))
-                            .child(Avatar::new(self.author.clone(), l.avatar_size)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(t.space.s2)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(t.text.lg)
-                                    .text_color(c.text_normal)
-                                    .truncate()
-                                    .child(self.author),
-                            )
-                            .child(time(
-                                div()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(self.time.clone()),
-                            )),
-                    ),
-            )
-            .child(body)
-            .into_any_element()
-        } else {
-            // The time sits in the avatar gutter and shows on hover only:
-            // drawn transparent so the row's height never depends on hover.
-            let muted = c.text_muted;
-            row.min_h(px(22.))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(l.message_content_left)
-                        .top(px(6.))
-                        .flex()
-                        .justify_center()
-                        .child(time(
-                            div()
-                                .text_size(t.text.xxs)
-                                .text_color(gpui::transparent_black())
-                                .group_hover(ROW_GROUP, move |s| s.text_color(muted))
-                                .child(self.time.clone()),
-                        )),
-                )
-                .child(body)
-                .into_any_element()
-        };
-        match self.day {
-            Some(label) => div()
-                .child(day_divider(label, t))
-                .child(row)
-                .into_any_element(),
-            None => row,
         }
     }
 }
@@ -742,100 +830,36 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .child(text)
 }
 
-/// What a reply quotes (UI-26).
-pub enum ReplyQuote {
-    /// The original: its author and first line, or `None` text when it has
-    /// only attachments.
-    Live {
-        /// The original's author.
-        author: UserText,
-        /// Its first line.
-        text: Option<UserText>,
-    },
-    /// The original is deleted or not loaded.
-    Deleted,
-}
-
-/// The quote above a reply (UI-26): a curved connector from the avatar
-/// gutter, a 16 px avatar, the author and the original's first line.
-#[derive(IntoElement)]
-pub struct ReplyLine {
-    quote: ReplyQuote,
-}
-
-impl ReplyLine {
-    /// The quote of `quote`.
-    pub fn new(quote: ReplyQuote) -> Self {
-        Self { quote }
-    }
-}
-
-/// The reply line's first line: up to the first line break.
-pub fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or_default()
-}
-
-impl RenderOnce for ReplyLine {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let c = t.colors;
-        let l = t.layout;
-        // From the middle of the avatar column up and right to the quote.
-        let gutter = l.message_content_left - t.space.s4;
-        let connector = div()
-            .absolute()
-            .left(t.space.s4 + l.avatar_size / 2. - l.message_content_left)
-            .top(px(9.))
-            .w(gutter - l.avatar_size / 2. - px(4.))
-            .h(px(10.))
-            .border_l_2()
-            .border_t_2()
-            .rounded_tl(px(6.))
-            .border_color(c.border_strong);
-        let line = div()
-            .debug_selector(|| "reply-line".into())
-            .relative()
-            .h(px(18.))
-            .flex()
-            .items_center()
-            .gap(t.space.s1)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(connector);
-        match self.quote {
-            ReplyQuote::Live { author, text } => {
-                let text = match text {
-                    Some(text) => div().truncate().child(text.0),
-                    None => div()
-                        .italic()
-                        .child(Text::new(Key::ReplyAttachment).resolve()),
-                };
-                line.child(Avatar::new(author.0.clone(), px(16.)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(author.0),
-                    )
-                    .child(text.min_w_0())
-            }
-            ReplyQuote::Deleted => {
-                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
-            }
-        }
-    }
-}
-
 /// One reaction under a message.
 #[derive(Clone)]
 pub struct Chip {
     /// The emoji (a Unicode emoji or a custom `:shortcode:`).
     pub emoji: SharedString,
+    /// The picture of a custom emoji; without one the text shows.
+    pub picture: Option<crate::EmojiPicture>,
     /// How many reacted.
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
+}
+
+/// An emoji in a box of `side`: its picture (an empty box while it loads),
+/// or `text` when it has none.
+pub fn emoji_or_text(
+    picture: Option<crate::EmojiPicture>,
+    text: SharedString,
+    side: gpui::Pixels,
+) -> AnyElement {
+    match picture {
+        None => text.into_any_element(),
+        Some(crate::EmojiPicture::Loading) => div().flex_none().size(side).into_any_element(),
+        Some(crate::EmojiPicture::Ready(image)) => gpui::img(image)
+            .debug_selector(|| "emoji-picture".into())
+            .flex_none()
+            .size(side)
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element(),
+    }
 }
 
 /// Called with the index of the chip clicked.
@@ -925,7 +949,7 @@ impl RenderOnce for ReactionChips {
                                 .text_color(c.text_muted)
                         }
                     })
-                    .child(chip.emoji)
+                    .child(emoji_or_text(chip.picture, chip.emoji, px(18.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -984,9 +1008,21 @@ type BuildBar = Box<dyn FnOnce(&mut App) -> Option<HoverBar>>;
 /// inside, or while the bar's own menu is open (its state would be lost with
 /// the bar, and the menu would close). The row redraws when its hover
 /// changes, so the bar is there in the same frame.
-struct HoverSlot {
+pub(crate) struct HoverSlot {
     id: ElementId,
     build: Option<BuildBar>,
+}
+
+impl HoverSlot {
+    pub(crate) fn new(
+        id: ElementId,
+        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
+    ) -> Self {
+        Self {
+            id,
+            build: Some(Box::new(build)),
+        }
+    }
 }
 
 impl Element for HoverSlot {
@@ -1077,21 +1113,23 @@ pub struct HoverButton {
 }
 
 enum HoverLook {
-    Emoji(SharedString, Text),
+    Emoji(SharedString, Option<crate::EmojiPicture>, Text),
     Icon(IconName, Text),
 }
 
 impl HoverButton {
-    /// A quick reaction with `emoji`, named `label` in its tooltip.
+    /// A quick reaction with `emoji` (`picture` when it is a server emoji),
+    /// named `label` in its tooltip.
     pub fn emoji(
         id: impl Into<ElementId>,
         emoji: SharedString,
+        picture: Option<crate::EmojiPicture>,
         label: Text,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
-            look: HoverLook::Emoji(emoji, label),
+            look: HoverLook::Emoji(emoji, picture, label),
             on_click: std::rc::Rc::new(on_click),
         }
     }
@@ -1148,6 +1186,8 @@ impl RenderOnce for HoverBar {
         let menu_open = self.menu_open;
         div()
             .debug_selector(|| "hover-bar".into())
+            // A press on the bar is not a click on the row.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .gap(px(2.))
@@ -1161,7 +1201,7 @@ impl RenderOnce for HoverBar {
                 let f = b.on_click;
                 let selector = format!("hover-{}", b.id);
                 match b.look {
-                    HoverLook::Emoji(emoji, label) => div()
+                    HoverLook::Emoji(emoji, picture, label) => div()
                         .debug_selector(move || selector.clone())
                         .id(b.id)
                         .size(px(28.))
@@ -1174,7 +1214,7 @@ impl RenderOnce for HoverBar {
                         .hover(move |s| s.bg(c.modifier_hover))
                         .tooltip(crate::kit::tooltip(label.resolve()))
                         .on_click(move |_, window, cx| f(window, cx))
-                        .child(emoji)
+                        .child(emoji_or_text(picture, emoji, px(20.)))
                         .into_any_element(),
                     HoverLook::Icon(icon, label) => div()
                         .debug_selector(move || selector.clone())

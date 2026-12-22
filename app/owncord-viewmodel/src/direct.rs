@@ -24,6 +24,20 @@ impl DmEntry {
         }
     }
 
+    /// Whether the conversation answers to `query`: part of its title or of
+    /// any member's nickname or handle, in any letter case.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        let hit = |name: &str| name.to_lowercase().contains(&query);
+        query.is_empty()
+            || hit(&self.title)
+            || self
+                .row
+                .peers
+                .iter()
+                .any(|p| hit(&p.username) || hit(&p.display_name))
+    }
+
     /// The DM's channel id.
     pub fn id(&self) -> ChannelId {
         self.row.id
@@ -124,7 +138,7 @@ mod tests {
             owner: None,
             icon: Arc::from(""),
             last_message: None,
-            preview: Arc::from(""),
+            preview: owncord_client::types::rich_of(""),
             last_at: Arc::from(""),
         })
     }

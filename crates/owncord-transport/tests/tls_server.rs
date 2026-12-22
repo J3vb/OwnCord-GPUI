@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use owncord_proto::RestErrorCode;
-use owncord_proto::payloads::{LoginOutcome, LoginRequest};
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RegistrationMode,
+};
 use owncord_transport::{
     AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
     WsEvent, fingerprint_hex,
@@ -38,6 +40,10 @@ use tokio_tungstenite::tungstenite::Message;
 enum Reply {
     /// Raw HTTP response bytes.
     Http(Vec<u8>),
+    /// Read the request, then close without an answer.
+    Hangup,
+    /// Read the request, then send bytes that are no TLS record.
+    BadRecord,
     /// Echo WebSocket text frames.
     WsEcho,
     /// Complete the upgrade, then drop the connection without a close frame.
@@ -112,6 +118,10 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
             let _ = stream.write_all(&bytes).await;
             let _ = stream.shutdown().await;
         }
+        Reply::Hangup | Reply::BadRecord => {
+            let request = read_request(&mut stream).await;
+            app.fetch_add(request.len(), Ordering::SeqCst);
+        }
         Reply::WsEcho => {
             let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                 return;
@@ -167,7 +177,14 @@ async fn start_tls(reply: Reply) -> Server {
             );
             tokio::spawn(async move {
                 match acceptor.accept(tcp).await {
-                    Ok(tls) => serve_one(tls, reply, &app, &last).await,
+                    Ok(mut tls) => {
+                        let garble = matches!(reply, Reply::BadRecord);
+                        serve_one(&mut tls, reply, &app, &last).await;
+                        if garble {
+                            let _ = tls.get_mut().0.write_all(b"not a TLS record").await;
+                            let _ = tls.get_mut().0.shutdown().await;
+                        }
+                    }
                     Err(_) => {
                         bad.fetch_add(1, Ordering::SeqCst);
                     }
@@ -209,7 +226,7 @@ async fn first_use_pauses_before_any_byte_then_confirm_connects() {
     let pins = Arc::new(PinStore::new(None));
     let t = transport(&server.addr.to_string(), &pins, AddrPolicy::default());
 
-    let err = t.login(&login()).await.unwrap_err();
+    let err = t.login(&login()).await.unwrap_err().error;
     let TransportError::PinRejected(pending) = err else {
         panic!("expected a pin prompt, got {err:?}");
     };
@@ -269,7 +286,7 @@ async fn changed_certificate_pauses_and_keeps_the_old_pin() {
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
     let t = Transport::new(addr.clone(), Arc::clone(&pins), TransportOptions::default()).unwrap();
 
-    let err = t.login(&login()).await.unwrap_err();
+    let err = t.login(&login()).await.unwrap_err().error;
     let TransportError::PinRejected(pending) = err else {
         panic!("expected a pin prompt, got {err:?}");
     };
@@ -320,8 +337,8 @@ async fn redirects_are_errors_not_followed() {
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
     let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
     assert!(matches!(
-        t.login(&login()).await,
-        Err(TransportError::Redirect)
+        t.login(&login()).await.unwrap_err().error,
+        TransportError::Redirect
     ));
 }
 
@@ -357,22 +374,189 @@ async fn oversize_bodies_are_refused() {
 }
 
 #[tokio::test]
-async fn api_errors_carry_the_code_not_the_text() {
+async fn a_web_page_is_no_reply() {
+    for kind in ["text/html; charset=utf-8", "Application/XHTML+xml"] {
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>"
+        );
+        let (_s, t) = pinned(Reply::Http(raw.into_bytes())).await;
+        let err = t
+            .delete("/api/v1/users/7/block", None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TransportError::WebPage), "{kind}: {err:?}");
+    }
+    let (_s, t) = pinned(http("204 No Content", "", "")).await;
+    assert!(t.delete("/api/v1/users/7/block", None, None).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_full_server_names_its_wait() {
+    let (_s, t) = pinned(http("503 Service Unavailable", "Retry-After: 30\r\n", "{}")).await;
+    assert!(matches!(
+        t.connect_ws().await,
+        Err(TransportError::Busy { retry_after }) if retry_after.as_secs() == 30
+    ));
+    let (_s, t) = pinned(http("503 Service Unavailable", "", "{}")).await;
+    assert!(matches!(
+        t.connect_ws().await,
+        Err(TransportError::Http { status: 503, .. })
+    ));
+}
+
+#[tokio::test]
+async fn sign_in_refusals_keep_the_text_apart_from_the_error() {
     let (_s, t) = pinned(http(
         "401 Unauthorized",
         "",
-        r#"{"error":"INVALID_CREDENTIALS","message":"canary-server-text"}"#,
+        r#"{"error":"INVALID_CREDENTIALS","message":"canary-server-text","appeal_contact":"canary-contact"}"#,
     ))
     .await;
     let err = t.login(&login()).await.unwrap_err();
     assert!(matches!(
-        err,
+        err.error,
         TransportError::Http {
             status: 401,
             api_code: Some(RestErrorCode::InvalidCredentials)
         }
     ));
+    assert_eq!(err.refusal.message, "canary-server-text");
+    assert_eq!(
+        err.refusal.appeal_contact.as_deref(),
+        Some("canary-contact")
+    );
     assert!(!format!("{err} {err:?}").contains("canary"));
+
+    // Any other call gives the code only.
+    let (_s, t) = pinned(http(
+        "403 Forbidden",
+        "",
+        r#"{"error":"FORBIDDEN","message":"canary-server-text"}"#,
+    ))
+    .await;
+    let err = t.get("/api/v1/channels", None, None).await.unwrap_err();
+    assert!(!format!("{err} {err:?}").contains("canary"));
+}
+
+/// The connection dies after a recovery was sent, with a plain close or a
+/// broken TLS record: the server may have carried it out.
+#[tokio::test]
+async fn a_connection_lost_after_the_request_is_not_a_failed_connection() {
+    let request = RecoverRequest {
+        username: "nora".to_owned(),
+        kit_secret: SecretString::from("kit"),
+        new_password: SecretString::from("pw"),
+    };
+    for reply in [Reply::Hangup, Reply::BadRecord] {
+        let (s, t) = pinned(reply).await;
+        let err = t.recover(&request).await.unwrap_err();
+        assert!(
+            s.app_bytes.load(Ordering::SeqCst) > 0,
+            "the request arrived"
+        );
+        assert!(err.error.may_have_been_carried_out(), "{:?}", err.error);
+    }
+}
+
+/// Nothing of a registration or recovery leaves before the certificate is
+/// trusted.
+#[tokio::test]
+async fn register_and_recover_send_nothing_before_trust() {
+    let s = start_tls(login_ok()).await;
+    let t = transport(
+        &s.addr.to_string(),
+        &Arc::new(PinStore::new(None)),
+        AddrPolicy::default(),
+    );
+    let register = t
+        .register(&RegisterRequest {
+            username: "nora".to_owned(),
+            password: SecretString::from("pw"),
+            invite_code: SecretString::from("code"),
+        })
+        .await
+        .unwrap_err();
+    let recover = t
+        .recover(&RecoverRequest {
+            username: "nora".to_owned(),
+            kit_secret: SecretString::from("kit"),
+            new_password: SecretString::from("pw"),
+        })
+        .await
+        .unwrap_err();
+    for e in [register, recover] {
+        assert!(matches!(e.error, TransportError::PinRejected(_)));
+        assert!(!e.error.may_have_been_carried_out());
+    }
+    assert_eq!(s.app_bytes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn register_recover_and_server_info_use_their_routes_without_a_token() {
+    let (s, t) = pinned(http("202 Accepted", "", r#"{"status":"pending_approval"}"#)).await;
+    let outcome = t
+        .register(&RegisterRequest {
+            username: "nora".to_owned(),
+            password: SecretString::from("pw"),
+            invite_code: SecretString::from("code"),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(outcome, RegisterOutcome::PendingApproval));
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("POST /api/v1/auth/register HTTP/1.1"),
+        "{seen}"
+    );
+    assert!(!seen.to_ascii_lowercase().contains("authorization"));
+
+    let (s, t) = pinned(login_ok()).await;
+    let outcome = t
+        .recover(&RecoverRequest {
+            username: "nora".to_owned(),
+            kit_secret: SecretString::from("kit"),
+            new_password: SecretString::from("pw"),
+        })
+        .await
+        .unwrap();
+    assert_eq!(signed_in(outcome), "tok-123");
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("POST /api/v1/auth/recover HTTP/1.1"),
+        "{seen}"
+    );
+
+    let (s, t) = pinned(http(
+        "200 OK",
+        "",
+        r#"{"name":"Friends","protocol_epoch":2,"registration_mode":"closed"}"#,
+    ))
+    .await;
+    let info = t.server_info().await.unwrap();
+    assert_eq!(info.protocol_epoch, Some(2));
+    assert_eq!(info.registration_mode, RegistrationMode::Closed);
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("GET /api/v1/server-info HTTP/1.1"),
+        "{seen}"
+    );
+}
+
+/// A kept session is asked about with its token as the bearer, under the
+/// name the servers' device lists know.
+#[tokio::test]
+async fn the_current_user_is_asked_with_the_bearer() {
+    let body = r#"{"id":7,"username":"nora","display_name":null,"role_id":4}"#;
+    let (s, t) = pinned(http("200 OK", "", body)).await;
+    let user = t
+        .current_user(&SecretString::from("tok-123"))
+        .await
+        .unwrap();
+    assert_eq!((user.id.get(), user.username.as_str()), (7, "nora"));
+    let seen = s.last_request.lock().unwrap().to_ascii_lowercase();
+    assert!(seen.starts_with("get /api/v1/auth/me http/1.1"), "{seen}");
+    assert!(seen.contains("authorization: bearer tok-123"), "{seen}");
+    assert!(seen.contains("user-agent: owncord-client/"), "{seen}");
 }
 
 #[tokio::test]

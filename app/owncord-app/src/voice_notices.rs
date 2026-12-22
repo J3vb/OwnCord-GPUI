@@ -1,0 +1,182 @@
+//! Says once what happened to a call: a refused join, a call the server
+//! ended or moved, and trouble with a device, as toasts (UI-35). The texts
+//! are the current client's (J3vb/OwnCord `Client/src/i18n/connect.ts` and
+//! `Client/src/i18n/voice.ts`, AGPL-3.0).
+
+use feat_voice_ui::preview::problem_text;
+use gpui::{App, Entity};
+use owncord_client::ClientHandle;
+use owncord_client::types::{
+    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
+    WsErrorCode,
+};
+use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
+use owncord_viewmodel::ViewModels;
+
+/// Shows the client's voice notices until it stops.
+pub(crate) fn follow(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
+    let Some(mut notices) = client.take_voice_notices() else {
+        return;
+    };
+    let models = models.downgrade();
+    cx.spawn(async move |cx| {
+        while let Some(notice) = notices.recv().await {
+            let Some(models) = models.upgrade() else {
+                return;
+            };
+            cx.update(|cx| show(&notice, &models, cx));
+        }
+    })
+    .detach();
+}
+
+/// Says `notice`: in the password dialog when that waits for it, else as a
+/// toast.
+pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
+    if let VoiceNotice::JoinRefused {
+        session,
+        channel,
+        code,
+    } = notice
+    {
+        let voice = models.read(cx).voice.clone();
+        let in_dialog = voice.update(cx, |v, cx| {
+            cx.notify();
+            v.join_refused(*session, *channel, *code)
+        });
+        if in_dialog {
+            return;
+        }
+    }
+    if let VoiceNotice::PeerKeyChanged { session, user } = notice {
+        let name = models.read(cx).username(*session, *user, cx).map_or_else(
+            || Text::new(Key::VoiceUnknownMember).resolve(),
+            |n| UserText::new(n.to_string()).0,
+        );
+        // It stays until it is closed: the user may be away from the PC.
+        Toast::new(
+            ToastKind::Warning,
+            Text::new(Key::VoicePeerKeyChanged).arg("name", name),
+        )
+        .sticky()
+        .show(cx);
+        return;
+    }
+    if let Some((kind, text)) = message(notice, models, cx) {
+        Toast::new(kind, text).show(cx);
+    }
+}
+
+fn message(
+    notice: &VoiceNotice,
+    models: &Entity<ViewModels>,
+    cx: &App,
+) -> Option<(ToastKind, Text)> {
+    use ToastKind::{Error, Info, Warning};
+    Some(match notice {
+        VoiceNotice::JoinRefused { code, .. } => {
+            let key = match code {
+                None => Key::VoiceJoinNoAnswer,
+                Some(WsErrorCode::ChannelFull) => Key::VoiceChannelFull,
+                Some(WsErrorCode::Forbidden) => Key::VoiceJoinForbidden,
+                Some(WsErrorCode::RateLimited) => Key::ErrorRateLimited,
+                Some(_) => Key::VoiceJoinRefused,
+            };
+            (Error, Text::new(key))
+        }
+        VoiceNotice::Disconnected {
+            moved_to_other_device: true,
+            ..
+        }
+        | VoiceNotice::Failed {
+            error: VoiceError::HeldElsewhere,
+            ..
+        } => (Info, Text::new(Key::VoiceElsewhere)),
+        VoiceNotice::Disconnected { .. } => (Error, Text::new(Key::VoiceKicked)),
+        VoiceNotice::Failed {
+            error,
+            was_connected,
+            ..
+        } => {
+            let key = match error {
+                VoiceError::Superseded => return None,
+                VoiceError::Connect if *was_connected => Key::VoiceLost,
+                VoiceError::Connect => Key::VoiceJoinFailed,
+                VoiceError::E2ee(_) => Key::VoiceNotSecured,
+                _ => Key::VoiceDisconnected,
+            };
+            (Error, Text::new(key))
+        }
+        VoiceNotice::Moved {
+            session,
+            to,
+            by,
+            afk,
+        } => (Info, moved(*session, *to, *by, *afk, models, cx)),
+        VoiceNotice::Device(report) => device(*report)?,
+        VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
+        VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
+        VoiceNotice::CameraRefused { code, .. } => {
+            let key = match code {
+                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
+                Some(WsErrorCode::Forbidden) => Key::CameraNotAllowed,
+                _ => Key::CameraRefused,
+            };
+            (Error, Text::new(key))
+        }
+        _ => return None,
+    })
+}
+
+fn moved(
+    session: SessionId,
+    to: ChannelId,
+    by: Option<UserId>,
+    afk: bool,
+    models: &Entity<ViewModels>,
+    cx: &App,
+) -> Text {
+    let m = models.read(cx);
+    let unnamed = if afk {
+        Key::VoiceAfkUnnamed
+    } else {
+        Key::VoiceChannelUnnamed
+    };
+    let channel = m.voice.read(cx).name_of(session, to).map_or_else(
+        || Text::new(unnamed).resolve().to_string(),
+        |n| n.to_string(),
+    );
+    if afk {
+        return Text::new(Key::VoiceMovedAfk).arg("channel", channel);
+    }
+    let by = m
+        .members_of(session, cx)
+        .zip(by)
+        .and_then(|(list, user)| list.members().iter().find(|x| x.user == user))
+        .filter(|x| !x.name.is_empty());
+    match by {
+        Some(by) => Text::new(Key::VoiceMovedBy)
+            .arg("name", by.name.to_string())
+            .arg("channel", channel),
+        None => Text::new(Key::VoiceMoved).arg("channel", channel),
+    }
+}
+
+/// `None` for what needs no words.
+fn device(report: DeviceReport) -> Option<(ToastKind, Text)> {
+    let input = match report.kind {
+        DeviceKind::AudioInput => true,
+        DeviceKind::AudioOutput => false,
+        DeviceKind::Camera => return None,
+    };
+    let (kind, key) = match (report.status, input) {
+        (DeviceStatus::Switched, true) => (ToastKind::Info, Key::VoiceInputSwitched),
+        (DeviceStatus::Switched, false) => (ToastKind::Info, Key::VoiceOutputSwitched),
+        (DeviceStatus::Missing, true) => (ToastKind::Error, Key::VoiceNoInput),
+        (DeviceStatus::Missing, false) => (ToastKind::Error, Key::VoiceNoOutput),
+        (DeviceStatus::Failed, true) => (ToastKind::Error, Key::VoiceInputFailed),
+        (DeviceStatus::Failed, false) => (ToastKind::Error, Key::VoiceOutputFailed),
+        _ => return None,
+    };
+    Some((kind, Text::new(key)))
+}

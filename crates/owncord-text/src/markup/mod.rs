@@ -10,7 +10,7 @@
 mod blocks;
 mod inline;
 mod js;
-mod scan;
+pub(crate) mod scan;
 mod tokens;
 
 use crate::link::is_openable;

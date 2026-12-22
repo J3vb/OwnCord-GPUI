@@ -42,6 +42,11 @@ fn refusal(status: u16, code: Option<&'static str>) -> ApiError {
 }
 
 impl State {
+    /// Who is in the group `channel`, in join order.
+    pub(super) fn group_member_ids(&self, channel: i64) -> Option<Vec<i64>> {
+        self.groups.get(&channel).map(|g| g.members.clone())
+    }
+
     /// The group's summary as `viewer` sees it (everyone but them): like
     /// the server's outside a list, without the last message.
     pub(super) fn group_summary(&self, channel: i64, viewer: i64) -> Option<Value> {
@@ -170,7 +175,7 @@ impl State {
                 others.push(*r);
             }
         }
-        if !(2..=8).contains(&others.len()) || name.chars().count() > 100 {
+        if !(2..=9).contains(&others.len()) || name.chars().count() > 100 {
             return Err((400, Some("BAD_REQUEST")));
         }
         let channel = self.next_dm;

@@ -301,6 +301,66 @@ the engine's, as it needs state.
 - A track that ends takes its pictures with it at once
   (`VideoFeed::end`), also the one being made.
 
+### This user's camera (D-282, D-283)
+
+- **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
+  on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
+  pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
+  picture to the chosen quality when it is larger, and gives it to the
+  publication, the user's own tile and the preview. The first picture may
+  take 10 s; after it, 2 s without one are logged. A new capture first waits for the thread of the one before it, since most
+  cameras open once. The capture runs on while the window is hidden.
+- **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
+  after every step of the engine and compares what is wanted (on, a preview
+  open, the settings, the right to send it) with what is there (the capture,
+  the publication). Nothing else starts or stops them, so an order that comes
+  in the middle of a publish, a rejoin or a device switch needs no case of
+  its own. What comes of a publish that was given up is withdrawn.
+- **Sending.** `room/publish.rs` builds the options: up to three sizes (VP9
+  as one stream with layers), none for the Source quality, the rate under
+  the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
+  nobody watches. As for the microphone, nothing is published before the
+  call is secured, and the send slot is set again on the new track.
+- **Format.** `engine/format.rs` sends the chosen format while everyone in
+  the call announced it, else VP8. It goes down 1.5 s after somebody who
+  cannot show it joins, and up again once that has been stable for 10 s and
+  30 s after the last change, so that people coming and going do not cause a
+  row of republishes. Left to the engine, the format is H.264 where the
+  graphics card makes it on Windows, else VP8.
+- **The end of it.** A camera that fails goes off with a `CameraProblem` and
+  is not opened again until the user asks. When the server takes the right
+  away, the camera and its light go off. A media connection that comes back
+  brings the camera with it.
+- **The server's side** (`owncord-client/src/voice.rs`). `voice_camera` goes
+  out once the engine sends pictures and once it stopped, so the server never
+  lists a camera that is not there; at most two a second, the last one always.
+  A refusal turns the camera off (`VoiceNotice::CameraRefused`), except over
+  the rate limit, where it is sent again. A refusal carries the id of its
+  frame, so a late one about an older frame changes nothing. The camera is
+  back in a call joined again after the connection was lost, and off in every
+  other new call, also one a moderator moved the user to.
+
+### The call view and its windows (UI-68 to UI-74, D-285)
+
+- `feat-voice-ui` draws the call; the server shell gives it two places
+  (`CallUi`: the main pane and the spot above the voice panel) and does not
+  know the crate. `CallGrid` (`owncord-viewmodel`) holds what is shown: who
+  shows what, sizes, pins, the stage, what is stopped, watched or popped out,
+  and the View menu's choices. `tile_pack.rs` lays the tiles out.
+- `CallView` keeps one `Surface` per video that plays. A surface asks for
+  pictures in the size it is drawn at and stops when it is not drawn for a
+  second, whatever covers it, so nothing is received and no camera stays on
+  for a picture nobody sees.
+- The camera goes on through a preview only (UI-72): `CameraPreview` opens
+  above the button that was pressed, in the window of that button. The
+  settings page has the same picture without the call (`CameraCheck`), which
+  goes with the page. Mirroring is a property of the view, never of what is
+  sent.
+- `popout.rs` keeps the windows in step with `CallGrid`. A window the user
+  closes is brought back in the grid; the call's own window holds a second
+  `CallView`, and the main pane shows where the call went.
+- `voice.graphics_card` picks the card all windows are drawn with (D-284).
+
 ## Audio (D-57)
 
 - `owncord_voice::audio::SystemAudio` is the `AudioIo` the app builds
@@ -328,8 +388,26 @@ the engine's, as it needs state.
   whose buffers are allocated when the stream opens), runs the
   `CaptureStage` hook and hands the frame to the attached `FrameSink`: the published track's `NativeAudioSource`
   (unbuffered, so `capture_frame` completes at once). The device callback
-  never calls into libwebrtc. APM, RNNoise and the voice gate are not
-  ported yet; they go into the `CaptureStage` hook (`PassThrough` now).
+  never calls into libwebrtc.
+- Processing (D-258, `audio/process.rs`, on the sender thread): one
+  `Processor` per capture stream. Echo cancellation first gets what the
+  output callback played since the last frame (a ring of its own; what
+  played while no microphone ran is thrown away), then the frame goes
+  through the APM, RNNoise, the input volume (a ramp over one frame) and
+  the gate. RNNoise always runs while a gate does, because the gate wants
+  its speech probability; its output is used only with the enhanced
+  suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
+  ones and lets the first half second through; the voice runs 5 frames
+  behind it, so the attack does not clip a word. A closed gate sends
+  digital silence. Automatic sensitivity places the threshold between the
+  learned noise floor and the voice; the last value survives a device
+  change, a mute and the next call. A manual sensitivity of 100 runs no
+  gate. Changing a setting rebuilds only the part it moves.
+- Microphone level (settings): the sender thread leaves the loudest frame
+  since the last reading, the gate's threshold and its verdict behind a
+  small lock; a level older than 250 ms reads as no microphone. The client
+  counts the watchers (`MicWatch`, dropped with the screen), so an engine
+  that was busy still learns the last state.
 - Publish: once the room is live, keyed and secured and the microphone is
   not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
   10 s, given up when the room goes). A publication the media server took
@@ -420,7 +498,14 @@ the engine's, as it needs state.
   stopping while another one took over is reported `Switched`; following a
   moved default, or going back to the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
-  PulseAudio monitor sources are not listed as microphones.
+  A chosen device that does not open while another one plays is reported
+  `Switched` once. A device thread that ended is started again with the
+  next call.
+- Sound-server restart (D-259): the 2 s listing notices that the
+  connection is gone (or that a better backend is up), connects anew and
+  opens both streams on it. A connection attempt that failed is not
+  repeated for five times as long as it took.
+- PulseAudio monitor sources are not listed as microphones.
 - Speaking: the voice gate's verdict (from the `CaptureStage`) reaches the
   engine as an `AudioEvent::Ring`; the engine reports the ring to the call
   as `OutboundSignal::Speak` with the current client's rules (on change,
@@ -450,11 +535,7 @@ the engine's, as it needs state.
   and ends with its room.
 - Not ported yet: the current client's capture-start timeout and stuck
   stream count (a start that hangs holds the device thread, never the
-  engine), its per-backend host pool and rebuild after a sound-server
-  restart (until then the cpal host is built once per `SystemAudio`; a
-  device skipped while the sound server was away is tried again when it
-  is listed anew, 15 s later while nothing plays for it, a new choice is
-  made or the next call starts), unsubscribing remote audio while deafened, screen-share and
+  engine), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.
 
 ## App wiring (D-59)
@@ -485,7 +566,8 @@ the engine's, as it needs state.
   per server). Volumes are saved on this device in
   `<config>/peer_volumes.json` (D-252): at most 1,024 per server, the least
   recently set evicted first, and a volume back at 100 % is forgotten. A
-  file that cannot be read is left as it is and everyone plays at 100 %. Right after
+  file that cannot be read is left as it is and everyone plays at 100 %. The
+  import from the current client adds the people not set here (D-395). Right after
   each `Connect`, a first join or any rejoin, the orchestrator submits
   `SetMuted`, `SetDeafened` and one `SetPeerVolumes` with every saved volume
   for that call, under the same lock, so they reach the engine in order behind
@@ -589,6 +671,25 @@ the engine's, as it needs state.
   decision, `docs/design.md` UI-11), behind one constant
   (`UNBUILT_BUTTONS`). The panel redraws only when what it shows changes;
   the timer ticks it once a second.
+- Narrow layout (UI-10): below 900 px the panel's place is a strip in the
+  bottom bar: a dot in the phase's colour, the channel, the lock, the timer
+  and leave. The phase in words is its tooltip.
+- People's icons (UI-56): the tree's rows carry one mark each, deafened
+  before muted, red when a moderator did it.
+- Ping (UI-58, `views/ping.rs`): its own view, so a measurement redraws only
+  the bars. Quality is the worse of the round trip (100, 200, 400 ms) and the
+  packet loss (1, 5, 10 %), as the current client.
+- Password (UI-59, `views/voice_password.rs`): a refused join with the
+  server's password codes opens the dialog instead of a message; Join sends
+  the join again with the password, which is not kept anywhere. A join for
+  another channel closes it.
+- Volume menu (UI-57, `views/volume_menu.rs`, D-394): the slider and the mute
+  go through `ChatActions` to the client, which saves them per server and
+  tells the engine at once.
+- Microphone settings (UI-60, `feat-settings` `microphone.rs`, D-391,
+  D-392): the page holds a `MicMeter` while it shows.
+- Notices (D-393, `owncord-app` `voice_notices.rs`): refused joins, ended and
+  moved calls and device trouble as toasts, with the current client's words.
 - User bar (UI-14): mic and deafen follow the current client's
   `VoiceCallbacks.ts`: deafening mutes too, undeafening unmutes unless the
   user had muted before, unmuting while deafened undeafens, and at most
@@ -666,6 +767,12 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   5. two of our clients over a self-signed server: REST, WebSocket and
      LiveKit signalling (`/livekit` on the server) all through the pinned
      certificate; both sides pass the peer-side checks.
+  6. web alice shows her camera (VP8 and VP9), our bob watches it as a tile,
+     closes and opens it; the tile gets pictures in its size, and waits when
+     the camera goes off;
+  7. our bob shows a camera (VP8 and VP9) that is red and blue in turn, off
+     and on again: web alice's tile shows both colours each time, in the
+     format chosen, and is gone when the camera is off.
   LiveKit's media address: the fixture's is loopback, which libwebrtc on
   Windows cannot send to, so the spec swaps in the machine's own IPv4 address
   there (`OWNCORD_INTEROP_RTC_IP`; Linux keeps loopback, G-368).

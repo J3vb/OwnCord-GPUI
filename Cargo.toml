@@ -27,6 +27,7 @@ members = [
     "app/features/feat-connect",
     "app/features/feat-chat",
     "app/features/feat-settings",
+    "app/features/feat-voice-ui",
     "app/owncord-app",
     "tests/interop",
     "xtask",
@@ -59,6 +60,7 @@ owncord-ui = { path = "app/owncord-ui" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 feat-settings = { path = "app/features/feat-settings" }
+feat-voice-ui = { path = "app/features/feat-voice-ui" }
 owncord-testserver = { path = "crates/owncord-testserver" }
 owncord-bench = { path = "crates/owncord-bench" }
 
@@ -114,6 +116,9 @@ livekit-net = { version = "=0.2.0", default-features = false }
 # Windows; on Linux the pure-Rust PulseAudio protocol host with ALSA as the
 # fallback (needs libasound2-dev to build). The current client's line.
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
+# RNNoise in pure Rust (D-258): the enhanced suppression and the voice
+# gate's verdict. The current client's line; its command line tool stays off.
+nnnoiseless = { version = "0.5.2", default-features = false }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
@@ -123,6 +128,8 @@ opus-pure = "=0.2.6"
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
+# QR codes for two-factor setup, matrix only (D-223), only in owncord-ui.
+qrcode = { version = "0.15.0", default-features = false }
 # The Unicode emoji set with groups, names and shortcodes (D-28), only in
 # owncord-viewmodel: the reaction picker and the composer's `:` list.
 emojis = "0.9.1"
@@ -133,13 +140,14 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 sha2 = { version = "0.11.3", default-features = false }
 aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 webpki-roots = "1.0.4"
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+# `multipart` and `stream` carry file uploads (D-213).
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "multipart", "stream"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 # Image decoding (D-18, IMG-1), only in owncord-client: the format-specific
 # decoders behind `image::codecs` (png, zune-jpeg, gif, image-webp), the
 # version gpui already resolves, so `image::Frame` is the type RenderImage
 # takes.
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
@@ -156,6 +164,11 @@ libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
 # The 1.x line gpui-component already brings in.
 jiff = "1.1.1"
+# Dates and times as the user's region writes them (D-238), with ICU's data
+# built in; only owncord-viewmodel. The line GPUI's icu crates are on.
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "2.4.0", default-features = false }
+icu_locale_core = { version = "2.4.0", default-features = false }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"
@@ -195,5 +208,7 @@ panic = "unwind"
 
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
+gpui = { path = "patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }
+gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }

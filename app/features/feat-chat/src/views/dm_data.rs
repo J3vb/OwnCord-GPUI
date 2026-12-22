@@ -4,8 +4,10 @@
 
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, SessionId, UserStatus};
-use owncord_ui::{Key, Text};
-use owncord_viewmodel::{DmEntry, RelUnit, ViewModels, parse_rfc3339, relative};
+use owncord_ui::{Key, Text, one_line};
+use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
+
+use super::rich::{ChatResolve, NameIndex};
 
 /// Below this window width there are no tabs and no popup: a pick in the
 /// Direct panel opens the conversation in the main chat (as the current
@@ -19,7 +21,7 @@ pub(super) const GAP: f32 = 8.;
 pub(super) const MORE_W: f32 = 48.;
 /// The Direct button's width.
 pub(super) const DIRECT_W: f32 = 116.;
-pub(super) const PANEL_W: f32 = 320.;
+pub(super) const PANEL_W: f32 = 380.;
 pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;
 
@@ -91,58 +93,159 @@ pub(super) struct ChatLine {
     /// The name the avatar takes its letter and colour from.
     pub(crate) avatar_name: SharedString,
     pub(crate) status: UserStatus,
-    /// The last line, or "No messages yet".
+    /// The first two names of a group, for its picture.
+    pub(crate) faces: Option<[SharedString; 2]>,
+    /// How many people a group has, the viewer included; `None` for a 1:1.
+    pub(crate) members: Option<usize>,
+    /// What a 1:1's other person plays or listens to.
+    pub(crate) activity: Option<SharedString>,
+    /// It is on screen: the popup's or the main pane's conversation.
+    pub(crate) active: bool,
+    /// It has a tab.
+    pub(crate) tab: bool,
+    /// The last line as plain words (empty for only a file), or "No
+    /// messages yet".
     pub(crate) preview: SharedString,
     pub(crate) typing: bool,
+    /// Its call.
+    pub(crate) call: Option<CallMark>,
     /// Unread plus mentions.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
+    pub(crate) muted: bool,
     pub(crate) time: Option<SharedString>,
 }
 
-/// `entry` as a line. Presence comes from the member list when it has the
-/// peer (it is fresher than the DM row's copy).
+/// What the pill of a count stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pill {
+    /// A mention is in it.
+    Mention,
+    /// Messages.
+    Unread,
+    /// Messages of a muted conversation.
+    Muted,
+}
+
+impl ChatLine {
+    /// Its name is dimmed: it is muted, nobody mentioned the user in it and
+    /// it is not on screen (as a muted channel's row).
+    pub(super) fn quiet(&self) -> bool {
+        self.muted && self.mentions == 0 && !self.active
+    }
+
+    pub(super) fn pill(&self) -> Pill {
+        match (self.mentions, self.muted) {
+            (1.., _) => Pill::Mention,
+            (0, false) => Pill::Unread,
+            (0, true) => Pill::Muted,
+        }
+    }
+}
+
+/// A stranger's held message as one plain line: it names nobody and hides
+/// its spoilers.
+pub(super) fn held_line(held: &owncord_client::types::RequestPreview) -> SharedString {
+    one_line(&held.content, &owncord_ui::NoResolve)
+}
+
+/// What `member` does now: the game, else the song.
+pub(super) fn activity_line(member: &Member) -> Option<SharedString> {
+    let p = &member.presence;
+    let (key, arg, what) = match (&p.activity, &p.listening) {
+        (Some(game), _) => (Key::MemberPlaying, "game", &game.name),
+        (None, Some(song)) => (Key::MemberListening, "song", &song.title),
+        (None, None) => return None,
+    };
+    Some(Text::new(key).arg(arg, what.to_string()).resolve())
+}
+
+/// A person's name in a DM: the nickname, else the handle.
+fn peer_name(p: &owncord_client::types::DmPeer) -> SharedString {
+    SharedString::from(if p.display_name.is_empty() {
+        p.username.to_string()
+    } else {
+        p.display_name.to_string()
+    })
+}
+
+/// The member list's row of the DM's first person: fresher than the DM row's
+/// copy.
+fn peer_member<'a>(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    cx: &'a App,
+) -> Option<&'a Member> {
+    let members = m.members.read(cx);
+    let first = entry.row.peers.first()?;
+    (members.session() == Some(session))
+        .then(|| members.members().iter().find(|x| x.user == first.id))?
+}
+
+/// The presence of the DM's first person.
+pub(super) fn peer_status(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    cx: &App,
+) -> UserStatus {
+    let first = || entry.row.peers.first().map(|p| p.status);
+    peer_member(m, session, entry, cx)
+        .map(|x| x.presence.status)
+        .or_else(first)
+        .unwrap_or(UserStatus::Offline)
+}
+
+/// `entry` as a line.
 pub(super) fn chat_line(
     m: &ViewModels,
     session: SessionId,
     entry: &DmEntry,
+    names: &NameIndex,
     now: i64,
     cx: &App,
 ) -> ChatLine {
     let first = entry.row.peers.first();
-    let members = m.members.read(cx);
-    let known = members.session() == Some(session);
-    let status = first.map_or(UserStatus::Offline, |p| {
-        known
-            .then(|| members.members().iter().find(|x| x.user == p.id))
-            .flatten()
-            .map_or(p.status, |x| x.presence.status)
-    });
-    let avatar_name = first.map_or_else(
-        || SharedString::from(entry.title.to_string()),
-        |p| {
-            SharedString::from(if p.display_name.is_empty() {
-                p.username.to_string()
-            } else {
-                p.display_name.to_string()
-            })
-        },
-    );
+    let member = peer_member(m, session, entry, cx);
+    let status = peer_status(m, session, entry, cx);
+    let avatar_name = first.map_or_else(|| SharedString::from(entry.title.to_string()), peer_name);
+    let group = entry.row.is_group;
+    let nav = m.navigator.read(cx);
     let (unread, mentions) = m.activity.read(cx).unread(session, entry.id());
-    let preview = if entry.row.preview.is_empty() {
+    let preview = if entry.row.last_at.is_empty() && entry.row.preview.text().is_empty() {
         Text::new(Key::DmNoMessages).resolve()
     } else {
-        SharedString::from(entry.row.preview.replace(['\n', '\r'], " "))
+        let resolve = ChatResolve {
+            index: names,
+            tz: m.tz(),
+            times: m.times.read(cx),
+            now,
+            emoji: None,
+        };
+        one_line(&entry.row.preview, &resolve)
     };
     ChatLine {
         id: entry.id(),
         title: SharedString::from(entry.title.to_string()),
+        faces: group
+            .then(|| match &*entry.row.peers {
+                [a, b, ..] => Some([peer_name(a), peer_name(b)]),
+                _ => None,
+            })
+            .flatten(),
+        members: group.then(|| entry.row.peers.len() + 1),
+        activity: member.filter(|_| !group).and_then(activity_line),
+        active: nav.open_dm() == Some(entry.id()) || nav.main_channel() == Some(entry.id()),
+        tab: nav.dm_tabs().contains(&entry.id()),
         avatar_name,
         status,
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
+        call: m.dm_call(session, entry.id(), cx).mark(),
         count: unread.saturating_add(mentions),
         mentions,
+        muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),
     }
 }

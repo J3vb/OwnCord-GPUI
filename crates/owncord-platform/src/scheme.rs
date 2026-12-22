@@ -38,6 +38,9 @@ pub fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registration> {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) use imp::launcher;
+
+#[cfg(target_os = "linux")]
 mod imp {
     use std::io;
     use std::path::{Path, PathBuf};
@@ -70,7 +73,7 @@ mod imp {
 
     /// The AppImage file when running from one (its mount path changes per
     /// run), else the binary.
-    fn launcher(exe: &Path) -> PathBuf {
+    pub(crate) fn launcher(exe: &Path) -> PathBuf {
         std::env::var_os("APPIMAGE")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute() && p.is_file())

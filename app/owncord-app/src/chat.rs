@@ -3,14 +3,19 @@
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
-use gpui::{App, WeakEntity};
+use feat_connect::ConnectBackend as _;
+use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::settings::registry;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
+    MessageAction, MessageId, PeerVolume, PendingCert, ReplyTo, SavedDraft, SearchFailure,
+    SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey,
+    WsErrorCode,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
-use owncord_viewmodel::{ViewModels, VoiceControl};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer, SettingGroup};
+use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
 use crate::connect_backend::ClientConnect;
 
@@ -24,7 +29,171 @@ pub struct ClientChat(
     pub WeakEntity<ViewModels>,
 );
 
+fn failed(key: Key, cx: &mut App) {
+    Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+}
+
+/// What to say about a refused moderator's action or status line; `None`
+/// when it went through, or may have.
+fn action_error(outcome: Option<ActionOutcome>) -> Option<Key> {
+    match outcome {
+        Some(ActionOutcome::Done | ActionOutcome::Unconfirmed) => None,
+        Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))) => {
+            Some(Key::VoiceActionForbidden)
+        }
+        Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => Some(Key::ErrorRateLimited),
+        Some(ActionOutcome::Refused(Some(WsErrorCode::ChannelFull))) => Some(Key::VoiceChannelFull),
+        Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent) | None => {
+            Some(Key::VoiceActionFailed)
+        }
+    }
+}
+
+/// Says why the server did not ring in `dm`.
+fn ring_refused(
+    models: &WeakEntity<ViewModels>,
+    session: SessionId,
+    dm: ChannelId,
+    code: Option<WsErrorCode>,
+    cx: &mut App,
+) {
+    if code == Some(WsErrorCode::CallRequiresAcceptance) {
+        if let Some(models) = models.upgrade() {
+            crate::call_alerts::needs_acceptance(&models, session, dm, cx);
+        }
+    } else if let Some(key) = action_error(Some(ActionOutcome::Refused(code))) {
+        failed(key, cx);
+    }
+}
+
+/// Counts a try to ring.
+fn try_ring(models: &WeakEntity<ViewModels>, cx: &mut App) -> u64 {
+    let Some(models) = models.upgrade() else {
+        return 0;
+    };
+    let calls = models.read(cx).calls.clone();
+    calls.update(cx, |c, cx| {
+        cx.notify();
+        c.try_ring()
+    })
+}
+
+/// Says what became of the ring of the try `number`, unless it went out.
+fn rang(
+    models: &WeakEntity<ViewModels>,
+    (session, dm): (SessionId, ChannelId),
+    number: u64,
+    outcome: DmCallOutcome,
+    cx: &mut App,
+) {
+    tracing::debug!(?outcome, "DM call rung");
+    let Some(entity) = models.upgrade() else {
+        return;
+    };
+    let calls = entity.read(cx).calls.clone();
+    if outcome == DmCallOutcome::AlreadyCalling {
+        calls.update(cx, |c, _| c.take_back(number));
+        return;
+    }
+    let newest = calls.update(cx, |c, _| c.end_try(number));
+    match outcome {
+        DmCallOutcome::NotRung if newest => {
+            crate::call_alerts::not_rung(&entity, session, dm, true, cx);
+        }
+        DmCallOutcome::Refused { code, left } => {
+            if newest && !left {
+                crate::call_alerts::not_rung(&entity, session, dm, false, cx);
+            }
+            ring_refused(models, session, dm, code, cx);
+        }
+        _ => {}
+    }
+}
+
+/// Where the user is: the server on screen and their call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    session: Option<SessionId>,
+    call: Option<(SessionId, ChannelId)>,
+}
+
+impl Place {
+    fn now(models: &ViewModels, cx: &App) -> Self {
+        Self {
+            session: models.navigator.read(cx).session(),
+            call: call_channel(models.voice.read(cx).status()),
+        }
+    }
+
+    /// Whether what the user asked for here still holds at `now`: they
+    /// neither went to another server nor joined another call.
+    fn holds(self, now: Self) -> bool {
+        now.session == self.session && (now.call.is_none() || now.call == self.call)
+    }
+}
+
+impl ClientChat {
+    /// Opens or creates the DM with `user` and shows it, then hands its
+    /// channel to `then`.
+    fn open_dm_then(
+        &self,
+        session: SessionId,
+        user: UserId,
+        then: impl FnOnce(&Self, ChannelId, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        let chat = self.clone();
+        let client = self.0.clone();
+        let models = self.2.clone();
+        cx.spawn(async move |cx| {
+            let task =
+                cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
+            let channel = match task.await {
+                Ok(Ok(channel)) => channel,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
+                    return;
+                }
+                Err(_) => return,
+            };
+            // The session's DM list holds the DM by now (G-400): show it,
+            // unless the user moved to another server meanwhile.
+            models
+                .update(cx, |m, cx| {
+                    m.navigator.update(cx, |n, cx| {
+                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .ok();
+            cx.update(|cx| then(&chat, channel, cx));
+        })
+        .detach();
+    }
+}
+
 impl ChatActions for ClientChat {
+    fn developer_mode(&self) -> bool {
+        self.0
+            .settings()
+            .group(SettingGroup::App)
+            .bool(registry::DEVELOPER_MODE)
+    }
+
     fn send_message(
         &self,
         session: SessionId,
@@ -68,9 +237,43 @@ impl ChatActions for ClientChat {
             })
     }
 
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.retry_message(session, id) {
+            tracing::warn!(error = %e, "retry not queued");
+        }
+    }
+
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.discard_message(session, id) {
+            tracing::warn!(error = %e, "delete of a failed message not queued");
+        }
+    }
+
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, _: &mut App) {
+        // A session that ended keeps what it last had.
+        if let Err(e) = self.0.keep_draft(session, channel, draft) {
+            tracing::debug!(error = %e, "draft not kept");
+        }
+    }
+
     fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.typing(session, channel) {
             tracing::debug!(error = %e, "typing not sent");
+        }
+    }
+
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.mark_read(session, channels) {
+            tracing::warn!(error = %e, "channels not marked as read");
         }
     }
 
@@ -81,11 +284,14 @@ impl ChatActions for ClientChat {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::idle::note_activity(&self.0, cx);
-        // The outcome shows through the deltas (a refusal puts the row back).
-        if let Err(e) = self.0.message_action(session, channel, message, action) {
-            tracing::warn!(error = %e, "message action not sent");
+        match self.0.message_action(session, channel, message, action) {
+            Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+            Err(e) => {
+                tracing::warn!(error = %e, "message action not sent");
+                gpui::Task::ready(Some(owncord_client::types::ActionOutcome::NotSent))
+            }
         }
     }
 
@@ -131,6 +337,24 @@ impl ChatActions for ClientChat {
         cx.background_executor().spawn(async move { rx.await.ok() })
     }
 
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "sidebar pin not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
     fn load_reaction_users(
         &self,
         session: SessionId,
@@ -158,6 +382,32 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn trusted_keys(&self, session: SessionId, user: UserId, _cx: &App) -> Option<Vec<TrustedKey>> {
+        self.0.trusted_keys(session, user)
+    }
+
+    fn confirm_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+        cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        let saved = self.0.confirm_peer_key(session, user, key);
+        cx.background_executor().spawn(saved)
+    }
+
+    fn forget_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+        cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        let saved = self.0.forget_peer_key(session, user, key);
+        cx.background_executor().spawn(saved)
+    }
+
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.load_older(session, window) {
             tracing::debug!(error = %e, "older page not asked for");
@@ -182,10 +432,117 @@ impl ChatActions for ClientChat {
         }
     }
 
-    fn join_voice(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+    fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
             tracing::warn!(error = %e, "voice join not sent");
+            failed(Key::VoiceJoinRefused, cx);
         }
+    }
+
+    fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        if let Err(e) = self.0.answer_dm_call(session, channel) {
+            tracing::warn!(error = %e, "call join not sent");
+            failed(Key::VoiceJoinRefused, cx);
+        }
+    }
+
+    fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        self.0
+            .join_voice_with_password(session, channel, password)
+            .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
+            .is_ok()
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
+        self.0.peer_sound(session, user)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _cx: &mut App) {
+        let volume = PeerVolume::new(percent);
+        if let Err(e) = self.0.set_peer_volume(session, user, volume) {
+            tracing::debug!(error = %e, "volume not set");
+        }
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _cx: &mut App) {
+        if let Err(e) = self.0.set_peer_muted(session, user, muted) {
+            tracing::debug!(error = %e, "mute not set");
+        }
+    }
+
+    fn decline_call(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        if let Err(e) = (self.0).call_action(session, CallAction::Decline { channel }) {
+            tracing::warn!(error = %e, "call decline not sent");
+        }
+    }
+
+    fn start_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        let client = self.0.clone();
+        let call = spawn_tokio(
+            cx,
+            async move { client.start_dm_call(session, channel).await },
+        );
+        let models = self.2.clone();
+        let number = try_ring(&models, cx);
+        cx.spawn(async move |cx| match call.await {
+            Ok(Ok(outcome)) => {
+                cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "DM call not started");
+                cx.update(|cx| failed(Key::VoiceJoinRefused, cx));
+            }
+            Err(_) => {}
+        })
+        .detach();
+    }
+
+    fn ring_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        let client = self.0.clone();
+        let ring = spawn_tokio(
+            cx,
+            async move { client.ring_dm_call(session, channel).await },
+        );
+        let models = self.2.clone();
+        let number = try_ring(&models, cx);
+        // Waiting also keeps a ring that is held back for the server's limit.
+        cx.spawn(async move |cx| {
+            let outcome = match ring.await {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "ring not sent");
+                    DmCallOutcome::NotRung
+                }
+                Err(_) => return,
+            };
+            cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
+        })
+        .detach();
+    }
+
+    fn voice_action(&self, session: SessionId, action: CallAction, cx: &mut App) {
+        let answer = match self.0.call_action(session, action) {
+            Ok(answer) => answer,
+            Err(e) => {
+                tracing::warn!(error = %e, "voice action not sent");
+                failed(Key::VoiceActionFailed, cx);
+                return;
+            }
+        };
+        cx.spawn(async move |cx| {
+            let outcome = answer.await;
+            tracing::debug!(?outcome, "voice action answered");
+            if let Some(key) = action_error(outcome.ok()) {
+                cx.update(|cx| failed(key, cx));
+            }
+        })
+        .detach();
     }
 
     fn leave_voice(&self, session: SessionId, _cx: &mut App) {
@@ -224,10 +581,12 @@ impl ChatActions for ClientChat {
         session: SessionId,
         window: WindowKey,
         message: MessageId,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Err(e) = self.0.jump_to_message(session, window, message) {
             tracing::debug!(error = %e, "jump not asked for");
+            let why = Text::new(Key::JumpFailed);
+            Toast::new(ToastKind::Error, why).show(cx);
         }
     }
 
@@ -236,10 +595,9 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         _cx: &mut App,
     ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }
@@ -248,33 +606,52 @@ impl ChatActions for ClientChat {
         self.1.log_out(session, cx);
     }
 
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.1.saved_servers()
+    }
+
+    fn mark_server_read(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.mark_server_read(session) {
+            tracing::warn!(error = %e, "server not marked as read");
+        }
+    }
+
+    fn close_server(&self, session: SessionId, cx: &mut App) {
+        self.1.close_server(session, cx);
+    }
+
+    fn remove_server(&self, session: SessionId, cx: &mut App) {
+        self.1.remove_server(session, cx);
+    }
+
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App) {
+        self.1.trust_for_session(session, pending, cx);
+    }
+
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {
-        let client = self.0.clone();
-        let models = self.2.clone();
-        cx.spawn(async move |cx| {
-            let task =
-                cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
-            let channel = match task.await {
-                Ok(Ok(channel)) => channel,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "direct message not opened");
-                    return;
-                }
-                Err(_) => return,
+        self.open_dm_then(session, user, |_, _, _| {}, cx);
+    }
+
+    fn call_person(&self, session: SessionId, user: UserId, cx: &mut App) {
+        let asked_at = (self.2.upgrade()).map(|m| Place::now(m.read(cx), cx));
+        let call = move |chat: &Self, channel, cx: &mut App| {
+            let Some(models) = chat.2.upgrade() else {
+                return;
             };
-            // The session's DM list holds the DM by now (G-400): show it,
-            // unless the user moved to another server meanwhile.
-            models
-                .update(cx, |m, cx| {
-                    m.navigator.update(cx, |n, cx| {
-                        if n.session() == Some(session) && n.open_dm_popup(channel) {
-                            cx.notify();
-                        }
-                    });
-                })
-                .ok();
-        })
-        .detach();
+            // Opening the DM took a while: no call out of the blue.
+            let now = Place::now(models.read(cx), cx);
+            if !asked_at.is_some_and(|p| p.session == Some(session) && p.holds(now)) {
+                return;
+            }
+            match models.read(cx).dm_call(session, channel, cx) {
+                DmCallView::None => chat.start_call(session, channel, cx),
+                DmCallView::Incoming(_) | DmCallView::Live { .. } => {
+                    chat.answer_call(session, channel, cx);
+                }
+                _ => {}
+            }
+        };
+        self.open_dm_then(session, user, call, cx);
     }
 
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App) {
@@ -393,5 +770,29 @@ impl ChatActions for ClientChat {
             cx.update(|cx| done(result, cx));
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Edge case: while the DM of "Call" opens, the user goes to another
+    /// server or joins another call.
+    #[test]
+    fn a_call_asked_for_elsewhere_is_not_started() {
+        let session = |n| SessionId::new(n);
+        let call = |s, c| session(s).zip(ChannelId::new(c));
+        let at = |s, call| Place {
+            session: session(s),
+            call,
+        };
+        let asked = at(1, call(1, 7));
+        assert!(asked.holds(asked));
+        assert!(asked.holds(at(1, None)), "that call ended");
+        assert!(!asked.holds(at(2, call(1, 7))));
+        assert!(!asked.holds(at(1, call(1, 8))));
+        assert!(!asked.holds(at(1, call(2, 7))));
+        assert!(!at(1, None).holds(asked));
     }
 }

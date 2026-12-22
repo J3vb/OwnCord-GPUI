@@ -14,6 +14,8 @@ use std::thread::Thread;
 use owncord_proto::{SessionId, UserId};
 use tokio::sync::Notify;
 
+use crate::types::CameraProblem;
+
 /// Which picture of a participant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -71,6 +73,8 @@ pub enum VideoState {
     /// Their client sends it without the call's end-to-end encryption: it is
     /// never received or shown (E2E-5).
     Refused,
+    /// The preview's camera cannot be used.
+    NoCamera(CameraProblem),
 }
 
 #[derive(Debug)]
@@ -78,6 +82,8 @@ struct View {
     key: Key,
     /// The size to draw at; `None` while it is not visible.
     size: Option<PictureSize>,
+    /// Left and right are swapped.
+    mirrored: bool,
     picture: Option<Picture>,
     /// The number of the feed's frame it last got.
     seen: u64,
@@ -86,8 +92,13 @@ struct View {
     wake: Arc<Notify>,
 }
 
-/// User ids are per server, so a source belongs to a session.
-type Key = (SessionId, VideoSource);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    /// Someone's video in the call of a session (user ids are per server).
+    Call(SessionId, VideoSource),
+    /// This computer's camera, in a call or not.
+    Preview,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Feed {
@@ -103,6 +114,8 @@ struct State {
     /// The feed that owns each source now.
     feeds: HashMap<Key, Feed>,
     refused: HashSet<Key>,
+    /// Why the preview shows nothing.
+    preview_problem: Option<CameraProblem>,
     /// The thread that makes pictures.
     painter: Option<Thread>,
 }
@@ -170,14 +183,31 @@ impl VideoViews {
     /// A view of `source` in the call of `session`, not visible until
     /// [`VideoView::show`]. Several views of one source share one stream.
     pub fn open(&self, session: SessionId, source: VideoSource) -> VideoView {
+        self.view(Key::Call(session, source))
+    }
+
+    /// A view of this computer's camera, whether it is in a call or not. The
+    /// camera is on while such a view is visible.
+    pub fn preview(&self) -> VideoView {
+        self.view(Key::Preview)
+    }
+
+    /// The engine's end of these views, for a test that plays the engine.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stage(&self) -> VideoStage {
+        VideoStage(self.0.clone())
+    }
+
+    fn view(&self, key: Key) -> VideoView {
         let wake = Arc::new(Notify::new());
         let mut state = self.0.state();
         let id = state.id();
         state.views.insert(
             id,
             View {
-                key: (session, source),
+                key,
                 size: None,
+                mirrored: false,
                 picture: None,
                 seen: 0,
                 showing: false,
@@ -224,6 +254,20 @@ impl VideoView {
         self.shared.wanted.notify_one();
     }
 
+    /// Swaps left and right, as in a mirror (this user's own camera).
+    pub fn mirror(&self, mirrored: bool) {
+        let mut state = self.shared.state();
+        let Some(view) = state.views.get_mut(&self.id) else {
+            return;
+        };
+        if view.mirrored != mirrored {
+            view.mirrored = mirrored;
+            view.picture = None;
+            view.seen = 0;
+            state.wake_painter();
+        }
+    }
+
     /// The newest picture, once.
     pub fn take(&self) -> Option<Picture> {
         let mut state = self.shared.state();
@@ -238,6 +282,11 @@ impl VideoView {
         match state.views.get(&self.id) {
             Some(view) if view.showing => VideoState::Showing,
             Some(view) if state.refused.contains(&view.key) => VideoState::Refused,
+            Some(View {
+                key: Key::Preview, ..
+            }) => state
+                .preview_problem
+                .map_or(VideoState::Waiting, VideoState::NoCamera),
             _ => VideoState::Waiting,
         }
     }
@@ -273,7 +322,9 @@ impl VideoStage {
     pub fn wanted(&self, session: SessionId) -> HashMap<VideoSource, Option<PictureSize>> {
         let mut wanted = HashMap::new();
         for view in self.0.state().views.values() {
-            let (of, source) = view.key;
+            let Key::Call(of, source) = view.key else {
+                continue;
+            };
             if of != session {
                 continue;
             }
@@ -289,6 +340,26 @@ impl VideoStage {
         wanted
     }
 
+    /// Whether a preview of the camera is visible.
+    pub fn preview_wanted(&self) -> bool {
+        let state = self.0.state();
+        state
+            .views
+            .values()
+            .any(|v| v.key == Key::Preview && v.size.is_some())
+    }
+
+    /// Why the preview shows nothing, or `None` when it can.
+    pub fn preview_problem(&self, problem: Option<CameraProblem>) {
+        let mut state = self.0.state();
+        if state.preview_problem != problem {
+            state.preview_problem = problem;
+            state
+                .views_of(Key::Preview)
+                .for_each(|v| v.wake.notify_one());
+        }
+    }
+
     /// The thread that makes pictures: unparked when a view is ready for
     /// another one.
     pub fn set_painter(&self, painter: Option<Thread>) {
@@ -297,7 +368,15 @@ impl VideoStage {
 
     /// Starts feeding `source`, in place of the feed it had.
     pub fn feed(&self, session: SessionId, source: VideoSource) -> VideoFeed {
-        let key = (session, source);
+        self.start(Key::Call(session, source))
+    }
+
+    /// Starts feeding the preview, in place of the feed it had.
+    pub fn preview(&self) -> VideoFeed {
+        self.start(Key::Preview)
+    }
+
+    fn start(&self, key: Key) -> VideoFeed {
         let mut state = self.0.state();
         let id = state.id();
         state.feeds.insert(key, Feed { id, over: 0 });
@@ -313,7 +392,7 @@ impl VideoStage {
 
     /// Marks `source` as refused, or no longer. Whether that is new.
     pub fn refuse(&self, session: SessionId, source: VideoSource, refused: bool) -> bool {
-        let key = (session, source);
+        let key = Key::Call(session, source);
         let mut state = self.0.state();
         let changed = if refused {
             state.refused.insert(key)
@@ -338,6 +417,17 @@ impl VideoStage {
     }
 }
 
+/// A picture a view is ready for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Draw {
+    /// The view.
+    view: u64,
+    /// The size it fits in.
+    pub size: PictureSize,
+    /// Swap left and right.
+    pub mirrored: bool,
+}
+
 /// The pictures of one source while it is received. [`VideoFeed::end`] or
 /// dropping it ends them: its views wait again. One replaced by a newer feed
 /// of the same source no longer reaches the views.
@@ -349,8 +439,9 @@ pub struct VideoFeed {
 }
 
 impl VideoFeed {
-    /// The views ready for frame `number` (from 1, rising), with their size.
-    pub fn ready(&self, number: u64) -> Vec<(u64, PictureSize)> {
+    /// What the views that are ready for frame `number` (from 1, rising)
+    /// want of it.
+    pub fn ready(&self, number: u64) -> Vec<Draw> {
         let state = self.shared.state();
         if !state.current(self.key, self.id, number) {
             return Vec::new();
@@ -359,18 +450,28 @@ impl VideoFeed {
             .views
             .iter()
             .filter(|(_, v)| v.key == self.key && v.picture.is_none() && v.seen < number)
-            .filter_map(|(id, v)| Some((*id, v.size?)))
+            .filter_map(|(id, v)| {
+                Some(Draw {
+                    view: *id,
+                    size: v.size?,
+                    mirrored: v.mirrored,
+                })
+            })
             .collect()
     }
 
-    /// Hands `view` frame `number` drawn for `size`. Dropped when the view
-    /// asked for another size meanwhile, or is gone.
-    pub fn deliver(&self, view: u64, size: PictureSize, number: u64, picture: Picture) {
+    /// Hands a view frame `number` as it wanted it. Dropped when the view
+    /// wants something else meanwhile, or is gone.
+    pub fn deliver(&self, draw: Draw, number: u64, picture: Picture) {
         let mut state = self.shared.state();
         if !state.current(self.key, self.id, number) {
             return;
         }
-        if let Some(view) = state.views.get_mut(&view).filter(|v| v.size == Some(size)) {
+        if let Some(view) = state
+            .views
+            .get_mut(&draw.view)
+            .filter(|v| v.size == Some(draw.size) && v.mirrored == draw.mirrored)
+        {
             view.seen = number;
             view.showing = true;
             view.picture = Some(picture);
@@ -471,12 +572,12 @@ mod tests {
         );
         let small = size(2, 2);
         view.show(Some(small));
-        let [(id, wanted)] = feed.ready(1)[..] else {
+        let [draw] = feed.ready(1)[..] else {
             panic!("one view is ready");
         };
-        assert_eq!(wanted, small);
+        assert_eq!((draw.size, draw.mirrored), (small, false));
         assert_eq!(view.state(), VideoState::Waiting);
-        feed.deliver(id, small, 1, picture(small, 1));
+        feed.deliver(draw, 1, picture(small, 1));
         assert_eq!(view.state(), VideoState::Showing);
         assert!(feed.ready(2).is_empty(), "the first one is not taken yet");
         assert_eq!(view.take(), Some(picture(small, 1)));
@@ -485,10 +586,16 @@ mod tests {
         assert_eq!(feed.ready(2).len(), 1);
         // A new size asks for the same frame again.
         view.show(Some(size(4, 4)));
-        assert_eq!(feed.ready(1), [(id, size(4, 4))]);
+        let larger = feed.ready(1)[0];
+        assert_eq!(larger.size, size(4, 4));
         // What was being drawn for the old size is dropped.
-        feed.deliver(id, small, 2, picture(small, 2));
+        feed.deliver(draw, 2, picture(small, 2));
         assert_eq!(view.take(), None);
+        // So it is for a view that became a mirror.
+        view.mirror(true);
+        feed.deliver(larger, 2, picture(size(4, 4), 2));
+        assert_eq!(view.take(), None);
+        assert!(feed.ready(1)[0].mirrored);
     }
 
     /// A stream that ended, and one that was replaced (published again after
@@ -500,12 +607,12 @@ mod tests {
         let small = size(2, 2);
         view.show(Some(small));
         let old = stage.feed(session(1), camera(5));
-        let id = old.ready(1)[0].0;
+        let draw = old.ready(1)[0];
         let new = stage.feed(session(1), camera(5));
         assert!(old.ready(1).is_empty());
-        old.deliver(id, small, 1, picture(small, 1));
+        old.deliver(draw, 1, picture(small, 1));
         assert_eq!((view.take(), view.state()), (None, VideoState::Waiting));
-        new.deliver(id, small, 1, picture(small, 2));
+        new.deliver(draw, 1, picture(small, 2));
         drop(old);
         assert_eq!(view.state(), VideoState::Showing, "the new feed goes on");
         drop(new);
@@ -519,16 +626,35 @@ mod tests {
         let small = size(2, 2);
         view.show(Some(small));
         let feed = stage.feed(session(1), camera(5));
-        let id = feed.ready(1)[0].0;
-        feed.deliver(id, small, 1, picture(small, 1));
+        let draw = feed.ready(1)[0];
+        feed.deliver(draw, 1, picture(small, 1));
         // Frame 2 is being drawn when the source goes off.
         feed.hold(2);
         assert!(feed.ready(2).is_empty());
-        feed.deliver(id, small, 2, picture(small, 2));
+        feed.deliver(draw, 2, picture(small, 2));
         assert_eq!((view.take(), view.state()), (None, VideoState::Waiting));
         assert_eq!(feed.ready(3).len(), 1);
-        feed.deliver(id, small, 3, picture(small, 3));
+        feed.deliver(draw, 3, picture(small, 3));
         assert_eq!(view.state(), VideoState::Showing);
+    }
+
+    #[test]
+    fn a_preview_is_wanted_while_visible_and_says_why_it_is_empty() {
+        let (views, stage) = video_channel();
+        let view = views.preview();
+        assert!(!stage.preview_wanted(), "not visible yet");
+        view.show(Some(size(2, 2)));
+        assert!(stage.preview_wanted());
+        assert!(stage.wanted(session(1)).is_empty(), "nobody else's video");
+        stage.preview_problem(Some(CameraProblem::Busy));
+        assert_eq!(view.state(), VideoState::NoCamera(CameraProblem::Busy));
+        stage.preview_problem(None);
+        let feed = stage.preview();
+        assert_eq!(view.state(), VideoState::Waiting);
+        feed.deliver(feed.ready(1)[0], 1, picture(size(2, 2), 1));
+        assert_eq!(view.state(), VideoState::Showing);
+        drop(view);
+        assert!(!stage.preview_wanted());
     }
 
     #[test]

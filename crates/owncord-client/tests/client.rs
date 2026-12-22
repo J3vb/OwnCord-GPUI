@@ -22,23 +22,28 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
-    ConnectParams, JOIN_ANSWER_WAIT, LOST_SETTLE, PeerPinStore, REFRESH_EVERY, REFRESH_GAP,
-    SignInApi, SignInStep, SignOutApi, TeardownKind, VoiceNotice, connect_then_remember,
-    load_identity, sign_in,
+    ConnectParams, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore, REFRESH_EVERY,
+    REFRESH_GAP, RegisterStep, Registration, SignInApi, SignInError, SignInStep, SignOutApi,
+    TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
-use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest, VoiceStateRow};
+use owncord_proto::payloads::{
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
+    VerifyTotpRequest, VoiceQuality, VoiceStateRow,
+};
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DeviceInfo, DeviceKind, DeviceReport, DeviceStatus,
-    DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret, JoinAttempt,
-    MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceEngine, VoiceError,
-    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
+    DeviceStatus, DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret,
+    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, PeerSecurity, PeerTrust,
+    TEST_IDENTITY_PUBLIC, TalkGate, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -85,6 +90,7 @@ fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectP
         search: server.search(),
         profile_source: server.profile(),
         privacy_source: server.privacy(),
+        uploads: server.uploads(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,
@@ -815,6 +821,7 @@ async fn a_call_the_engine_gives_up_is_left_on_the_server() {
         session: sid,
         channel: ch(10),
         error,
+        was_connected: false,
     };
     assert_eq!(
         notices(&h),
@@ -859,6 +866,10 @@ async fn the_access_token_of_a_held_call_is_refreshed() {
         })
     })
     .await;
+    let CallStatus::Held { media, .. } = h.voice().call_status() else {
+        panic!("no call");
+    };
+    assert_eq!(media.sound, Some((128_000, VoiceQuality::High)));
     tokio::time::sleep(REFRESH_EVERY - Duration::from_secs(1)).await;
     assert_eq!(asked(), 0);
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -889,16 +900,28 @@ async fn a_server_move_rejoins_the_new_channel_once() {
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let sid = held(&server, &h).await;
+    server.script(|s| s.hold_voice_tokens = true);
     server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
     server.inject(
         &json!({"type": "voice_moved", "payload": {"to_channel_id": 12, "by_user_id": 3}})
             .to_string(),
     );
+    let moving = CallStatus::Joining {
+        session: sid,
+        channel: ch(12),
+        moved: true,
+    };
+    until("joining 12", || *h.call_status().borrow() == moving).await;
+    server.release_voice_tokens();
     until(
         "held in 12",
         || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
     )
     .await;
+    assert!(matches!(
+        *h.call_status().borrow(),
+        CallStatus::Held { moved: true, .. }
+    ));
     let joins = server.client_frames_of(A, "voice_join");
     assert_eq!(joins.len(), 2);
     assert_eq!(joins[1]["payload"]["channel_id"], 12);
@@ -1354,9 +1377,8 @@ async fn stored(keychain: &Keychain) -> Vec<AccountKind> {
 /// Sign-out asks the server to end the sign-in with the session's token,
 /// then removes the account's token, password and outbox key from the
 /// keychain and its directories, picture cache included; the identity key
-/// stays. Forget removes
-/// the identity key too and makes no logout call. A server switch removes
-/// nothing.
+/// stays. Forget does the same and removes the identity key too. A server
+/// switch removes nothing.
 #[tokio::test]
 async fn sign_out_and_forget_remove_the_account_data() {
     let server = server();
@@ -1452,7 +1474,10 @@ async fn sign_out_and_forget_remove_the_account_data() {
 
     assert!(!forget.1.exists());
     assert!(forget.2.is_empty());
-    assert_eq!(forget.3, 1, "forget makes no logout call");
+    assert_eq!(
+        forget.3, 2,
+        "forget ends the sign-in on the server too (KEY-6)"
+    );
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -1679,6 +1704,8 @@ const CANARY_PASSWORD: &str = "canary-pw-5b1f0e";
 const CANARY_PARTIAL: &str = "canary-partial-9d2c41";
 const CANARY_CODE: &str = "731905";
 const CANARY_TOKEN: &str = "canary-token-e47a03";
+const CANARY_INVITE: &str = "canary-invite-51be07";
+const CANARY_KIT: &str = "canary-kit-c60f1d";
 
 struct FakeApi;
 
@@ -1686,7 +1713,7 @@ impl SignInApi for FakeApi {
     fn login(
         &self,
         request: LoginRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + '_>>
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
     {
         Box::pin(async move {
             if request.password.expose_secret() == CANARY_PASSWORD {
@@ -1694,7 +1721,7 @@ impl SignInApi for FakeApi {
                     partial_token: SecretString::from(CANARY_PARTIAL),
                 })
             } else {
-                Err(TransportError::Connect)
+                Err(TransportError::Connect.into())
             }
         })
     }
@@ -1703,7 +1730,7 @@ impl SignInApi for FakeApi {
         &self,
         partial_token: SecretString,
         request: VerifyTotpRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + '_>>
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
     {
         Box::pin(async move {
             if partial_token.expose_secret() == CANARY_PARTIAL
@@ -1715,10 +1742,98 @@ impl SignInApi for FakeApi {
                     recovery_codes_remaining: None,
                 })
             } else {
-                Err(TransportError::Connect)
+                Err(TransportError::Connect.into())
             }
         })
     }
+
+    fn register(
+        &self,
+        request: RegisterRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<RegisterOutcome, SignInError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if request.invite_code.expose_secret() == CANARY_INVITE {
+                Ok(RegisterOutcome::SignedIn {
+                    token: SecretString::from(CANARY_TOKEN),
+                    user: None,
+                })
+            } else {
+                Ok(RegisterOutcome::PendingApproval)
+            }
+        })
+    }
+
+    fn current_user(
+        &self,
+        _token: SecretString,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<RestUser, SignInError>> + Send + '_>> {
+        Box::pin(async { Err(TransportError::Connect.into()) })
+    }
+
+    fn recover(
+        &self,
+        request: RecoverRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<LoginOutcome, SignInError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if request.kit_secret.expose_secret() == CANARY_KIT {
+                Ok(LoginOutcome::SignedIn {
+                    token: SecretString::from(CANARY_TOKEN),
+                    user: None,
+                    recovery_codes_remaining: None,
+                })
+            } else {
+                // Never a real answer: a recovery skips the second factor.
+                Ok(LoginOutcome::NeedsTotp {
+                    partial_token: SecretString::from(CANARY_PARTIAL),
+                })
+            }
+        })
+    }
+}
+
+/// Registration and recovery: a session or a wait for approval, a recovery
+/// answer that asks for a code is refused, and no secret shows in `Debug`.
+#[tokio::test]
+async fn registration_and_recovery_steps() {
+    let api: Arc<dyn SignInApi> = Arc::new(FakeApi);
+    let registration = |invite: Option<&str>| Registration {
+        username: "me".to_owned(),
+        password: SecretString::from(CANARY_PASSWORD),
+        invite: invite.map(SecretString::from),
+    };
+    let mut debug = format!("{:?}", registration(Some(CANARY_INVITE)));
+    let step = register(Arc::clone(&api), registration(Some(CANARY_INVITE)))
+        .await
+        .unwrap();
+    debug.push_str(&format!("{step:?}"));
+    let RegisterStep::SignedIn(signed) = step else {
+        panic!("signed in expected")
+    };
+    assert_eq!(signed.token.expose_secret(), CANARY_TOKEN);
+    assert!(matches!(
+        register(Arc::clone(&api), registration(None))
+            .await
+            .unwrap(),
+        RegisterStep::PendingApproval
+    ));
+
+    let recover_with = |secret: &'static str| {
+        recover(
+            Arc::clone(&api),
+            "me".to_owned(),
+            SecretString::from(secret),
+            SecretString::from(CANARY_PASSWORD),
+        )
+    };
+    let signed = recover_with(CANARY_KIT).await.unwrap();
+    debug.push_str(&format!("{signed:?}"));
+    assert_eq!(signed.token.expose_secret(), CANARY_TOKEN);
+    let err = recover_with("other").await.unwrap_err();
+    debug.push_str(&format!("{err:?}"));
+    assert!(matches!(err.error, TransportError::Decode(_)), "{err:?}");
+    assert!(!debug.contains("canary"), "{debug}");
 }
 
 #[derive(Clone, Default)]
@@ -2868,6 +2983,8 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     let server = server();
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
+    let store = Arc::new(owncord_client::PeerVolumeStore::default());
+    h.set_peer_volumes(Arc::clone(&store));
     let on = |host: &str| {
         let mut p = params(&server, A);
         p.server = Some(
@@ -2883,26 +3000,56 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
     assert_eq!(
-        h.peer_volume(sid, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT,
+        h.peer_sound(sid, uid(8)),
+        owncord_client::PeerSound::DEFAULT,
         "the session is gone"
     );
 
     let sid = h.connect(on("https://a.example.org")).await.unwrap();
     connected(&h, sid).await;
-    assert_eq!(h.peer_volume(sid, uid(8)), volume);
+    let sound = |muted| owncord_client::PeerSound { volume, muted };
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // A mute on this device plays nothing and keeps the volume.
+    h.set_peer_muted(sid, uid(8), true).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(true));
+    assert_eq!(sound(true).heard().percent(), 0);
+    h.set_peer_muted(sid, uid(8), false).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // Someone turned down to nothing is heard again too.
+    let silent = owncord_voice_api::PeerVolume::new(0);
+    h.set_peer_volume(sid, uid(9), silent).unwrap();
+    h.set_peer_muted(sid, uid(9), false).unwrap();
+    assert_eq!(
+        h.peer_sound(sid, uid(9)),
+        owncord_client::PeerSound::DEFAULT
+    );
     h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || connects(&engine) == 1).await;
     let owner = connect_owners(&engine)[0];
     assert!(controls_of(&engine, owner).contains(&"volumes 8=40".to_owned()));
+    // An import during the call is heard in it.
+    let theirs = owncord_persist::SavedVolume {
+        user: 12,
+        percent: 30,
+        muted: false,
+    };
+    let file = owncord_persist::PeerVolumeFile {
+        servers: [("a.example.org".to_owned(), vec![theirs])].into(),
+    };
+    assert_eq!(store.import(&file), 1);
+    h.peer_volumes_imported();
+    until("the imported volume", || {
+        controls_of(&engine, owner).contains(&"volumes 12=30 8=40".to_owned())
+    })
+    .await;
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
 
     let other = h.connect(on("https://b.example.org")).await.unwrap();
     assert_eq!(
-        h.peer_volume(other, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT
+        h.peer_sound(other, uid(8)),
+        owncord_client::PeerSound::DEFAULT
     );
     h.shutdown().await;
 }
@@ -3332,6 +3479,112 @@ async fn an_unreadable_first_answer_is_not_a_sign_in_timeout() {
     h.shutdown().await;
 }
 
+/// Voice settings reach the engine as they change, in a call or not; what
+/// a full engine refused is sent again at its latest value.
+#[tokio::test(start_paused = true)]
+async fn audio_settings_reach_the_engine_as_they_change() {
+    let (client, engine) = start(ClientTimings::default());
+    let settings = client.handle().settings();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        engine.take_directives().is_empty(),
+        "defaults on both sides"
+    );
+    let volume = |v| settings.set(registry::INPUT_VOLUME, SettingValue::Int(v));
+    volume(150).unwrap();
+    let mic = DeviceSelection {
+        input: Some(DeviceId(Arc::from("mic-1"))),
+        ..DeviceSelection::default()
+    };
+    settings.set_voice(&mic).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::SetProcessing(p)]
+            if *d == mic && p.input_volume.percent() == 150),
+        "{sent:?}"
+    );
+    engine.set_busy(true);
+    for v in [10, 20, 30] {
+        volume(v).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetProcessing(p)] if p.input_volume.percent() == 30),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
+/// Saved devices that load before the client's tasks first run reach the
+/// engine before it watches the microphone, so it opens on the saved one.
+#[tokio::test(start_paused = true)]
+async fn a_saved_microphone_is_told_before_it_is_watched() {
+    let (client, engine) = start(ClientTimings::default());
+    let mic = DeviceSelection {
+        input: Some(DeviceId(Arc::from("mic-1"))),
+        ..DeviceSelection::default()
+    };
+    client.handle().settings().set_voice(&mic).unwrap();
+    let _watch = client.handle().watch_microphone();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::WatchMicrophone(true)]
+            if *d == mic),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
+/// The microphone is watched from the first watcher to the last, and the
+/// engine learns it once even when it was full.
+#[tokio::test(start_paused = true)]
+async fn the_microphone_is_watched_until_the_last_watcher_is_gone() {
+    let (client, engine) = start(ClientTimings::default());
+    let wait = || tokio::time::sleep(Duration::from_secs(2));
+    engine.set_busy(true);
+    let (one, two) = (
+        client.handle().watch_microphone(),
+        client.handle().watch_microphone(),
+    );
+    wait().await;
+    engine.set_busy(false);
+    wait().await;
+    drop(one);
+    wait().await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(sent[..], [VoiceDirective::WatchMicrophone(true)]),
+        "{sent:?}"
+    );
+    assert_eq!(two.level(), None);
+    let level = MicLevel {
+        level_db: -30.0,
+        threshold_db: Some(-40.0),
+        open: true,
+    };
+    engine.set_mic_level(Some(level));
+    assert_eq!(two.level(), Some(level));
+    // A busy engine's queue does not hold up push-to-talk.
+    engine.set_busy(true);
+    let up = TalkGate::Released { delay_ms: 20 };
+    client.handle().set_talk(up);
+    assert_eq!(engine.talk(), up);
+    engine.set_busy(false);
+    drop(two);
+    wait().await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(sent[..], [VoiceDirective::WatchMicrophone(false)]),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
 /// The call status follows a join from the click to the engine's states
 /// and errors, for the held call only.
 #[tokio::test(start_paused = true)]
@@ -3349,7 +3602,8 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         *status.borrow(),
         CallStatus::Joining {
             session: sid,
-            channel: ch(10)
+            channel: ch(10),
+            moved: false,
         },
         "from the click"
     );
@@ -3362,7 +3616,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         matches!(&*status.borrow(), CallStatus::Held { .. })
     })
     .await;
-    let CallStatus::Held { owner, media } = status.borrow().clone() else {
+    let CallStatus::Held { owner, media, .. } = status.borrow().clone() else {
         panic!("held")
     };
     assert_eq!(media, CallMedia::default(), "nothing reported yet");
@@ -3382,6 +3636,10 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         || matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.speaking[..] == [uid(2), uid(7)]),
     )
     .await;
+    assert!(
+        matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.own_speaking),
+        "7 is this user"
+    );
     // An output of another call changes nothing.
     let stale = VoiceOwner {
         join_attempt: JoinAttempt(999),
@@ -3415,6 +3673,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         session: sid,
         channel: ch(10),
         error: VoiceError::Connect,
+        was_connected: true,
     };
     assert_eq!(notices(&h), [failed]);
     h.shutdown().await;
@@ -3737,5 +3996,119 @@ async fn a_moderator_lift_in_a_resync_restates_the_users_own_state() {
     voice.on_signal(sid, VoiceSignal::State(moderated(true, true, true, true)));
     voice.on_signal(sid, resync(moderated(true, true, false, false)));
     until("deafen restated", || count("deafened=false") == 2).await;
+    h.shutdown().await;
+}
+
+/// A key not seen before is told once per key. Confirming the one the user
+/// was shown has the call check it again; the key in the call is never
+/// forgotten, and what was known about a peer goes when they leave.
+#[tokio::test(start_paused = true)]
+async fn a_changed_key_is_told_once_and_confirmed_for_the_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let key = || {
+        let key = owncord_crypto::IdentityKey::generate().unwrap();
+        key.public().to_base64()
+    };
+    let (old, new) = (key(), key());
+    // What the engine does with a second key of someone already known.
+    assert_eq!(h.confirm_peer_key(sid, uid(8), &old).await, KeyChange::Done);
+    let peer = |trust, key: &str| {
+        VoiceOutputKind::Peer(PeerSecurity {
+            user: uid(8),
+            trust,
+            safety_number: Some(Arc::from("0000")),
+            key: Some(Arc::from(key)),
+        })
+    };
+    let peer_now = || match &*h.call_status().borrow() {
+        CallStatus::Held { media, .. } => media.peers.get(&uid(8)).map(|p| p.trust),
+        _ => None,
+    };
+    for kind in [
+        peer(PeerTrust::Verified, &old),
+        peer(PeerTrust::NewDevice, &new),
+        peer(PeerTrust::Verified, &old),
+        peer(PeerTrust::NewDevice, &new),
+    ] {
+        engine.emit(VoiceOutput { owner, kind }).await.unwrap();
+    }
+    until("checked", || peer_now() == Some(PeerTrust::NewDevice)).await;
+
+    assert_eq!(h.confirm_peer_key(sid, uid(8), &new).await, KeyChange::Done);
+    let rechecks = engine.directives().into_iter().filter(
+        |d| matches!(d, VoiceDirective::PinsChanged { owner: o, user } if *o == owner && *user == uid(8)),
+    );
+    assert_eq!(rechecks.count(), 2, "one per confirmed key");
+    assert_eq!(h.forget_peer_key(sid, uid(8), &new).await, KeyChange::Kept);
+    assert_eq!(h.forget_peer_key(sid, uid(8), &old).await, KeyChange::Done);
+    let checked_again = |d: &VoiceDirective| matches!(d, VoiceDirective::PinsChanged { .. });
+    let rechecks = engine.directives().into_iter().filter(checked_again);
+    assert_eq!(rechecks.count(), 3, "and one for the forgotten key");
+    let kept = h.trusted_keys(sid, uid(8)).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].confirmed && *kept[0].key == *new);
+
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Left {
+            channel: ch(10),
+            user: uid(8),
+        },
+    );
+    assert_eq!(peer_now(), None);
+    // Edge case: what the engine still had to say about them comes behind
+    // the leave; its own word that they left clears it.
+    for (kind, known) in [
+        (peer(PeerTrust::Verified, &new), Some(PeerTrust::Verified)),
+        (VoiceOutputKind::PeerGone(uid(8)), None),
+    ] {
+        engine.emit(VoiceOutput { owner, kind }).await.unwrap();
+        until("taken over", || peer_now() == known).await;
+    }
+    let CallStatus::Held { media, .. } = h.call_status().borrow().clone() else {
+        panic!("held")
+    };
+    assert!(media.own_safety.is_some());
+    let changed = VoiceNotice::PeerKeyChanged {
+        session: sid,
+        user: uid(8),
+    };
+    assert_eq!(notices(&h), [changed]);
+    h.shutdown().await;
+}
+
+/// A key that could not be written still counts for this run, and the user
+/// hears that it was not saved.
+#[tokio::test]
+async fn a_confirmed_key_that_cannot_be_written_is_reported() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let (writer, task) = owncord_persist::PersistWriter::spawn();
+    let path = std::env::temp_dir().join(format!("oc-trust-{}.json", std::process::id()));
+    let store = PeerPinStore::open(path, writer.clone());
+    writer.stop().await.unwrap();
+    task.await.unwrap();
+    h.set_peer_pins(store.clone());
+    let security = CallSecurity {
+        pins: store.book("a.example"),
+        ..test_security(uid(7))
+    };
+    h.set_voice_security(sid, security).unwrap();
+    let key = owncord_crypto::IdentityKey::generate().unwrap();
+    let key = key.public().to_base64();
+    assert_eq!(
+        h.confirm_peer_key(sid, uid(8), &key).await,
+        KeyChange::NotSaved
+    );
+    assert_eq!(h.trusted_keys(sid, uid(8)).map(|k| k.len()), Some(1));
     h.shutdown().await;
 }

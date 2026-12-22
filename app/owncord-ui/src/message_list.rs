@@ -15,15 +15,18 @@
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::message_row::RowLook;
+use crate::theme::{Theme, ThemeTokens};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
-    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
-    px,
+    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div,
+    list, px,
 };
-use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
+use owncord_client::types::{HistoryEdge, JumpLanding, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
 
 /// Rows from an end of the held rows at which the next page is asked for.
@@ -56,13 +59,13 @@ pub enum MessageListEvent {
     AtLiveEdge,
     /// Whether the reader is at the live edge changed (read state).
     AtBottom(bool),
-    /// A jump was answered: the list scrolled to the message (`found`), or
-    /// the message could not be shown.
+    /// A jump was answered: the list scrolled to the message, or
+    /// `landing` says why not.
     Jumped {
         /// The message.
         message: MessageId,
-        /// Whether the list shows it.
-        found: bool,
+        /// How it ended.
+        landing: JumpLanding,
     },
 }
 
@@ -115,7 +118,14 @@ pub struct MessageList {
     /// When a `Failed` end was last asked for: (older, newer).
     retried: (Option<Instant>, Option<Instant>),
     render_start: Option<RenderStart>,
+    /// How rows are drawn, shared with the row renderer.
+    look: Rc<Cell<RowLook>>,
+    /// The main chat's list, where Log may be drawn.
+    main: bool,
+    /// The list's width as last laid out.
+    width: Pixels,
     _changes: Subscription,
+    _theme: Subscription,
 }
 
 impl EventEmitter<MessageListEvent> for MessageList {}
@@ -148,6 +158,17 @@ impl MessageList {
             this.update(cx, |l, cx| l.check_edges(view, cx)).ok();
         });
         let changes = cx.observe(&window, |this, _, cx| this.apply_changes(cx));
+        // Another text size or density changes every row's height.
+        let drawn = |t: &ThemeTokens| (t.text, t.adjust.density);
+        let mut last = cx.try_global::<Theme>().map(|t| drawn(&t.tokens));
+        let theme = cx.observe_global::<Theme>(move |this, cx| {
+            let now = Some(drawn(Theme::of(cx)));
+            if last != now {
+                last = now;
+                this.settle_look(cx);
+                this.remeasure_all(cx);
+            }
+        });
         Self {
             window,
             list,
@@ -157,7 +178,11 @@ impl MessageList {
             bottom_padding: px(0.),
             retried: (None, None),
             render_start: None,
+            look: Rc::default(),
+            main: false,
+            width: px(0.),
             _changes: changes,
+            _theme: theme,
         }
     }
 
@@ -172,6 +197,33 @@ impl MessageList {
     pub fn set_start_view(&mut self, render: RenderStart, cx: &mut Context<Self>) {
         self.render_start = Some(render);
         cx.notify();
+    }
+
+    /// Keeps `look` at how rows are to be drawn (the density, as far as this
+    /// list has room for it): the row renderer reads it. `main` is the main
+    /// chat's list.
+    pub fn follow_density(&mut self, look: Rc<Cell<RowLook>>, main: bool, cx: &mut Context<Self>) {
+        self.look = look;
+        self.main = main;
+        self.settle_look(cx);
+    }
+
+    /// Works out the look again; whether it changed.
+    fn settle_look(&mut self, cx: &App) -> bool {
+        let density = Theme::of(cx).adjust.density;
+        let now = self.look.get().settle(density, self.main, self.width);
+        self.look.replace(now) != now
+    }
+
+    /// The list was laid out `width` wide. Runs before the rows are placed,
+    /// so another look shows in this same frame.
+    fn laid_out(&mut self, width: Pixels, cx: &App) {
+        if width != self.width {
+            self.width = width;
+            if self.settle_look(cx) {
+                self.list.remeasure_items(0..self.list.item_count());
+            }
+        }
     }
 
     /// The window shown.
@@ -256,7 +308,7 @@ impl MessageList {
         if let Some(jump) = self.window.update(cx, |w, _| w.take_jump()) {
             let key = MessageKey::Server(jump.message);
             let at = self.keys.iter().position(|k| *k == key);
-            if let (true, Some(ix)) = (jump.found, at) {
+            if let (true, Some(ix)) = (jump.landing == JumpLanding::Found, at) {
                 self.list.scroll_to(ListOffset {
                     item_ix: ix.saturating_sub(JUMP_CONTEXT_ROWS),
                     offset_in_item: px(0.),
@@ -264,7 +316,11 @@ impl MessageList {
             }
             cx.emit(MessageListEvent::Jumped {
                 message: jump.message,
-                found: jump.found && at.is_some(),
+                // Found, but deleted before the list drew it.
+                landing: match jump.landing {
+                    JumpLanding::Found if at.is_none() => JumpLanding::Gone,
+                    landing => landing,
+                },
             });
         }
         let view = self.viewport();
@@ -410,7 +466,17 @@ impl Render for MessageList {
         }
         let render_row = Rc::clone(&self.render_row);
         let source = self.window.clone();
-        list(self.list.clone(), move |ix, window, cx| {
+        let this = cx.entity().downgrade();
+        let width = canvas(
+            move |bounds, _, cx| {
+                this.update(cx, |l, cx| l.laid_out(bounds.size.width, cx))
+                    .ok();
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let rows = list(self.list.clone(), move |ix, window, cx| {
             let row = source.read(cx).rows().get(ix).cloned();
             match row {
                 Some(r) => render_row(&r, ix, window, cx),
@@ -418,7 +484,12 @@ impl Render for MessageList {
             }
         })
         .size_full()
-        .pb(self.bottom_padding)
-        .into_any_element()
+        .pb(self.bottom_padding);
+        div()
+            .relative()
+            .size_full()
+            .child(width)
+            .child(rows)
+            .into_any_element()
     }
 }

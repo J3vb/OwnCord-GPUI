@@ -4,17 +4,39 @@
 //!
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
+//! - [`FakePictures`]: moving pictures in place of the voice engine's.
 
 mod account;
 mod signin;
 
 pub use account::SlowAccount;
-pub use signin::{FAKE_TOKEN, FakeSignIn};
+pub use owncord_voice_api::{FakePictures, video_channel};
+pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
+
+/// The failure of a step whose server could not be reached.
+pub fn unreachable_server() -> crate::FlowError {
+    crate::FlowError::from(owncord_transport::TransportError::Connect)
+}
 
 /// The failure of a password step the server refused (HTTP 401).
 pub fn refused_password() -> crate::FlowError {
     crate::FlowError::from(owncord_transport::TransportError::Http {
         status: 401,
         api_code: None,
+    })
+}
+
+/// The failure of a password step a busy server put off (HTTP 429,
+/// `AUTH_BUSY`), asking to wait `seconds`.
+pub fn busy_server(seconds: u64) -> crate::FlowError {
+    crate::FlowError::from(crate::SignInError {
+        error: owncord_transport::TransportError::Http {
+            status: 429,
+            api_code: Some(owncord_proto::RestErrorCode::AuthBusy),
+        },
+        refusal: Box::new(owncord_transport::Refusal {
+            retry_after: Some(std::time::Duration::from_secs(seconds)),
+            ..Default::default()
+        }),
     })
 }

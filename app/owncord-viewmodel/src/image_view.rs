@@ -16,6 +16,9 @@ pub const WHEEL_STEP: f32 = 0.15;
 /// A key or button zooms by this factor.
 pub const KEY_STEP: f32 = 1.3;
 
+/// A click on the picture zooms to this.
+pub const CLICK_ZOOM: f32 = 3.0;
+
 /// The zoom and pan of the picture on show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomPan {
@@ -126,6 +129,22 @@ impl ZoomPan {
     /// Zooms out one step about the stage's centre.
     pub fn zoom_out(&mut self) {
         self.zoom_at(self.zoom / KEY_STEP, (0.0, 0.0));
+    }
+
+    /// Whether the point `at` (from the stage's centre) is on the picture.
+    pub fn covers(&self, at: (f32, f32)) -> bool {
+        let (w, h) = self.shown();
+        (at.0 - self.x).abs() <= w / 2.0 && (at.1 - self.y).abs() <= h / 2.0
+    }
+
+    /// A click at `at`: zooms to [`CLICK_ZOOM`] there, or back to the fitted
+    /// size when it is zoomed in.
+    pub fn click(&mut self, at: (f32, f32)) {
+        if self.zoom > 1.0 {
+            self.fit();
+        } else {
+            self.zoom_at(CLICK_ZOOM, at);
+        }
     }
 
     /// Back to the fitted size, centred.
@@ -251,6 +270,19 @@ mod tests {
         assert_eq!(v.offset(), (400.0, 0.0), "still inside the larger bounds");
         v.set_frame((400.0, 300.0), (1600.0, 1200.0));
         assert_eq!(v.offset(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_click_zooms_in_at_the_pointer_and_back() {
+        let mut v = view();
+        assert!(v.covers((399.0, -299.0)) && !v.covers((401.0, 0.0)));
+        v.click((100.0, 0.0));
+        assert_eq!((v.percent(), v.offset()), (300, (-200.0, 0.0)));
+        v.click((0.0, 0.0));
+        assert_eq!((v.percent(), v.offset()), (100, (0.0, 0.0)));
+        v.zoom_out();
+        v.click((0.0, 0.0));
+        assert_eq!(v.percent(), 300, "from a smaller size too");
     }
 
     #[test]

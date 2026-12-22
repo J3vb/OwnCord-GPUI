@@ -1,10 +1,13 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
+mod camera;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use livekit::webrtc::prelude::{I420Buffer, VideoFrame};
 use owncord_crypto::KeySlot;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::{AddrPolicy, ServerAddr};
@@ -26,11 +29,15 @@ use super::task::{
 };
 use super::{LiveKitEngine, SessionServers};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
+use crate::camera::PictureSink;
+use crate::camera::fake::FakeCameras;
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
-    BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
-    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal, VideoSignal, WantedVideo,
+    BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
+    ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
+    VideoSignal, VideoSpec, WantedVideo,
 };
+use crate::video::Encoders;
 
 // ── Scripted room ───────────────────────────────────────────────────────────
 
@@ -83,8 +90,20 @@ enum Log {
         room: u64,
         wanted: WantedVideo,
     },
+    /// The room was asked to publish the camera.
+    PublishVideo {
+        room: u64,
+        spec: VideoSpec,
+    },
+    /// The camera's publication was ended.
+    WithdrawVideo {
+        room: u64,
+    },
     /// The audio side: capture attached to a track, or detached.
     Attach,
+    /// The input volume it was told, in percent.
+    Processing(u16),
+    Watch(bool),
     Detach,
     AudioMuted(bool),
     /// The engine told the audio side what it learned about remote media.
@@ -127,6 +146,15 @@ struct Script {
     mic_refused: AtomicBool,
     /// The published microphone's publication is gone from its room.
     mic_gone: AtomicBool,
+    /// The rooms the user joins take no camera from them.
+    camera_refused: AtomicBool,
+    /// How the next publishes of the camera end, after the test's word.
+    video_publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
+    /// The published camera's publication is gone from its room.
+    video_gone: AtomicBool,
+    /// The pictures each room's camera track got.
+    pictures: Mutex<HashMap<u64, usize>>,
+    encoders: Mutex<Encoders>,
     /// The sources a room refuses to receive.
     refused_video: Mutex<Vec<VideoSource>>,
     /// What the next readings of a room's counters answer.
@@ -165,6 +193,13 @@ impl Script {
         tx
     }
 
+    /// The next publish of the camera waits for the test.
+    fn hold_video(&self) -> oneshot::Sender<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.video_publishes.lock().unwrap().push_back(rx);
+        tx
+    }
+
     fn hold_close(&self) -> oneshot::Sender<()> {
         let (tx, rx) = oneshot::channel();
         self.closes.lock().unwrap().push_back(rx);
@@ -197,6 +232,11 @@ impl RoomConnector for FakeConnector {
 
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
         Box::pin(async { vec!["vp8".into(), "vp9".into()] })
+    }
+
+    fn encoders(&self) -> BoxFuture<Encoders> {
+        let encoders = *self.0.encoders.lock().unwrap();
+        Box::pin(async move { encoders })
     }
 
     fn connect(
@@ -243,7 +283,10 @@ impl RoomConnector for FakeConnector {
             let (tx, events) = mpsc::channel(ROOM_EVENT_CAPACITY);
             script.events.lock().unwrap().insert(room, tx);
             Ok(Joined {
-                mic_allowed: !script.mic_refused.load(Ordering::SeqCst),
+                rights: Rights {
+                    microphone: !script.mic_refused.load(Ordering::SeqCst),
+                    camera: !script.camera_refused.load(Ordering::SeqCst),
+                },
                 room: Box::new(FakeRoom { room, script }),
                 events,
             })
@@ -289,6 +332,23 @@ impl MediaRoom for FakeRoom {
             }
             script.push(Log::Published { room });
             Ok(Box::new(FakeMic { room, script }) as Box<dyn LocalMic>)
+        })
+    }
+
+    fn publish_video(
+        &self,
+        spec: VideoSpec,
+    ) -> BoxFuture<Result<Box<dyn LocalVideo>, PublishFailed>> {
+        let (script, room) = (self.script.clone(), self.room);
+        script.push(Log::PublishVideo { room, spec });
+        let gate = script.video_publishes.lock().unwrap().pop_front();
+        Box::pin(async move {
+            if let Some(gate) = gate
+                && !gate.await.unwrap_or(false)
+            {
+                return Err(PublishFailed);
+            }
+            Ok(Box::new(FakeVideo { room, script }) as Box<dyn LocalVideo>)
         })
     }
 
@@ -348,6 +408,48 @@ impl LocalMic for FakeMic {
     }
 }
 
+#[derive(Clone)]
+struct FakeVideo {
+    room: u64,
+    script: Arc<Script>,
+}
+
+impl LocalVideo for FakeVideo {
+    fn sink(&self) -> Arc<dyn PictureSink> {
+        Arc::new(self.clone())
+    }
+
+    fn is_published(&self) -> bool {
+        !self.script.video_gone.load(Ordering::SeqCst)
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            self.script.push(Log::WithdrawVideo { room: self.room });
+            self.script.video_gone.store(false, Ordering::SeqCst);
+        })
+    }
+}
+
+impl PictureSink for FakeVideo {
+    fn picture(&self, _: &VideoFrame<I420Buffer>) {
+        *self
+            .script
+            .pictures
+            .lock()
+            .unwrap()
+            .entry(self.room)
+            .or_default() += 1;
+    }
+}
+
+fn mic_right(allowed: bool) -> RoomSignal {
+    RoomSignal::Rights(Rights {
+        microphone: allowed,
+        camera: true,
+    })
+}
+
 struct FakeSource {
     room: u64,
     script: Arc<Script>,
@@ -380,7 +482,7 @@ impl std::fmt::Debug for FakeAudio {
 
 impl FakeAudio {
     fn new(script: Arc<Script>) -> Arc<Self> {
-        let (mixer, control) = crate::audio::new_mixer();
+        let (mixer, control, _) = crate::audio::new_mixer();
         let (events_tx, events) = mpsc::channel(16);
         Arc::new(Self {
             script,
@@ -405,6 +507,13 @@ impl AudioIo for FakeAudio {
         Vec::new()
     }
     fn select(&self, _: &DeviceSelection) {}
+    fn set_processing(&self, processing: &owncord_voice_api::AudioProcessing) {
+        self.script
+            .push(Log::Processing(processing.input_volume.percent()));
+    }
+    fn watch_microphone(&self, on: bool) {
+        self.script.push(Log::Watch(on));
+    }
     fn set_muted(&self, muted: bool) {
         self.script.push(Log::AudioMuted(muted));
     }
@@ -421,7 +530,7 @@ impl AudioIo for FakeAudio {
         self.asked.fetch_add(1, Ordering::SeqCst);
         true
     }
-    fn start_call(&self) {
+    fn start_call(&self, _: u64) {
         self.script.push(Log::StartCall);
     }
     fn end_call(&self) {
@@ -534,6 +643,7 @@ struct Harness {
     /// Outputs read but not asked for yet.
     kept: VecDeque<VoiceOutput>,
     script: Arc<Script>,
+    cameras: FakeCameras,
 }
 
 impl Harness {
@@ -546,17 +656,20 @@ impl Harness {
     }
 
     fn with_script(script: Arc<Script>, audio: Arc<dyn AudioIo>) -> Self {
+        let cameras = FakeCameras::default();
         let (engine, out) = LiveKitEngine::with_connector(
             &tokio::runtime::Handle::current(),
             Arc::new(FakeConnector(script.clone())),
             Arc::new(OneServer),
             audio,
+            Arc::new(cameras.clone()),
         );
         Self {
             engine,
             out,
             kept: VecDeque::new(),
             script,
+            cameras,
         }
     }
 
@@ -1179,6 +1292,23 @@ mod flows {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn audio_settings_and_the_watch_reach_the_audio_and_close_ends_it() {
+        let script = Arc::new(Script::default());
+        let h = Harness::with_script(script.clone(), FakeAudio::new(script));
+        h.submit(VoiceDirective::SetProcessing(
+            owncord_voice_api::AudioProcessing {
+                input_volume: owncord_voice_api::PeerVolume::new(40),
+                ..Default::default()
+            },
+        ));
+        h.submit(VoiceDirective::WatchMicrophone(true));
+        h.settle().await;
+        assert_eq!(h.script.log(), [Log::Processing(40), Log::Watch(true)]);
+        h.engine.close().await;
+        assert_eq!(h.script.log().last(), Some(&Log::Watch(false)));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn close_leaves_the_room_and_joins_a_join_that_still_finishes() {
         let h = Harness::new();
         h.start(owner(1), KeyRole::Holder);
@@ -1601,9 +1731,9 @@ mod audio {
             owner: a,
             bitrate: 96_000,
         });
-        h.script.signal(1, RoomSignal::MicPermission(true)).await;
-        h.script.signal(1, RoomSignal::MicPermission(false)).await;
-        h.script.signal(1, RoomSignal::MicPermission(false)).await;
+        h.script.signal(1, mic_right(true)).await;
+        h.script.signal(1, mic_right(false)).await;
+        h.script.signal(1, mic_right(false)).await;
         assert_eq!(h.outputs(a).await, ["ListenOnly(true)"]);
         let first = [
             Log::Publish { room: 1 },
@@ -1621,7 +1751,7 @@ mod audio {
         assert_eq!(mic_log(&h.script), first);
         let _ = h.outputs(a).await;
 
-        h.script.signal(1, RoomSignal::MicPermission(true)).await;
+        h.script.signal(1, mic_right(true)).await;
         assert_eq!(h.outputs(a).await, ["ListenOnly(false)"]);
         assert_eq!(
             mic_log(&h.script)[first.len()..],
@@ -1645,13 +1775,13 @@ mod audio {
             h.start(a, KeyRole::Holder);
             h.settle().await;
             let _ = h.outputs(a).await;
-            h.script.signal(1, RoomSignal::MicPermission(false)).await;
+            h.script.signal(1, mic_right(false)).await;
             h.settle().await;
             publish.send(taken).unwrap();
             assert_eq!(h.outputs(a).await, ["ListenOnly(true)"]);
             assert!(!h.script.log().contains(&Log::Attach));
             assert_eq!(h.script.log().contains(&Log::Withdraw { room: 1 }), taken);
-            h.script.signal(1, RoomSignal::MicPermission(true)).await;
+            h.script.signal(1, mic_right(true)).await;
             assert_eq!(h.outputs(a).await, ["ListenOnly(false)"]);
             assert_eq!(mic_log(&h.script).last(), Some(&Log::Attach));
             h.engine.close().await;
@@ -1671,7 +1801,7 @@ mod audio {
         h.settle().await;
         let _ = h.outputs(a).await;
         for allowed in [false, true] {
-            h.script.signal(1, RoomSignal::MicPermission(allowed)).await;
+            h.script.signal(1, mic_right(allowed)).await;
             h.settle().await;
         }
         publish.send(true).unwrap();
@@ -1732,7 +1862,7 @@ mod audio {
     async fn a_microphone_lost_in_a_reconnect_is_replaced() {
         for ended in [
             &[RoomSignal::Reconnecting, RoomSignal::Reconnected][..],
-            &[RoomSignal::MicWithdrawn][..],
+            &[RoomSignal::Withdrawn][..],
         ] {
             let script = Arc::new(Script::default());
             let audio = FakeAudio::new(script.clone());
@@ -1746,7 +1876,7 @@ mod audio {
                     let signal = match signal {
                         RoomSignal::Reconnecting => RoomSignal::Reconnecting,
                         RoomSignal::Reconnected => RoomSignal::Reconnected,
-                        _ => RoomSignal::MicWithdrawn,
+                        _ => RoomSignal::Withdrawn,
                     };
                     h.script.signal(1, signal).await;
                 }
@@ -2063,18 +2193,25 @@ mod audio {
         assert_eq!(h.outputs(a).await, [speak(false), "speaking:[]".to_owned()]);
         tokio::time::advance(Duration::from_secs(3)).await;
         assert!(h.outputs(a).await.is_empty(), "silence is not repeated");
-        // A device that cannot open is reported to the call.
-        audio
-            .events_tx
-            .send(AudioEvent::Device(DeviceReport {
-                kind: DeviceKind::AudioInput,
-                status: DeviceStatus::Missing,
-            }))
-            .await
-            .unwrap();
+        // A device that cannot open is reported to the call, once; a late
+        // report of an earlier call is not.
+        for (call, status) in [
+            (0, DeviceStatus::Switched),
+            (1, DeviceStatus::Missing),
+            (1, DeviceStatus::Failed),
+            (1, DeviceStatus::Working),
+        ] {
+            let kind = DeviceKind::AudioInput;
+            let report = DeviceReport { kind, status };
+            let event = AudioEvent::Device { call, report };
+            audio.events_tx.send(event).await.unwrap();
+        }
         assert_eq!(
             h.outputs(a).await,
-            ["Device(DeviceReport { kind: AudioInput, status: Missing })"]
+            [
+                "Device(DeviceReport { kind: AudioInput, status: Missing })",
+                "Device(DeviceReport { kind: AudioInput, status: Working })"
+            ]
         );
         h.engine.close().await;
     }

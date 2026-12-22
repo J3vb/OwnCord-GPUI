@@ -15,5 +15,7 @@ gpui_platform = "=0.3.0"
 unicode-segmentation = "1"
 
 [patch.crates-io]
+gpui = { path = "../../patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "../../patches/gpui_platform_linux-0.3.0" }
 gpui-base = { path = "../../patches/gpui-base-1.0.0" }
+gpui_renderer_d3d11 = { path = "../../patches/gpui_renderer_d3d11-0.3.0" }

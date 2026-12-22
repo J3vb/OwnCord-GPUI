@@ -5,7 +5,7 @@ mod convert;
 mod formats;
 mod painter;
 
-pub(crate) use formats::decodable;
+pub(crate) use formats::{Encoders, decodable, encoders};
 pub(crate) use painter::{Painter, TrackFrames};
 
 use livekit::webrtc::prelude::BoxVideoFrame;

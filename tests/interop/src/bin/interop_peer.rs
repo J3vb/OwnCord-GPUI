@@ -8,7 +8,9 @@
 //!
 //! The password comes from `OWNCORD_INTEROP_PASSWORD`. Commands on stdin:
 //! `join`, `leave`, `watch USER` (that user's camera, drawn as a tile of
-//! 320x180), `unwatch`, `report`, `quit`. A plain `http` server must be on this
+//! 320x180), `unwatch`, `camera on` and `camera off` (one that shows red and
+//! blue in turn), `format NAME` (a value of `voice.video_format`), `report`,
+//! `quit`. A plain `http` server must be on this
 //! machine (the developer setting, NET-2); an `https` server needs `--pin`,
 //! the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
@@ -31,6 +33,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
     ServerMap, SignInApi, SignInStep, sign_in,
@@ -47,6 +50,7 @@ use owncord_transport::{
     register_livekit_clients,
 };
 use owncord_voice::LiveKitEngine;
+use owncord_voice::camera::fake::FakeCameras;
 use owncord_voice_api::{CallOwnership, VideoViews};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -318,6 +322,7 @@ async fn run() -> Result<(), String> {
         &rt,
         Arc::new(EngineServers(Arc::clone(&servers))),
         audio.clone(),
+        Arc::new(FakeCameras::default()),
     );
     let views = engine.video();
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
@@ -382,9 +387,21 @@ async fn run() -> Result<(), String> {
             }
             "report" => peer.report(),
             "unwatch" => peer.watch(None),
+            "camera on" => handle.set_voice_camera(true),
+            "camera off" => handle.set_voice_camera(false),
             "quit" => break,
             "" => {}
             other => {
+                if let Some(format) = other.strip_prefix("format ") {
+                    let format = SettingValue::Text(Arc::from(format));
+                    if handle
+                        .settings()
+                        .set(registry::VIDEO_FORMAT, format)
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                }
                 let user = other.strip_prefix("watch ");
                 match user.and_then(|u| UserId::new(u.parse().ok()?)) {
                     Some(user) => peer.watch(Some(user)),

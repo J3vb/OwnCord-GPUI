@@ -4,8 +4,8 @@
 
 use crate::engine::{EngineBusy, OutputClosed, VoiceEngine, VoiceOutputSender};
 use crate::types::{
-    CallSecurity, DeviceInfo, IdentitySecret, PinBook, PinRead, PinWrite, VoiceDirective,
-    VoiceOutput,
+    CallSecurity, DeviceInfo, IdentitySecret, MicLevel, PinBook, PinRead, PinWrite, TalkGate,
+    VoiceDirective, VoiceOutput,
 };
 use owncord_proto::UserId;
 use secrecy::SecretSlice;
@@ -23,6 +23,8 @@ const MAX_RECORDED: usize = 4096;
 struct Inner {
     directives: Mutex<VecDeque<VoiceDirective>>,
     devices: Mutex<Vec<DeviceInfo>>,
+    mic_level: Mutex<Option<MicLevel>>,
+    talk: Mutex<TalkGate>,
     busy: AtomicBool,
     closes: AtomicUsize,
 }
@@ -78,6 +80,24 @@ impl FakeVoiceEngine {
             .unwrap_or_else(PoisonError::into_inner) = devices;
     }
 
+    /// Sets the level `mic_level()` returns.
+    pub fn set_mic_level(&self, level: Option<MicLevel>) {
+        *self
+            .inner
+            .mic_level
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = level;
+    }
+
+    /// The gate last set.
+    pub fn talk(&self) -> TalkGate {
+        *self
+            .inner
+            .talk
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Emits an output as the real engine would.
     pub async fn emit(&self, output: VoiceOutput) -> Result<(), OutputClosed> {
         self.outputs.send(output).await
@@ -112,6 +132,22 @@ impl VoiceEngine for FakeVoiceEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn mic_level(&self) -> Option<MicLevel> {
+        *self
+            .inner
+            .mic_level
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_talk(&self, gate: TalkGate) {
+        *self
+            .inner
+            .talk
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = gate;
     }
 
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

@@ -8,15 +8,20 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceStateRow,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, SessionId, UserId, VoiceError,
+    VoiceQuality, VoiceStateRow, WsErrorCode,
 };
 
-use crate::channel_tree::VoiceParticipant;
+use crate::call_link::{CallLink, Pings};
+use crate::calls::call_channel;
+use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
+use crate::identity::CallIdentity;
+use crate::voice_sounds::CallView;
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -36,6 +41,48 @@ pub struct Moderation {
     pub muted: bool,
     /// Deafened by a moderator.
     pub deafened: bool,
+}
+
+/// Push-to-talk as the call shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Talk {
+    /// Not in use: the sensitivity decides when the microphone sends.
+    #[default]
+    Off,
+    /// The key holds the microphone open.
+    Open,
+    /// The microphone waits for the key.
+    Closed,
+}
+
+/// What the user's own microphone is doing, for its button: the first that
+/// applies, as the current client's `micControlState` orders them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnMic {
+    /// Muted by a moderator.
+    MutedByModerator,
+    /// In the AFK channel, where nobody speaks.
+    AfkLocked,
+    /// Muted by the user.
+    Muted,
+    /// Closed until the push-to-talk key goes down.
+    WaitsForKey,
+    /// The user's to speak with.
+    Open,
+}
+
+impl OwnMic {
+    /// Whether nothing the user presses opens it.
+    #[must_use]
+    pub fn locked(self) -> bool {
+        matches!(self, Self::MutedByModerator | Self::AfkLocked)
+    }
+
+    /// Whether speaking, or the push-to-talk key, is heard.
+    #[must_use]
+    pub fn is_users(self) -> bool {
+        matches!(self, Self::WaitsForKey | Self::Open)
+    }
 }
 
 /// The user's own mute and deafen (the user bar's buttons). They hold in
@@ -155,6 +202,49 @@ pub struct VoicePanel {
     pub ping_ms: Option<u32>,
 }
 
+/// How good a call's connection is, worst last (the current client's
+/// `connectionStats.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CallQuality {
+    /// "Good".
+    Good,
+    /// "Fair".
+    Fair,
+    /// "Poor".
+    Poor,
+    /// "Bad".
+    Bad,
+}
+
+/// The top bar's ping (UI-58).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallPing {
+    /// Round trip in milliseconds.
+    pub ms: u32,
+    /// The worst of the round trip's, the packet loss's and the jitter's
+    /// level.
+    pub quality: CallQuality,
+}
+
+/// As good as the worst of `media`'s signals.
+pub(crate) fn quality(media: &CallMedia) -> CallQuality {
+    level(media.rtt_ms.unwrap_or(0), [100, 200, 400])
+        .max(level(u32::from(media.loss_permille), [10, 50, 100]))
+        .max(level(u32::from(media.jitter_ms), [20, 50, 100]))
+}
+
+fn level(value: u32, [good, fair, poor]: [u32; 3]) -> CallQuality {
+    if value < good {
+        CallQuality::Good
+    } else if value < fair {
+        CallQuality::Fair
+    } else if value < poor {
+        CallQuality::Poor
+    } else {
+        CallQuality::Bad
+    }
+}
+
 /// The call timer: `mm:ss` under an hour, then `hh:mm:ss`, as the current
 /// client's padded `formatDuration`.
 pub fn format_call_timer(elapsed: Duration) -> String {
@@ -176,6 +266,30 @@ fn failure(error: Option<&VoiceError>, was_connected: bool) -> CallFailure {
     }
 }
 
+/// Why the last password did not join.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordProblem {
+    /// Not the channel's password.
+    Wrong,
+    /// The server takes no more tries for a while.
+    TooManyTries,
+    /// No answer came.
+    NoAnswer,
+}
+
+/// A voice channel that wants its password (UI-59).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasswordAsk {
+    /// The channel's session.
+    pub session: SessionId,
+    /// The channel.
+    pub channel: ChannelId,
+    /// A password was sent; its answer is on its way.
+    pub sent: bool,
+    /// What was wrong with the last one.
+    pub problem: Option<PasswordProblem>,
+}
+
 /// Mute and deafen toggles allowed per [`TOGGLE_WINDOW`], together: the
 /// server takes two `voice_mute` and two `voice_deafen` a second, and one
 /// toggle sends at most one of each (the current client's
@@ -193,20 +307,21 @@ pub struct VoiceCall {
     controls: SelfVoice,
     /// A moderator's mute or deafen of the user in the call.
     moderation: Moderation,
+    /// Everyone else in the call's channel, and how often the server sent
+    /// that session's roster again as a whole.
+    others: (Arc<BTreeSet<UserId>>, u64),
     /// When the last allowed toggles were pressed.
     toggles: VecDeque<Instant>,
     /// The voice channel names of each session, as its tree last showed
     /// them: the panel names the call's channel whichever server is open.
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
-}
-
-/// The channel and session `status` is about, if any.
-fn call_place(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
-    match status {
-        CallStatus::Idle => None,
-        CallStatus::Joining { session, channel } => Some((*session, *channel)),
-        CallStatus::Held { owner, .. } => Some((owner.session_id, owner.channel)),
-    }
+    /// The AFK channels of each session, as its tree last showed them.
+    afk: HashMap<SessionId, BTreeSet<ChannelId>>,
+    talk: Talk,
+    /// The password dialog, while it is up.
+    password: Option<PasswordAsk>,
+    /// The held call's pings.
+    pings: Pings,
 }
 
 impl VoiceCall {
@@ -218,6 +333,19 @@ impl VoiceCall {
     /// The status last set.
     pub fn status(&self) -> &CallStatus {
         &self.status
+    }
+
+    /// The user's own camera in the held call.
+    pub fn camera(&self) -> CameraState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.camera,
+            _ => CameraState::Off,
+        }
+    }
+
+    /// Whether this client holds the call: then its camera can go on.
+    pub fn held(&self) -> bool {
+        matches!(self.status, CallStatus::Held { .. })
     }
 
     /// The user's own mute and deafen.
@@ -238,6 +366,73 @@ impl VoiceCall {
     /// Sets the moderation; returns whether it changed.
     pub fn set_moderation(&mut self, moderation: Moderation) -> bool {
         std::mem::replace(&mut self.moderation, moderation) != moderation
+    }
+
+    /// Sets who else is in the call's channel; returns whether it changed.
+    pub fn set_others(&mut self, others: BTreeSet<UserId>, resyncs: u64) -> bool {
+        if *self.others.0 == others && self.others.1 == resyncs {
+            return false;
+        }
+        self.others = (Arc::new(others), resyncs);
+        true
+    }
+
+    /// Push-to-talk, as last set.
+    pub fn talk(&self) -> Talk {
+        self.talk
+    }
+
+    /// Sets push-to-talk; returns whether it changed.
+    pub fn set_talk(&mut self, talk: Talk) -> bool {
+        std::mem::replace(&mut self.talk, talk) != talk
+    }
+
+    /// Takes `session`'s AFK channels; returns whether the call is now in
+    /// one, or no longer is.
+    pub fn set_afk_channels(&mut self, session: SessionId, afk: BTreeSet<ChannelId>) -> bool {
+        let before = self.in_afk();
+        self.afk.insert(session, afk);
+        self.in_afk() != before
+    }
+
+    /// The call is in its server's AFK channel.
+    fn in_afk(&self) -> bool {
+        call_channel(&self.status)
+            .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
+    }
+
+    /// The user's own microphone.
+    pub fn own_mic(&self) -> OwnMic {
+        if self.moderation.muted {
+            OwnMic::MutedByModerator
+        } else if self.in_afk() {
+            OwnMic::AfkLocked
+        } else if self.controls.muted() {
+            OwnMic::Muted
+        } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
+            OwnMic::WaitsForKey
+        } else {
+            OwnMic::Open
+        }
+    }
+
+    /// The call as its sounds follow it.
+    pub fn view(&self) -> CallView {
+        CallView {
+            place: call_channel(&self.status),
+            moved: matches!(
+                self.status,
+                CallStatus::Joining { moved: true, .. } | CallStatus::Held { moved: true, .. }
+            ),
+            connected: matches!(&self.status, CallStatus::Held { media, .. }
+                if matches!(media.state, Some(EngineState::Connected { .. }))),
+            others: Arc::clone(&self.others.0),
+            resyncs: self.others.1,
+            muted: self.controls.muted(),
+            deafened: self.controls.deafened(),
+            talk: self.talk,
+            can_talk: self.own_mic().is_users(),
+        }
     }
 
     /// Whether a mute or deafen press at `now` may act; one over the
@@ -272,12 +467,91 @@ impl VoiceCall {
     /// Forgets an ended session's channel names.
     pub fn session_ended(&mut self, session: SessionId) {
         self.names.remove(&session);
+        self.afk.remove(&session);
+        self.password.take_if(|p| p.session == session);
+    }
+
+    /// The name of `channel` in `session`, when its tree showed it.
+    pub fn name_of(&self, session: SessionId, channel: ChannelId) -> Option<Arc<str>> {
+        self.names.get(&session)?.get(&channel).cloned()
+    }
+
+    /// The channel whose password is asked for.
+    pub fn password_ask(&self) -> Option<PasswordAsk> {
+        self.password
+    }
+
+    /// Takes a refused join (`code` is `None` when no answer came).
+    /// Returns whether the password dialog says it: it opens for a channel
+    /// that wants a password, and answers the password it sent. Any other
+    /// refusal ends the dialog.
+    pub fn join_refused(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        code: Option<WsErrorCode>,
+    ) -> bool {
+        let ask = self
+            .password
+            .filter(|p| (p.session, p.channel) == (session, channel));
+        let (asked, sent) = (ask.is_some(), ask.is_some_and(|p| p.sent));
+        let problem = match code {
+            // The user closed the dialog before the answer came.
+            Some(WsErrorCode::WrongPassword) if !asked => return true,
+            Some(WsErrorCode::PasswordRequired) => None,
+            Some(WsErrorCode::WrongPassword) => Some(PasswordProblem::Wrong),
+            Some(WsErrorCode::RateLimited) if sent => Some(PasswordProblem::TooManyTries),
+            None if sent => Some(PasswordProblem::NoAnswer),
+            _ => {
+                if sent {
+                    self.password = None;
+                }
+                return false;
+            }
+        };
+        self.password = Some(PasswordAsk {
+            session,
+            channel,
+            sent: false,
+            problem,
+        });
+        true
+    }
+
+    /// The dialog sent a password, or could not (`sent` is false).
+    pub fn password_sent(&mut self, sent: bool) {
+        if let Some(ask) = &mut self.password {
+            ask.sent = sent;
+            ask.problem = (!sent).then_some(PasswordProblem::NoAnswer);
+        }
+    }
+
+    /// The typed password cannot be the channel's: nothing was sent.
+    pub fn password_impossible(&mut self) {
+        if let Some(ask) = &mut self.password {
+            ask.problem = Some(PasswordProblem::Wrong);
+        }
+    }
+
+    /// The dialog is gone.
+    pub fn password_closed(&mut self) {
+        self.password = None;
+    }
+
+    /// The session and channel of the call.
+    pub fn place(&self) -> Option<(SessionId, ChannelId)> {
+        call_channel(&self.status)
+    }
+
+    /// Everybody's identity in the call, when it is `session`'s.
+    pub fn identity(&self, session: SessionId) -> CallIdentity {
+        CallIdentity::of(&self.status, session)
     }
 
     /// The name of the call's channel, when its session's tree showed it.
     pub fn channel_name(&self) -> Option<Arc<str>> {
-        let (session, channel) = call_place(&self.status)?;
-        self.names.get(&session)?.get(&channel).cloned()
+        let (session, channel) = call_channel(&self.status)?;
+        self.name_of(session, channel)
     }
 
     /// Takes the client's call status at `now`. The timer starts when a
@@ -285,13 +559,22 @@ impl VoiceCall {
     /// channel (a server restart, a moved room), as the current client's
     /// `joinedAt`. Returns whether anything shown changed.
     pub fn set_status(&mut self, status: CallStatus, now: Instant) -> bool {
-        match (call_place(&status), self.since) {
+        match (call_channel(&status), self.since) {
             (None, _) => self.since = None,
             (Some(place), Some((s, c, _))) if place == (s, c) => {}
             (Some((s, c)), _) => self.since = Some((s, c, now)),
         }
         if status == self.status {
             return false;
+        }
+        match &status {
+            CallStatus::Held { owner, media, .. } => self.pings.note(*owner, media),
+            _ => self.pings.clear(),
+        }
+        // The password was right.
+        if let CallStatus::Held { owner, .. } = &status {
+            self.password
+                .take_if(|p| (p.session, p.channel) == (owner.session_id, owner.channel));
         }
         self.status = status;
         true
@@ -301,12 +584,12 @@ impl VoiceCall {
     /// not while the socket is down, and not when the user is in it or
     /// joining it already (the click would only restart the join).
     pub fn joins_on_click(&self, session: SessionId, channel: ChannelId, connected: bool) -> bool {
-        connected && call_place(&self.status) != Some((session, channel))
+        connected && call_channel(&self.status) != Some((session, channel))
     }
 
     /// The voice panel at `now`; `None` while there is no call.
     pub fn panel(&self, now: Instant) -> Option<VoicePanel> {
-        let (session, channel) = call_place(&self.status)?;
+        let (session, channel) = call_channel(&self.status)?;
         let elapsed = self.since.map_or(Duration::ZERO, |(_, _, at)| {
             now.saturating_duration_since(at)
         });
@@ -339,11 +622,43 @@ impl VoiceCall {
         })
     }
 
+    /// The connection of the secured call, once measured.
+    pub fn ping(&self) -> Option<CallPing> {
+        let CallStatus::Held { media, .. } = &self.status else {
+            return None;
+        };
+        if media.state != Some(EngineState::Connected { secured: true }) {
+            return None;
+        }
+        let ms = media.rtt_ms.filter(|ms| *ms > 0)?;
+        Some(CallPing {
+            ms,
+            quality: quality(media),
+        })
+    }
+
+    /// The sound the server set for the held call's channel: its bit rate in
+    /// bit/s and the server's name for it.
+    pub fn sound(&self) -> Option<(u32, VoiceQuality)> {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.sound,
+            _ => None,
+        }
+    }
+
+    /// The held call's connection in numbers; `None` while there is none.
+    pub fn link(&self) -> Option<CallLink> {
+        let CallStatus::Held { owner, media, .. } = &self.status else {
+            return None;
+        };
+        Some(CallLink::new(owner.session_id, media, &self.pings))
+    }
+
     /// Everyone who speaks in the held call when it is `session`'s, by user
     /// id: nobody unless the call is connected.
     pub fn speaking(&self, session: SessionId) -> Arc<[UserId]> {
         match &self.status {
-            CallStatus::Held { owner, media } if owner.session_id == session => {
+            CallStatus::Held { owner, media, .. } if owner.session_id == session => {
                 Arc::clone(&media.speaking)
             }
             _ => Arc::default(),
@@ -362,6 +677,7 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
+    resyncs: u64,
 }
 
 impl VoiceRoster {
@@ -378,6 +694,11 @@ impl VoiceRoster {
     /// Everyone in voice, by user id.
     pub fn rows(&self) -> &[VoiceStateRow] {
         &self.rows
+    }
+
+    /// Who is in `channel`, in the order they arrived.
+    pub fn in_channel(&self, channel: ChannelId) -> Vec<UserId> {
+        self.rows_in(channel).iter().map(|r| r.user_id).collect()
     }
 
     /// The server's row of `user`.
@@ -409,11 +730,37 @@ impl VoiceRoster {
         self.rows = rows;
     }
 
+    /// Notes how often the server sent the roster again as a whole.
+    pub fn set_resyncs(&mut self, resyncs: u64) {
+        self.resyncs = resyncs;
+    }
+
+    /// Everyone but `me` in `channel`, and how often the whole roster came
+    /// again.
+    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> (BTreeSet<UserId>, u64) {
+        let others = self
+            .rows
+            .iter()
+            .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
+            .map(|r| r.user_id)
+            .collect();
+        (others, self.resyncs)
+    }
+
     /// Forgets `session`'s roster.
     pub fn session_ended(&mut self, session: SessionId) {
         if self.session == Some(session) {
             *self = Self::default();
         }
+    }
+
+    /// The rows of everybody in `channel`, in the order they arrived.
+    pub fn rows_in(&self, channel: ChannelId) -> Vec<&VoiceStateRow> {
+        let mut rows: Vec<&VoiceStateRow> = (self.rows.iter())
+            .filter(|r| r.channel_id == channel)
+            .collect();
+        rows.sort_by_key(|r| self.arrived.get(&r.user_id).map_or(u64::MAX, |a| a.1));
+        rows
     }
 
     /// The participants of each voice channel: their names from `name`
@@ -432,16 +779,37 @@ impl VoiceRoster {
                 user: r.user_id,
                 name: name(r.user_id).unwrap_or_else(|| Arc::from("")),
                 speaking: speaking.contains(&r.user_id),
+                camera: r.camera,
+                live: r.screenshare,
+                silence: silence(r),
+                shield: None,
             });
         }
         out
     }
 }
 
+/// The icon of `row`, with the rules of the current client's
+/// `voiceRowModel.ts` (`audioModel`).
+fn silence(row: &VoiceStateRow) -> Option<Silence> {
+    let deafened = row.deafened || row.server_deafened;
+    let by_moderator = if row.server_deafened {
+        Some(ModeratorAct::Deafened)
+    } else if row.server_muted {
+        Some(ModeratorAct::Muted)
+    } else {
+        None
+    };
+    (deafened || row.muted || row.server_muted).then_some(Silence {
+        deafened,
+        by_moderator,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use owncord_client::types::{
-        CallMedia, DisconnectReason, E2eeFailure, JoinAttempt, RequestId, VoiceOwner,
+        DisconnectReason, E2eeFailure, JoinAttempt, RequestId, VoiceOwner,
     };
 
     use super::*;
@@ -471,6 +839,7 @@ mod tests {
         CallStatus::Held {
             owner: owner(channel, attempt),
             media,
+            moved: false,
         }
     }
 
@@ -504,6 +873,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -576,6 +946,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -586,6 +957,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0 + Duration::from_secs(60),
         );
@@ -612,6 +984,7 @@ mod tests {
             CallStatus::Joining {
                 session: other,
                 channel: ch(10),
+                moved: false,
             },
             at,
         );
@@ -647,6 +1020,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             later,
         );
@@ -706,6 +1080,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -773,6 +1148,71 @@ mod tests {
         assert!(r.rows().is_empty());
     }
 
+    /// The top bar's ping: only in a secured call with a measured round
+    /// trip, as good as the worse of round trip and loss.
+    #[test]
+    fn the_ping_counts_the_worse_of_round_trip_and_loss() {
+        let ping = |state, rtt_ms, loss_permille| {
+            let mut call = VoiceCall::new();
+            let media = CallMedia {
+                rtt_ms,
+                loss_permille,
+                ..media(Some(state), None)
+            };
+            call.set_status(held(10, 1, media), Instant::now());
+            call.ping().map(|p| (p.ms, p.quality))
+        };
+        let on = EngineState::Connected { secured: true };
+        assert_eq!(ping(on.clone(), None, 0), None);
+        assert_eq!(ping(EngineState::Reconnecting, Some(24), 0), None);
+        for (ms, loss, quality) in [
+            (24, 0, CallQuality::Good),
+            (24, 10, CallQuality::Fair),
+            (100, 0, CallQuality::Fair),
+            (399, 20, CallQuality::Poor),
+            (24, 100, CallQuality::Bad),
+            (400, 0, CallQuality::Bad),
+        ] {
+            assert_eq!(ping(on.clone(), Some(ms), loss), Some((ms, quality)));
+        }
+        let shaky = CallMedia {
+            jitter_ms: 50,
+            ..CallMedia::default()
+        };
+        assert_eq!(quality(&shaky), CallQuality::Poor);
+    }
+
+    /// One icon per participant: a deafen wins over a mute, and what a
+    /// moderator did wins over what the user did.
+    #[test]
+    fn a_participant_shows_one_mute_or_deafen_icon() {
+        let shown = |muted, deafened, server_muted, server_deafened| {
+            silence(&VoiceStateRow {
+                muted,
+                deafened,
+                server_muted,
+                server_deafened,
+                ..row(1, 10)
+            })
+            .map(|s| (s.deafened, s.by_moderator))
+        };
+        assert_eq!(shown(false, false, false, false), None);
+        assert_eq!(shown(true, false, false, false), Some((false, None)));
+        assert_eq!(shown(true, true, false, false), Some((true, None)));
+        assert_eq!(
+            shown(true, false, true, false),
+            Some((false, Some(ModeratorAct::Muted)))
+        );
+        assert_eq!(
+            shown(true, true, true, false),
+            Some((true, Some(ModeratorAct::Muted)))
+        );
+        assert_eq!(
+            shown(true, true, true, true),
+            Some((true, Some(ModeratorAct::Deafened)))
+        );
+    }
+
     /// Mute and deafen presses share a budget of two a second, as the
     /// current client: a third is dropped until the first is a second old.
     #[test]
@@ -805,10 +1245,39 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t1,
         );
         assert_eq!(call.panel(t1).map(|p| p.elapsed), Some(Duration::ZERO));
+    }
+
+    /// The microphone's states, the strongest first; nothing outside a call
+    /// waits for a key.
+    #[test]
+    fn the_own_microphone_says_what_keeps_it_closed() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        assert!(call.set_talk(Talk::Closed));
+        assert_eq!(call.own_mic(), OwnMic::Open, "no call");
+        call.set_status(held(10, 1, CallMedia::default()), t0);
+        assert_eq!(call.own_mic(), OwnMic::WaitsForKey);
+        assert!(call.view().can_talk);
+        assert!(call.set_talk(Talk::Open));
+        assert_eq!(call.own_mic(), OwnMic::Open);
+        let _ = call.controls_mut().toggle_mute(Moderation::default());
+        assert_eq!(call.own_mic(), OwnMic::Muted);
+        // Another server's channel 10 is not this one.
+        let afk = || BTreeSet::from([ch(10)]);
+        assert!(!call.set_afk_channels(SessionId::new(2).unwrap(), afk()));
+        assert!(call.set_afk_channels(sid(), afk()));
+        assert_eq!(call.own_mic(), OwnMic::AfkLocked);
+        call.set_moderation(Moderation {
+            muted: true,
+            deafened: false,
+        });
+        assert_eq!(call.own_mic(), OwnMic::MutedByModerator);
+        assert!(!call.view().can_talk);
     }
 
     /// The panel names the call's channel from its own session's channels,

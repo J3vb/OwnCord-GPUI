@@ -2,7 +2,7 @@
 
 use livekit::webrtc::prelude::{VideoBuffer, VideoRotation};
 use livekit::webrtc::video_frame::VideoFormatType;
-use owncord_voice_api::{Picture, PictureSize};
+use owncord_voice_api::{Draw, Picture, PictureSize};
 
 use super::Frame;
 
@@ -12,9 +12,26 @@ pub(super) fn fits(frame: &Frame) -> bool {
     owncord_parse::voice::remote_frame_fits(frame.buffer.width(), frame.buffer.height())
 }
 
-/// `frame` upright, in the largest size that fits in `within` with its own
-/// shape, and never enlarged: the graphics card does that better.
-pub(super) fn picture(frame: &Frame, within: PictureSize) -> Option<Picture> {
+/// `frame` upright as a view wants it, in the largest size that fits there
+/// with its own shape, and never enlarged: the graphics card does that
+/// better.
+pub(super) fn picture(frame: &Frame, draw: Draw) -> Option<Picture> {
+    let mut picture = upright(frame, draw.size)?;
+    if draw.mirrored {
+        mirror(&mut picture);
+    }
+    Some(picture)
+}
+
+/// Swaps left and right.
+fn mirror(picture: &mut Picture) {
+    let row = picture.size.width.max(1) as usize * 4;
+    for row in picture.bgra.chunks_exact_mut(row) {
+        row.as_chunks_mut::<4>().0.reverse();
+    }
+}
+
+fn upright(frame: &Frame, within: PictureSize) -> Option<Picture> {
     let sent = PictureSize {
         width: frame.buffer.width(),
         height: frame.buffer.height(),
@@ -140,13 +157,17 @@ mod tests {
             assert!(b == g && g == r, "grey stays grey");
             b > 200
         };
-        let flat = picture(&frame(64, 32, VideoRotation::VideoRotation0), size(16, 16)).unwrap();
+        let flat = upright(&frame(64, 32, VideoRotation::VideoRotation0), size(16, 16)).unwrap();
         assert_eq!(flat.size, size(16, 8));
         assert_eq!(flat.bgra.len(), 16 * 8 * 4);
         assert!(white(&flat, 1, 4) && !white(&flat, 14, 4));
 
+        let mut swapped = flat.clone();
+        mirror(&mut swapped);
+        assert!(!white(&swapped, 1, 4) && white(&swapped, 14, 4));
+
         // The left half ends up on top, right and below.
-        let turned = |rotation| picture(&frame(64, 32, rotation), size(16, 16)).unwrap();
+        let turned = |rotation| upright(&frame(64, 32, rotation), size(16, 16)).unwrap();
         let p = turned(VideoRotation::VideoRotation90);
         assert_eq!(p.size, size(8, 16));
         assert!(white(&p, 4, 1) && !white(&p, 4, 14));

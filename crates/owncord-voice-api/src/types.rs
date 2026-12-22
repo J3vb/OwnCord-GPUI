@@ -207,6 +207,134 @@ impl PeerVolume {
     }
 }
 
+/// How loud the microphone must be before it is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sensitivity {
+    /// The engine follows the room's noise and the user's voice.
+    Auto,
+    /// A fixed level on the settings slider, `0..=100`: 0 lets only loud
+    /// speech through, 100 sends everything (no gate).
+    Manual(u8),
+}
+
+/// What happens to the user's own sound before it is sent, and how loud the
+/// call plays. One set for every call; a change applies to a running one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioProcessing {
+    /// Take what the speakers play out of the microphone.
+    pub echo_cancellation: bool,
+    /// Filter out steady background noise.
+    pub noise_suppression: bool,
+    /// Filter out keyboards, pets and other sounds that are not a voice, on
+    /// top of [`Self::noise_suppression`] (without which it does nothing).
+    pub enhanced_suppression: bool,
+    /// Keep the voice at an even level.
+    pub auto_gain: bool,
+    /// The microphone's volume.
+    pub input_volume: PeerVolume,
+    /// The volume of everything the call plays, on top of each peer's own.
+    pub output_volume: PeerVolume,
+    /// When the microphone opens.
+    pub sensitivity: Sensitivity,
+}
+
+impl Default for AudioProcessing {
+    fn default() -> Self {
+        Self {
+            echo_cancellation: true,
+            noise_suppression: true,
+            enhanced_suppression: false,
+            auto_gain: true,
+            input_volume: PeerVolume::DEFAULT,
+            output_volume: PeerVolume::DEFAULT,
+            sensitivity: Sensitivity::Auto,
+        }
+    }
+}
+
+/// How large and how often this client's camera is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CameraQuality {
+    /// 360p, 15 pictures a second.
+    Low,
+    /// 720p, 30 pictures a second.
+    #[default]
+    Medium,
+    /// 1080p, 30 pictures a second.
+    High,
+    /// What the camera gives, up to 4K, 30 pictures a second.
+    Source,
+}
+
+/// A video format to send in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VideoFormat {
+    /// VP8: every client shows it.
+    Vp8,
+    /// H.264.
+    H264,
+    /// VP9.
+    Vp9,
+}
+
+impl VideoFormat {
+    /// Its name in a `video_decode` list.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vp8 => "vp8",
+            Self::H264 => "h264",
+            Self::Vp9 => "vp9",
+        }
+    }
+}
+
+/// How this client's video is sent. One set for every call; a change applies
+/// to a running one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VideoSettings {
+    /// The camera's.
+    pub camera: CameraQuality,
+    /// The format to send in; `None` lets the engine choose. While someone in
+    /// the call cannot show it, VP8 is sent.
+    pub format: Option<VideoFormat>,
+}
+
+/// This client's camera in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CameraState {
+    /// Off.
+    #[default]
+    Off,
+    /// Turned on; nobody gets it yet (it opens, or the call has no media
+    /// connection).
+    Starting,
+    /// It is sent.
+    On,
+}
+
+/// Why the camera is off although it was turned on, or shows no preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CameraProblem {
+    /// No camera is connected.
+    NoCamera,
+    /// The OS or its privacy settings keep the app from it.
+    Denied,
+    /// Another app uses it.
+    Busy,
+    /// Parts of the system it needs are not installed.
+    Unsupported,
+    /// It was unplugged or stopped.
+    Stopped,
+    /// It could not be used for another reason.
+    Failed,
+    /// The media server takes no camera from this user now (no permission,
+    /// the AFK channel, a timeout).
+    NotAllowed,
+    /// It could not be sent to the call.
+    NotSent,
+}
+
 /// One participant's voice state (`voice_state`, roster entries).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoiceParticipant {
@@ -354,8 +482,6 @@ pub enum VoiceInboundEvent {
         /// Lit, dark or no verdict.
         speaking: Option<bool>,
     },
-    /// The server's video upload cap in bits per second (`0` = none).
-    VideoBitrateCap(u64),
 }
 
 /// A [`VoiceInboundEvent`] tagged with the session it came from.
@@ -365,6 +491,35 @@ pub struct VoiceInbound {
     pub session_id: SessionId,
     /// The event.
     pub event: VoiceInboundEvent,
+}
+
+/// What the open microphone hears now (the settings' level bar): after the
+/// processing and the input volume, as the voice gate compares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MicLevel {
+    /// The loudest 10 ms since the last reading, in dBFS.
+    pub level_db: f32,
+    /// Where the voice gate opens, in dBFS; `None` when no gate runs.
+    pub threshold_db: Option<f32>,
+    /// The gate is open: this would be sent.
+    pub open: bool,
+}
+
+/// Push-to-talk: whether the microphone sends
+/// ([`crate::VoiceEngine::set_talk`]). It never lifts a mute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TalkGate {
+    /// Not in use: the sensitivity decides.
+    #[default]
+    Off,
+    /// The key is down: everything is sent.
+    Held,
+    /// The key is up: nothing is sent.
+    Released {
+        /// How long a microphone the key held open goes on sending, so the
+        /// tail of a word is not cut.
+        delay_ms: u16,
+    },
 }
 
 /// What the client tells the engine. Each names the owner it is for; the
@@ -419,6 +574,22 @@ pub enum VoiceDirective {
         /// Bit/s, as the server sent it.
         bitrate: u32,
     },
+    /// Turn the camera on or off (a call starts with it off). It comes back
+    /// by itself when the media connection does.
+    SetCamera {
+        /// The call.
+        owner: VoiceOwner,
+        /// On.
+        on: bool,
+    },
+    /// The most the server lets a person send in video, in bit/s (`0`: no
+    /// limit, as a call starts).
+    SetVideoCap {
+        /// The call.
+        owner: VoiceOwner,
+        /// Bit/s.
+        bps: u64,
+    },
     /// Mute or unmute the microphone (a call starts muted).
     SetMuted {
         /// The call.
@@ -463,6 +634,17 @@ pub enum VoiceDirective {
     },
     /// Switch devices (also outside a call, for the next one).
     SetDevices(DeviceSelection),
+    /// Process audio like this from now on (also outside a call, for the
+    /// next one). An engine starts with [`AudioProcessing::default`].
+    SetProcessing(AudioProcessing),
+    /// Send video like this from now on (also outside a call, for the next
+    /// one). An engine starts with [`VideoSettings::default`].
+    SetVideo(VideoSettings),
+    /// Keeps the microphone open outside a call, so that
+    /// [`crate::VoiceEngine::mic_level`] has something to show; nothing is
+    /// sent. A call opens and closes the microphone by its own rules: muted,
+    /// it stays closed.
+    WatchMicrophone(bool),
     /// Leave the room, unpublish, zeroize keys (E2E-4).
     Disconnect {
         /// The call.
@@ -531,6 +713,20 @@ pub enum EngineState {
     Disconnected(DisconnectReason),
 }
 
+/// What one direction of a call's media carries: sound, camera and screen
+/// together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Traffic {
+    /// Media bytes in one second, over the time since the last statistics.
+    pub bytes_per_sec: u32,
+    /// Media packets of the streams that run now, each since it started; a
+    /// stream that ends takes its packets with it.
+    pub packets: u64,
+    /// Every byte on the wire over the network path that carried the most;
+    /// starts over when the room is connected again.
+    pub total_bytes: u64,
+}
+
 /// Periodic call statistics, sent every two seconds while in the room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceStats {
@@ -540,8 +736,18 @@ pub struct VoiceStats {
     /// Recent audio packet loss, per mille: the worse of what this client
     /// receives and what the media server receives from it.
     pub packet_loss_permille: u16,
+    /// Worst jitter of an audio stream that carried packets since the last
+    /// statistics, ms, in either direction.
+    pub jitter_ms: u16,
+    /// From this client to the media server.
+    pub sent: Traffic,
+    /// From the media server to this client.
+    pub received: Traffic,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
+    /// Sound from someone else in the call was decoded since the statistics
+    /// before these; not set by silence, or by gaps the decoder filled in.
+    pub audio_heard: bool,
 }
 
 /// How a device class does in a call.
@@ -551,7 +757,8 @@ pub enum DeviceStatus {
     /// Works again after [`DeviceStatus::Missing`] or
     /// [`DeviceStatus::Failed`].
     Working,
-    /// The device in use went away or kept stopping; another one took over.
+    /// The device in use went away or kept stopping, or the chosen one did
+    /// not open; another one took over.
     Switched,
     /// The OS lists no device of this kind.
     Missing,
@@ -605,6 +812,9 @@ pub struct PeerSecurity {
     /// The safety number (`"AB12 CD34 ..."`) of the key the peer announced
     /// with, when it parsed (for `Blocked`, the new key to compare).
     pub safety_number: Option<Arc<str>>,
+    /// The public identity key (base64) `safety_number` belongs to: what a
+    /// user who compared the number confirms. Set exactly when it is.
+    pub key: Option<Arc<str>>,
 }
 
 /// What kind of E2EE failure happened (mirrors `owncord-crypto`'s error
@@ -643,6 +853,9 @@ pub enum VoiceError {
     /// said once per run of failures.
     #[error("the microphone could not be sent to the call")]
     Microphone,
+    /// The camera went off by itself; a [`CameraState::Off`] follows.
+    #[error("the camera is off: {0:?}")]
+    Camera(CameraProblem),
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,
@@ -665,12 +878,18 @@ pub enum VoiceOutputKind {
     Error(VoiceError),
     /// A peer's E2EE standing changed.
     Peer(PeerSecurity),
+    /// A peer that had a standing left the call. It has none until the next
+    /// [`Self::Peer`], also when it is back at once.
+    PeerGone(UserId),
     /// Everyone who speaks in the call now, this user included, by user id;
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].
     Speaking(Arc<[UserId]>),
     /// A device class failed, was replaced or works again.
     Device(DeviceReport),
+    /// What this client's camera does now, sent when it changes. A call
+    /// starts with [`CameraState::Off`].
+    Camera(CameraState),
     /// Whether the media server takes no microphone from this user now
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.

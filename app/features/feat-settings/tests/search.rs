@@ -1,0 +1,245 @@
+//! The settings search, and the small things around the window: the marks,
+//! the scroll to the first hit, the keys, a click outside and the banner's
+//! own colour.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+mod common;
+
+use common::{bounds, click, open, open_now, open_tab};
+use feat_settings::pages::{self, BUILT};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use owncord_ui::Text;
+use owncord_viewmodel::SettingsTab;
+
+fn search(vcx: &mut VisualTestContext, words: &str) {
+    vcx.simulate_keystrokes("ctrl-f ctrl-a backspace");
+    vcx.simulate_input(words);
+    vcx.run_until_parked();
+}
+
+fn hit(vcx: &mut VisualTestContext, text: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let name: &'static str = Box::leak(format!("settings-hit-{text}").into_boxed_str());
+    vcx.debug_bounds(name)
+}
+
+/// Every literal of the text catalog.
+fn catalog() -> Vec<String> {
+    include_str!("../../../owncord-ui/src/text.rs")
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|s| s.replace("\\\"", "\""))
+        .collect()
+}
+
+/// Notes that read so only in some state: the search may miss them.
+const SOMETIMES: &[&str] = &[
+    "Follow your system setting. It is not asking for less motion right now.",
+    "Medium is 720p",
+];
+
+/// The index the nav is filtered with and what the pages draw stay the same:
+/// a label or note on a page is one the search finds that page by.
+#[gpui::test]
+fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1400.), px(2400.)));
+    let texts = catalog();
+    for &tab in BUILT {
+        for letter in ["e", "a"] {
+            open_tab(&mut vcx, &models, tab);
+            search(&mut vcx, letter);
+            if open_now(&mut vcx, &models) != Some(tab) {
+                continue;
+            }
+            for text in &texts {
+                let upper = text.to_uppercase();
+                if hit(&mut vcx, text).is_some() || hit(&mut vcx, &upper).is_some() {
+                    assert!(
+                        pages::matches(tab, text) || SOMETIMES.contains(&text.as_str()),
+                        "{tab:?} shows {text:?}, which the search does not know"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The other way: what the search finds a page by is marked on that page.
+#[gpui::test]
+fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1400.), px(2400.)));
+    for &tab in BUILT {
+        // Its rows show only with the whole app's keymap.
+        if tab == SettingsTab::Keybinds {
+            continue;
+        }
+        open_tab(&mut vcx, &models, tab);
+        for key in pages::page_texts(tab) {
+            let text = Text::new(key).resolve();
+            search(&mut vcx, &text);
+            open_tab(&mut vcx, &models, tab);
+            assert!(
+                hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),
+                "{tab:?} does not show {text:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn the_search_follows_marks_and_scrolls_to_the_first_hit(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1100.), px(620.)));
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    // The open page has no hit, so the first tab that has one shows, and
+    // the hit, far down the page, is brought into view.
+    search(&mut vcx, "coloured names");
+    assert_eq!(
+        open_now(&mut vcx, &models),
+        Some(SettingsTab::Accessibility)
+    );
+    let text = catalog()
+        .into_iter()
+        .find(|t| t.to_lowercase().contains("coloured names"))
+        .unwrap();
+    let page = bounds(&mut vcx, "settings-page");
+    let found = hit(&mut vcx, &text).unwrap();
+    assert!(page.contains(&found.center()), "{found:?} in {page:?}");
+
+    // Words with no hit anywhere leave the page alone.
+    search(&mut vcx, "zzz");
+    assert_eq!(
+        open_now(&mut vcx, &models),
+        Some(SettingsTab::Accessibility)
+    );
+    assert!(hit(&mut vcx, &text).is_none());
+}
+
+#[gpui::test]
+fn the_search_keys(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    search(&mut vcx, "volume");
+    // The first Escape clears, the next one closes.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(open_now(&mut vcx, &models).is_some());
+    assert!(vcx.debug_bounds("settings-search-clear").is_none());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), None);
+
+    // Up picks the last tab found, Down the first; both leave the field, so
+    // Escape closes the window.
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    search(&mut vcx, "the");
+    let found: Vec<_> = BUILT
+        .iter()
+        .copied()
+        .filter(|t| pages::matches(*t, "the"))
+        .collect();
+    vcx.simulate_keystrokes("up");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), found.last().copied());
+    vcx.simulate_keystrokes("ctrl-f down");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), found.first().copied());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), None);
+
+    // The X clears too, and the next visit starts without words.
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    search(&mut vcx, "about");
+    click(&mut vcx, "settings-search-clear");
+    bounds(&mut vcx, "settings-tab-keybinds");
+    search(&mut vcx, "about");
+    click(&mut vcx, "settings-close");
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    bounds(&mut vcx, "settings-tab-keybinds");
+}
+
+/// Edge case: words typed while the profile has unsaved edits mark the
+/// page, but never leave it.
+#[gpui::test]
+fn the_search_does_not_leave_unsaved_edits(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-banner-6c5fc7");
+    search(&mut vcx, "headphones");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+    assert!(vcx.debug_bounds("settings-tab-account").is_none());
+    // Enter goes there, and asks first.
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+    bounds(&mut vcx, "settings-unsaved-cancel");
+}
+
+#[gpui::test]
+fn a_click_beside_the_window_closes_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    let w = bounds(&mut vcx, "settings-window");
+    // Inside, also on nothing.
+    let inside = point(w.right() - px(4.), w.bottom() - px(4.));
+    vcx.simulate_click(inside, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(open_now(&mut vcx, &models).is_some());
+    // Enter on the window itself is no click.
+    vcx.simulate_keystrokes("enter");
+    assert!(open_now(&mut vcx, &models).is_some());
+    let beside = point(w.left() - px(6.), w.center().y);
+    vcx.simulate_click(beside, Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), None);
+}
+
+#[gpui::test]
+fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    let banner = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color)
+    };
+    let field = bounds(&mut vcx, "settings-banner-hex");
+    let text = point(field.right() - px(20.), field.center().y);
+    vcx.simulate_click(text, Modifiers::none());
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.simulate_input("12ab");
+    let before = banner(&mut vcx);
+    vcx.simulate_input("EF");
+    vcx.run_until_parked();
+    assert_ne!(before.as_deref(), Some("#12abef"));
+    assert_eq!(banner(&mut vcx).as_deref(), Some("#12abef"));
+
+    // The sliders mix one, and keep the hue through grey.
+    click(&mut vcx, "settings-banner-hex-mix");
+    let slide = |vcx: &mut VisualTestContext, name, part: f32| {
+        let b = bounds(vcx, name);
+        let at = point(b.left() + b.size.width * part, b.center().y);
+        vcx.simulate_click(at, Modifiers::none());
+        vcx.run_until_parked();
+    };
+    slide(&mut vcx, "settings-banner-hex-slider-1", 0.);
+    let grey = banner(&mut vcx).unwrap();
+    assert_eq!((&grey[1..3], &grey[3..5]), (&grey[3..5], &grey[5..7]));
+    slide(&mut vcx, "settings-banner-hex-slider-1", 0.99);
+    let blue = banner(&mut vcx).unwrap();
+    assert!(blue[5..7] > blue[1..3], "{blue}");
+
+    // A swatch and the field follow each other; none empties it.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(open_now(&mut vcx, &models).is_some(), "only the sliders go");
+    click(&mut vcx, "settings-banner-none");
+    assert_eq!(banner(&mut vcx), None);
+}

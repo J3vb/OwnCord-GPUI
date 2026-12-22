@@ -13,8 +13,8 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
-use owncord_ui::components::status_color;
-use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::components::{status_color, status_label};
+use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
 
@@ -83,26 +83,16 @@ pub struct OwnPresence {
     pub session: Option<SessionId>,
     /// The viewer.
     pub user: Option<UserId>,
-    /// The status to show: the one picked here, else the one the server
-    /// last sent (the server may keep a manual Idle merged away while
-    /// another device is active, and then sends nothing back).
+    /// The status in the viewer's member row, which the session keeps on
+    /// what this device shows (a pick at once); `Online` until one arrives.
     pub status: UserStatus,
-    /// The status the server last sent; `Online` until one arrives.
-    pub echoed: UserStatus,
     /// The custom status line.
     pub custom: Option<Arc<str>>,
 }
 
 /// The status name the user bar shows.
 pub fn status_name(status: UserStatus) -> SharedString {
-    Text::new(match status {
-        UserStatus::Online => Key::Online,
-        UserStatus::Idle => Key::StatusIdle,
-        UserStatus::Dnd => Key::StatusDnd,
-        UserStatus::Invisible => Key::StatusInvisible,
-        UserStatus::Offline => Key::Offline,
-    })
-    .resolve()
+    Text::new(status_label(status)).resolve()
 }
 
 impl ServerShell {
@@ -111,15 +101,8 @@ impl ServerShell {
         let m = self.models.read(cx);
         let entry = m.servers.read(cx).active().cloned();
         let (session, user) = entry.map_or((None, None), |e| (e.session, e.user));
-        let me = user.and_then(|u| {
-            m.members
-                .read(cx)
-                .members()
-                .iter()
-                .find(|x| x.user == u)
-                .map(|x| Arc::clone(&x.presence))
-        });
-        let echoed = me
+        let me = m.own_member(cx).map(|x| Arc::clone(&x.presence));
+        let status = me
             .as_ref()
             .map(|p| p.status)
             .filter(|s| *s != UserStatus::Offline)
@@ -127,10 +110,7 @@ impl ServerShell {
         OwnPresence {
             session,
             user,
-            echoed,
-            status: session
-                .and_then(|s| self.chosen_status.get(&s).copied())
-                .unwrap_or(echoed),
+            status,
             custom: me
                 .and_then(|p| p.custom_status.clone())
                 .filter(|c| !c.trim().is_empty()),
@@ -149,11 +129,8 @@ impl ServerShell {
 
     /// Picks `status`, keeping the custom status.
     pub fn pick_status(&mut self, status: UserStatus, cx: &mut Context<Self>) {
-        let own = self.own_presence(cx);
-        if let Some(session) = own.session {
-            self.chosen_status.insert(session, status);
-            self.chat
-                .set_presence(session, Some(status), None, own.echoed, cx);
+        if let Some(session) = self.own_presence(cx).session {
+            self.chat.set_presence(session, Some(status), None, cx);
         }
         self.status_menu = false;
         cx.notify();
@@ -167,23 +144,20 @@ impl ServerShell {
     }
 
     fn send_custom(&mut self, text: String, cx: &mut Context<Self>) {
-        let own = self.own_presence(cx);
-        if let Some(session) = own.session {
-            self.chat
-                .set_presence(session, None, Some(text), own.echoed, cx);
+        if let Some(session) = self.own_presence(cx).session {
+            self.chat.set_presence(session, None, Some(text), cx);
         }
         self.status_menu = false;
         cx.notify();
     }
 
-    /// Opens the settings window (the user bar's gear). It opens on the
-    /// first tab of the nav; the window shows its first built page while
-    /// that one is not built yet.
+    /// Opens the settings window (the user bar's gear) on the tab it showed
+    /// last.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.status_menu = false;
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            if n.open_settings(owncord_viewmodel::SettingsTab::ALL[0]) {
+            if n.reopen_settings() {
                 cx.notify();
             }
         });
@@ -209,54 +183,10 @@ impl ServerShell {
         let Some(session) = self.own_presence(cx).session else {
             return;
         };
-        let server = {
-            let m = self.models.read(cx);
-            m.servers
-                .read(cx)
-                .active()
-                .map(|e| Arc::clone(&e.name))
-                .unwrap_or_default()
-        };
         // The dialog hands the focus back on close. The menu that had it
         // is closed now, so the composer takes it.
         self.composer.focus(window, cx);
-        let shell = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "log-out",
-            Text::new(Key::LogOut),
-            vec![
-                Text::new(Key::LogOutBody).arg("server", server.to_string()),
-                Text::new(Key::LogOutForgets),
-            ],
-            Text::new(Key::LogOut),
-            ButtonKind::Danger,
-            move |_, cx| {
-                shell
-                    .update(cx, |s, cx| {
-                        // The session may have ended while the dialog was open.
-                        if s.own_presence(cx).session == Some(session) {
-                            s.chat.log_out(session, cx);
-                        }
-                    })
-                    .ok();
-            },
-            window,
-            cx,
-        );
-        self.confirm_session = Some(session);
-        self.confirm = Some(dialog.downgrade());
-    }
-
-    /// Closes a confirm dialog whose session is no longer the active one
-    /// (it ended, or another server's tab was picked).
-    pub(crate) fn drop_stale_confirm(&mut self, cx: &mut Context<Self>) {
-        let open = self.confirm.as_ref().is_some_and(|d| d.upgrade().is_some());
-        if open && self.own_presence(cx).session != self.confirm_session {
-            self.overlay.update(cx, |o, cx| o.clear(cx));
-            self.confirm = None;
-            self.confirm_session = None;
-        }
+        self.confirm_log_out_of(session, window, cx);
     }
 
     /// Whether an open confirm dialog has Cancel focused; `None` when no
@@ -272,6 +202,7 @@ impl ServerShell {
     fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
             cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
         }
         self.status_menu = false;
         cx.notify();

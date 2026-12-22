@@ -28,6 +28,8 @@
 mod engine;
 #[cfg(any(test, feature = "test-support"))]
 mod fake;
+#[cfg(any(test, feature = "test-support"))]
+mod fake_video;
 mod types;
 mod video;
 
@@ -37,14 +39,18 @@ pub use engine::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_security};
+#[cfg(any(test, feature = "test-support"))]
+pub use fake_video::FakePictures;
 pub use types::{
-    CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
-    DeviceStatus, DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole,
+    AudioProcessing, CallOwnership, CallSecurity, CameraProblem, CameraQuality, CameraState,
+    DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
+    DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole, MicLevel,
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    PinWrite, VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput,
-    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
+    PinWrite, Sensitivity, TalkGate, Traffic, VideoFormat, VideoSettings, VoiceDirective,
+    VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    VoiceParticipant, VoiceStats, VoiceToken,
 };
 pub use video::{
-    Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState, VideoView,
-    VideoViews, video_channel,
+    Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,
+    VideoView, VideoViews, video_channel,
 };

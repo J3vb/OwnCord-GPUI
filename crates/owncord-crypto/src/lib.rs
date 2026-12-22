@@ -26,6 +26,7 @@ mod error;
 mod exchange;
 mod identity;
 mod pins;
+mod sealed;
 
 pub use error::CryptoError;
 pub use exchange::{
@@ -36,6 +37,7 @@ pub use identity::{
     AnnounceSignature, IdentityKey, IdentityPublicKey, SafetyNumber, verify_announce,
 };
 pub use pins::{MAX_PINS_PER_USER, PinOutcome, PinSet};
+pub use sealed::FileKey;
 
 /// SHA-256 of `data` as 64 lower-case hex digits (directory names derived
 /// from server keys, section 11.1).

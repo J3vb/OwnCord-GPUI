@@ -27,6 +27,11 @@ pub enum LiveAlert {
         /// The new total.
         count: u32,
     },
+    /// A DM call began to ring, or was missed.
+    Call(crate::calls::CallEvent),
+    /// A voice channel is close to the largest room size (administrators
+    /// only).
+    VoiceRoomWarning(owncord_proto::payloads::VoiceRoomWarning),
 }
 
 /// Receives alert inputs from the session's reducer. Must not block: an
@@ -194,6 +199,8 @@ mod tests {
             imported_author: None,
             link_previews: Vec::new(),
             group_event: None,
+            call: None,
+            sticker: None,
         }
     }
 

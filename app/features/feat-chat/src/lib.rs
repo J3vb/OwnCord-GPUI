@@ -11,24 +11,32 @@ pub mod clips;
 pub mod downloads;
 pub mod external;
 pub mod pictures;
+pub mod uploads;
 pub mod views;
 
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, PendingCert,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
+    TrustedKey, UserId, UserStatus, WindowKey,
 };
+use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
-pub use external::{ExternalContent, init_external_content};
+pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
+pub use uploads::{UploadActions, init_uploads};
+pub use views::call::CallParts;
+pub use views::call_card::CallCard;
+pub use views::gif::set_animate_gifs;
+pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
+pub use views::thread_panel::ThreadPanel;
 
 /// Why a message was not taken for sending. The composer keeps its text
 /// in every case, so nothing typed is lost.
@@ -106,6 +114,11 @@ pub enum Dismissal {
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
 pub trait ChatActions: 'static {
+    /// Whether menus offer to copy ids (Settings > Advanced).
+    fn developer_mode(&self) -> bool {
+        false
+    }
+
     /// Sends `text` to `channel` (a local echo appears through the deltas).
     /// The caller checks length and emptiness first (`owncord-proto`'s
     /// `MAX_MESSAGE_CHARS`); `Err` means the message was not queued.
@@ -136,13 +149,30 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> Result<(), SendRejected>;
 
+    /// Sends the message `id`, which failed, again: the same message, so a
+    /// server that did get it answers without storing it twice.
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Drops the message `id`, which failed.
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Keeps `draft` as the text left in the message box of `channel`, also
+    /// across a restart; an empty one drops it.
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, cx: &mut App);
+
     /// The viewer changed the text they write in `channel`: the others see
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Reads the message requests again after a read that failed.
+    fn read_requests(&self, session: SessionId, cx: &mut App);
+    /// Marks `channels` as read without opening them (Mark as Read).
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
-    /// leaves the row as the server has it.
+    /// leaves the row as the server has it. The task answers how it ended,
+    /// `None` when the session is gone; dropping it cancels nothing.
     fn message_action(
         &self,
         session: SessionId,
@@ -150,7 +180,7 @@ pub trait ChatActions: 'static {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    );
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
     /// Reads the pinned messages of `channel`, most recently pinned first
     /// (the pins panel, UI-29). `None` when the read failed.
@@ -167,6 +197,16 @@ pub trait ChatActions: 'static {
         &self,
         session: SessionId,
         action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// Pins or unpins a channel or DM in the viewer's sidebar (D-370). The
+    /// new list arrives through the deltas; `None` when it was not sent.
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
@@ -192,16 +232,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`) and, when `Some`, the custom status
-    /// line (`""` clears it). The member list follows once the server's
-    /// `presence` arrives (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `Some`, the custom status line (`""` clears it).
+    /// The viewer's member row shows the status at once (UI-14).
     fn set_presence(
         &self,
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         cx: &mut App,
     );
 
@@ -212,6 +250,91 @@ pub trait ChatActions: 'static {
     /// Joins voice channel `channel` of `session` (a click on its row in
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// Joins the call of the DM `channel`, and stops its ring here.
+    fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        self.join_voice(session, channel, cx);
+    }
+
+    /// [`ChatActions::join_voice`] with the channel's password (UI-59);
+    /// returns whether the join was sent. A refusal reaches
+    /// `VoiceCall::join_refused`.
+    fn join_voice_with_password(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    /// How this device plays `user` in calls on `session`'s server.
+    fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {
+        PeerSound::DEFAULT
+    }
+
+    /// Sets `user`'s volume in percent, which also ends their mute here.
+    fn set_peer_volume(&self, _session: SessionId, _user: UserId, _percent: u16, _cx: &mut App) {}
+
+    /// Mutes `user` on this device only, or ends that.
+    fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    fn trusted_keys(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _cx: &App,
+    ) -> Option<Vec<TrustedKey>> {
+        None
+    }
+
+    /// Trusts exactly `key` for `user`, whose number was shown.
+    fn confirm_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
+
+    /// Forgets an older key of `user`.
+    fn forget_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
+
+    /// Does not pick up the call that rings in the DM `channel`.
+    fn decline_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Calls the DM `channel`: joins its call and rings the others.
+    fn start_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Opens (or creates) the DM with `user`, shows it and starts its call,
+    /// or joins the one that runs.
+    fn call_person(&self, _session: SessionId, _user: UserId, _cx: &mut App) {}
+
+    /// Rings the others of the DM `channel` again; the user is in its call.
+    fn ring_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Changes somebody's place or sound in a voice channel, or its status
+    /// line. What it changes arrives through the deltas.
+    fn voice_action(
+        &self,
+        _session: SessionId,
+        _action: owncord_client::types::CallAction,
+        _cx: &mut App,
+    ) {
+    }
 
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.
@@ -226,6 +349,24 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// The saved servers, as the sign-in screen lists them.
+    fn saved_servers(&self) -> Vec<SavedServer>;
+
+    /// Marks every channel of `session` as read; its DMs stay as they are.
+    fn mark_server_read(&self, session: SessionId, cx: &mut App);
+
+    /// Closes `session` and keeps everything saved, its sign-in included.
+    /// The shell returns to sign-in when the session's end arrives.
+    fn close_server(&self, session: SessionId, cx: &mut App);
+
+    /// Removes the server of `session` from this app after the user
+    /// confirmed; nothing on the server changes.
+    fn remove_server(&self, session: SessionId, cx: &mut App);
+
+    /// Trusts the changed certificate `pending` the user accepted, and lets
+    /// `session`, which waits for that answer, connect again.
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App);
 
     /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
     /// "Message" button in the Direct panel, UI-12). The answer is not
@@ -306,18 +447,26 @@ pub trait ChatActions: 'static {
     );
 }
 
-/// Registers the server shell as the `Server` destination.
+/// Registers the server shell as the `Server` destination, showing calls
+/// with `call`.
 pub fn register(
     registry: &mut DestinationRegistry,
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
+    call: Option<CallParts>,
     cx: &mut App,
 ) {
     actions::bind_keys(cx);
     registry.register(RouteKind::Server, move |window, cx| {
-        let (models, chat) = (models.clone(), Rc::clone(&chat));
-        cx.new(|cx| ServerShell::new(models, chat, window, cx))
-            .into()
+        let (models, chat, call) = (models.clone(), Rc::clone(&chat), call.clone());
+        cx.new(|cx| {
+            let shell = ServerShell::new(models, chat, window, cx);
+            match call {
+                Some(parts) => shell.with_call(parts, window, cx),
+                None => shell,
+            }
+        })
+        .into()
     });
 }
 

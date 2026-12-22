@@ -1,34 +1,54 @@
 //! A message's pictures (UI-18): one picture or a mosaic, the box reserved
 //! from the server's size while it loads, a dashed "Image unavailable" box
-//! with Retry image when it fails. A click opens the viewer (UI-22).
+//! with Retry image when it fails. A click opens the viewer (UI-22), a right
+//! click the picture's menu. A picture marked as a spoiler stays under a
+//! cover, not loaded, until the reader clicks it.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
-    ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
+    MouseButton, ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
+use super::gif::{GifPlayer, Place, overlay, player};
 use super::viewer::{Opener, Target};
 use crate::Pictures;
 
-/// What a click on a picture does: opens the viewer on it.
-pub(super) type OnOpen = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What a click on a spoiler's cover does: reveals the picture.
+pub(crate) type Reveal = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The picture blocks of a row, or `None` when it has no pictures. `opener`
-/// gives what opens the viewer, asked only when the row has pictures.
+/// What a picture's box does when pressed: a click opens the viewer on
+/// `target`, a right click its menu.
+pub(super) struct Press {
+    pub(super) id: ElementId,
+    pub(super) selector: String,
+    pub(super) opener: Opener,
+    pub(super) target: Target,
+    pub(super) scale: f32,
+    /// Plays the picture when it is an animation.
+    pub(super) gif: Option<Entity<GifPlayer>>,
+}
+
+/// The picture blocks of a row, or `None` when it has no pictures. `previews`:
+/// the server scales big pictures. `opener` gives what opens the viewer, asked only when the row has pictures;
+/// `cover` what reveals the n-th picture while it is a covered spoiler.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blocks(
     session: SessionId,
     row: usize,
     attachments: &Arc<[Attachment]>,
+    previews: bool,
     opener: &dyn Fn() -> Opener,
+    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -47,7 +67,7 @@ pub(crate) fn blocks(
         .flex_col()
         .gap(px(media_layout::GAP))
         .mt(px(4.));
-    let mut next = pictures.iter().zip(&sizes);
+    let mut next = pictures.iter().zip(&sizes).enumerate();
     for (b, mosaic) in media_layout::layout(&sizes, MAX_WIDTH)
         .into_iter()
         .enumerate()
@@ -63,15 +83,16 @@ pub(crate) fn blocks(
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
         for (t, tile) in mosaic.tiles.iter().enumerate() {
-            let Some((a, size)) = next.next() else { break };
-            let id = (row, b, t);
-            let open = {
-                let (opener, target) =
-                    (opener.clone(), Target::Attachment(Arc::from(a.id.as_str())));
-                Rc::new(move |w: &mut Window, cx: &mut App| opener.open(&target, w, cx)) as OnOpen
+            let Some((n, (a, size))) = next.next() else {
+                break;
             };
+            let id = (row, b, t);
+            if let Some(reveal) = cover(n, a) {
+                block = block.child(covered(tile, &mosaic, id, reveal, cx));
+                continue;
+            }
             block = block.child(picture(
-                session, a, *size, tile, &mosaic, scale, id, open, cx,
+                session, a, *size, previews, tile, &mosaic, scale, id, &opener, window, cx,
             ));
         }
         out = out.child(block);
@@ -114,75 +135,145 @@ fn fractions(tile: &Tile, mosaic: &Mosaic) -> [f32; 4] {
     [tile.x / w, tile.y / h, tile.width / w, tile.height / h]
 }
 
+/// A tile's place in its block.
+fn place(tile: &Tile, mosaic: &Mosaic) -> Div {
+    let [left, top, width, height] = fractions(tile, mosaic);
+    div()
+        .absolute()
+        .left(relative(left))
+        .top(relative(top))
+        .w(relative(width))
+        .h(relative(height))
+}
+
+/// The cover over a picture marked as a spoiler.
+fn covered(
+    tile: &Tile,
+    mosaic: &Mosaic,
+    (row, block, ix): (usize, usize, usize),
+    reveal: Reveal,
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let n = block * media_layout::MAX_TILES + ix;
+    place(tile, mosaic)
+        .id(ElementId::NamedInteger(
+            format!("spoiler-{block}-{ix}").into(),
+            row as u64,
+        ))
+        .debug_selector(move || format!("picture-spoiler-{row}-{n}"))
+        .bg(c.bg_tertiary)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(c.bg_active))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, window, cx| reveal(window, cx))
+        .child(
+            div()
+                .px(t.space.s3)
+                .py(px(4.))
+                .rounded_full()
+                .bg(c.bg_overlay)
+                .text_size(t.text.sm)
+                .text_color(c.text_normal)
+                .child(Text::new(Key::PictureSpoiler).resolve()),
+        )
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn picture(
     session: SessionId,
     a: &Attachment,
     size: Option<(u32, u32)>,
+    previews: bool,
     tile: &Tile,
     mosaic: &Mosaic,
     scale: f32,
     (row, block, ix): (usize, usize, usize),
-    open: OnOpen,
+    opener: &Opener,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (w, h) = decode_box(size, tile, mosaic.cover, scale);
-    let [left, top, width, height] = fractions(tile, mosaic);
-    let place = div()
-        .absolute()
-        .left(relative(left))
-        .top(relative(top))
-        .w(relative(width))
-        .h(relative(height));
+    let size = decode_box(size, tile, mosaic.cover, scale);
+    let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
+    let state = Pictures::attachment(session, &a.id, thumb, size, cx);
+    let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
+    let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
         ObjectFit::Cover
     } else {
         ObjectFit::Contain
     };
     picture_box(
-        place,
-        Pictures::attachment(session, &a.id, w, h, cx),
+        place(tile, mosaic),
+        state,
         fit,
         ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
-        move |cx| Pictures::retry(session, &id, w, h, cx),
-        Some((
-            ElementId::NamedInteger(format!("open-image-{block}-{ix}").into(), row as u64),
-            format!("picture-{row}-{}", block * media_layout::MAX_TILES + ix),
-            open,
-        )),
+        move |cx| Pictures::retry(session, &id, thumb, size, cx),
+        Press {
+            id: ElementId::NamedInteger(format!("open-image-{block}-{ix}").into(), row as u64),
+            selector: format!("picture-{row}-{}", block * media_layout::MAX_TILES + ix),
+            opener: opener.clone(),
+            target: Target::Attachment(Arc::from(a.id.as_str())),
+            scale,
+            gif,
+        },
         cx,
     )
 }
 
 /// What a picture's box shows for `state`: the picture, a box with an image
 /// icon while it loads, or a dashed "Image unavailable" box whose Retry
-/// image (`retry`) calls `on_retry`. With `open` (its element id, debug
-/// selector and handler), a click on a picture shown or loading calls it.
+/// image (`retry`) calls `on_retry`. A picture shown or loading takes
+/// `press`.
 pub(super) fn picture_box(
     place: Div,
     state: ImageState<Arc<RenderImage>>,
     fit: ObjectFit,
     retry: ElementId,
     on_retry: impl Fn(&mut App) + 'static,
-    open: Option<(ElementId, String, OnOpen)>,
+    press: Press,
     cx: &App,
 ) -> AnyElement {
     let colors = Theme::of(cx).colors;
-    let clickable = |place: Div| match open {
-        Some((id, selector, open)) => place
+    let frame = press.gif.as_ref().and_then(|g| g.read(cx).frame());
+    let clickable = |place: Div| {
+        let Press {
+            id,
+            selector,
+            opener,
+            target,
+            scale,
+            gif,
+        } = press;
+        let place = match &gif {
+            Some(gif) => place.children(overlay(gif, &selector, cx)),
+            None => place,
+        };
+        let (on_click, on_menu) = (opener.clone(), target.clone());
+        let el = place
             .id(id)
             .debug_selector(move || selector)
             .cursor_pointer()
             // The focus stays where it was, so the viewer gives it back
             // there: the shell would take it on the press.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, window, cx| open(window, cx))
-            .into_any_element(),
-        None => place.into_any_element(),
+            .on_click(move |_, window, cx| on_click.open(&target, window, cx))
+            .when_some(gif, |d, gif| {
+                d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))
+            });
+        context_menu(el, move |cx| opener.menu(&on_menu, scale, cx)).into_any_element()
     };
     match state {
-        ImageState::Ready(image) => clickable(place.child(img(image).size_full().object_fit(fit))),
+        ImageState::Ready(image) => {
+            let image = frame.unwrap_or(image);
+            clickable(place.child(img(image).size_full().object_fit(fit)))
+        }
         ImageState::Loading => clickable(
             place
                 .bg(colors.bg_tertiary)
@@ -195,24 +286,36 @@ pub(super) fn picture_box(
                         .text_color(colors.text_micro),
                 ),
         ),
-        ImageState::Failed(_) => place
-            .border_1()
-            .border_dashed()
-            .border_color(colors.border_strong)
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .items_center()
-            .justify_center()
-            .text_color(colors.text_muted)
-            .child(icon(IconName::ImageOff).size(px(20.)))
-            .child(Text::new(Key::ImageUnavailable).resolve())
-            .child(
-                Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
-                    .on_click(move |_, cx| on_retry(cx)),
-            )
-            .into_any_element(),
+        ImageState::Failed(_) => unavailable(place, retry, on_retry, cx),
     }
+}
+
+/// The dashed "Image unavailable" box whose Retry image (`retry`) calls
+/// `on_retry`.
+pub(super) fn unavailable(
+    place: Div,
+    retry: ElementId,
+    on_retry: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let colors = Theme::of(cx).colors;
+    place
+        .border_1()
+        .border_dashed()
+        .border_color(colors.border_strong)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .items_center()
+        .justify_center()
+        .text_color(colors.text_muted)
+        .child(icon(IconName::ImageOff).size(px(20.)))
+        .child(Text::new(Key::ImageUnavailable).resolve())
+        .child(
+            Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
+                .on_click(move |_, cx| on_retry(cx)),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -1,0 +1,353 @@
+//! The call in the main pane: when it opens and goes, and the chat beside
+//! it. The call view itself is a plain box here (`feat-voice-ui` tests it).
+
+use feat_chat::CallParts;
+use gpui::{AnyView, IntoElement as _, Render, point};
+use owncord_client::types::{CallStatus, DeltaGroup, DeltaKind, Rev, ServerPolicies, VoiceOwner};
+use owncord_viewmodel::CallViewChoices;
+
+use super::*;
+
+struct Plain(&'static str);
+
+impl Render for Plain {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, Styled as _};
+        let name = self.0;
+        gpui::div().size_full().debug_selector(move || name.into())
+    }
+}
+
+#[derive(Default)]
+struct Pressed {
+    camera: Cell<u32>,
+    width: Cell<Option<u32>>,
+}
+
+fn parts(pressed: &Rc<Pressed>) -> CallParts {
+    let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
+    CallParts {
+        view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
+        preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        camera: Rc::new(move |_, _| camera.camera.set(camera.camera.get() + 1)),
+        camera_arrow: Rc::new(|| gpui::div().into_any_element()),
+        keep_width: Rc::new(move |w, _| width.width.set(Some(w))),
+    }
+}
+
+struct Open {
+    shell: Entity<ServerShell>,
+    models: Entity<ViewModels>,
+    sent: Rc<Sent>,
+    pressed: Rc<Pressed>,
+    vcx: VisualTestContext,
+}
+
+/// The shell with calls, and this user in one in Lounge.
+fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, window);
+    let pressed = Rc::<Pressed>::default();
+    vcx.update(|w, cx| {
+        let parts = parts(&pressed);
+        shell.update(cx, |s, cx| s.set_call(parts, w, cx));
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+    });
+    vcx.run_until_parked();
+    Open {
+        shell,
+        models,
+        sent,
+        pressed,
+        vcx,
+    }
+}
+
+impl Open {
+    fn main(&mut self) -> Option<ChannelId> {
+        self.vcx.run_until_parked();
+        self.vcx
+            .update(|_, cx| self.models.read(cx).navigator.read(cx).main_channel())
+    }
+
+    fn click_voice(&mut self, channel: i64) {
+        self.vcx.update(|_, cx| {
+            self.shell
+                .update(cx, |s, cx| s.click_voice_channel(ch(channel), cx));
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn shown(&mut self, name: &'static str) -> bool {
+        self.vcx.run_until_parked();
+        self.vcx.debug_bounds(name).is_some()
+    }
+
+    fn status(&mut self, status: CallStatus) {
+        self.vcx.update(|_, cx| {
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
+    /// The server switches the text chat of voice channels.
+    fn chat_policy(&mut self, on: bool) {
+        let mut policies = ServerPolicies::default();
+        policies.voice_text_chat = on;
+        let group = DeltaGroup::new(
+            session(),
+            Rev(60),
+            vec![DeltaKind::PoliciesChanged {
+                policies: policies.into(),
+            }],
+        );
+        self.vcx.update(|_, cx| {
+            self.models.update(cx, |m, cx| m.apply_group(group, cx));
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn choose(&mut self, choices: CallViewChoices) {
+        self.vcx.update(|_, cx| {
+            self.models
+                .update(cx, |m, cx| m.set_call_choices(choices, cx));
+        });
+        self.vcx.run_until_parked();
+    }
+
+    /// The channel whose messages count as read.
+    fn read(&mut self) -> Option<ChannelId> {
+        self.vcx.update(|_, cx| {
+            let n = self.models.read(cx).navigator.read(cx);
+            n.visible_panes().main_channel
+        })
+    }
+}
+
+/// A second click on the voice channel opens the call, with its chat in a
+/// column on the right that writes to that channel.
+#[gpui::test]
+fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    assert_eq!(o.main(), Some(ch(1)), "a join does not take the pane");
+    assert!(!o.shown("the-call"));
+    o.click_voice(fixtures::LOUNGE);
+    assert_eq!(o.main(), Some(ch(fixtures::LOUNGE)));
+    let call = bounds(&mut o.vcx, "the-call");
+    let chat = bounds(&mut o.vcx, "call-chat-beside");
+    assert!(call.right() <= chat.left());
+    assert_eq!(chat.size.width, px(320.));
+    assert!(o.sent.5.borrow().is_empty(), "no other join");
+
+    o.vcx.simulate_input("hi all");
+    o.vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        o.sent.0.borrow().as_slice(),
+        [(session(), ch(fixtures::LOUNGE), "hi all".to_owned())]
+    );
+    click(&mut o.vcx, "voice-camera");
+    assert_eq!(o.pressed.camera.get(), 1);
+}
+
+#[gpui::test]
+fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.click_voice(fixtures::LOUNGE);
+    let none = gpui::Modifiers::none();
+    let left = gpui::MouseButton::Left;
+    let from = bounds(&mut o.vcx, "call-chat-edge").center();
+    o.vcx.simulate_mouse_down(from, left, none);
+    let to = from - point(px(100.), px(0.));
+    o.vcx.simulate_mouse_move(to, left, none);
+    let chat = bounds(&mut o.vcx, "call-chat-beside");
+    assert_eq!(chat.size.width, px(420.));
+    assert_eq!(o.pressed.width.get(), None, "kept once, at the end");
+    // Past the least room for the call it stops.
+    o.vcx.simulate_mouse_move(point(px(0.), from.y), left, none);
+    let call = bounds(&mut o.vcx, "the-call").size.width;
+    assert!(call >= px(350.), "{call}");
+    o.vcx.simulate_mouse_move(to, left, none);
+    o.vcx.simulate_mouse_up(to, left, none);
+    o.vcx.run_until_parked();
+    assert_eq!(o.pressed.width.get(), Some(420));
+    o.vcx.simulate_mouse_move(from, None, none);
+    let chat = bounds(&mut o.vcx, "call-chat-beside");
+    assert_eq!(chat.size.width, px(420.));
+}
+
+#[gpui::test]
+fn a_narrow_window_has_the_chat_below(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(700.), px(800.)));
+    o.vcx.update(|_, cx| {
+        o.models.update(cx, |m, cx| m.open_call(cx));
+    });
+    assert!(o.shown("the-call"));
+    let room = bounds(&mut o.vcx, "call-pane").size.width;
+    if room < px(600.) {
+        assert!(!o.shown("call-chat-beside") && o.shown("call-chat-below"));
+    } else {
+        assert!(o.shown("call-chat-beside"));
+    }
+}
+
+/// The chat goes with the server's switch, also during the call; one that
+/// does not show is not being read.
+#[gpui::test]
+fn the_chat_follows_the_servers_switch_and_the_users_choice(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    let lounge = Some(ch(fixtures::LOUNGE));
+    o.click_voice(fixtures::LOUNGE);
+    assert_eq!(o.read(), lounge);
+    o.chat_policy(false);
+    assert!(o.shown("the-call") && !o.shown("call-chat-beside"));
+    assert_eq!(o.read(), None);
+    o.chat_policy(true);
+    assert!(o.shown("call-chat-beside"));
+    assert_eq!(o.read(), lounge);
+    o.choose(CallViewChoices {
+        chat: false,
+        ..CallViewChoices::default()
+    });
+    assert!(!o.shown("call-chat-beside"));
+    assert_eq!(o.read(), None);
+
+    // The call ends: the channel's chat stays, and is read again.
+    o.status(CallStatus::Idle);
+    assert_eq!(o.main(), lounge);
+    assert!(!o.shown("the-call"));
+    assert_eq!(o.read(), lounge);
+}
+
+/// Without a chat there is nothing left of a call that ended; one that
+/// moves takes the pane along.
+#[gpui::test]
+fn the_pane_goes_where_the_call_goes(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.chat_policy(false);
+    o.click_voice(fixtures::LOUNGE);
+    let owner = VoiceOwner {
+        session_id: session(),
+        channel: ch(11),
+        join_attempt: owncord_client::types::JoinAttempt(2),
+        request_id: owncord_client::types::RequestId::from_random_bytes([2; 16]),
+    };
+    o.status(CallStatus::Joining {
+        session: session(),
+        channel: ch(11),
+        moved: false,
+    });
+    o.status(CallStatus::Held {
+        owner,
+        moved: false,
+        media: owncord_client::types::CallMedia::default(),
+    });
+    assert_eq!(o.main(), Some(ch(11)));
+    assert!(o.shown("the-call"));
+    o.status(CallStatus::Idle);
+    assert_eq!(o.main(), Some(ch(1)), "where the user was before");
+    assert!(!o.shown("the-call"));
+}
+
+/// A click on somebody in the user's call puts their video on the stage.
+#[gpui::test]
+fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
+    use owncord_client::types::{UserId, VideoKind, VideoSource};
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.vcx.update(|_, cx| {
+        fixtures::lounge(&o.models, session(), 3, &[2], &[2, 3], cx);
+    });
+    o.vcx.run_until_parked();
+    let user = |n| UserId::new(n).unwrap();
+    let press = |o: &mut Open, channel: i64, n: i64| {
+        o.vcx.update(|_, cx| {
+            o.shell
+                .update(cx, |s, cx| s.click_participant(ch(channel), user(n), cx));
+        });
+        o.vcx.run_until_parked();
+        o.vcx.update(|_, cx| {
+            let grid = o.models.read(cx).call_grid.read(cx);
+            (grid.stage(), grid.watched())
+        })
+    };
+    assert_eq!(press(&mut o, 11, 2), (None, vec![]), "not in that call");
+    assert_eq!(o.main(), Some(ch(1)));
+    let screen = VideoSource {
+        user: user(2),
+        kind: VideoKind::Screen,
+    };
+    assert_eq!(
+        press(&mut o, fixtures::LOUNGE, 2),
+        (Some(screen), vec![user(2)])
+    );
+    assert!(o.shown("the-call"));
+}
+
+/// A DM's call has the panel above its messages until somebody shows video:
+/// then the call view takes the pane, with the conversation beside it.
+#[gpui::test]
+fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
+    use owncord_client::types::{UserId, VoiceStateRow};
+    const DM: i64 = 60;
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    let people = |o: &mut Open, camera: bool| {
+        let roster = [(1, false), (2, camera)].map(|(n, camera)| VoiceStateRow {
+            channel_id: ch(DM),
+            user_id: UserId::new(n).unwrap(),
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera,
+            screenshare: false,
+        });
+        let group = DeltaGroup::new(
+            session(),
+            Rev(61),
+            vec![DeltaKind::VoiceRosterChanged {
+                roster: roster.into(),
+                resyncs: 0,
+            }],
+        );
+        o.vcx.update(|_, cx| {
+            o.models.update(cx, |m, cx| m.apply_group(group, cx));
+        });
+        o.vcx.run_until_parked();
+    };
+    o.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];
+        fixtures::set_dms(&o.models, session(), dms, cx);
+        let navigator = o.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_channel(session(), ch(DM));
+            cx.notify();
+        });
+    });
+    people(&mut o, false);
+    o.vcx.update(|_, cx| {
+        fixtures::call_in(&o.models, session(), DM, std::time::Duration::ZERO, cx);
+    });
+    assert!(o.shown("call-camera") && !o.shown("the-call"));
+    let at = o.vcx.debug_bounds("call-camera").unwrap().center();
+    o.vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(o.pressed.camera.get(), 1);
+
+    // The switch for voice channels says nothing about conversations.
+    o.chat_policy(false);
+    people(&mut o, true);
+    assert!(o.shown("the-call") && o.shown("composer"));
+    assert!(!o.shown("call-camera"));
+    assert_eq!(o.read(), Some(ch(DM)));
+
+    people(&mut o, false);
+    assert!(!o.shown("the-call") && o.shown("call-camera"));
+    // The pane stays with the conversation after the call.
+    people(&mut o, true);
+    o.status(CallStatus::Idle);
+    assert_eq!(o.main(), Some(ch(DM)));
+    assert!(!o.shown("the-call") && o.shown("composer"));
+}

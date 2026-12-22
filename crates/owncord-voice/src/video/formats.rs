@@ -1,4 +1,4 @@
-//! The video formats this build and this PC can decode.
+//! The video formats this build and this PC can decode and send.
 //!
 //! The formats a client announces decide what everyone else in the call
 //! sends, so only those are announced that libwebrtc has a decoder for here
@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use livekit::rtc_engine::lk_runtime::LkRuntime;
 use livekit::webrtc::MediaType;
+use livekit::webrtc::rtp_sender::VideoEncoderBackend;
+use livekit::webrtc::video_codec::VideoCodec;
+use owncord_voice_api::VideoFormat;
 
 /// Every libwebrtc has this one built in.
 const ALWAYS: &str = "vp8";
@@ -68,6 +71,53 @@ fn names<'a>(mimes: impl Iterator<Item = &'a str>) -> Vec<Arc<str>> {
     names
 }
 
+/// What this PC can send video in, besides VP8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Encoders {
+    pub(crate) vp9: bool,
+    pub(crate) h264: bool,
+    /// The graphics card encodes H.264.
+    pub(crate) h264_hardware: bool,
+}
+
+impl Encoders {
+    pub(crate) fn has(self, format: VideoFormat) -> bool {
+        match format {
+            VideoFormat::Vp8 => true,
+            VideoFormat::Vp9 => self.vp9,
+            VideoFormat::H264 => self.h264 || self.h264_hardware,
+        }
+    }
+}
+
+/// What this PC can send; asked once, as [`decodable`].
+pub(crate) async fn encoders() -> Encoders {
+    static FOUND: OnceLock<Encoders> = OnceLock::new();
+    if let Some(found) = FOUND.get() {
+        return *found;
+    }
+    let probe = tokio::task::spawn_blocking(|| *FOUND.get_or_init(probe_encoders));
+    match tokio::time::timeout(PROBE_TIMEOUT, probe).await {
+        Ok(Ok(found)) => found,
+        _ => Encoders::default(),
+    }
+}
+
+fn probe_encoders() -> Encoders {
+    let runtime = LkRuntime::instance();
+    let has = |backend, codec| {
+        let known = runtime.pc_factory().video_encoder_codecs(backend);
+        known.contains(&codec)
+    };
+    let found = Encoders {
+        vp9: has(VideoEncoderBackend::Software, VideoCodec::VP9),
+        h264: has(VideoEncoderBackend::Software, VideoCodec::H264),
+        h264_hardware: has(VideoEncoderBackend::Nvenc, VideoCodec::H264),
+    };
+    tracing::info!(target: "owncord_voice", ?found, "video formats this client can send");
+    found
+}
+
 #[cfg(test)]
 #[expect(
     clippy::disallowed_methods,
@@ -101,5 +151,12 @@ mod tests {
         let found = decodable().await;
         assert_eq!(found, ["vp8", "vp9", "h264"].map(Arc::from));
         assert_eq!(found, decodable().await);
+    }
+    #[tokio::test]
+    async fn the_pinned_libwebrtc_sends_every_format() {
+        let found = encoders().await;
+        for format in [VideoFormat::Vp8, VideoFormat::Vp9, VideoFormat::H264] {
+            assert!(found.has(format), "{format:?}");
+        }
     }
 }

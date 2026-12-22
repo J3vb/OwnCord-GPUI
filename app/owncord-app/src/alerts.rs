@@ -4,14 +4,12 @@
 //! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
 //! after each turn, when the view models already hold that turn's deltas.
 //! One [`AlertPolicy`] per signed-in session decides; a [`Notifier`] shows
-//! the popup. Flash and chime are planned by the policy but not delivered
-//! yet (no window flash or audio in this client).
+//! the popup, `sounds` plays the chime and the main window asks the OS for
+//! attention (the taskbar flash).
 //!
-//! The view the policy asks answers for the live session only: the channel
-//! tree and member list belong to one session at a time, so another signed-in
-//! session's channels are unknown (a message there is titled with the
-//! channel fallback and its activity entries do not alert). DMs and threads
-//! are not in the view models yet, so they are unknown places too.
+//! Channel names, levels and mutes are known for every signed-in session.
+//! The member list belongs to one session at a time, so in another one the
+//! user's roles and the authors of activity entries are unknown.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,15 +18,18 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
 use owncord_client::AlertQueue;
 use owncord_client::notify::{
-    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Level, PlaceInfo,
+    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
 };
 use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, UserStatus, WindowKey,
+    CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
     rich_of,
 };
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ViewModels, title_of};
+
+use crate::call_alerts::CallNotices;
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -36,6 +37,7 @@ pub struct Alerts {
     policies: HashMap<SessionId, AlertPolicy>,
     words: NoticeWords,
     notifier: Arc<dyn Notifier>,
+    calls: CallNotices,
     /// The earliest due time the timer waits for, and the task that waits.
     timer: Option<(Instant, Task<()>)>,
 }
@@ -61,6 +63,9 @@ pub fn notice_words() -> NoticeWords {
         streamer_body: raw(Key::NoticeStreamerBody),
         webhook_tagged: raw(Key::NoticeWebhookTagged),
         webhook_unknown: raw(Key::NoticeWebhookUnknown),
+        calling: raw(Key::NoticeCalling),
+        missed_call: raw(Key::NoticeMissedCall),
+        voice_call: raw(Key::CallVoiceCall),
     }
 }
 
@@ -76,6 +81,7 @@ pub fn install(notifier: Arc<dyn Notifier>, cx: &mut App) {
         policies: HashMap::new(),
         words: notice_words(),
         notifier,
+        calls: CallNotices::default(),
         timer: None,
     });
 }
@@ -116,7 +122,14 @@ pub fn drain_at(queue: &AlertQueue, models: &Entity<ViewModels>, now: Instant, c
     let batch = queue.take_all();
     cx.update_global::<Alerts, _>(|alerts, cx| {
         alerts.forget_ended(models, cx);
+        alerts
+            .calls
+            .withdraw_ended(alerts.notifier.as_ref(), models.read(cx), cx);
         for (session, alert) in batch {
+            alerts.handle(session, &alert, models, now, cx);
+        }
+        for (session, call) in alerts.calls.arrived(models.read(cx), now, cx) {
+            let alert = LiveAlert::Call(CallEvent::Ringing(call));
             alerts.handle(session, &alert, models, now, cx);
         }
         alerts.rearm(models, cx);
@@ -144,17 +157,26 @@ pub fn poll_at(models: &Entity<ViewModels>, now: Instant, cx: &mut App) {
                 continue;
             };
             for alert in policy.poll(&view, &alerts.words, now) {
-                deliver(alerts.notifier.as_ref(), alert);
+                deliver(alerts.notifier.as_ref(), alert, models, cx);
             }
         }
         alerts.rearm(models, cx);
     });
 }
 
-/// Only the popup is delivered; flash and chime are planned only.
-fn deliver(notifier: &dyn Notifier, alert: Alert) {
+fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, cx: &mut App) {
     if let Some(notice) = alert.popup {
         notifier.show(notice);
+    }
+    if let Some(chime) = alert.chime {
+        let sound = match chime {
+            Chime::Mention => AppSound::Mention,
+            Chime::Message => AppSound::Message,
+        };
+        crate::sounds::chime(sound, models.read(cx), cx);
+    }
+    if alert.flash {
+        crate::platform::flash(cx);
     }
 }
 
@@ -172,7 +194,7 @@ impl Alerts {
         alert: &LiveAlert,
         models: &Entity<ViewModels>,
         now: Instant,
-        cx: &App,
+        cx: &mut App,
     ) {
         let Some(view) = ModelView::new(session, models.read(cx), cx) else {
             return;
@@ -207,9 +229,19 @@ impl Alerts {
                 policy.on_mention_count(*channel, *previous, *count, &view, now);
                 Vec::new()
             }
+            LiveAlert::Call(event) => {
+                let notifier = self.notifier.as_ref();
+                let told = self.calls.on_event(event, &view, &self.words, notifier);
+                told.deliver(cx);
+                return;
+            }
+            LiveAlert::VoiceRoomWarning(w) => {
+                crate::call_alerts::room_warning(session, w, models, cx);
+                return;
+            }
         };
         for alert in planned {
-            deliver(self.notifier.as_ref(), alert);
+            deliver(self.notifier.as_ref(), alert, models, cx);
         }
     }
 
@@ -239,18 +271,15 @@ impl Alerts {
 }
 
 /// What the policy asks of one session, answered from the view models.
-struct ModelView<'a> {
+pub(crate) struct ModelView<'a> {
     cx: &'a App,
     models: &'a ViewModels,
     session: SessionId,
     me: UserId,
     key: Arc<str>,
     label: Option<String>,
-    /// The channel tree belongs to this session.
-    live: bool,
-    /// The member list belongs to this session (it follows member deltas
-    /// on its own, so it can hold another session than the tree).
-    members_live: bool,
+    /// The session's members, whether or not it is shown.
+    members: Option<&'a owncord_viewmodel::MemberList>,
 }
 
 impl<'a> ModelView<'a> {
@@ -272,21 +301,26 @@ impl<'a> ModelView<'a> {
             me,
             key: Arc::clone(&entry.key),
             label: (signed_in > 1).then(|| entry.name.to_string()),
-            live: models.tree.read(cx).session() == Some(session),
-            members_live: models.members.read(cx).session() == Some(session),
+            members: models.members_of(session, cx),
         })
     }
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
-        if !self.members_live {
-            return None;
-        }
-        self.models
-            .members
-            .read(self.cx)
-            .members()
-            .iter()
-            .find(|m| m.user == user)
+        self.members?.members().iter().find(|m| m.user == user)
+    }
+
+    /// Whether the call in the DM `channel` rings here.
+    pub(crate) fn rings(&self, channel: ChannelId) -> bool {
+        let calls = self.models.calls.read(self.cx);
+        (calls.of(self.session).and_then(|c| c.incoming.as_ref()))
+            .is_some_and(|c| c.channel == channel)
+    }
+
+    /// The name of `channel` when it is a group DM.
+    pub(crate) fn group_name(&self, channel: ChannelId) -> Option<String> {
+        let direct = self.models.direct.read(self.cx);
+        let dm = direct.entry(self.session, channel)?;
+        dm.row.is_group.then(|| title_of(&dm.row).to_string())
     }
 
     fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
@@ -305,16 +339,38 @@ impl AlertView for ModelView<'_> {
     }
 
     fn place(&self, channel: ChannelId) -> Option<PlaceInfo> {
-        if !self.live {
-            return None;
+        let name = |id| {
+            let row = self.models.channel(self.session, id)?;
+            Some(row.name.to_string())
+        };
+        if let Some(name) = name(channel) {
+            return Some(PlaceInfo::Channel { name });
         }
-        let row = self.models.tree.read(self.cx).channel(channel)?;
-        Some(PlaceInfo::Channel {
-            name: row.name.to_string(),
+        if let Some(dm) = self
+            .models
+            .direct
+            .read(self.cx)
+            .entry(self.session, channel)
+        {
+            return Some(PlaceInfo::Dm {
+                name: title_of(&dm.row).to_string(),
+            });
+        }
+        let thread = self
+            .models
+            .threads
+            .read(self.cx)
+            .get(self.session, channel)?;
+        let nav = self.navigator();
+        Some(PlaceInfo::Thread {
+            parent: thread.parent,
+            parent_name: name(thread.parent)?,
+            name: thread.name.to_string(),
+            watching: nav.session() == Some(self.session) && nav.thread_panel() == Some(channel),
         })
     }
 
-    // None of these exist in this client yet; the current client's defaults.
+    // Not known here yet.
     fn blocked(&self, _user: UserId) -> bool {
         false
     }
@@ -323,12 +379,12 @@ impl AlertView for ModelView<'_> {
         self.member(user).map(|m| m.name.to_string())
     }
 
-    fn level(&self, _channel: ChannelId) -> Level {
-        Level::All
+    fn level(&self, channel: ChannelId) -> Level {
+        self.models.notify_level(self.session, channel, self.cx)
     }
 
-    fn muted(&self, _channel: ChannelId) -> bool {
-        false
+    fn muted(&self, channel: ChannelId) -> bool {
+        self.models.muted(self.session, channel, self.cx).is_some()
     }
 
     fn prefs(&self) -> AlertPrefs {
@@ -336,8 +392,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dnd(&self) -> bool {
-        self.member(self.me)
-            .is_some_and(|m| m.status() == UserStatus::Dnd)
+        crate::sounds::dnd_at(self.models, self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {
@@ -357,10 +412,15 @@ impl AlertView for ModelView<'_> {
         self.navigator().main_at_bottom()
     }
 
+    fn dm_popup(&self) -> Option<(ChannelId, bool)> {
+        let nav = self.navigator();
+        let shown = nav
+            .open_dm()
+            .filter(|_| nav.session() == Some(self.session))?;
+        Some((shown, nav.dm_at_bottom()))
+    }
+
     fn watermark(&self, channel: ChannelId) -> Option<MessageId> {
-        if !self.live {
-            return None;
-        }
         let window = self.models.open_window(WindowKey(channel))?.read(self.cx);
         if window.session() != Some(self.session) {
             return None;

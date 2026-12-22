@@ -1,7 +1,8 @@
 //! The Direct panel's People tab and its remembered tab (UI-12).
 
-use gpui::{TestAppContext, px, size};
+use gpui::{AppContext as _, TestAppContext, px, size};
 use owncord_client::types::{UserId, UserStatus};
+use owncord_viewmodel::{VoiceParticipant, fixtures};
 
 use super::{Rig, open, session};
 
@@ -28,14 +29,14 @@ fn presence(r: &mut Rig, rev: u64, changes: &[(i64, UserStatus, Option<&str>)]) 
     r.vcx.run_until_parked();
 }
 
-fn people(r: &mut Rig) -> Option<(usize, usize, Vec<String>)> {
+fn people(r: &mut Rig) -> Option<([usize; 4], Vec<String>)> {
     r.shell
         .read_with(&r.vcx, |s, cx| s.dock().read(cx).people_view(cx))
 }
 
 /// The People tab lists the members but the viewer; "Online" (the default)
 /// and "All" carry their counts; the search filters by name; "Message"
-/// asks the client to open the DM with that person.
+/// or a click on the row asks the client to open the DM with that person.
 #[gpui::test]
 fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
@@ -55,18 +56,21 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
     // Not the viewer (owl); online: fox (away) and otter.
     assert_eq!(
         people(&mut r),
-        Some((2, 4, vec!["fox".to_owned(), "otter".to_owned()]))
+        Some(([2, 4, 2, 0], vec!["fox".to_owned(), "otter".to_owned()]))
     );
     assert!(r.drawn("dm-person-0") && r.drawn("dm-person-1") && !r.drawn("dm-person-2"));
 
     r.click("dm-people-all");
-    assert_eq!(people(&mut r).map(|p| p.2.len()), Some(4));
+    assert_eq!(people(&mut r).map(|p| p.1.len()), Some(4));
     assert!(r.drawn("dm-person-3"));
 
     // The search box, by name.
     r.click("dm-people-search");
     r.vcx.simulate_input("OT");
-    assert_eq!(people(&mut r), Some((2, 4, vec!["otter".to_owned()])));
+    assert_eq!(
+        people(&mut r),
+        Some(([2, 4, 2, 0], vec!["otter".to_owned()]))
+    );
     assert!(r.drawn("dm-person-0") && !r.drawn("dm-person-1"));
     // "Message" on otter: the client is asked, and a press in the panel
     // does not close it.
@@ -76,6 +80,13 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
         [(session(), UserId::new(5).unwrap())]
     );
     assert!(r.drawn("direct-panel"));
+    // The call button asks for a call, without another "Message".
+    r.click("dm-person-call-0");
+    assert_eq!(r.sent.19.borrow().as_slice(), [UserId::new(5).unwrap()]);
+    assert_eq!(r.sent.2.borrow().len(), 1);
+    r.click("dm-person-0");
+    assert_eq!(r.sent.2.borrow().len(), 2, "the row asks the same");
+    r.click("dm-people-search");
     r.vcx.simulate_input("zzz");
     assert!(r.drawn("dm-people-empty"));
 }
@@ -99,4 +110,64 @@ fn the_panel_remembers_its_tab(cx: &mut TestAppContext) {
     r.click("direct-button");
     r.click("direct-button");
     assert!(r.drawn("direct-row-0"), "and Chats again");
+}
+
+/// Puts people in voice channels: `(channel, users)`.
+fn in_voice(r: &mut Rig, rooms: &[(i64, &[i64])]) {
+    let rooms = rooms
+        .iter()
+        .map(|(channel, users)| {
+            let people = users
+                .iter()
+                .map(|n| VoiceParticipant {
+                    user: UserId::new(*n).unwrap(),
+                    name: "x".into(),
+                    speaking: false,
+                    silence: None,
+                    shield: None,
+                    camera: false,
+                    live: false,
+                })
+                .collect();
+            (super::ch(*channel), people)
+        })
+        .collect();
+    let tree = r.vcx.read_entity(&r.models, |m, _| m.tree.clone());
+    r.vcx.update(|_, cx| {
+        tree.update(cx, |t, cx| {
+            t.set_voice(rooms);
+            cx.notify();
+        });
+    });
+    r.vcx.run_until_parked();
+}
+
+/// "In voice" and "Playing" list only those; "Join" joins the channel the
+/// person is in and opens no chat, and is not there for the channel the
+/// viewer is in.
+#[gpui::test]
+fn join_goes_to_the_persons_voice_channel(cx: &mut TestAppContext) {
+    const GAME_ROOM: i64 = 11;
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    // Owl, the viewer, sits in Lounge with fox; heron is in the game room.
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[1, 2]), (GAME_ROOM, &[3])]);
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    r.click("dm-people-voice");
+    assert_eq!(
+        people(&mut r),
+        Some(([4, 4, 2, 0], vec!["fox".to_owned(), "heron".to_owned()]))
+    );
+    assert!(r.drawn("dm-person-voice-0") && r.drawn("dm-person-voice-1"));
+    assert!(!r.drawn("dm-person-join-0"), "the viewer is there");
+    r.click("dm-person-join-1");
+    assert_eq!(*r.sent.12.borrow(), [super::ch(GAME_ROOM)]);
+    assert!(r.sent.2.borrow().is_empty(), "no chat was asked for");
+
+    // Heron leaves: the row goes, and so does the button.
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[1, 2])]);
+    assert_eq!(people(&mut r).unwrap().1, ["fox"]);
+    assert!(!r.drawn("dm-person-join-1"));
+    r.click("dm-people-playing");
+    assert!(r.drawn("dm-people-empty"));
 }

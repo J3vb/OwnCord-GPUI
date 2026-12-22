@@ -2,36 +2,49 @@
 //! `owncord-app`) use, re-exported so they depend on `owncord-client` only
 //! (section 2.4, "client (types)").
 
+pub use crate::calls::DmCallOutcome;
 pub use crate::flow::FailureKind;
+pub use crate::unsent::SavedDraft;
 pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
+pub use crate::voice_trust::{KeyChange, TrustedKey};
 pub use owncord_core::ThreadQuery;
-pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
+pub use owncord_core::actions::{
+    ActionOutcome, Affordances, CallAction, MessageAction, affordances,
+};
 pub use owncord_core::threads::{
-    ThreadAction, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
+    ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };
 pub use owncord_core::{
-    AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
-    DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
-    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
-    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
-    VisiblePanes, WindowKey, rich_of,
+    AlertSink, AnsweredCall, AttemptId, Byline, CallEvent, CallsView, ChannelRow, ConnectionState,
+    Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
+    HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert, MemberRow,
+    MemberTimeout, Mentions, MessageKey, MessageRow, OutgoingCall, PresenceRow, Reaction, ReplyRef,
+    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RingPhase, RoleRow,
+    RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator,
+    TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey, rich_of,
 };
-pub use owncord_core::{LinkCards, ServerPolicies};
+pub use owncord_core::{
+    LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
+};
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
-    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser, SearchHit,
-    SearchPage, SearchUser, ThreadInfo, Timestamp, UserStatus, VoiceStateRow, message_too_long,
+    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, LinkPreview,
+    LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
+    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReactionUser, RegistrationMode,
+    SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, Timestamp,
+    UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow, WebhookAuthor,
+    message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
+pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
 pub use owncord_voice_api::{
-    CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, PeerVolume, VoiceError, VoiceOwner,
+    CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
+    DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,
+    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, TalkGate,
+    Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

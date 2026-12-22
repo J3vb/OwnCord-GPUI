@@ -10,11 +10,8 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
-// Layer edge from docs/architecture.md section 2.4, declared ahead of use.
-// `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_platform as _;
-
 pub mod audio;
+pub mod camera;
 pub mod e2ee;
 mod engine;
 mod room;

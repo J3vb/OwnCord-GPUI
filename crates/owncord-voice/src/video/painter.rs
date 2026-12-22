@@ -59,11 +59,13 @@ pub(crate) struct Painter {
 }
 
 /// Where the frames of one track go.
+#[derive(Clone)]
 pub(crate) struct TrackFrames(Arc<Track>);
 
 impl TrackFrames {
     /// Keeps `frame` as the track's newest one.
-    pub(crate) fn push(&self, frame: Frame) {
+    pub(crate) fn push(&self, frame: impl Into<Arc<Frame>>) {
+        let frame = frame.into();
         let mut newest = self.0.newest();
         if newest.paused {
             return;
@@ -73,7 +75,7 @@ impl TrackFrames {
             return;
         }
         newest.number += 1;
-        newest.frame = Some(Arc::new(frame));
+        newest.frame = Some(frame);
         drop(newest);
         self.0.feed.wake_painter();
     }
@@ -199,15 +201,15 @@ fn paint(tracks: &Tracks, stop: &AtomicBool) -> bool {
             (newest.number, newest.frame.clone())
         };
         let Some(frame) = frame else { continue };
-        for (view, size) in track.feed.ready(number) {
+        for draw in track.feed.ready(number) {
             if stop.load(Ordering::Acquire) {
                 return false;
             }
             // A frame that cannot be drawn must not end the thread.
             let made =
-                std::panic::catch_unwind(AssertUnwindSafe(|| convert::picture(&frame, size)));
+                std::panic::catch_unwind(AssertUnwindSafe(|| convert::picture(&frame, draw)));
             if let Ok(Some(picture)) = made {
-                track.feed.deliver(view, size, number, picture);
+                track.feed.deliver(draw, number, picture);
                 painted = true;
                 continue;
             }
@@ -317,6 +319,7 @@ mod tests {
         next(&tile).await;
         assert_eq!(tile.state(), VideoState::Showing);
         // The reader and the painting thread still hold the track.
+        let draw = frames.0.feed.ready(9)[0];
         painter.remove("TR_a");
         assert_eq!(tile.state(), VideoState::Waiting);
         frames.push(frame(235));
@@ -326,7 +329,7 @@ mod tests {
         };
         let feed = &frames.0.feed;
         assert_eq!(feed.ready(9), []);
-        feed.deliver(1, size(16, 16), 9, late);
+        feed.deliver(draw, 9, late);
         assert!(tile.take().is_none());
         assert_eq!(tile.state(), VideoState::Waiting);
         painter.close().await;

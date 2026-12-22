@@ -13,20 +13,21 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage, SearchSort, SessionId,
-    UserId, WindowKey,
+    ChannelId, JumpLanding, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage,
+    SearchSort, SessionId, UserId, WindowKey,
 };
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
+use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter, time_label,
+    hit_time, is_searchable, remove_filter,
 };
 
-use super::messages::time_text;
 use super::shell::ServerShell;
+use owncord_ui::time_text;
 
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;
@@ -93,9 +94,19 @@ impl ServerShell {
         self.search.value(cx)
     }
 
+    /// The top field (tests).
+    pub fn search_field(&self) -> &owncord_ui::kit::TextField {
+        &self.search
+    }
+
     /// The open panel's selected hit (tests).
     pub fn search_pick(&self) -> Option<usize> {
         self.search_panel.as_ref().map(|p| p.pick)
+    }
+
+    /// The words the open panel's results are for.
+    pub(crate) fn shown_query(&self) -> Option<&str> {
+        self.search_panel.as_ref().and_then(|p| p.results.query())
     }
 
     /// Switches the top field between jumping and message search.
@@ -127,6 +138,7 @@ impl ServerShell {
             self.search.set_value(current, window, cx);
         }
         self.search.focus(window, cx);
+        self.refresh_search_suggest(window, cx);
         cx.notify();
     }
 
@@ -145,6 +157,7 @@ impl ServerShell {
             self.open_hit(at, window, cx);
             return;
         }
+        self.search_suggest = None;
         self.start_search(text, cx);
     }
 
@@ -358,6 +371,16 @@ impl ServerShell {
         // A hit in a thread opens its parent channel and does not jump yet:
         // threads are their own panel (another lane's work).
         let channel = hit.thread_parent_id.unwrap_or(hit.channel_id);
+        let m = self.models.read(cx);
+        // Deleted or hidden since the search ran.
+        if m.tree.read(cx).session() == Some(session)
+            && m.tree.read(cx).channel(channel).is_none()
+            && !m.direct.read(cx).is_dm(session, channel)
+        {
+            Toast::new(ToastKind::Info, Text::new(Key::JumpChannelGone)).show(cx);
+            cx.notify();
+            return;
+        }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             if n.open_channel(session, channel) {
@@ -505,6 +528,29 @@ fn author_of(hit: &SearchHit, known: &HashMap<UserId, Author>) -> (SharedString,
     match known.get(&hit.user.id) {
         Some(a) => (a.name.clone(), a.color),
         None => (SharedString::from(hit.user.username.clone()), None),
+    }
+}
+
+/// Says why a jump to a message did not land.
+pub(crate) fn jump_notice(landing: JumpLanding, cx: &mut App) {
+    let (kind, why) = match landing {
+        JumpLanding::Found => return,
+        JumpLanding::Gone => (ToastKind::Info, Key::JumpGone),
+        JumpLanding::Failed => (ToastKind::Error, Key::JumpFailed),
+    };
+    Toast::new(kind, Text::new(why)).show(cx);
+}
+
+/// The label of a hit whose author is no member, by the same choice as
+/// [`author_of`].
+fn tag_of(hit: &SearchHit, index: usize) -> Option<AuthorTag> {
+    let id = ("search-hit-tag", index);
+    if hit.webhook_author.is_some() {
+        Some(AuthorTag::webhook(id))
+    } else {
+        hit.imported_author
+            .is_some()
+            .then(|| AuthorTag::imported(id))
     }
 }
 
@@ -829,6 +875,7 @@ fn hit_list(
     let c = t.colors;
     let known = authors(shell, cx);
     let tz = shell.models.read(cx).tz().clone();
+    let blocks = shell.models.read(cx).blocks.read(cx).clone();
     let hits = panel.results.hits();
     let terms = panel.results.terms();
     let mut out: Vec<AnyElement> = Vec::new();
@@ -868,12 +915,27 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
-            let when = hit_time(hit, &tz).map(|l| time_text(time_label(l, shell.today)));
-            let content = if hit.content.is_empty() {
+            let when = hit_time(hit, &tz).map(|l| {
+                time_text(
+                    shell
+                        .models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .time_label(l, shell.today),
+                )
+            });
+            let hidden = blocks.is_blocked(panel.session, hit.user.id);
+            let blocked = hidden.then(|| Text::new(Key::BlockedMessage).resolve());
+            let content = if let Some(words) = &blocked {
+                words.as_ref()
+            } else if hit.content.is_empty() {
                 hit.sticker.as_ref().map_or("", |s| s.name.as_str())
             } else {
                 hit.content.as_str()
             };
+            // No mark in the stand-in: its words are not the hit's.
+            let terms = if hidden { &[] } else { terms };
             let preview = hit_preview(content, terms, &Text::new(Key::NoticeSpoiler).resolve());
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
@@ -933,6 +995,12 @@ fn hit_list(
                                             .text_color(color.unwrap_or(c.header_primary))
                                             .child(UserText::new(name).0),
                                     )
+                                    .children(tag_of(hit, i).map(|tag| {
+                                        div()
+                                            .debug_selector(move || format!("search-hit-tag-{i}"))
+                                            .flex_none()
+                                            .child(tag)
+                                    }))
                                     .children(when.map(|w| {
                                         div()
                                             .flex_none()
@@ -965,9 +1033,12 @@ fn hit_list(
                             })
                             .child(
                                 div()
+                                    .when(hidden, |d| {
+                                        d.debug_selector(move || format!("search-hit-blocked-{i}"))
+                                    })
                                     .line_clamp(3)
                                     .text_size(t.text.sm)
-                                    .text_color(c.text_normal)
+                                    .text_color(if hidden { c.text_muted } else { c.text_normal })
                                     .child(text),
                             ),
                     )

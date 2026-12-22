@@ -73,10 +73,10 @@ pub struct MemWriter {
 }
 
 impl MemWriter {
-    /// Never returns while the connector's writes are stalled.
+    /// Returns once the connector's writes are not stalled.
     async fn wait_unstalled(&self) {
-        if self.stalled.load(Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+        while self.stalled.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
 }
@@ -128,6 +128,7 @@ pub struct MemServerEnd {
 pub struct MemConnector {
     server: FakeServer,
     fail_next: Arc<AtomicUsize>,
+    full_next: Arc<Mutex<Option<Duration>>>,
     dials: Arc<AtomicUsize>,
     dial_times: Arc<Mutex<Vec<tokio::time::Instant>>>,
     stalled: Arc<AtomicBool>,
@@ -140,6 +141,7 @@ impl MemConnector {
         Self {
             server,
             fail_next: Arc::new(AtomicUsize::new(0)),
+            full_next: Arc::default(),
             dials: Arc::new(AtomicUsize::new(0)),
             dial_times: Arc::new(Mutex::new(Vec::new())),
             stalled: Arc::new(AtomicBool::new(false)),
@@ -154,7 +156,7 @@ impl MemConnector {
     }
 
     /// While set, every write, ping and close on this connector's sockets
-    /// waits forever (a writer stuck on a dead peer).
+    /// waits (a writer stuck on a dead peer).
     pub fn stall_writes(&self, stalled: bool) {
         self.stalled.store(stalled, Ordering::SeqCst);
     }
@@ -162,6 +164,15 @@ impl MemConnector {
     /// The next `n` dials fail with a connect error (the network is down).
     pub fn fail_next_dials(&self, n: usize) {
         self.fail_next.store(n, Ordering::SeqCst);
+    }
+
+    /// The next dial is refused because the server is full, with this
+    /// `Retry-After`.
+    pub fn refuse_next_dial_full(&self, retry_after: Duration) {
+        *self
+            .full_next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(retry_after);
     }
 
     /// Dials so far.
@@ -182,6 +193,11 @@ impl Connector for MemConnector {
     fn connect(&self) -> BoxFuture<'static, Result<Socket, TransportError>> {
         let server = self.server.clone();
         let fail = Arc::clone(&self.fail_next);
+        let full = self
+            .full_next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let stalled = Arc::clone(&self.stalled);
         let open = Arc::clone(&self.open);
         self.dials.fetch_add(1, Ordering::SeqCst);
@@ -190,6 +206,9 @@ impl Connector for MemConnector {
             .unwrap_or_else(PoisonError::into_inner)
             .push(tokio::time::Instant::now());
         Box::pin(async move {
+            if let Some(retry_after) = full {
+                return Err(TransportError::Busy { retry_after });
+            }
             if fail
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok()

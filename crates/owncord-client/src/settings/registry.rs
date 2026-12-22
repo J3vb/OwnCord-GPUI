@@ -70,11 +70,16 @@ pub enum SettingKind {
         /// Largest value.
         max: i64,
     },
+    /// `Int`, one of these levels, lowest first.
+    Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
     /// `Text`, an audio or video device id as the OS names it; empty follows
     /// the OS default.
     Device,
+    /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
+    /// theme.
+    Color,
 }
 
 /// Longest device id kept, in bytes.
@@ -93,23 +98,32 @@ pub enum SettingScope {
 /// wakes only for its own group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingGroup {
-    /// Theme, text size, density, time and date format, motion.
+    /// Theme, text size, density, time and date format, accessibility.
     Appearance,
     /// Devices and levels.
     Voice,
+    /// What messages show under their text.
+    TextImages,
     /// Desktop notifications, sounds, badge.
     Notifications,
     /// Developer network options.
     Network,
+    /// The client's log and event log.
+    Logs,
+    /// How the app itself behaves: closing, developer tools.
+    App,
 }
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Voice,
+        Self::TextImages,
         Self::Notifications,
         Self::Network,
+        Self::Logs,
+        Self::App,
     ];
 
     /// Position in [`Self::ALL`].
@@ -118,8 +132,11 @@ impl SettingGroup {
         match self {
             Self::Appearance => 0,
             Self::Voice => 1,
-            Self::Notifications => 2,
-            Self::Network => 3,
+            Self::TextImages => 2,
+            Self::Notifications => 3,
+            Self::Network => 4,
+            Self::Logs => 5,
+            Self::App => 6,
         }
     }
 }
@@ -153,10 +170,12 @@ impl SettingDef {
         let ok = match (&self.kind, &value) {
             (SettingKind::Bool, SettingValue::Bool(_)) => true,
             (SettingKind::Int { min, max }, SettingValue::Int(i)) => (*min..=*max).contains(i),
+            (SettingKind::Level(levels), SettingValue::Int(i)) => levels.contains(i),
             (SettingKind::Choice(ids), SettingValue::Text(t)) => ids.contains(&&**t),
             (SettingKind::Device, SettingValue::Text(t)) => {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
             }
+            (SettingKind::Color, SettingValue::Text(t)) => t.is_empty() || is_color(t),
             _ => false,
         };
         ok.then_some(value)
@@ -175,6 +194,15 @@ impl SettingDef {
     }
 }
 
+/// `#rrggbb`, lower case.
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|h| {
+        h.len() == 6
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// Built-in themes, as the current client names them; `system` follows the
 /// OS light or dark mode.
 pub const THEMES: &[&str] = &[
@@ -188,9 +216,17 @@ pub const THEMES: &[&str] = &[
 
 /// `appearance.theme`.
 pub const THEME: &str = "appearance.theme";
+/// `appearance.accent`: the user's accent colour, empty for the theme's own.
+pub const ACCENT: &str = "appearance.accent";
 /// `appearance.font_size` (px, as the current client's slider).
 pub const FONT_SIZE: &str = "appearance.font_size";
-/// `appearance.density`.
+/// `appearance.zoom` (percent): how large the whole window is drawn.
+pub const ZOOM: &str = "appearance.zoom";
+/// The zoom levels, as the current client's.
+pub const ZOOM_LEVELS: &[i64] = &[50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+/// The zoom level that draws everything at its own size.
+pub const DEFAULT_ZOOM: i64 = 100;
+/// `appearance.density`: how message rows are laid out.
 pub const DENSITY: &str = "appearance.density";
 /// `appearance.time_format`.
 pub const TIME_FORMAT: &str = "appearance.time_format";
@@ -198,6 +234,18 @@ pub const TIME_FORMAT: &str = "appearance.time_format";
 pub const DATE_ORDER: &str = "appearance.date_order";
 /// `appearance.reduced_motion`.
 pub const REDUCED_MOTION: &str = "appearance.reduced_motion";
+/// `appearance.sync_os_motion`: less motion too when the OS asks for it.
+pub const SYNC_OS_MOTION: &str = "appearance.sync_os_motion";
+/// `appearance.high_contrast`.
+pub const HIGH_CONTRAST: &str = "appearance.high_contrast";
+/// `appearance.large_font`: raises the text size to at least 18 px.
+pub const LARGE_FONT: &str = "appearance.large_font";
+/// `appearance.underline_links`.
+pub const UNDERLINE_LINKS: &str = "appearance.underline_links";
+/// `appearance.saturation` (percent).
+pub const SATURATION: &str = "appearance.saturation";
+/// `appearance.role_colors`.
+pub const ROLE_COLORS: &str = "appearance.role_colors";
 /// `voice.input_device`.
 pub const INPUT_DEVICE: &str = "voice.input_device";
 /// `voice.output_device`.
@@ -208,16 +256,120 @@ pub const CAMERA_DEVICE: &str = "voice.camera_device";
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
 pub const OUTPUT_VOLUME: &str = "voice.output_volume";
+/// `voice.auto_sensitivity`: the engine decides when the microphone opens.
+pub const AUTO_SENSITIVITY: &str = "voice.auto_sensitivity";
+/// `voice.sensitivity` (0 strictest, 100 no gate), used when
+/// [`AUTO_SENSITIVITY`] is off.
+pub const SENSITIVITY: &str = "voice.sensitivity";
+/// `voice.echo_cancellation`.
+pub const ECHO_CANCELLATION: &str = "voice.echo_cancellation";
+/// `voice.noise_suppression`.
+pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
+/// `voice.enhanced_suppression` (works with [`NOISE_SUPPRESSION`] on).
+pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
+/// `voice.auto_gain`.
+pub const AUTO_GAIN: &str = "voice.auto_gain";
+/// `voice.camera_quality`.
+pub const CAMERA_QUALITY: &str = "voice.camera_quality";
+/// `voice.video_format`: the format video is sent in; `auto` leaves it to
+/// the engine.
+pub const VIDEO_FORMAT: &str = "voice.video_format";
+/// `voice.auto_play_cameras`: cameras in a call play by themselves; off,
+/// each waits for a click.
+pub const AUTO_PLAY_CAMERAS: &str = "voice.auto_play_cameras";
+/// `voice.mirror_camera`: the user sees their own camera as in a mirror;
+/// others see it as it is.
+pub const MIRROR_CAMERA: &str = "voice.mirror_camera";
+/// `voice.graphics_card`: the card the app draws and plays video with, by
+/// its [`crate::graphics::GraphicsCard`] id; empty leaves it to the system.
+/// Applied at the next start.
+pub const GRAPHICS_CARD: &str = "voice.graphics_card";
+/// `voice.call_people`: the call view shows people without video.
+pub const CALL_PEOPLE: &str = "voice.call_people";
+/// `voice.call_self_camera`: it shows the user's own camera.
+pub const CALL_SELF_CAMERA: &str = "voice.call_self_camera";
+/// `voice.call_strip`: the strip with the people without video is open.
+pub const CALL_STRIP: &str = "voice.call_strip";
+/// `voice.call_chat`: the chat is beside the call.
+pub const CALL_CHAT: &str = "voice.call_chat";
+/// `voice.call_chat_width` (pixels).
+pub const CALL_CHAT_WIDTH: &str = "voice.call_chat_width";
+/// `text_images.link_previews`: cards of linked pages.
+pub const LINK_PREVIEWS: &str = "text_images.link_previews";
+/// `text_images.embeds`: video cards.
+pub const EMBEDS: &str = "text_images.embeds";
+/// `text_images.inline_media`: linked images drawn in the chat.
+pub const INLINE_MEDIA: &str = "text_images.inline_media";
+/// `voice.input_mode`: when the microphone sends, [`VOICE_ACTIVITY`] or
+/// [`PUSH_TO_TALK`].
+pub const INPUT_MODE: &str = "voice.input_mode";
+/// [`INPUT_MODE`]: while the user speaks.
+pub const VOICE_ACTIVITY: &str = "voice_activity";
+/// [`INPUT_MODE`]: while the push-to-talk key is down.
+pub const PUSH_TO_TALK: &str = "push_to_talk";
+/// `voice.push_to_talk_key`, as a Windows virtual-key code; 0 is no key.
+pub const PUSH_TO_TALK_KEY: &str = "voice.push_to_talk_key";
+/// `voice.push_to_talk_release_ms`: how long the microphone keeps sending
+/// after the key goes up.
+pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
+/// `voice.mute_key`: with Ctrl+Shift, as a Windows virtual-key code.
+pub const MUTE_KEY: &str = "voice.mute_key";
+/// `voice.deafen_key`: as [`MUTE_KEY`].
+pub const DEAFEN_KEY: &str = "voice.deafen_key";
+/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
+/// no key.
+pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
+/// next start asks for them again. No page shows it.
+pub const KEYS_BOUND: &str = "voice.keys_bound";
+/// `text_images.animate_gifs`: GIFs and stickers play by themselves.
+pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
-/// `notifications.sounds`.
-pub const NOTIFICATION_SOUNDS: &str = "notifications.sounds";
+/// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
+pub const SUPPRESS_EVERYONE: &str = "notifications.suppress_everyone";
+/// `notifications.level`: how much a server without a level of its own may
+/// interrupt.
+pub const NOTIFICATION_LEVEL: &str = "notifications.level";
+/// `notifications.sound_volume` (percent; 100 is the sounds' own level).
+pub const SOUND_VOLUME: &str = "notifications.sound_volume";
+/// `notifications.sound_style`.
+pub const SOUND_STYLE: &str = "notifications.sound_style";
+/// `notifications.sound_message`: the chime of a new message.
+pub const SOUND_MESSAGE: &str = "notifications.sound_message";
+/// `notifications.sound_mention`: the chime of a mention.
+pub const SOUND_MENTION: &str = "notifications.sound_mention";
+/// `notifications.sound_ring`: somebody calls the user.
+pub const SOUND_RING: &str = "notifications.sound_ring";
+/// `notifications.sound_ringback`: the user's own call rings at the others,
+/// or ends without an answer.
+pub const SOUND_RINGBACK: &str = "notifications.sound_ringback";
+/// `notifications.sound_join_leave`: joins, leaves and moves in a call.
+pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
+/// `notifications.sound_mute_deafen`: the user's own mute and deafen.
+pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
+/// `notifications.sound_push_to_talk`: the push-to-talk key opening and
+/// closing the microphone; off at first.
+pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
+/// `notifications.sound_connection`: the call dropping and coming back.
+pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
 pub const FLASH_TASKBAR: &str = "notifications.flash_taskbar";
 /// `notifications.unread_badge`.
 pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 /// `network.allow_plain_loopback` (developer setting NET-2).
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
+/// Whether closing the window keeps the app in the tray.
+pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
+/// Whether menus offer to copy ids.
+pub const DEVELOPER_MODE: &str = "app.developer_mode";
+
+/// `logs.min_level`: the least serious lines the log takes.
+pub const LOG_MIN_LEVEL: &str = "logs.min_level";
+/// `logs.show`: the one level the log view shows, or `all`.
+pub const LOG_SHOW: &str = "logs.show";
+/// `logs.events`: keep the diagnostic event log.
+pub const EVENT_LOG: &str = "logs.events";
 
 const fn def(
     key: &'static str,
@@ -246,8 +398,8 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Network, Notifications, Voice};
-    use SettingKind::{Bool, Choice, Device, Int};
+    use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -260,6 +412,14 @@ pub fn all() -> &'static [SettingDef] {
                 &["colour", "color", "dark", "light"],
             ),
             def(
+                ACCENT,
+                Appearance,
+                Color,
+                text(""),
+                "settings.accent",
+                &["colour", "color", "highlight"],
+            ),
+            def(
                 FONT_SIZE,
                 Appearance,
                 Int { min: 12, max: 20 },
@@ -268,9 +428,17 @@ pub fn all() -> &'static [SettingDef] {
                 &["text", "zoom", "scale"],
             ),
             def(
+                ZOOM,
+                Appearance,
+                Level(ZOOM_LEVELS),
+                SettingValue::Int(DEFAULT_ZOOM),
+                "settings.zoom",
+                &["scale", "size", "bigger", "smaller"],
+            ),
+            def(
                 DENSITY,
                 Appearance,
-                Choice(&["cosy", "compact"]),
+                Choice(&["cosy", "compact", "log"]),
                 text("cosy"),
                 "settings.density",
                 &["compact", "spacing", "messages"],
@@ -298,6 +466,54 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(false),
                 "settings.reduced_motion",
                 &["animation", "motion"],
+            ),
+            def(
+                SYNC_OS_MOTION,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sync_os_motion",
+                &["animation", "system"],
+            ),
+            def(
+                HIGH_CONTRAST,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.high_contrast",
+                &["readable", "contrast"],
+            ),
+            def(
+                LARGE_FONT,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.large_font",
+                &["text", "bigger"],
+            ),
+            def(
+                UNDERLINE_LINKS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.underline_links",
+                &["url", "link"],
+            ),
+            def(
+                SATURATION,
+                Appearance,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(100),
+                "settings.saturation",
+                &["colour", "color", "vivid"],
+            ),
+            def(
+                ROLE_COLORS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.role_colors",
+                &["colour", "names", "usernames"],
             ),
             def(
                 INPUT_DEVICE,
@@ -340,6 +556,233 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "loudness"],
             ),
             def(
+                AUTO_SENSITIVITY,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_sensitivity",
+                &["microphone", "gate", "threshold", "automatic"],
+            ),
+            def(
+                SENSITIVITY,
+                Voice,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(50),
+                "settings.sensitivity",
+                &["microphone", "gate", "threshold"],
+            ),
+            def(
+                ECHO_CANCELLATION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.echo_cancellation",
+                &["microphone", "feedback"],
+            ),
+            def(
+                NOISE_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.noise_suppression",
+                &["microphone", "background"],
+            ),
+            def(
+                ENHANCED_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.enhanced_suppression",
+                &["microphone", "noise", "keyboard", "pets"],
+            ),
+            def(
+                AUTO_GAIN,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_gain",
+                &["microphone", "volume", "automatic"],
+            ),
+            def(
+                CAMERA_QUALITY,
+                Voice,
+                Choice(&["low", "medium", "high", "source"]),
+                text("medium"),
+                "settings.camera_quality",
+                &[
+                    "webcam",
+                    "video",
+                    "resolution",
+                    "360p",
+                    "720p",
+                    "1080p",
+                    "4k",
+                ],
+            ),
+            def(
+                VIDEO_FORMAT,
+                Voice,
+                Choice(&["auto", "vp8", "h264", "vp9"]),
+                text("auto"),
+                "settings.video_format",
+                &["codec", "encoder", "camera"],
+            ),
+            def(
+                AUTO_PLAY_CAMERAS,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_play_cameras",
+                &["webcam", "video", "data"],
+            ),
+            def(
+                MIRROR_CAMERA,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.mirror_camera",
+                &["webcam", "video", "flip"],
+            ),
+            def(
+                GRAPHICS_CARD,
+                Voice,
+                Device,
+                text(""),
+                "settings.graphics_card",
+                &["gpu", "video", "hardware"],
+            ),
+            def(
+                CALL_PEOPLE,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_people",
+                &["call", "participants"],
+            ),
+            def(
+                CALL_SELF_CAMERA,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_self_camera",
+                &["call", "webcam", "own"],
+            ),
+            def(
+                CALL_STRIP,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_strip",
+                &["call", "participants"],
+            ),
+            def(
+                CALL_CHAT,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_chat",
+                &["call", "messages"],
+            ),
+            def(
+                CALL_CHAT_WIDTH,
+                Voice,
+                Int {
+                    min: 240,
+                    max: 1200,
+                },
+                SettingValue::Int(320),
+                "settings.call_chat_width",
+                &["call", "messages"],
+            ),
+            def(
+                LINK_PREVIEWS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.link_previews",
+                &["website", "url", "card"],
+            ),
+            def(
+                EMBEDS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.embeds",
+                &["video", "youtube"],
+            ),
+            def(
+                INLINE_MEDIA,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.inline_media",
+                &["pictures", "photos", "gif"],
+            ),
+            def(
+                ANIMATE_GIFS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.animate_gifs",
+                &["animation", "stickers", "motion", "autoplay"],
+            ),
+            def(
+                INPUT_MODE,
+                Voice,
+                Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
+                text(VOICE_ACTIVITY),
+                "settings.input_mode",
+                &["push to talk", "ptt", "voice activity"],
+            ),
+            def(
+                PUSH_TO_TALK_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.push_to_talk_key",
+                &["ptt", "shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                PUSH_TO_TALK_RELEASE_MS,
+                Voice,
+                Int { min: 0, max: 2000 },
+                SettingValue::Int(20),
+                "settings.push_to_talk_release",
+                &["ptt", "delay"],
+            ),
+            def(
+                MUTE_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x4D),
+                "settings.mute_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DEAFEN_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x44),
+                "settings.deafen_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DISCONNECT_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.disconnect_key",
+                &["shortcut", "hotkey", "hang up", "leave"],
+            ),
+            def(
+                KEYS_BOUND,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.keys_bound",
+                &[],
+            ),
+            def(
                 DESKTOP_NOTIFICATIONS,
                 Notifications,
                 Bool,
@@ -348,12 +791,12 @@ pub fn all() -> &'static [SettingDef] {
                 &["popup", "toast"],
             ),
             def(
-                NOTIFICATION_SOUNDS,
+                NOTIFICATION_LEVEL,
                 Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                "settings.notification_sounds",
-                &["sound", "ping"],
+                Choice(&["all", "mentions", "nothing"]),
+                text("mentions"),
+                "settings.notification_level",
+                &["alerts", "mentions", "quiet", "server"],
             ),
             def(
                 FLASH_TASKBAR,
@@ -364,6 +807,14 @@ pub fn all() -> &'static [SettingDef] {
                 &["taskbar", "blink"],
             ),
             def(
+                SUPPRESS_EVERYONE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.suppress_everyone",
+                &["@everyone", "@here", "mention"],
+            ),
+            def(
                 UNREAD_BADGE,
                 Notifications,
                 Bool,
@@ -372,12 +823,132 @@ pub fn all() -> &'static [SettingDef] {
                 &["badge", "tray", "count"],
             ),
             def(
+                SOUND_VOLUME,
+                Notifications,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(100),
+                "settings.sound_volume",
+                &["loudness"],
+            ),
+            def(
+                SOUND_STYLE,
+                Notifications,
+                Choice(&["modern", "classic"]),
+                text("modern"),
+                "settings.sound_style",
+                &["modern", "classic", "tones"],
+            ),
+            def(
+                SOUND_MESSAGE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_message",
+                &["ping", "chime"],
+            ),
+            def(
+                SOUND_MENTION,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_mention",
+                &["ping", "chime"],
+            ),
+            def(
+                SOUND_RING,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ring",
+                &["call", "ringtone", "phone"],
+            ),
+            def(
+                SOUND_RINGBACK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ringback",
+                &["call", "calling", "phone"],
+            ),
+            def(
+                SOUND_JOIN_LEAVE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_join_leave",
+                &["voice", "call"],
+            ),
+            def(
+                SOUND_MUTE_DEAFEN,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_mute_deafen",
+                &["voice", "microphone"],
+            ),
+            def(
+                SOUND_TALK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.sound_push_to_talk",
+                &["ptt", "voice", "microphone"],
+            ),
+            def(
+                SOUND_CONNECTION,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_connection",
+                &["voice", "call"],
+            ),
+            def(
                 ALLOW_PLAIN_LOOPBACK,
                 Network,
                 Bool,
                 SettingValue::Bool(false),
                 "settings.allow_plain_loopback",
                 &["developer", "http", "localhost"],
+            ),
+            def(
+                LOG_MIN_LEVEL,
+                Logs,
+                Choice(&["debug", "info", "warn", "error"]),
+                text("info"),
+                "settings.log_min_level",
+                &["debug", "verbose", "troubleshoot"],
+            ),
+            def(
+                LOG_SHOW,
+                Logs,
+                Choice(&["all", "info", "warn", "error"]),
+                text("all"),
+                "settings.log_show",
+                &["filter", "errors", "warnings"],
+            ),
+            def(
+                EVENT_LOG,
+                Logs,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.event_log",
+                &["diagnostics", "record", "history"],
+            ),
+            def(
+                CLOSE_TO_TRAY,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.close_to_tray",
+                &["minimize", "quit", "background"],
+            ),
+            def(
+                DEVELOPER_MODE,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.developer_mode",
+                &["copy id", "debug"],
             ),
         ]
     })
@@ -401,8 +972,11 @@ mod tests {
             let prefix = match d.group {
                 SettingGroup::Appearance => "appearance.",
                 SettingGroup::Voice => "voice.",
+                SettingGroup::TextImages => "text_images.",
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
+                SettingGroup::Logs => "logs.",
+                SettingGroup::App => "app.",
             };
             assert!(d.key.starts_with(prefix), "{} is not in its group", d.key);
             assert!(
@@ -435,12 +1009,24 @@ mod tests {
         assert!(size.check(SettingValue::Bool(true)).is_none());
         assert!(size.from_json(&serde_json::json!(1000)).is_none());
         assert!(size.from_json(&serde_json::json!(14.5)).is_none());
+        let zoom = find(ZOOM).unwrap();
+        assert!(zoom.from_json(&serde_json::json!(125)).is_some());
+        for bad in [0, 49, 120, 201] {
+            assert!(zoom.from_json(&serde_json::json!(bad)).is_none(), "{bad}");
+        }
         let theme = find(THEME).unwrap();
         assert!(theme.from_json(&serde_json::json!("hotdog")).is_none());
         assert_eq!(
             theme.from_json(&serde_json::json!("midnight")),
             Some(SettingValue::Text(Arc::from("midnight")))
         );
+        let accent = find(ACCENT).unwrap();
+        for good in ["", "#ff7a45"] {
+            assert!(accent.check(text(good)).is_some(), "{good}");
+        }
+        for bad in ["#FF7A45", "ff7a45", "#ff7a4", "#ff7a4g", "#ff7a45ff", "red"] {
+            assert!(accent.check(text(bad)).is_none(), "{bad}");
+        }
         let mic = find(INPUT_DEVICE).unwrap();
         assert!(
             mic.check(SettingValue::Text(Arc::from("a\u{0}b")))

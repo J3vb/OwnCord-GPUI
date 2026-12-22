@@ -48,6 +48,10 @@ trait Notifications {
     #[zbus(signal)]
     fn action_invoked(&self, id: u32, action_key: String) -> zbus::Result<()>;
 
+    /// Sent before `ActionInvoked`: the leave to take the focus.
+    #[zbus(signal)]
+    fn activation_token(&self, id: u32, activation_token: String) -> zbus::Result<()>;
+
     #[zbus(signal)]
     fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
 }
@@ -107,6 +111,8 @@ impl BusNotifier {
             markup: has("body-markup"),
             actions: has("actions"),
             invoked: proxy.receive_action_invoked().await?,
+            tokens: proxy.receive_activation_token().await?,
+            token: None,
             closed: proxy.receive_notification_closed().await?,
             proxy,
             options,
@@ -144,6 +150,9 @@ struct Worker {
     markup: bool,
     actions: bool,
     invoked: ActionInvokedStream,
+    tokens: ActivationTokenStream,
+    /// The newest activation token and the notice it came for.
+    token: Option<(u32, String)>,
     closed: NotificationClosedStream,
     /// `(tag, id)`, oldest first, at most [`REMEMBERED_NOTICES`].
     shown: Vec<(Arc<str>, u32)>,
@@ -156,14 +165,23 @@ impl Worker {
                 // A server sends ActionInvoked before the NotificationClosed
                 // that follows a click, and zbus fills the two streams in
                 // that order: handle clicks first so the close cannot
-                // forget the notice before its click is reported.
+                // forget the notice before its click is reported. The token
+                // for a click comes before both.
                 biased;
+                Some(signal) = self.tokens.next() => {
+                    if let Ok(args) = signal.args()
+                        && crate::instance::valid_token(&args.activation_token)
+                    {
+                        self.token = Some((args.id, args.activation_token));
+                    }
+                }
                 Some(signal) = self.invoked.next() => {
                     if let Ok(args) = signal.args()
                         && args.action_key == DEFAULT_ACTION
                         && let Some((tag, _)) = self.shown.iter().find(|(_, id)| *id == args.id)
                     {
-                        (self.on_click)(Arc::clone(tag));
+                        let token = self.token.take().filter(|(id, _)| *id == args.id);
+                        (self.on_click)(Arc::clone(tag), token.map(|(_, token)| token));
                     }
                 }
                 Some(signal) = self.closed.next() => {
@@ -199,7 +217,11 @@ impl Worker {
         } else {
             &[]
         };
-        let hints = HashMap::from([("desktop-entry", Value::from(self.options.app_id.as_str()))]);
+        // OwnCord plays its own chime (D-231).
+        let hints = HashMap::from([
+            ("desktop-entry", Value::from(self.options.app_id.as_str())),
+            ("suppress-sound", Value::from(true)),
+        ]);
         let call = self.proxy.notify(
             &self.options.app_name,
             replaces,
@@ -326,6 +348,13 @@ mod tests {
         ) -> zbus::Result<()>;
 
         #[zbus(signal)]
+        async fn activation_token(
+            emitter: &SignalEmitter<'_>,
+            id: u32,
+            activation_token: &str,
+        ) -> zbus::Result<()>;
+
+        #[zbus(signal)]
         async fn notification_closed(
             emitter: &SignalEmitter<'_>,
             id: u32,
@@ -333,11 +362,14 @@ mod tests {
         ) -> zbus::Result<()>;
     }
 
+    /// A clicked tag and the token it came with.
+    type Click = (Arc<str>, Option<String>);
+
     struct Fixture {
         server: zbus::Connection,
         notifier: BusNotifier,
         log: Arc<Mutex<Log>>,
-        clicks: Arc<Mutex<Vec<Arc<str>>>>,
+        clicks: Arc<Mutex<Vec<Click>>>,
         _client: zbus::Connection,
     }
 
@@ -370,7 +402,7 @@ mod tests {
                 app_id: "com.owncord.native".into(),
                 open_label: "Open".into(),
             },
-            Arc::new(move |tag| seen.lock().unwrap().push(tag)),
+            Arc::new(move |tag, token| seen.lock().unwrap().push((tag, token))),
         )
         .await
         .unwrap();
@@ -442,6 +474,12 @@ mod tests {
             .interface::<_, Stub>(PATH)
             .await
             .unwrap();
+        // The token of another notice never goes with this click.
+        for (id, token) in [(2, "for-two"), (1, "for-one"), (2, "not a token")] {
+            Stub::activation_token(iface.signal_emitter(), id, token)
+                .await
+                .unwrap();
+        }
         Stub::action_invoked(iface.signal_emitter(), 99, "default")
             .await
             .unwrap();
@@ -452,9 +490,20 @@ mod tests {
             .await
             .unwrap();
         until(|| !f.clicks.lock().unwrap().is_empty()).await;
+        Stub::activation_token(iface.signal_emitter(), 2, "for-two")
+            .await
+            .unwrap();
+        Stub::action_invoked(iface.signal_emitter(), 2, "default")
+            .await
+            .unwrap();
+        until(|| f.clicks.lock().unwrap().len() == 2).await;
         assert!(f.notifier.withdraw("s/1".into()));
         until(|| !f.log.lock().unwrap().closed.is_empty()).await;
-        assert_eq!(*f.clicks.lock().unwrap(), [Arc::<str>::from("s/2")]);
+        let two = Arc::<str>::from("s/2");
+        assert_eq!(
+            *f.clicks.lock().unwrap(),
+            [(Arc::clone(&two), None), (two, Some("for-two".into()))]
+        );
         assert_eq!(f.log.lock().unwrap().closed, [1]);
     }
 

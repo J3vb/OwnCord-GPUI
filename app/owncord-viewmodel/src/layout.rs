@@ -1,0 +1,267 @@
+//! `Layout`: how the user left the window (D-233): where it stood, whether
+//! the member list was hidden and, by server key, the folded sidebar groups
+//! and the open DM tabs. Saved at each change and read back at the next start.
+//!
+//! What a folded group still shows is ported from J3vb/OwnCord
+//! `Client/src/features/channels/channelRowModel.ts`
+//! (`rowVisibleWhenCollapsed`; AGPL-3.0).
+
+use std::sync::Arc;
+
+use owncord_client::layout::{LayoutFile, LayoutSink, WindowPlace};
+use owncord_client::types::{ChannelId, ChannelKind, UserId};
+
+use crate::channel_tree::GroupKey;
+
+/// The saved layout of every server.
+#[derive(Default)]
+pub struct Layout {
+    file: LayoutFile,
+    sink: Option<Arc<dyn LayoutSink>>,
+}
+
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layout")
+            .field("servers", &self.file.servers.len())
+            .field("saved", &self.sink.is_some())
+            .finish()
+    }
+}
+
+impl Layout {
+    /// The layout in `file`, saved through `sink`.
+    #[must_use]
+    pub fn new(file: LayoutFile, sink: Option<Arc<dyn LayoutSink>>) -> Self {
+        Self { file, sink }
+    }
+
+    /// Whether the group `key` of `server` is folded.
+    #[must_use]
+    pub fn folded(&self, server: &str, key: &GroupKey) -> bool {
+        let Some(saved) = self.file.servers.get(server) else {
+            return false;
+        };
+        !saved.folded.is_empty() && key.id().is_some_and(|id| saved.folded.contains(&*id))
+    }
+
+    /// Folds or unfolds groups of `server`; a group without a header does
+    /// not fold. Returns whether anything changed.
+    pub fn set_folded<'a>(
+        &mut self,
+        server: &str,
+        keys: impl IntoIterator<Item = &'a GroupKey>,
+        folded: bool,
+    ) -> bool {
+        let mut next = self.file.clone();
+        let saved = next.servers.entry(server.to_owned()).or_default();
+        for id in keys.into_iter().filter_map(GroupKey::id) {
+            if folded {
+                saved.folded.insert(id.into_owned());
+            } else {
+                saved.folded.remove(&*id);
+            }
+        }
+        next.servers.retain(|_, s| *s != Default::default());
+        self.replace(next)
+    }
+
+    /// Where the window stood, once it was placed.
+    #[must_use]
+    pub fn window(&self) -> Option<WindowPlace> {
+        self.file.window
+    }
+
+    /// The window stands at `place` now. Returns whether anything changed.
+    pub fn set_window(&mut self, place: WindowPlace) -> bool {
+        if self.file.window == Some(place) {
+            return false;
+        }
+        let mut next = self.file.clone();
+        next.window = Some(place);
+        self.replace(next)
+    }
+
+    /// Whether the user hid the member list.
+    #[must_use]
+    pub fn members_hidden(&self) -> bool {
+        self.file.members_hidden
+    }
+
+    /// The user hid the member list, or shows it. Returns whether anything
+    /// changed.
+    pub fn set_members_hidden(&mut self, hidden: bool) -> bool {
+        if self.file.members_hidden == hidden {
+            return false;
+        }
+        let mut next = self.file.clone();
+        next.members_hidden = hidden;
+        self.replace(next)
+    }
+
+    /// The DM tabs `user` had on `server`, newest first; none while the
+    /// saved ones are another account's.
+    #[must_use]
+    pub fn dm_tabs(&self, server: &str, user: UserId) -> Vec<ChannelId> {
+        let saved = self.file.servers.get(server);
+        let saved = saved.filter(|s| s.dm_user == Some(user.get()));
+        let ids = saved.map_or(&[][..], |s| &s.dm_tabs);
+        ids.iter().filter_map(|id| ChannelId::new(*id)).collect()
+    }
+
+    /// Keeps `tabs` as `user`'s on `server`. Returns whether anything
+    /// changed.
+    pub fn set_dm_tabs(&mut self, server: &str, user: UserId, tabs: &[ChannelId]) -> bool {
+        let owner = (!tabs.is_empty()).then(|| user.get());
+        let saved = self.file.servers.get(server);
+        let same = saved.map_or(tabs.is_empty(), |s| {
+            s.dm_user == owner && s.dm_tabs.iter().copied().eq(tabs.iter().map(|c| c.get()))
+        });
+        if same {
+            return false;
+        }
+        let mut next = self.file.clone();
+        let saved = next.servers.entry(server.to_owned()).or_default();
+        saved.dm_tabs = tabs.iter().map(|c| c.get()).collect();
+        saved.dm_user = owner;
+        next.servers.retain(|_, s| *s != Default::default());
+        self.replace(next)
+    }
+
+    /// Takes over `next` and saves it, unless nothing changed or it would
+    /// not fit the file.
+    fn replace(&mut self, next: LayoutFile) -> bool {
+        if next == self.file || !next.within_bounds() {
+            return false;
+        }
+        self.file = next;
+        if let Some(sink) = &self.sink {
+            sink.layout_changed(&self.file);
+        }
+        true
+    }
+}
+
+/// What decides whether a channel shows under its folded header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldedRow {
+    /// The channel's kind.
+    pub kind: ChannelKind,
+    /// The main pane shows it.
+    pub open: bool,
+    /// It has unread messages.
+    pub unread: bool,
+    /// Its unread mentions.
+    pub mentions: u32,
+    /// The user muted it.
+    pub muted: bool,
+    /// Someone is in it (a voice channel), the user included.
+    pub occupied: bool,
+}
+
+impl FoldedRow {
+    /// Whether it still shows: the open channel, any mention, unread
+    /// messages the user did not mute, and a call with people in it.
+    #[must_use]
+    pub fn shows(self) -> bool {
+        self.open
+            || self.mentions > 0
+            || if self.kind == ChannelKind::Voice {
+                self.occupied
+            } else {
+                self.unread && !self.muted
+            }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use owncord_client::types::CategoryId;
+
+    use super::*;
+
+    const HOME: &str = "chat.example";
+
+    fn cat(n: i64) -> GroupKey {
+        GroupKey::Category(CategoryId::new(n).unwrap())
+    }
+
+    #[test]
+    fn folds_are_kept_per_server_and_only_a_change_is_saved() {
+        #[derive(Default)]
+        struct Saved(Mutex<Vec<LayoutFile>>);
+        impl LayoutSink for Saved {
+            fn layout_changed(&self, file: &LayoutFile) {
+                self.0.lock().unwrap().push(file.clone());
+            }
+        }
+        let saved = Arc::new(Saved::default());
+        let mut l = Layout::new(LayoutFile::default(), Some(Arc::clone(&saved) as _));
+        let named = GroupKey::Named("cat:1".into());
+        assert!(l.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], true));
+        assert!(l.folded(HOME, &cat(1)) && l.folded(HOME, &GroupKey::VoiceFallback));
+        assert!(!l.folded(HOME, &named), "a name is not an id");
+        assert!(!l.folded("other.example", &cat(1)));
+        assert!(!l.set_folded(HOME, [&cat(1)], true));
+        assert!(!l.set_folded(HOME, [&GroupKey::Uncategorized], true));
+
+        // The next start.
+        let last = saved.0.lock().unwrap().last().cloned().unwrap();
+        let mut again = Layout::new(last, None);
+        assert!(again.folded(HOME, &cat(1)));
+        assert!(again.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], false));
+        assert!(again.file.servers.is_empty(), "nothing is left behind");
+        assert_eq!(saved.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_folded_group_keeps_what_needs_the_user() {
+        let quiet = FoldedRow {
+            kind: ChannelKind::Text,
+            open: false,
+            unread: false,
+            mentions: 0,
+            muted: false,
+            occupied: false,
+        };
+        assert!(!quiet.shows());
+        assert!(
+            FoldedRow {
+                open: true,
+                ..quiet
+            }
+            .shows()
+        );
+        let unread = FoldedRow {
+            unread: true,
+            ..quiet
+        };
+        assert!(unread.shows());
+        let muted = FoldedRow {
+            muted: true,
+            ..unread
+        };
+        assert!(!muted.shows());
+        assert!(
+            FoldedRow {
+                mentions: 1,
+                ..muted
+            }
+            .shows()
+        );
+        let voice = FoldedRow {
+            kind: ChannelKind::Voice,
+            ..unread
+        };
+        assert!(!voice.shows(), "a voice row draws no plain unread");
+        assert!(
+            FoldedRow {
+                occupied: true,
+                ..voice
+            }
+            .shows()
+        );
+    }
+}

@@ -1,26 +1,32 @@
 //! The voice panel (UI-11, layout D): above the user bar while a call is
 //! held or joining. Row 1 the connection state and the call timer, row 2
 //! the channel name, the Secured chip and the ping, row 3 camera, screen
-//! share, music and leave. Its own view, so the once-a-second timer redraws
-//! only the panel.
+//! share, music and leave. Below 900 px, where the sidebar is hidden, the
+//! call is a strip in the bottom bar instead (UI-10). Each is its own view,
+//! so the once-a-second timer redraws only that.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
+use owncord_client::types::CameraState;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_call_timer};
 
+use super::connection_card::ConnectionCard;
+use super::ping::quality_look;
 use crate::ChatActions;
 
-/// How row 3 shows the buttons of features not built yet (camera, screen
-/// share, music). The owner picked dimmed (`docs/design.md` UI-11); this
+/// How row 3 shows the buttons of features not built yet (screen share,
+/// music). The owner picked dimmed (`docs/design.md` UI-11); this
 /// one switch changes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnbuiltButtons {
@@ -61,14 +67,35 @@ pub enum PhaseTone {
 }
 
 /// What the panel shows apart from the timer, to redraw only on change.
-type Shown = Option<(VoicePanel, Option<Arc<str>>)>;
+type Shown = Option<(VoicePanel, Option<Arc<str>>, CameraState, bool)>;
+
+/// The camera button: what a press does, and its arrow.
+type CameraButton = (super::call::Press, super::call::Piece);
+
+/// How the held call is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallLook {
+    /// The sidebar's three rows (UI-11).
+    Panel,
+    /// The narrow layout's one line in the bottom bar (UI-10): state dot,
+    /// channel, lock, timer, leave.
+    Strip,
+}
 
 /// The panel view.
 pub struct VoicePanelView {
+    look: CallLook,
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     tick: Option<Task<()>>,
     shown: Shown,
+    /// The connection card (UI-66), while it is open.
+    card: Option<Entity<ConnectionCard>>,
+    /// Where the ping was painted: a press on it is not one outside the card.
+    ping_at: Rc<Cell<Bounds<Pixels>>>,
+    /// Presses the camera button, and draws its arrow; `None` without calls
+    /// with video.
+    camera: Option<CameraButton>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -81,13 +108,16 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
                 ..p
             },
             call.channel_name(),
+            call.camera(),
+            call.held(),
         )
     })
 }
 
 impl VoicePanelView {
-    /// The panel over `models`; leave goes to `chat`.
+    /// The call of `models` drawn as `look`; leave goes to `chat`.
     pub fn new(
+        look: CallLook,
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
         cx: &mut Context<Self>,
@@ -98,18 +128,110 @@ impl VoicePanelView {
         let subs = vec![cx.observe(&voice, |this: &mut Self, _, cx| {
             let now = shown(&this.models, cx);
             if now != this.shown {
+                if now.is_none() {
+                    this.card = None;
+                }
                 this.shown = now;
                 cx.notify();
             }
         })];
         let shown = shown(&models, cx);
         Self {
+            look,
             models,
             chat,
             tick: None,
             shown,
+            card: None,
+            ping_at: Rc::default(),
+            camera: None,
             _subscriptions: subs,
         }
+    }
+
+    /// Opens the connection card, or closes it.
+    fn toggle_card(&mut self, cx: &mut Context<Self>) {
+        if !self.close_card(cx) {
+            let models = self.models.clone();
+            self.card = Some(cx.new(|cx| ConnectionCard::new(models, cx)));
+            cx.notify();
+        }
+    }
+
+    /// Closes the connection card; false when it is not open.
+    pub(crate) fn close_card(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.card.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The ping of the call, which opens the connection card.
+    fn ping(&self, ms: u32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let ping = self.models.read(cx).voice.read(cx).ping();
+        let color = ping.map_or(t.colors.green, |p| quality_look(p.quality, cx).0);
+        let (at, hover) = (Rc::clone(&self.ping_at), t.colors.bg_hover);
+        div()
+            .id("voice-ping")
+            .debug_selector(|| "voice-ping".into())
+            .relative()
+            .flex_none()
+            .px(px(4.))
+            .mr(px(-4.))
+            .rounded(t.radius.sm)
+            .text_size(t.text.sm)
+            .text_color(color)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_card(cx)))
+            .when(self.card.is_none(), |d| {
+                d.tooltip(tooltip(Text::new(Key::LinkOpen).resolve()))
+            })
+            .child(
+                Text::new(Key::VoicePing)
+                    .arg("ms", ms.to_string())
+                    .resolve(),
+            )
+            .child(
+                canvas(move |b, _, _| at.set(b), |_, (), _, _| {})
+                    .absolute()
+                    .size_full()
+                    .inset_0(),
+            )
+    }
+
+    /// The card, over the panel's top left corner.
+    fn card(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let card = self.card.clone()?;
+        let at = Rc::clone(&self.ping_at);
+        let me = cx.entity().downgrade();
+        let shown = div()
+            .on_mouse_down_out(move |ev, _, cx| {
+                if !at.get().contains(&ev.position) {
+                    drop(me.update(cx, |p, cx| p.close_card(cx)));
+                }
+            })
+            .child(card);
+        let anchored = anchored()
+            .anchor(Anchor::BottomLeft)
+            .offset(point(px(0.), px(-8.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(shown);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(deferred(anchored).with_priority(1)),
+        )
+    }
+
+    /// Shows the camera button.
+    pub(crate) fn set_camera_button(&mut self, camera: CameraButton, cx: &mut Context<Self>) {
+        self.camera = Some(camera);
+        cx.notify();
     }
 
     /// The panel's content now (tests).
@@ -138,9 +260,116 @@ impl VoicePanelView {
             .map(|n| SharedString::from(n.to_string()))
             .unwrap_or_default()
     }
+
+    /// The strip: what the panel says in words is the dot's colour and the
+    /// tooltip.
+    fn strip(&self, panel: &VoicePanel, cx: &App) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let (key, tone) = phase_text(panel.phase);
+        let (chat, session) = (Rc::clone(&self.chat), panel.session);
+        div()
+            .id("voice-strip")
+            .debug_selector(|| "voice-strip".into())
+            .h_full()
+            .max_w(px(280.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .pl(px(10.))
+            .pr(px(4.))
+            .rounded(t.radius.lg)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .text_size(t.text.sm)
+            .child(
+                div()
+                    .id("voice-strip-state")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .tooltip(tooltip(Text::new(key).resolve()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(tone_color(tone, cx)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(self.channel_name(cx)),
+                    )
+                    .when(panel.secured, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "voice-strip-secured".into())
+                                .flex_none()
+                                .text_color(c.green)
+                                .child(icon(IconName::Lock).size(px(12.))),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "voice-strip-timer".into())
+                    .flex_none()
+                    .text_color(c.text_muted)
+                    .child(format_call_timer(panel.elapsed)),
+            )
+            .child(
+                div()
+                    .id("voice-strip-leave")
+                    .debug_selector(|| "voice-strip-leave".into())
+                    .flex_none()
+                    .size(px(28.))
+                    .rounded(t.radius.md)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(c.danger_fill)
+                    .text_color(c.on_fill)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(c.danger_fill_hover))
+                    .tooltip(tooltip(Text::new(Key::VoiceLeave).resolve()))
+                    .on_click(move |_, _, cx| chat.leave_voice(session, cx))
+                    .child(icon(IconName::PhoneOff).size(px(15.))),
+            )
+    }
 }
 
-fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
+/// The green "Secured" mark of a call whose media is encrypted.
+pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(6.))
+        .h(px(18.))
+        .rounded_full()
+        .border_1()
+        .border_color(c.green.opacity(0.6))
+        .text_size(t.text.xs)
+        .text_color(c.green)
+        .child(icon(IconName::Lock).size(px(11.)))
+        .child(Text::new(Key::VoiceSecured).resolve())
+        .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve()))
+}
+
+pub(super) fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
     let c = Theme::of(cx).colors;
     match tone {
         PhaseTone::Neutral => c.text_muted,
@@ -194,21 +423,59 @@ impl Render for VoicePanelView {
             .flex_none();
         let Some(panel) = self.panel(cx) else {
             self.tick = None;
-            return slot;
+            return slot.into_any_element();
         };
         self.schedule_tick(panel.elapsed, cx);
+        if self.look == CallLook::Strip {
+            return self.strip(&panel, cx).into_any_element();
+        }
         let t = *Theme::of(cx);
         let c = t.colors;
         let (key, tone) = phase_text(panel.phase);
         let tone = tone_color(tone, cx);
         let name = self.channel_name(cx);
         let unbuilt = [
-            ("voice-camera", IconName::Video, Key::VoiceCamera),
             ("voice-screen", IconName::Monitor, Key::VoiceScreenShare),
             ("voice-music", IconName::Music, Key::VoiceMusic),
         ];
         let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
         let mut buttons: Vec<AnyElement> = Vec::new();
+        if let Some((press, arrow)) = self.camera.clone() {
+            let call = self.models.read(cx).voice.read(cx);
+            let (on, held) = (call.camera() != CameraState::Off, call.held());
+            let label = if on {
+                Key::CallCameraOff
+            } else {
+                Key::CallCameraOn
+            };
+            let (fill, ink) = if on {
+                (c.accent, c.on_accent)
+            } else {
+                (c.bg_input, c.interactive_normal)
+            };
+            let button = panel_button("voice-camera", IconName::Video, Key::VoiceCamera, false, cx)
+                .border_0()
+                .bg(fill)
+                .text_color(ink)
+                .when(held, |d| d.cursor_pointer())
+                .tooltip(tooltip(Text::new(label).resolve()))
+                .on_click(move |_, window, cx| press(window, cx));
+            buttons.push(
+                div()
+                    .flex_1()
+                    .min_w(px(52.))
+                    .flex()
+                    .items_center()
+                    .rounded(t.radius.md)
+                    .bg(fill)
+                    .text_color(ink)
+                    .when(!held, |d| d.opacity(0.4))
+                    .child(button)
+                    .child(div().w(px(1.)).h(px(18.)).bg(ink.opacity(0.3)))
+                    .child(arrow())
+                    .into_any_element(),
+            );
+        }
         if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
             for (id, glyph, label) in unbuilt {
                 buttons.push(
@@ -307,43 +574,14 @@ impl Render for VoicePanelView {
                             .child(name),
                     )
                     .when(panel.secured, |d| {
-                        d.child(
-                            div()
-                                .id("voice-secured")
-                                .debug_selector(|| "voice-secured".into())
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .px(px(6.))
-                                .h(px(18.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(c.green.opacity(0.6))
-                                .text_size(t.text.xs)
-                                .text_color(c.green)
-                                .child(icon(IconName::Lock).size(px(11.)))
-                                .child(Text::new(Key::VoiceSecured).resolve())
-                                .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve())),
-                        )
+                        d.child(secured_chip("voice-secured", cx))
                     })
                     .child(div().flex_1())
-                    .when_some(panel.ping_ms, |d, ms| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "voice-ping".into())
-                                .flex_none()
-                                .text_size(t.text.sm)
-                                .text_color(c.green)
-                                .child(
-                                    Text::new(Key::VoicePing)
-                                        .arg("ms", ms.to_string())
-                                        .resolve(),
-                                ),
-                        )
-                    }),
+                    .when_some(panel.ping_ms, |d, ms| d.child(self.ping(ms, cx))),
             )
             .child(div().flex().gap(t.space.s2).children(buttons))
+            .children(self.card(cx))
+            .into_any_element()
     }
 }
 

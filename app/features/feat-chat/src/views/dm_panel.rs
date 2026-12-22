@@ -1,6 +1,6 @@
-//! The Direct panel (design UI-12): its Chats, People and Requests tabs and
-//! the Chats list. The People tab is in `super::dm_people`, the Requests tab
-//! in `super::dm_requests`.
+//! The Direct panel (design UI-12): its frame and its three tabs, whose
+//! bodies are in `super::dm_rows`, `super::dm_people` and
+//! `super::dm_requests`.
 
 use std::rc::Rc;
 
@@ -8,16 +8,17 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
-use super::dm_bar::{count_pill, probe, sub_line};
-use super::dm_data::{ChatLine, PANEL_H, PANEL_W};
+use super::dm_bar::{count_pill, probe};
+use super::dm_data::Pill;
+use super::dm_data::{PANEL_H, PANEL_W};
 use super::dm_people::Person;
 use super::dm_requests::RequestLine;
+use super::dm_rows::Chats;
 
 impl DirectDock {
     /// One of the panel's two tabs, underlined while it is the one shown.
@@ -79,7 +80,7 @@ impl DirectDock {
                         .ml(px(-6.))
                         .child(count_pill(
                             u32::try_from(waiting).unwrap_or(u32::MAX),
-                            false,
+                            Pill::Unread,
                             cx,
                         )),
                 )
@@ -108,15 +109,14 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The Direct panel: the session's chats, most recent first, or its
-    /// people.
+    /// The Direct panel with the body of its tab.
     #[allow(
         clippy::too_many_arguments,
         reason = "one call site: the dock's render"
     )]
     pub(super) fn panel(
         &self,
-        lines: &[ChatLine],
+        chats: &Chats,
         people: &[Person],
         requests: &[RequestLine],
         waiting: usize,
@@ -126,71 +126,6 @@ impl DirectDock {
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let rows = lines.iter().enumerate().map(|(i, line)| {
-            let id = line.id;
-            let row = div()
-                .id(("direct-row", i))
-                .debug_selector(move || format!("direct-row-{i}"))
-                .flex_none()
-                .h(px(56.))
-                .px(t.space.s2)
-                .flex()
-                .items_center()
-                .gap(t.space.s3)
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_chat(id, Self::narrow(window), cx);
-                }))
-                .child(
-                    Avatar::new(line.avatar_name.clone(), px(36.))
-                        .status(line.status, c.bg_secondary),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space.s2)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(t.text.md)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.header_primary)
-                                        .child(line.title.clone()),
-                                )
-                                .when_some(line.time.clone(), |d, time| {
-                                    d.child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(t.text.xs)
-                                            .text_color(c.text_muted)
-                                            .child(time),
-                                    )
-                                }),
-                        )
-                        .child(sub_line(line, cx)),
-                )
-                .when(line.count > 0, |d| {
-                    d.child(count_pill(line.count, line.mentions > 0, cx))
-                });
-            // A right click on a row: its DM's menu (D-133).
-            let (models, shell) = (self.models.clone(), self.shell.clone());
-            owncord_ui::kit::context_menu(row, move |cx| {
-                super::group_dm::dm_menu_items(&models, &shell, id, cx)
-            })
-            .into_any_element()
-        });
-        let rows: Vec<_> = rows.collect();
         div()
             .id("direct-panel")
             .debug_selector(|| "direct-panel".into())
@@ -236,30 +171,8 @@ impl DirectDock {
                     d.child(self.people_body(people, cx))
                 } else if tab == DirectTab::Requests {
                     d.child(self.requests_body(requests, cx))
-                } else if lines.is_empty() {
-                    d.child(
-                        div()
-                            .debug_selector(|| "direct-empty".into())
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(t.text.md)
-                            .text_color(c.text_muted)
-                            .child(Text::new(Key::DmEmpty).resolve()),
-                    )
                 } else {
-                    d.child(
-                        div()
-                            .id("direct-list")
-                            .flex_1()
-                            .min_h_0()
-                            .p(t.space.s2)
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .children(rows),
-                    )
+                    d.child(self.chats_body(chats, cx))
                 }
             })
             .into_any_element()

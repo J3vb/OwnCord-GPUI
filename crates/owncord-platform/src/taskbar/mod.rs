@@ -17,7 +17,11 @@ pub use windows::set_overlay;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeWindow {
     /// A Win32 window handle (`HWND`), as an integer.
+    #[cfg(not(target_os = "linux"))]
     Win32(isize),
+    /// An X11 window id.
+    #[cfg(target_os = "linux")]
+    X11(u32),
 }
 
 /// Why the badge was not drawn.

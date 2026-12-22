@@ -70,7 +70,7 @@ impl Task {
                     auto_archive_minutes,
                     ..ThreadUpdate::new(thread)
                 };
-                write(live, Some(request), &frame).then_some(Waits::ThreadReply)
+                write(live, Some(request), &frame).then_some(Waits::Reply)
             }
             ThreadAction::Delete { thread } => {
                 let frame = ThreadDelete { thread_id: thread };
@@ -81,7 +81,7 @@ impl Task {
                     thread_id: thread,
                     follow,
                 };
-                write(live, Some(request), &frame).then_some(Waits::ThreadReply)
+                write(live, Some(request), &frame).then_some(Waits::Reply)
             }
         };
         match waits {

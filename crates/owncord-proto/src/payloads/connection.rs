@@ -161,10 +161,11 @@ pub struct VideoBitrateCap {
     pub max_video_bitrate: u64,
 }
 
-/// Server default notification level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An admin's default notification level, for the server or one channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NotificationLevel {
     /// `""`: no default set.
+    #[default]
     Unset,
     /// `"all"`.
     All,

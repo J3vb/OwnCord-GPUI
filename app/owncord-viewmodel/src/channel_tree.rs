@@ -8,16 +8,23 @@
 //! categories in order of their first channel. Inside a group channels are
 //! sorted by (position, id), text-like before voice.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::identity::Shield;
 use owncord_client::types::{
-    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId,
+    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId, VoiceRoom,
 };
+
+use crate::sidebar_pins::SidebarPins;
 
 /// What a group is keyed by (stable across renames).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKey {
+    /// The channels the viewer pinned, drawn first (D-239). Only in
+    /// [`ChannelTree::sidebar`]: no channel belongs to it.
+    Pinned,
     /// Text channels with no category: drawn first, without a header.
     Uncategorized,
     /// Voice channels with no category: the synthetic "Voice" group.
@@ -28,13 +35,28 @@ pub enum GroupKey {
     Named(Arc<str>),
 }
 
+impl GroupKey {
+    /// The id a folded group is saved under; `None` for the group without a
+    /// header, which does not fold.
+    #[must_use]
+    pub fn id(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Uncategorized => None,
+            Self::Pinned => Some("pinned".into()),
+            Self::VoiceFallback => Some("voice".into()),
+            Self::Category(id) => Some(format!("cat:{id}").into()),
+            Self::Named(name) => Some(format!("name:{name}").into()),
+        }
+    }
+}
+
 /// One group of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelGroup {
     /// The key.
     pub key: GroupKey,
-    /// The category name as the server sent it; `None` for the two
-    /// synthetic groups (the UI labels the voice group itself).
+    /// The category name as the server sent it; `None` for the synthetic
+    /// groups (the UI labels the pinned and the voice group itself).
     pub name: Option<Arc<str>>,
     /// The channels, in sidebar order.
     pub channels: Vec<Arc<ChannelRow>>,
@@ -49,6 +71,33 @@ pub struct VoiceParticipant {
     pub name: Arc<str>,
     /// Speaking now (the speaking ring).
     pub speaking: bool,
+    /// Their camera is on.
+    pub camera: bool,
+    /// They share their screen.
+    pub live: bool,
+    /// Muted or deafened; `None` for neither.
+    pub silence: Option<Silence>,
+    /// How far their identity is trusted, in the user's own call.
+    pub shield: Option<Shield>,
+}
+
+/// A participant's mute or deafen as their row shows it (UI-56): one icon,
+/// a deafen before a mute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Silence {
+    /// The deafen icon, not the mute one.
+    pub deafened: bool,
+    /// What a moderator did: the icon is red and says so.
+    pub by_moderator: Option<ModeratorAct>,
+}
+
+/// What a moderator took from a participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeratorAct {
+    /// Their microphone.
+    Muted,
+    /// Their hearing too.
+    Deafened,
 }
 
 /// The channel tree of one session.
@@ -58,10 +107,19 @@ pub struct ChannelTree {
     channels: Arc<[Arc<ChannelRow>]>,
     groups: Vec<ChannelGroup>,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
+    rooms: Arc<[VoiceRoom]>,
 }
 
 fn is_text_like(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
+}
+
+fn text_ids<'a>(groups: impl Iterator<Item = &'a ChannelGroup>) -> Vec<ChannelId> {
+    groups
+        .flat_map(|g| g.channels.iter())
+        .filter(|c| is_text_like(c.kind))
+        .map(|c| c.id)
+        .collect()
 }
 
 fn shown(kind: ChannelKind) -> bool {
@@ -95,7 +153,8 @@ pub fn group_channels(channels: &[Arc<ChannelRow>]) -> Vec<ChannelGroup> {
             Some(&i) => i,
             None => {
                 let (rank, pos, name) = match &key {
-                    GroupKey::Uncategorized => (0, 0, None),
+                    // `key_of` files nothing under the pinned group.
+                    GroupKey::Pinned | GroupKey::Uncategorized => (0, 0, None),
                     GroupKey::VoiceFallback => (1, 0, None),
                     GroupKey::Category(_) => (
                         2,
@@ -159,9 +218,46 @@ impl ChannelTree {
         self.session
     }
 
-    /// The groups, in sidebar order.
+    /// The groups in their own order, whatever the viewer pinned.
     pub fn groups(&self) -> &[ChannelGroup] {
         &self.groups
+    }
+
+    /// The groups as the sidebar draws them: the pinned channels first, in
+    /// pin order, and out of the groups they came from. A pin this tree
+    /// does not have (a DM, a channel out of reach) is skipped, and without
+    /// any left there is no pinned group. A category keeps its header when
+    /// all of its channels are pinned.
+    pub fn sidebar(&self, pins: &SidebarPins) -> Cow<'_, [ChannelGroup]> {
+        let order = self.session.map_or(&[][..], |s| pins.channels(s));
+        let all = || self.groups.iter().flat_map(|g| &g.channels);
+        let mut pinned: Vec<Arc<ChannelRow>> = Vec::new();
+        for id in order {
+            if let Some(c) = all().find(|c| c.id == *id) {
+                pinned.push(Arc::clone(c));
+            }
+        }
+        if pinned.is_empty() {
+            return Cow::Borrowed(&self.groups);
+        }
+        let first = ChannelGroup {
+            key: GroupKey::Pinned,
+            name: None,
+            channels: pinned,
+        };
+        let rest = self.groups.iter().map(|g| ChannelGroup {
+            key: g.key.clone(),
+            name: g.name.clone(),
+            channels: g
+                .channels
+                .iter()
+                .filter(|c| !order.contains(&c.id))
+                .cloned()
+                .collect(),
+        });
+        // The group without a header is only its channels.
+        let rest = rest.filter(|g| g.key != GroupKey::Uncategorized || !g.channels.is_empty());
+        Cow::Owned(std::iter::once(first).chain(rest).collect())
     }
 
     /// A channel by id.
@@ -169,26 +265,36 @@ impl ChannelTree {
         self.channels.iter().find(|c| c.id == id)
     }
 
-    /// Text-like channels in sidebar order (keyboard navigation and the
-    /// channel opened after sign-in).
-    pub fn text_channels(&self) -> Vec<ChannelId> {
-        self.groups
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| is_text_like(c.kind))
-            .map(|c| c.id)
-            .collect()
+    /// Whether the server lets the viewer post in some channel: then no
+    /// timeout and no new-member wait holds them.
+    pub fn may_post_somewhere(&self) -> bool {
+        self.channels.iter().any(|c| c.can_send == Some(true))
     }
 
-    /// The first text-like channel in sidebar order.
+    /// The text-like channels, in the order of [`Self::groups`].
+    pub fn text_channels(&self) -> Vec<ChannelId> {
+        text_ids(self.groups.iter())
+    }
+
+    /// The channel opened after sign-in: the first text-like one, whatever
+    /// the viewer pinned.
     pub fn first_text_channel(&self) -> Option<ChannelId> {
         self.text_channels().first().copied()
     }
 
     /// The text channel `step` places after (or before, when negative)
-    /// `from` in sidebar order, wrapping around.
-    pub fn step_text_channel(&self, from: Option<ChannelId>, step: isize) -> Option<ChannelId> {
-        let list = self.text_channels();
+    /// `from` in the order of [`Self::sidebar`], wrapping around and passing
+    /// over the groups `folded` names. A `from` that is passed over steps
+    /// from the edge.
+    pub fn step_text_channel(
+        &self,
+        from: Option<ChannelId>,
+        step: isize,
+        pins: &SidebarPins,
+        folded: impl Fn(&GroupKey) -> bool,
+    ) -> Option<ChannelId> {
+        let groups = self.sidebar(pins);
+        let list = text_ids(groups.iter().filter(|g| !folded(&g.key)));
         let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
         let here = from
             .and_then(|f| list.iter().position(|c| *c == f))
@@ -209,11 +315,38 @@ impl ChannelTree {
         self.voice.get(&channel).map_or(&[], |v| v)
     }
 
+    /// The running session of a voice channel: its start and status line.
+    pub fn voice_room(&self, channel: ChannelId) -> Option<&VoiceRoom> {
+        self.rooms.iter().find(|r| r.channel == channel)
+    }
+
+    /// Replaces the voice channels' running sessions. Returns whether
+    /// anything changed.
+    pub fn set_voice_rooms(&mut self, rooms: Arc<[VoiceRoom]>) -> bool {
+        let changed = self.rooms != rooms;
+        self.rooms = rooms;
+        changed
+    }
+
+    /// The name of `user` as the tree lists them in voice.
+    pub fn participant_name(&self, user: UserId) -> Option<&Arc<str>> {
+        let mut everyone = self.voice.values().flat_map(|v| v.iter());
+        everyone.find(|p| p.user == user).map(|p| &p.name)
+    }
+
     /// Everyone in a voice channel (the member list's speaker).
     pub fn voice_users(&self) -> std::collections::HashSet<UserId> {
         self.voice
             .values()
             .flat_map(|v| v.iter().map(|p| p.user))
+            .collect()
+    }
+
+    /// The voice channel each person in voice is in.
+    pub fn voice_places(&self) -> HashMap<UserId, ChannelId> {
+        self.voice
+            .iter()
+            .flat_map(|(channel, v)| v.iter().map(|p| (p.user, *channel)))
             .collect()
     }
 
@@ -298,7 +431,7 @@ impl ChannelTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::Rev;
+    use owncord_client::types::{NotificationLevel, Rev, ServerPolicies};
 
     pub(crate) fn row(
         id: i64,
@@ -317,12 +450,18 @@ mod tests {
             position: pos,
             topic: None,
             can_send: None,
+            can_attach: None,
+            can_bypass_slow_mode: None,
+            slow_mode: 0,
+            text_chat: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            voice: owncord_client::types::VoiceRules::default(),
             nsfw: false,
             private: false,
             nsfw_acknowledged: false,
+            notification_default: NotificationLevel::Unset,
         })
     }
 
@@ -363,6 +502,78 @@ mod tests {
         assert_eq!(g[1].key, GroupKey::VoiceFallback);
     }
 
+    /// The pins of session 1.
+    fn pins(ids: &[i64]) -> SidebarPins {
+        let mut policies = ServerPolicies::default();
+        policies.sidebar_pins = true;
+        let channels = ids.iter().filter_map(|id| ChannelId::new(*id)).collect();
+        let mut pins = SidebarPins::new();
+        for kind in [
+            DeltaKind::PoliciesChanged {
+                policies: Arc::new(policies),
+            },
+            DeltaKind::SidebarPinsChanged { channels },
+        ] {
+            pins.apply(&Delta {
+                session_id: SessionId::new(1).unwrap(),
+                rev: Rev(1),
+                kind,
+            });
+        }
+        pins
+    }
+
+    #[test]
+    fn pinned_channels_come_first_and_leave_their_groups() {
+        use ChannelKind::{Text, Voice};
+        let rows = vec![
+            row(1, "general", Text, None, 0),
+            row(6, "dev", Text, Some((9, "Dev", 2)), 0),
+            row(7, "dev-voice", Voice, Some((9, "Dev", 2)), 1),
+            row(8, "art", Text, Some((3, "Art", 1)), 0),
+        ];
+        let mut t = ChannelTree::new();
+        t.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::ChannelTreeChanged {
+                channels: Arc::from(rows),
+            },
+        });
+        let list = |ids: &[i64]| names(&t.sidebar(&pins(ids)));
+        let own = names(t.groups());
+        assert_eq!(list(&[]), own);
+        assert_eq!(list(&[99, 100]), own, "no channel of this tree");
+
+        let some = |n: &str| Some(n.to_owned());
+        assert_eq!(
+            list(&[7, 99, 1, 8]),
+            vec![
+                (
+                    None,
+                    vec!["dev-voice".into(), "general".into(), "art".into()]
+                ),
+                (some("Art"), vec![]),
+                (some("Dev"), vec!["dev".into()]),
+            ],
+            "in pin order, and an emptied category keeps its header"
+        );
+        assert_eq!(names(t.groups()), own, "the tree itself stays");
+
+        let step = |from: i64, folded: Option<GroupKey>| {
+            let shut = |k: &GroupKey| Some(k) == folded.as_ref();
+            t.step_text_channel(ChannelId::new(from), 1, &pins(&[8, 1]), shut)
+        };
+        assert_eq!(
+            step(8, None),
+            ChannelId::new(1),
+            "as the sidebar draws them"
+        );
+        assert_eq!(step(1, None), ChannelId::new(6));
+        assert_eq!(step(6, Some(GroupKey::Pinned)), ChannelId::new(6));
+        assert_eq!(t.first_text_channel(), ChannelId::new(1));
+    }
+
     #[test]
     fn deltas_replace_remove_and_end() {
         let s = SessionId::new(1).unwrap();
@@ -386,16 +597,31 @@ mod tests {
         );
         assert_eq!(t.first_text_channel(), ChannelId::new(1));
         let c2 = ChannelId::new(2).unwrap();
-        assert_eq!(t.step_text_channel(ChannelId::new(1), 1), Some(c2));
-        assert_eq!(t.step_text_channel(Some(c2), 1), ChannelId::new(1), "wraps");
-        assert_eq!(t.step_text_channel(None, -1), Some(c2));
+        let open = |_: &GroupKey| false;
+        let none = &SidebarPins::new();
+        assert_eq!(
+            t.step_text_channel(ChannelId::new(1), 1, none, open),
+            Some(c2)
+        );
+        assert_eq!(
+            t.step_text_channel(Some(c2), 1, none, open),
+            ChannelId::new(1),
+            "wraps"
+        );
+        assert_eq!(t.step_text_channel(None, -1, none, open), Some(c2));
+        let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
+        assert_eq!(t.step_text_channel(Some(c2), 1, none, shut), None);
         let v = ChannelId::new(10).unwrap();
         assert!(t.set_voice_participants(
             v,
             vec![VoiceParticipant {
                 user: UserId::new(3).unwrap(),
                 name: Arc::from("Mira"),
-                speaking: false
+                speaking: false,
+                camera: false,
+                live: false,
+                silence: None,
+                shield: None,
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);

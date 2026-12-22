@@ -13,6 +13,7 @@ owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
+qrcode.workspace = true
 
 [features]
 # GPUI and gpui-kit test helpers for feature crates' interaction tests.
@@ -37,4 +38,8 @@ required-features = ["test-support"]
 
 [[test]]
 name = "rich_text"
+required-features = ["test-support"]
+
+[[test]]
+name = "toast"
 required-features = ["test-support"]

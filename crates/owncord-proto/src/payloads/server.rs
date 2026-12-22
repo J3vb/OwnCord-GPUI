@@ -2,13 +2,14 @@
 //! Updates", "sidebar_pin", "channel_categories", the policy frames and
 //! `server_settings`, `emoji_update` and `sticker_update`).
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    GameActivityPolicy, NotificationDefault, ServerPayload, VideoBitrateCap, VoiceTextChat,
+    ClientPayload, GameActivityPolicy, NotificationDefault, ServerPayload, VideoBitrateCap,
+    VoiceTextChat,
 };
-use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId};
+use crate::{ClientMsgType, ServerMsgType};
 
 /// The viewer's sidebar pins: `ready.sidebar_pins`, `sidebar_pins_update`
 /// and the list part of `sidebar_pin_ok`. The higher `rev` wins.
@@ -18,6 +19,20 @@ pub struct SidebarPins {
     pub channel_ids: Vec<ChannelId>,
     /// Rises with every real change and every access resend.
     pub rev: u64,
+}
+
+/// `sidebar_pin` (client to server): pins or unpins one channel or DM in
+/// the viewer's sidebar. Answered with `sidebar_pin_ok` or an `error`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SidebarPin {
+    /// The channel or DM.
+    pub channel_id: ChannelId,
+    /// Pin (`true`) or unpin.
+    pub pinned: bool,
+}
+
+impl ClientPayload for SidebarPin {
+    const TYPE: ClientMsgType = ClientMsgType::SidebarPin;
 }
 
 /// `sidebar_pins_update` (targeted, unsequenced).
@@ -214,6 +229,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ok.pins(), pins.0);
+        let ask = SidebarPin {
+            channel_id: ChannelId::new(12).unwrap(),
+            pinned: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&ask).unwrap(),
+            r#"{"channel_id":12,"pinned":true}"#
+        );
         let cats: ChannelCategories = serde_json::from_str(
             r#"{"categories":[{"id":2,"name":"Hangout","position":0},{"id":5,"name":"Voice","position":1}]}"#,
         )

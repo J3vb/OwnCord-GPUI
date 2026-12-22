@@ -300,6 +300,39 @@ pub struct ChatMessage {
     /// malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub group_event: Option<GroupEvent>,
+    /// What a DM call log row records, present only on the `call` kind. A
+    /// malformed block reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallLog>,
+    /// The sticker of a sticker message, whose `content` is only the
+    /// fallback `[Sticker: name]`. A malformed block reads as absent, so the
+    /// fallback still shows.
+    #[serde(default, deserialize_with = "lenient")]
+    pub sticker: Option<MessageSticker>,
+}
+
+/// The `call` block of a DM call log row (protocol.md, `chat_message`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CallLog {
+    /// When the first person joined.
+    pub started_at: Timestamp,
+    /// When the last one left; `None` while it runs.
+    #[serde(default)]
+    pub ended_at: Option<Timestamp>,
+    /// Everybody who was in it.
+    #[serde(default)]
+    pub participants: Vec<UserId>,
+}
+
+/// The `sticker` block of a sticker message (protocol.md "Sticker
+/// messages"). The image path is not kept: the client builds it from `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MessageSticker {
+    /// The sticker; `None` once it was deleted from the server.
+    #[serde(default)]
+    pub id: Option<i64>,
+    /// Its name when it was sent.
+    pub name: String,
 }
 
 /// The `group_event` block of a group DM row (api.md "Group DMs",
@@ -339,6 +372,7 @@ impl fmt::Debug for ChatMessage {
             .field("imported", &self.imported_author.is_some())
             .field("link_previews", &self.link_previews.len())
             .field("group_event", &self.group_event.is_some())
+            .field("sticker", &self.sticker.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -398,6 +432,18 @@ pub struct ChatEdited {
     /// Mentioned users (replaces the stored set).
     #[serde(default)]
     pub mentions: Vec<UserId>,
+    /// The final block of a DM call log row: the call ended.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallLog>,
+    /// Mentioned roles, resolved again from the new text.
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    /// An authorised `@everyone` or `@here` in the new text.
+    #[serde(default)]
+    pub mentions_everyone: bool,
+    /// It was `@here`.
+    #[serde(default)]
+    pub mentions_here: bool,
 }
 
 impl ServerPayload for ChatEdited {
@@ -582,6 +628,18 @@ mod tests {
     }
 
     #[test]
+    fn a_call_block_reads_with_or_without_its_end() {
+        let call = |raw: &str| authors_of(&format!(r#""kind":"call","call":{raw}"#)).call;
+        let live =
+            call(r#"{"started_at":"2026-12-22 10:00:00","ended_at":null,"participants":[1]}"#);
+        assert_eq!(live.as_ref().unwrap().ended_at, None);
+        assert_eq!(live.unwrap().participants, [UserId::new(1).unwrap()]);
+        let ended = call(r#"{"started_at":"a","ended_at":"b","participants":[]}"#).unwrap();
+        assert_eq!(ended.ended_at, Some(Timestamp("b".into())));
+        assert_eq!(call("5"), None, "a malformed block drops only itself");
+    }
+
+    #[test]
     fn a_malformed_group_event_never_drops_the_row() {
         // A field of the wrong type reads as absent; a block that is not an
         // object reads as absent; unknown fields are ignored.
@@ -594,5 +652,21 @@ mod tests {
         assert_eq!(group_event_of(r#""group_event":null"#), None);
         let zero = group_event_of(r#""group_event":{"target_user_id":0}"#).unwrap();
         assert_eq!(zero.target_user_id, None);
+    }
+
+    #[test]
+    fn a_sticker_reads_with_its_id_or_only_its_name() {
+        let sticker = |raw: &str| authors_of(raw).sticker;
+        let s = sticker(r#""sticker":{"id":3,"name":"Wave","url":"/api/v1/stickers/3/image"}"#);
+        assert_eq!(s.map(|s| (s.id, s.name)), Some((Some(3), "Wave".into())));
+        let gone = sticker(r#""sticker":{"id":null,"name":"Wave","url":null}"#);
+        assert_eq!(gone.map(|s| (s.id, s.name)), Some((None, "Wave".into())));
+        for none in [
+            r#""sticker":null"#,
+            r#""sticker":"nope""#,
+            r#""kind":"call""#,
+        ] {
+            assert_eq!(sticker(none), None, "{none}");
+        }
     }
 }
