@@ -263,9 +263,6 @@ the engine's, as it needs state.
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
   only while a view wants them (see "Video"). Music is not received.
-- Every received frame has to decrypt with the call's key, the media
-  server's own filler frames (for a muted microphone, a paused camera) too:
-  those are dropped, and the mixer and the painter fill the gap.
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
 

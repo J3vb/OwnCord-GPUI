@@ -200,9 +200,6 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let (room, events) = Room::connect(url.as_str(), token.0.expose_secret(), options)
         .await
         .map_err(|_| JoinFailed)?;
-    // Every frame has to decrypt, the media server's own filler too. Nothing
-    // is received yet.
-    provider.set_sif_trailer(Vec::new());
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
     let send = Arc::new(SendSlot::new(send));
