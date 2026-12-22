@@ -18,7 +18,7 @@ pub mod logo;
 pub mod message_list;
 pub mod overlay;
 pub mod rich_text;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
 pub mod theme;
