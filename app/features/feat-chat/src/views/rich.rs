@@ -58,6 +58,11 @@ impl NameIndex {
         h.finish()
     }
 
+    /// The sign-in the names are of.
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.session
+    }
+
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())

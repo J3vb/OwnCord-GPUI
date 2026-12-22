@@ -222,7 +222,8 @@ impl DirectDock {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        let text = self.composer.value(cx).to_string();
+        let typed = self.composer.value(cx);
+        let text = self.models.read(cx).with_emoji(session, &typed);
         if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
@@ -356,7 +357,15 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .child(self.composer.render("dm-composer".into())),
+                        .child(self.composer.render_with(
+                            "dm-composer".into(),
+                            vec![super::reaction_picker::emoji_button(
+                                &self.shell,
+                                &self.composer,
+                                open.session,
+                                "dm-emoji-button",
+                            )],
+                        )),
                 )
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),

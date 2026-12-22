@@ -6,6 +6,7 @@
 //! client: the colour emoji fonts of Windows and Linux draw newer ones as
 //! empty boxes (O-09).
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::autocomplete::{CatalogEmoji, unicode_rank};
@@ -84,6 +85,9 @@ impl CatalogEntry {
 #[derive(Debug)]
 pub struct EmojiCatalog {
     groups: Vec<(EmojiGroup, Vec<CatalogEntry>)>,
+    /// Every name, and each name without its underscores where that is not
+    /// another emoji's name.
+    by_name: HashMap<String, &'static str>,
 }
 
 impl EmojiCatalog {
@@ -105,7 +109,20 @@ impl EmojiCatalog {
                 list.push(entry(e));
             }
         }
-        Self { groups }
+        let mut by_name = HashMap::new();
+        let mut loose = Vec::new();
+        for e in groups.iter().flat_map(|(_, list)| list) {
+            for n in &e.names {
+                by_name.entry((*n).to_owned()).or_insert(e.ch);
+                if n.contains('_') {
+                    loose.push((n.replace('_', ""), e.ch));
+                }
+            }
+        }
+        for (n, ch) in loose {
+            by_name.entry(n).or_insert(ch);
+        }
+        Self { groups, by_name }
     }
 
     /// The groups in picker order, each with its emoji.
@@ -141,6 +158,12 @@ impl EmojiCatalog {
             .collect();
         hits.sort_by_key(|(r, n, _)| (*r, *n));
         hits.into_iter().map(|(_, _, e)| e).collect()
+    }
+
+    /// The emoji a typed `:name:` stands for (`thumbsup`, `+1`).
+    #[must_use]
+    pub fn by_name(&self, name: &str) -> Option<&'static str> {
+        self.by_name.get(name).copied()
     }
 
     /// The catalog entry of `ch`, toned or not, qualified or not.
@@ -272,6 +295,10 @@ mod tests {
         assert_eq!(c.find("\u{1F44D}\u{1F3FD}").unwrap().ch, "\u{1F44D}");
         assert_eq!(c.find("\u{2764}").unwrap().ch, "\u{2764}\u{FE0F}");
         assert_eq!(c.find("\u{1F440}").unwrap().name(), "eyes");
+        assert_eq!(c.by_name("eyes"), Some("\u{1F440}"));
+        assert_eq!(c.by_name("+1"), Some("\u{1F44D}"));
+        assert_eq!(c.by_name("stuck_out_tongue"), c.by_name("stuckouttongue"));
+        assert_eq!(c.by_name("notanemoji"), None);
     }
 
     #[test]

@@ -123,6 +123,8 @@ pub struct ServerShell {
     pub(crate) pins_ticket: u64,
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
+    /// Where the press that last closed the picker was.
+    pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     /// The composer's autocomplete list and picked mentions (UI-30).
@@ -387,6 +389,7 @@ impl ServerShell {
             pins: None,
             pins_ticket: 0,
             reaction_picker: None,
+            picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
             autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
@@ -804,8 +807,10 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        // Picked mentions go out as their id tokens.
-        let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
+        // Typed shortcodes go out as emoji, picked mentions as id tokens.
+        let typed = self.composer.value(cx);
+        let typed = self.models.read(cx).with_emoji(session, &typed);
+        let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.
         if text.trim().is_empty() || message_too_long(&text) {
             return;

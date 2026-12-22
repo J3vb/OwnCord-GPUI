@@ -740,6 +740,10 @@ pub fn main_pane(
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
+    let me = cx.entity().downgrade();
+    let emoji = shell.open.as_ref().map(|open| {
+        super::reaction_picker::emoji_button(&me, &shell.composer, open.session, "emoji-button")
+    });
     div()
         .debug_selector(|| "main-pane".into())
         .flex_1()
@@ -797,7 +801,11 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
-                .child(shell.composer.render("composer".into()))
+                .child(
+                    shell
+                        .composer
+                        .render_with("composer".into(), emoji.into_iter().collect()),
+                )
                 .children(super::autocomplete::autocomplete_list(
                     shell,
                     window.scale_factor(),

@@ -961,6 +961,8 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// A message box's emoji button.
+    ComposerEmoji,
     /// Message menu: makes it and later messages unread again.
     MenuMarkUnread,
     /// Message menu: copies the message's link.
@@ -1720,6 +1722,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::ComposerEmoji => "Emoji",
         Key::MenuMarkUnread => "Mark Unread",
         Key::MenuCopyLink => "Copy Message Link",
         Key::MenuKeyDelete => "Del",

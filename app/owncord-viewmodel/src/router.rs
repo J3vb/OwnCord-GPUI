@@ -156,6 +156,28 @@ impl ViewModels {
         self.emoji.get(&session).map_or(&[], |e| &**e)
     }
 
+    /// Whether the server's own emoji are known: before, a `:shortcode:`
+    /// may be one of them.
+    pub fn emoji_known(&self, session: SessionId) -> bool {
+        self.emoji.contains_key(&session)
+    }
+
+    /// `text` as it is sent to `session`: typed `:joy:` shortcodes become
+    /// their emoji, except the server's own, which are sent as typed.
+    pub fn with_emoji(&self, session: SessionId, text: &str) -> String {
+        if !self.emoji_known(session) {
+            return text.to_owned();
+        }
+        let own = self.emoji(session);
+        let catalog = crate::EmojiCatalog::get();
+        owncord_text::shortcodes::replace_shortcodes(text, |name| {
+            if own.iter().any(|e| *e.shortcode == *name) {
+                return None;
+            }
+            catalog.by_name(name)
+        })
+    }
+
     /// The time zone message times are shown in.
     pub fn tz(&self) -> &TimeZone {
         &self.tz

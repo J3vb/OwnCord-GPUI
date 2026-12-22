@@ -296,6 +296,9 @@ pub enum ComposerEvent {
 /// Most rows the composer grows to before it scrolls.
 pub const COMPOSER_MAX_ROWS: usize = 10;
 
+/// The width one button takes in the composer.
+const COMPOSER_BUTTON: f32 = 28.;
+
 /// The message composer (section 10.3): multi-line, grows from one row to
 /// [`COMPOSER_MAX_ROWS`], Enter sends, Shift+Enter inserts a newline, IME
 /// through the kit's input handler. Mentions, emoji tokens and caret-anchored
@@ -425,6 +428,23 @@ impl ComposerEditor {
         });
     }
 
+    /// Wraps the selection in `marker`, or takes it off again.
+    fn toggle_marker(&self, marker: &str, window: &mut Window, cx: &mut App) {
+        if self.is_composing(cx) {
+            return;
+        }
+        self.state.update(cx, |s, cx| {
+            let value = s.value();
+            let Some(w) = owncord_text::format::wrap(&value, s.selected_range(), marker) else {
+                return;
+            };
+            let units = |to: usize| value[..to].encode_utf16().count();
+            let range = units(w.range.start)..units(w.range.end);
+            gpui::EntityInputHandler::replace_text_in_range(s, Some(range), &w.with, window, cx);
+            s.set_selected_range(w.select, cx);
+        });
+    }
+
     /// Replaces the placeholder.
     pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |s, cx| {
@@ -488,21 +508,55 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        self.render_with(id, Vec::new())
+    }
+
+    /// [`Self::render`] with `buttons` at the right end of its last line.
+    pub fn render_with(
+        &self,
+        id: ElementId,
+        buttons: Vec<gpui::AnyElement>,
+    ) -> impl IntoElement + use<> {
+        let field = self.clone();
+        let room = px(COMPOSER_BUTTON * buttons.len() as f32);
         gpui::div()
+            .relative()
             .id(id)
             .w_full()
+            // Ctrl+B, Ctrl+I and Ctrl+U put markdown markers around the
+            // selection.
+            //
             // The kit's submit-on-Enter raises its event and lets the key go
             // on, and a key nothing takes is typed: the Enter would land as a
             // newline after the send (G-246). Key listeners run after the
             // bindings, so stopping it here keeps the submit and drops the
             // newline. Shift+Enter is the editor's own newline.
-            .capture_key_down(|ev, _, cx| {
+            .capture_key_down(move |ev, window, cx| {
                 let m = &ev.keystroke.modifiers;
+                if m.secondary(cx)
+                    && !m.alt
+                    && !m.shift
+                    && let Some(marker) = owncord_text::format::marker_for(&ev.keystroke.key)
+                {
+                    field.toggle_marker(marker, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "enter" && !m.shift && !m.alt {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state))
+            .child(Textarea::new(&self.state).when(!buttons.is_empty(), |t| t.pr(room + px(8.))))
+            .when(!buttons.is_empty(), |d| {
+                d.child(
+                    gpui::div()
+                        .absolute()
+                        .right(px(4.))
+                        .bottom(px(4.))
+                        .flex()
+                        .children(buttons),
+                )
+            })
     }
 
     /// The element of a field made with [`Self::area`].

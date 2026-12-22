@@ -711,7 +711,10 @@ fn the_picker_reacts_and_remembers_the_pick(cx: &mut TestAppContext) {
     let picker = vcx
         .read_entity(&shell, |s, _| s.reaction_picker().cloned())
         .unwrap();
-    assert_eq!(vcx.read_entity(&picker, |p, _| p.message()), row_id(9));
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.message()),
+        Some(row_id(9))
+    );
     assert_eq!(
         vcx.read_entity(&picker, |p, _| p.headings()),
         [
@@ -3162,6 +3165,62 @@ fn letter_keys_run_the_open_message_menu(cx: &mut TestAppContext) {
         sent.7.borrow().last(),
         Some(&(ch(fixtures::GENERAL), row_id(9), MessageAction::MarkUnread))
     );
+}
+
+/// The emoji button types a pick at the caret and gives the focus back;
+/// Shift keeps the picker open, and a second press on the button closes it.
+/// A typed shortcode goes out as its emoji once the server's own are known.
+#[gpui::test]
+fn the_message_box_types_emoji(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("ab");
+    vcx.simulate_keystrokes("left");
+    click(&mut vcx, "emoji-button");
+    assert!(vcx.debug_bounds("emoji-picker").is_some());
+    vcx.simulate_input("eyes");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("emoji-picker").is_none());
+    assert_eq!(composer_text(&shell, &mut vcx), "a\u{1F440}b");
+    vcx.simulate_input("c");
+    assert_eq!(composer_text(&shell, &mut vcx), "a\u{1F440}cb");
+    click(&mut vcx, "emoji-button");
+    assert!(vcx.debug_bounds("emoji-picker").is_some());
+    click(&mut vcx, "emoji-button");
+    assert!(vcx.debug_bounds("emoji-picker").is_none());
+
+    let send = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.composer().set_value("", window, cx);
+                s.composer().insert(text, window, cx);
+                s.send(window, cx);
+            });
+        });
+        vcx.run_until_parked();
+        sent.0.borrow().last().map(|s| s.2.clone())
+    };
+    assert_eq!(send(&mut vcx, "hi :joy:").as_deref(), Some("hi :joy:"));
+    set_emoji(&models, &mut vcx, 2, &[(1, "party")]);
+    assert_eq!(
+        send(&mut vcx, "hi :joy: :party: `:joy:`").as_deref(),
+        Some("hi \u{1F602} :party: `:joy:`")
+    );
+}
+
+/// Ctrl+B, Ctrl+I and Ctrl+U put markers around the selection and take
+/// them off again; with nothing selected typing goes on between them.
+#[gpui::test]
+fn format_keys_wrap_the_selection(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("caf\u{e9} ok");
+    vcx.simulate_keystrokes("shift-left shift-left secondary-b");
+    assert_eq!(composer_text(&shell, &mut vcx), "caf\u{e9} **ok**");
+    vcx.simulate_keystrokes("secondary-b");
+    assert_eq!(composer_text(&shell, &mut vcx), "caf\u{e9} ok");
+    vcx.simulate_keystrokes("end secondary-u");
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "caf\u{e9} ok__x__");
 }
 
 /// The message being replied to is marked, and the reply bar closes when

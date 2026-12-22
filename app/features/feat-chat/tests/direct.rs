@@ -508,6 +508,33 @@ fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-popup"), "a click away still minimises");
 }
 
+/// Edge case: the emoji picker of the popup's box lies over and beside the
+/// popup, so neither a pick, nor a press that closes the picker, nor its
+/// Escape is a click away from the popup.
+#[gpui::test]
+fn the_popups_emoji_picker_does_not_minimise_it(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.click("dm-emoji-button");
+    assert!(r.drawn("emoji-picker"));
+    r.click("emoji-1");
+    assert!(!r.drawn("emoji-picker"), "picked");
+    assert!(r.drawn("dm-popup"));
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.sent.0.borrow().len(), 1, "the pick went to the DM's box");
+    assert_eq!(r.sent.0.borrow()[0].1, ch(DM));
+
+    r.click("dm-emoji-button");
+    r.click_at(gpui::point(px(5.), px(100.)));
+    assert!(!r.drawn("emoji-picker"));
+    assert!(r.drawn("dm-popup"), "the press closed the picker only");
+    r.click("dm-emoji-button");
+    r.vcx.simulate_keystrokes("escape");
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("emoji-picker"));
+    assert!(r.drawn("dm-popup"));
+}
+
 /// Escape in the popup minimises it; the main composer gets the focus back.
 #[gpui::test]
 fn escape_minimises_the_popup(cx: &mut TestAppContext) {

@@ -234,7 +234,15 @@ impl ServerShell {
             e.field.end_composition(window, cx);
             return;
         }
-        let text = apply_picked_mentions(e.field.value(cx).trim(), &e.picks);
+        let typed = e.field.value(cx);
+        let mut text = apply_picked_mentions(typed.trim(), &e.picks);
+        // An untouched text is not an edit, shortcodes in it or not.
+        if text != *e.row.content
+            && let Some(open) = self.open.as_ref()
+        {
+            let typed = self.models.read(cx).with_emoji(open.session, typed.trim());
+            text = apply_picked_mentions(&typed, &e.picks);
+        }
         if message_too_long(&text) {
             e.error = Some(Text::new(Key::EditTooLong).arg("max", MAX_MESSAGE_CHARS.to_string()));
             self.remeasure_edited(cx);

@@ -301,7 +301,8 @@ impl ThreadPanel {
         if !self.may_write(cx) {
             return;
         }
-        let text = self.composer.value(cx).to_string();
+        let typed = self.composer.value(cx);
+        let text = self.models.read(cx).with_emoji(open.session, &typed);
         if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
@@ -690,7 +691,15 @@ impl Render for ThreadPanel {
                     })
                     .child(if writable {
                         self.composer
-                            .render("thread-composer".into())
+                            .render_with(
+                                "thread-composer".into(),
+                                vec![super::reaction_picker::emoji_button(
+                                    &self.shell,
+                                    &self.composer,
+                                    open.session,
+                                    "thread-emoji-button",
+                                )],
+                            )
                             .into_any_element()
                     } else {
                         div()

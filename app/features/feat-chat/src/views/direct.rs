@@ -385,6 +385,15 @@ impl DirectDock {
         {
             return;
         }
+        // The emoji picker of the popup's message box is over it: a press
+        // there picks, and one elsewhere closes the picker only.
+        let shell = self.shell.clone();
+        if shell
+            .read_with(cx, |s, _| s.picker_takes_press(ev.position))
+            .unwrap_or(false)
+        {
+            return;
+        }
         self.minimise(cx);
     }
 
