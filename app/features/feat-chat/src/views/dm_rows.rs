@@ -8,7 +8,7 @@ use gpui::{
 };
 use owncord_client::types::{ActionOutcome, ChannelId, SessionId, WsErrorCode};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
 
 use super::direct::DirectDock;
 use super::dm_bar::{count_pill, dm_face, sub_line};
@@ -326,7 +326,6 @@ impl ServerShell {
         let Some(session) = self.session(cx) else {
             return;
         };
-        self.set_group_notice(None, cx);
         let answer = self.chat.set_sidebar_pin(session, channel, pinned, cx);
         cx.spawn(async move |shell, cx| {
             let words = match answer.await {
@@ -343,7 +342,10 @@ impl ServerShell {
                 _ => Key::DmUnpinFailed,
             };
             drop(shell.update(cx, |s, cx| {
-                s.set_group_notice(Some(Text::new(words).resolve()), cx);
+                // An answer for a server no longer on screen says nothing.
+                if s.session(cx) == Some(session) {
+                    Toast::new(ToastKind::Error, Text::new(words)).show(cx);
+                }
             }));
         })
         .detach();

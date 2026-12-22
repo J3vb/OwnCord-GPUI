@@ -4,8 +4,10 @@
 //! alone, so this is the only place that decides what the user sees.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, SessionId, VisiblePanes};
+use owncord_client::platform::deep_link::InviteInput;
+use owncord_client::types::{ChannelId, SessionId, UserId, VisiblePanes};
 
 use crate::dm_tabs::DmTabs;
 use crate::dm_view::{DirectTab, DmView};
@@ -74,6 +76,17 @@ pub enum SidePanel {
     },
 }
 
+/// A conversation that went away while the user looked at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GonePlace {
+    /// A channel: deleted, or no longer visible to the user.
+    Channel,
+    /// A 1:1 DM, closed on another device.
+    Dm,
+    /// A group DM the user is no longer in.
+    Group,
+}
+
 /// Navigation state. Not a route: the side panel and DM popups are fields
 /// of their own (section 10.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +106,46 @@ pub struct Navigator {
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
+    wish: Option<Wish>,
+    /// See [`VisiblePanes::visit`].
+    visit: u64,
+    /// The channel each session showed last, to come back to.
+    last_main: HashMap<SessionId, ChannelId>,
+    /// The tab the settings window showed last.
+    last_settings: crate::SettingsTab,
+    /// The sign-in notice asked for the devices list.
+    devices_requested: bool,
+    /// DMs the user is closing here: their going away is no news.
+    closing: Vec<(SessionId, ChannelId)>,
+    /// The open conversation that went away, until the shell says so.
+    gone: Option<GonePlace>,
+}
+
+/// What the sign-in screen does as soon as it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnConnect {
+    /// Signs in to a saved server.
+    SignIn(ComeBack),
+    /// Opens the Add Server dialog.
+    AddServer,
+    /// Takes an invite: the register dialog, filled in.
+    Invite(InviteInput),
+}
+
+/// An [`OnConnect`] and the session that has to end first, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wish {
+    after: Option<SessionId>,
+    to: OnConnect,
+}
+
+/// A server to sign in to again once its session is closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComeBack {
+    /// The server's key.
+    pub server: Arc<str>,
+    /// The account that was signed in, when known.
+    pub user: Option<UserId>,
 }
 
 impl Default for Navigator {
@@ -110,6 +163,13 @@ impl Default for Navigator {
             dm_at_bottom: true,
             published: None,
             settings: None,
+            wish: None,
+            visit: 0,
+            last_main: HashMap::new(),
+            last_settings: crate::SettingsTab::ALL[0],
+            devices_requested: false,
+            closing: Vec::new(),
+            gone: None,
         }
     }
 }
@@ -135,6 +195,18 @@ impl Navigator {
         self.session()
             .and_then(|s| self.dm_tabs.get(&s))
             .map_or(&[], DmTabs::ids)
+    }
+
+    /// Takes over the tabs `session`'s server had at the last run. Returns
+    /// whether anything changed.
+    pub fn restore_dm_tabs(&mut self, session: SessionId, saved: &[ChannelId]) -> bool {
+        self.dm_tabs.entry(session).or_default().restore(saved)
+    }
+
+    /// The tabs to save, per session that took over its saved ones.
+    pub fn dm_tabs_to_save(&self) -> impl Iterator<Item = (SessionId, &[ChannelId])> {
+        let restored = self.dm_tabs.iter().filter(|(_, t)| t.restored());
+        restored.map(|(session, t)| (*session, t.ids()))
     }
 
     /// The shown session's tabs that fit in `fit` places and the ones
@@ -172,12 +244,16 @@ impl Navigator {
         }
     }
 
-    /// Shows the server of `session` before a channel is chosen. Returns
-    /// whether anything changed.
+    /// Shows the server of `session`: the channel it showed last, or none
+    /// yet. Returns whether anything changed.
     pub fn open_server(&mut self, session: SessionId) -> bool {
         if self.session() == Some(session) {
             return false;
         }
+        if let Some(channel) = self.last_main.get(&session).copied() {
+            return self.open_channel(session, channel);
+        }
+        self.visit = self.visit.wrapping_add(1);
         self.close_dm_surfaces();
         self.main = Route::Server { session };
         self.close_cover();
@@ -193,8 +269,10 @@ impl Navigator {
             return false;
         }
         if self.session() != Some(session) {
+            self.visit = self.visit.wrapping_add(1);
             self.close_dm_surfaces();
         }
+        self.last_main.insert(session, channel);
         // One conversation shows in one place: a DM moving to the main
         // pane leaves the popup.
         if self.open_dm == Some(channel) {
@@ -208,13 +286,24 @@ impl Navigator {
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
     /// main pane leaves it for the server view, and a DM tab of it closes.
-    /// Returns whether anything changed.
-    pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
-        if self.session() != Some(session) {
-            return false;
+    /// When it was open and the user did not close it, [`Self::take_gone`]
+    /// answers `what` next. Returns whether anything changed.
+    pub fn channel_removed(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        what: GonePlace,
+    ) -> bool {
+        let own = self.end_closing(session, channel);
+        if self.last_main.get(&session) == Some(&channel) {
+            self.last_main.remove(&session);
         }
+        let shown = self.session() == Some(session);
         let mut changed = false;
-        if self.main_channel() == Some(channel) {
+        if shown && !own && [self.main_channel(), self.open_dm].contains(&Some(channel)) {
+            self.gone = Some(what);
+        }
+        if shown && self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
             self.close_cover();
             self.main_at_bottom = true;
@@ -223,11 +312,31 @@ impl Navigator {
         if let Some(t) = self.dm_tabs.get_mut(&session) {
             changed |= t.close(&[channel]);
         }
-        if self.open_dm == Some(channel) {
+        if shown && self.open_dm == Some(channel) {
             self.open_dm = None;
             changed = true;
         }
         changed
+    }
+
+    /// The user closes or leaves the DM `channel` here.
+    pub fn begin_closing(&mut self, session: SessionId, channel: ChannelId) {
+        if !self.closing.contains(&(session, channel)) {
+            self.closing.push((session, channel));
+        }
+    }
+
+    /// The close of `channel` is over: it went away, or the server refused.
+    /// Returns whether one was under way.
+    pub fn end_closing(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        let before = self.closing.len();
+        self.closing.retain(|c| *c != (session, channel));
+        self.closing.len() != before
+    }
+
+    /// The open conversation that went away since the last call.
+    pub fn take_gone(&mut self) -> Option<GonePlace> {
+        self.gone.take()
     }
 
     /// The settings window's tab, `None` when it is closed.
@@ -240,12 +349,60 @@ impl Navigator {
     pub fn open_settings(&mut self, tab: crate::SettingsTab) -> bool {
         let changed = self.settings != Some(tab);
         self.settings = Some(tab);
+        self.last_settings = tab;
         changed
+    }
+
+    /// Opens the settings window on the tab it showed last (the first one
+    /// at the start). Returns whether anything changed.
+    pub fn reopen_settings(&mut self) -> bool {
+        self.settings.is_none() && self.open_settings(self.last_settings)
+    }
+
+    /// The Account tab, once it shows, opens its devices list.
+    pub fn request_devices(&mut self) {
+        self.devices_requested = true;
+    }
+
+    /// Whether the devices list was asked for since the last call.
+    pub fn take_devices_request(&mut self) -> bool {
+        std::mem::take(&mut self.devices_requested)
     }
 
     /// Closes the settings window. Returns whether it was open.
     pub fn close_settings(&mut self) -> bool {
         self.settings.take().is_some()
+    }
+
+    /// The user wants back on `to` once `session` ended: the connect screen
+    /// signs in by itself then.
+    pub fn come_back_to(&mut self, session: SessionId, to: ComeBack) {
+        self.wish = Some(Wish {
+            after: Some(session),
+            to: OnConnect::SignIn(to),
+        });
+    }
+
+    /// Shows the sign-in screen for `to`; the sessions stay signed in.
+    pub fn go_to_connect(&mut self, to: OnConnect) {
+        self.wish = Some(Wish { after: None, to });
+        self.show_connect();
+    }
+
+    /// The user closed `session`'s server instead of coming back to it.
+    pub fn stay_away(&mut self, session: SessionId) {
+        self.wish.take_if(|w| w.after == Some(session));
+    }
+
+    /// Whether the sign-in screen has something to do now.
+    pub fn is_wanted_on_connect(&self) -> bool {
+        self.wish.as_ref().is_some_and(|w| w.after.is_none())
+    }
+
+    /// What the sign-in screen is to do, handed out once and only after the
+    /// session it waits for ended.
+    pub fn take_on_connect(&mut self) -> Option<OnConnect> {
+        self.wish.take_if(|w| w.after.is_none()).map(|w| w.to)
     }
 
     /// Back to the connect screen (sign-out, session ended); the settings
@@ -264,6 +421,11 @@ impl Navigator {
     /// `session` ended: its DM tabs go.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
         self.dm_view.forget(session);
+        if let Some(wish) = &mut self.wish {
+            wish.after = wish.after.filter(|s| *s != session);
+        }
+        self.last_main.remove(&session);
+        self.closing.retain(|c| c.0 != session);
         let had = self
             .dm_tabs
             .remove(&session)
@@ -378,6 +540,21 @@ impl Navigator {
         {
             self.open_dm = None;
             changed = true;
+        }
+        changed
+    }
+
+    /// Whether the member list shows, or would without the pins or thread
+    /// that cover it.
+    pub fn members_open(&self) -> bool {
+        [self.side_panel, self.under_pins].contains(&Some(SidePanel::Members))
+    }
+
+    /// Shows or hides the member list as the last run left it.
+    pub fn restore_members(&mut self, open: bool) -> bool {
+        let changed = self.members_open() != open;
+        if changed {
+            self.toggle_side_panel();
         }
         changed
     }
@@ -538,6 +715,7 @@ impl Navigator {
     pub fn visible_panes(&self) -> VisiblePanes {
         VisiblePanes {
             session_id: self.session(),
+            visit: self.visit,
             main_channel: self.main_channel(),
             thread: self.thread_panel(),
             open_dm: self.open_dm,
@@ -580,6 +758,22 @@ mod tests {
         n.set_window_focused(true);
         n.set_main_at_bottom(false);
         assert!(n.window_focused() && !n.main_at_bottom());
+    }
+
+    #[test]
+    fn closing_a_server_drops_only_the_wish_for_it() {
+        let mut n = Navigator::new();
+        n.go_to_connect(OnConnect::AddServer);
+        n.stay_away(s(1));
+        assert_eq!(n.take_on_connect(), Some(OnConnect::AddServer));
+        let to = ComeBack {
+            server: "home".into(),
+            user: None,
+        };
+        n.come_back_to(s(1), to);
+        n.stay_away(s(1));
+        n.session_ended(s(1));
+        assert_eq!(n.take_on_connect(), None);
     }
 
     #[test]
@@ -796,7 +990,9 @@ mod tests {
         assert_eq!(n.settings(), Some(SettingsTab::About));
         assert!(n.close_settings());
         assert!(!n.close_settings());
-        n.open_settings(SettingsTab::About);
+        assert!(n.reopen_settings());
+        assert_eq!(n.settings(), Some(SettingsTab::About), "the last tab");
+        assert!(!n.reopen_settings(), "open already");
         assert!(n.show_connect());
         assert_eq!(n.settings(), None);
     }

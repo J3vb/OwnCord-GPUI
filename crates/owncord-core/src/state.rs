@@ -343,6 +343,8 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
+    /// How often the server sent the whole roster again.
+    voice_resyncs: u64,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -475,6 +477,12 @@ impl DomainState {
         self.read_sync()
     }
 
+    /// Marks every channel of the server as read; DMs keep their counters.
+    pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
+        let read = &mut self.read;
+        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+    }
+
     /// Reads each conversation being read up to the newest row its window
     /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
@@ -489,6 +497,11 @@ impl DomainState {
             out.extend(self.read.sync(c, shown));
         }
         out
+    }
+
+    /// The viewer marks `channel` as read (see [`crate::read_state`]).
+    pub fn mark_read(&mut self, channel: ChannelId) -> Option<DeltaKind> {
+        self.read.mark(channel)
     }
 
     /// A mark that could not be written goes back in the queue.
@@ -667,7 +680,8 @@ impl DomainState {
 
     /// The warm start to save: the tree (at most
     /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
-    /// `last_channel` when it is still in the tree.
+    /// `last_channel` when it is still in the tree. The status part is the
+    /// session's to fill in.
     pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
         let channels: Vec<ChannelRow> = self
             .channel_tree()
@@ -684,6 +698,7 @@ impl DomainState {
             channels,
             unread,
             last_channel,
+            idle_chosen: false,
         }
     }
 
@@ -776,6 +791,7 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+            self.members.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());
@@ -783,6 +799,7 @@ impl DomainState {
             out.extend(self.members.apply_ready(m));
         }
         if voice_changed {
+            self.voice_resynced();
             out.push(self.voice_roster_changed());
         }
         let seeds: Vec<(ChannelId, UnreadRow)> = match dms {
@@ -1047,7 +1064,14 @@ impl DomainState {
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
+            resyncs: self.voice_resyncs,
         }
+    }
+
+    /// The roster changes that follow came as a whole, not as live joins
+    /// and leaves.
+    pub fn voice_resynced(&mut self) {
+        self.voice_resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -1119,6 +1143,12 @@ impl DomainState {
             win.anchor = Some(id);
             win.jump_owed = true;
         }
+    }
+
+    /// Drops every window with its rows: another server is on screen. The
+    /// view dropped them too, so there is nothing to tell it.
+    pub fn close_windows(&mut self) {
+        self.windows.clear();
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
@@ -1749,6 +1779,7 @@ impl DomainState {
             content,
             rich,
             reply,
+            files,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1781,7 +1812,11 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: Default::default(),
+            attachments: files
+                .iter()
+                .filter(|f| !ok.skipped_attachment_ids.contains(&f.id))
+                .cloned()
+                .collect(),
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
@@ -1971,6 +2006,21 @@ impl DomainState {
     /// channel the viewer does not see.
     pub fn channel_row(&self, channel: ChannelId) -> Option<&ChannelRow> {
         self.channels.get(&channel).map(|c| &**c)
+    }
+
+    /// The next outbox entry to write and when its turn is: slow mode
+    /// spaces the messages queued for a channel that holds the viewer to it.
+    pub fn outbox_due(
+        &self,
+        now: tokio::time::Instant,
+    ) -> Option<(tokio::time::Instant, ClientMessageId)> {
+        self.outbox.next_due(now, |channel| {
+            let secs = self
+                .channel_row(channel)
+                .filter(|c| c.can_bypass_slow_mode != Some(true))
+                .map_or(0, |c| c.slow_mode);
+            std::time::Duration::from_secs(u64::from(secs))
+        })
     }
 
     /// The channel of an outbox entry.
@@ -2406,7 +2456,7 @@ mod tests {
     }
 
     fn roster_of(kind: &DeltaKind) -> Vec<VoiceStateRow> {
-        let DeltaKind::VoiceRosterChanged { roster } = kind else {
+        let DeltaKind::VoiceRosterChanged { roster, .. } = kind else {
             panic!("{kind:?}")
         };
         roster.to_vec()

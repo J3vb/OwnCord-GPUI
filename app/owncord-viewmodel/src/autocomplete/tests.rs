@@ -1,5 +1,5 @@
 use super::*;
-use owncord_client::types::ChannelKind;
+use owncord_client::types::{ChannelKind, NotificationLevel};
 
 fn uid(n: i64) -> UserId {
     UserId::new(n).unwrap()
@@ -120,12 +120,17 @@ fn channels_skip_unlinkable_and_repeated_names_and_keep_sidebar_order() {
             position,
             topic: None,
             can_send: None,
+            can_attach: None,
+            can_bypass_slow_mode: None,
+            slow_mode: 0,
+            text_chat: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,
             nsfw: false,
             nsfw_acknowledged: false,
             private: false,
+            notification_default: NotificationLevel::Unset,
         })
     };
     let channels = [

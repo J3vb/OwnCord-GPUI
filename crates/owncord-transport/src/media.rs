@@ -11,11 +11,13 @@
 
 use std::sync::atomic::Ordering;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, VARY};
-use secrecy::{ExposeSecret, SecretString};
+use reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap, HeaderValue, VARY,
+};
+use secrecy::SecretString;
 
 use crate::error::{Phase, TransportError};
-use crate::rest::{Transport, read_capped};
+use crate::rest::{Transport, bearer_value, is_web_page, read_capped};
 
 /// What an automatic media load fetches; it picks the label extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -224,10 +226,7 @@ impl Transport {
             .get(url)
             .header(ACCEPT, HeaderValue::from_static("*/*"));
         if let Some(token) = bearer {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-                .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
+            request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
         Ok(request)
     }
@@ -270,6 +269,9 @@ impl Transport {
                 status: status.as_u16(),
                 api_code: None,
             });
+        }
+        if is_foreign_page(response.headers()) {
+            return Err(TransportError::WebPage);
         }
         if response.content_length().is_some_and(|n| n > cap) {
             return Err(TransportError::BodyTooLarge { cap });
@@ -316,6 +318,9 @@ impl Transport {
                 vary_star,
             });
         }
+        if is_foreign_page(response.headers()) {
+            return Err(fail(TransportError::WebPage));
+        }
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -327,6 +332,12 @@ impl Transport {
             content_type,
         })
     }
+}
+
+/// Whether a web page came that is not a stored file: the server names the
+/// file in `Content-Disposition`, also for a `.html` someone uploaded.
+fn is_foreign_page(headers: &HeaderMap) -> bool {
+    is_web_page(headers) && !headers.contains_key(CONTENT_DISPOSITION)
 }
 
 #[cfg(test)]

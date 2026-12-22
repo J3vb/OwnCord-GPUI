@@ -17,7 +17,7 @@ use owncord_client::DmError;
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
 use super::group_dialogs::{AddPeopleDialog, RenameDialog};
@@ -190,8 +190,6 @@ pub(crate) struct Guard {
 #[derive(Default)]
 pub(crate) struct GroupState {
     guard: Option<Guard>,
-    /// The line of the last refusal that has no dialog to show it in.
-    notice: Option<SharedString>,
     rename: Option<WeakEntity<RenameDialog>>,
     add: Option<WeakEntity<AddPeopleDialog>>,
     /// The new message picker (D-134).
@@ -226,11 +224,6 @@ impl ServerShell {
     ) -> Option<String> {
         let open = self.open.as_ref()?;
         super::messages::kind_line(row, &self.models, open.session, cx).map(|l| l.text.to_string())
-    }
-
-    /// The line of the last refusal that had no dialog (tests).
-    pub fn group_notice(&self) -> Option<&str> {
-        self.group.notice.as_deref()
     }
 
     /// The Rename dialog's field text and refusal while it is open (tests).
@@ -427,7 +420,7 @@ impl ServerShell {
     }
 
     /// The confirm's last look before it sends: still the owner of the same
-    /// group, the member still in it. A refusal shows as a notice.
+    /// group, the member still in it. A refusal shows as a toast.
     fn owner_send(
         &mut self,
         channel: ChannelId,
@@ -439,52 +432,41 @@ impl ServerShell {
         let Some(view) = self.owner_view(channel, user, cx) else {
             return;
         };
-        self.send_with_notice(view.session, action(channel, user), Op::Owner, cx);
+        self.send_with_toast(view.session, action(channel, user), Op::Owner, cx);
     }
 
-    /// Sends `action`; a refusal becomes the notice.
-    fn send_with_notice(
+    /// Sends `action`; a refusal, which has no dialog to show it in, becomes
+    /// a toast.
+    fn send_with_toast(
         &mut self,
         session: SessionId,
         action: DmAction,
         op: Op,
         cx: &mut Context<Self>,
     ) {
-        self.group.notice = None;
-        let shell = cx.entity().downgrade();
+        let navigator = self.models.read(cx).navigator.clone();
+        let closing = match action {
+            DmAction::Close { channel } => Some(channel),
+            _ => None,
+        };
         self.chat.dm_action(
             session,
             action,
             Box::new(move |result, cx| {
-                if let Err(e) = result {
-                    drop(shell.update(cx, |s, cx| {
-                        s.group.notice = Some(Text::new(group_error(e, op)).resolve());
-                        cx.notify();
-                    }));
+                if let (Some(channel), Err(_)) = (closing, &result) {
+                    navigator.update(cx, |n, _| n.end_closing(session, channel));
+                }
+                // An answer for a server that is no longer on screen says
+                // nothing here.
+                if let Err(e) = result
+                    && navigator.read(cx).session() == Some(session)
+                {
+                    Toast::new(ToastKind::Error, Text::new(group_error(e, op))).show(cx);
                 }
             }),
             cx,
         );
         cx.notify();
-    }
-
-    /// Shows `notice` over the bottom bar, or takes it away.
-    pub(super) fn set_group_notice(
-        &mut self,
-        notice: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.group.notice != notice {
-            self.group.notice = notice;
-            cx.notify();
-        }
-    }
-
-    /// The notice's close button.
-    pub fn dismiss_group_notice(&mut self, cx: &mut Context<Self>) {
-        if self.group.notice.take().is_some() {
-            cx.notify();
-        }
     }
 
     // ---- leave, close, rename, add ---------------------------------------
@@ -539,7 +521,10 @@ impl ServerShell {
         let Some(session) = self.session(cx) else {
             return;
         };
-        self.send_with_notice(session, DmAction::Close { channel }, Op::Leave, cx);
+        self.models.read(cx).navigator.clone().update(cx, |n, _| {
+            n.begin_closing(session, channel);
+        });
+        self.send_with_toast(session, DmAction::Close { channel }, Op::Leave, cx);
     }
 
     /// Rename Group: the dialog with the group's name in its field.
@@ -600,6 +585,8 @@ pub(crate) fn dm_menu_items(
             drop(shell.update(cx, |s, cx| s.pin_dm(channel, !pinned, cx)));
         })
     });
+    let source = shell.read_with(cx, |s, _| s.menu_source(session));
+    let shared = source.map(|s| s.dm(channel, cx)).unwrap_or_default();
     let rest = if entry.row.is_group {
         let (rename, leave) = (shell.clone(), shell.clone());
         vec![
@@ -620,7 +607,7 @@ pub(crate) fn dm_menu_items(
             .danger(),
         ]
     };
-    pin.into_iter().chain(rest).collect()
+    pin.into_iter().chain(shared).chain(rest).collect()
 }
 
 impl super::direct::DirectDock {
@@ -791,54 +778,6 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
         )
         .children(rows)
         .into_any_element()
-}
-
-/// The line of a refusal that had no dialog to show it in (a removal, a
-/// hand-on or a leave the server refused), above the bottom bar; its x
-/// closes it.
-pub(crate) fn notice(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
-    let text = shell.group.notice.clone()?;
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let me = cx.entity().downgrade();
-    Some(
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(t.layout.bottom_bar_height + t.space.s4)
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .debug_selector(|| "group-notice".into())
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .pl(t.space.s4)
-                    .pr(t.space.s2)
-                    .py(t.space.s2)
-                    .rounded(t.radius.lg)
-                    .bg(c.bg_primary)
-                    .border_1()
-                    .border_color(c.text_danger)
-                    .shadow_lg()
-                    .text_size(t.text.md)
-                    .text_color(c.text_danger)
-                    .child(text)
-                    .child(
-                        div().debug_selector(|| "group-notice-close".into()).child(
-                            Button::icon("group-notice-close", IconName::X, Text::new(Key::Close))
-                                .small()
-                                .on_click(move |_, cx| {
-                                    drop(me.update(cx, |s, cx| s.dismiss_group_notice(cx)));
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element(),
-    )
 }
 
 #[cfg(test)]

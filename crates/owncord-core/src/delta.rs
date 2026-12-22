@@ -202,6 +202,10 @@ pub enum DeltaKind {
     VoiceRosterChanged {
         /// Every voice participant, by user id.
         roster: Arc<[VoiceStateRow]>,
+        /// How often the server sent the roster again as a whole: when it
+        /// moved, the difference to the roster before is no live join or
+        /// leave.
+        resyncs: u64,
     },
     /// The set of users typing in a channel.
     TypingChanged {

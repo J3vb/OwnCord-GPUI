@@ -83,6 +83,16 @@ fn capped(row: UnreadRow) -> UnreadRow {
     }
 }
 
+/// `row` with everything up to `id`, its newest message, read.
+fn read_up_to(row: UnreadRow, id: MessageId) -> UnreadRow {
+    UnreadRow {
+        unread: 0,
+        mentions: 0,
+        last_read: newer(row.last_read, Some(id)),
+        ..row
+    }
+}
+
 fn newer(a: Option<MessageId>, b: Option<MessageId>) -> Option<MessageId> {
     a.max(b)
 }
@@ -133,6 +143,29 @@ impl ReadTracker {
         self.set(channel, next)
     }
 
+    /// The viewer wants `channel` read without opening it (Mark as Read):
+    /// clears its badge and queues a mark up to its newest message.
+    pub fn mark(&mut self, channel: ChannelId) -> Option<DeltaKind> {
+        let row = self.rows.get(&channel).copied()?;
+        if row.unread == 0 && row.mentions == 0 {
+            return None;
+        }
+        let last = row.last_message?;
+        if row.last_read < Some(last) {
+            self.queue(channel, last);
+        }
+        self.set(channel, read_up_to(row, last))
+    }
+
+    /// `row` as the server sent it, less what a mark still queued reads (it
+    /// was asked for while offline).
+    fn less_queued(&self, channel: ChannelId, row: UnreadRow) -> UnreadRow {
+        match self.queued.get(&channel) {
+            Some(mark) if row.last_message <= Some(*mark) => read_up_to(row, *mark),
+            _ => row,
+        }
+    }
+
     /// `ready`: the server's counters for every channel that has them. A
     /// channel without them (forum, older server) has no row.
     pub fn ready(&mut self, channels: &[ReadyChannel]) -> Vec<DeltaKind> {
@@ -150,7 +183,8 @@ impl ReadTracker {
         let mut keep = BTreeSet::new();
         for (c, row) in dms {
             keep.insert(*c);
-            out.extend(self.set(*c, capped(*row)));
+            let row = self.less_queued(*c, capped(*row));
+            out.extend(self.set(*c, row));
         }
         for c in channels {
             let Some(unread) = c.unread_count else {
@@ -163,6 +197,7 @@ impl ReadTracker {
                 last_read: c.last_read_message_id,
                 last_message: c.last_message_id,
             };
+            let row = self.less_queued(c.id, row);
             out.extend(self.set(c.id, row));
         }
         // A channel gone from the tree is dropped by its `ChannelRemoved`;

@@ -14,23 +14,27 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use feat_connect::import_card::ImportCard;
+use feat_connect::register::FormError;
 use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ConnectView, ImportDone, ImportRowState, ImportServer,
-    SavedFileNotice, SignInRequest, SignedInfo, Stage, StepTask,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
+    SignedInfo, Stage, StepFailure, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, ExposeSecret, FailureKind, SavedDraft, SecretString, SessionId,
+    ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind,
+    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, UnreadRow,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_viewmodel::{DraftKey, Route, TimeZone, ViewModels};
+use owncord_ui::Key;
+use owncord_viewmodel::{DraftKey, OnConnect, Route, TimeZone, ViewModels};
 
 #[derive(Default)]
 struct Fake {
     calls: RefCell<Vec<String>>,
-    replies: RefCell<VecDeque<Result<BackendStep, FailureKind>>>,
+    replies: RefCell<VecDeque<Result<BackendStep, StepFailure>>>,
     retry_delay: Duration,
     totp_delay: Duration,
     servers: RefCell<Vec<SavedServer>>,
@@ -42,14 +46,18 @@ struct Fake {
     /// The current client's servers the import offers.
     offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
+    /// What the quiet question about registrations finds.
+    registrations: std::cell::Cell<Option<Registrations>>,
+    /// The addresses it was asked about.
+    questions: RefCell<Vec<String>>,
 }
 
 impl Fake {
-    fn next(&self) -> Result<BackendStep, FailureKind> {
+    fn next(&self) -> Result<BackendStep, StepFailure> {
         self.replies
             .borrow_mut()
             .pop_front()
-            .unwrap_or(Err(FailureKind::Server))
+            .unwrap_or(Err(FailureKind::Server.into()))
     }
 
     fn reply(&self, cx: &mut App) -> StepTask {
@@ -81,6 +89,18 @@ impl ConnectBackend for Shared {
             .push((req.use_saved, req.remember, req.auto_login));
         Task::ready(self.0.next())
     }
+    fn come_back(
+        &self,
+        key: &str,
+        user: Option<owncord_client::types::UserId>,
+        cx: &mut App,
+    ) -> StepTask {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("come_back {key} {}", user.map_or(0, |u| u.get())));
+        self.0.reply(cx)
+    }
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
         self.0
             .calls
@@ -95,6 +115,34 @@ impl ConnectBackend for Shared {
             timer.await;
             r
         })
+    }
+    fn look_up(&self, address: &str, cx: &mut App) -> StepTask {
+        self.0.calls.borrow_mut().push(format!("look_up {address}"));
+        self.0.reply(cx)
+    }
+    fn registrations(&self, address: &str, _cx: &mut App) -> Task<Option<Registrations>> {
+        self.0.questions.borrow_mut().push(address.to_owned());
+        Task::ready(self.0.registrations.get())
+    }
+    fn register(&self, form: RegisterForm, cx: &mut App) -> StepTask {
+        self.0.calls.borrow_mut().push(format!(
+            "register {} {} {} {}",
+            form.address,
+            form.username,
+            form.password.expose_secret(),
+            form.invite.as_ref().map_or("-", |i| i.expose_secret())
+        ));
+        self.0.reply(cx)
+    }
+    fn recover(&self, form: RecoverForm, cx: &mut App) -> StepTask {
+        self.0.calls.borrow_mut().push(format!(
+            "recover {} {} {} {}",
+            form.address,
+            form.username,
+            form.secret.expose_secret(),
+            form.new_password.expose_secret()
+        ));
+        self.0.reply(cx)
     }
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
         self.0
@@ -148,7 +196,7 @@ impl ConnectBackend for Shared {
     fn import_answered(&self) -> bool {
         self.0.answered.get()
     }
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         self.0.answered.set(true);
         let mut servers = self.0.servers.borrow_mut();
         let rows = self
@@ -196,6 +244,8 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         remembered: None,
         auto_login: false,
         external_content: None,
+        own_name: String::new(),
+        icon: None,
     }
 }
 
@@ -205,6 +255,7 @@ fn session() -> SessionId {
 
 fn connected() -> BackendStep {
     BackendStep::Connected(SignedInfo {
+        notes: Vec::new(),
         session: session(),
         server: "chat.example:8443".into(),
         user_name: Some("alice".into()),
@@ -419,7 +470,7 @@ fn totp_calls(fake: &Fake) -> usize {
         .count()
 }
 
-/// UI-02: the sixth digit submits the code by itself, once; Enter while the
+/// UI-02: six digits submit themselves once typing rests, once; Enter while the
 /// code is checked does not send it again, and a recovery code waits for
 /// Enter.
 #[gpui::test]
@@ -430,7 +481,7 @@ fn a_six_digit_code_submits_itself_once(cx: &mut TestAppContext) {
     });
     fake.replies.borrow_mut().extend([
         Ok(BackendStep::NeedsTotp),
-        Err(FailureKind::InvalidCredentials),
+        Err(FailureKind::InvalidCredentials.into()),
         Ok(connected()),
     ]);
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
@@ -441,6 +492,7 @@ fn a_six_digit_code_submits_itself_once(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(totp_calls(&fake), 0, "five digits wait");
     vcx.simulate_input("6");
+    vcx.executor().advance_clock(Duration::from_millis(500));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Verifying);
     vcx.simulate_keystrokes("enter");
@@ -633,6 +685,39 @@ fn unreadable_voice_keys_leave_sign_in_on(cx: &mut TestAppContext) {
     assert_eq!(fake.calls.borrow().len(), 1, "sign-in was sent");
 }
 
+/// UI-02: six digits are sent once typing rests, so a recovery code that
+/// starts with six digits is not cut short; it waits for Enter.
+#[gpui::test]
+fn a_code_is_sent_once_typing_rests(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let wrong = || Err(FailureKind::InvalidCredentials.into());
+    fake.replies
+        .borrow_mut()
+        .extend([Ok(BackendStep::NeedsTotp), wrong(), wrong()]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    for (text, key) in [("chat.example", "tab"), ("alice", "tab"), ("pw", "enter")] {
+        vcx.simulate_input(text);
+        vcx.simulate_keystrokes(key);
+    }
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+    vcx.simulate_input("123456");
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.simulate_input("78ab");
+    vcx.executor().advance_clock(Duration::from_secs(5));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake).len(), 1, "only the password step");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake)[1], "totp 12345-678ab");
+
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("654321");
+    vcx.executor().advance_clock(Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake)[2], "totp 654321");
+}
+
 /// UI-01: each saved server row shows its health once the check answers,
 /// and checks again on the slower schedule.
 #[gpui::test]
@@ -721,6 +806,63 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
         vcx.read_entity(&view, |v, _| v.login_choices()),
         (false, false)
     );
+}
+
+/// Edge case: the session's first deltas come before its server tab. The
+/// tab shows their mentions as soon as it is there.
+#[gpui::test]
+fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", false));
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let channel = ChannelId::new(1).unwrap();
+    let row = ChannelRow {
+        id: channel,
+        name: "general".into(),
+        kind: ChannelKind::Text,
+        category_id: None,
+        category: None,
+        category_position: 0,
+        position: 1,
+        topic: None,
+        can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
+        can_attach: Some(true),
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
+        nsfw: false,
+        private: false,
+        nsfw_acknowledged: false,
+        notification_default: owncord_client::types::NotificationLevel::Unset,
+    };
+    let mut unread = UnreadRow::default();
+    unread.unread = 3;
+    unread.mentions = 2;
+    let first = vec![
+        DeltaKind::ChannelTreeChanged {
+            channels: vec![std::sync::Arc::new(row)].into(),
+        },
+        DeltaKind::UnreadChanged { channel, unread },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(1), first), cx)
+        });
+    });
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let tab = vcx.update(|_, cx| {
+        let e = models.read(cx).servers.read(cx).entry(session()).cloned();
+        e.map(|e| (e.unread, e.mentions))
+    });
+    assert_eq!(tab, Some((true, 2)));
 }
 
 /// The drafts the account's last session left are in place when the server
@@ -906,6 +1048,594 @@ fn an_import_keeps_a_typed_form(cx: &mut TestAppContext) {
     assert_eq!(selected, None);
 }
 
+fn takes(mode: RegistrationMode) -> Option<Registrations> {
+    Some(Registrations {
+        mode,
+        retention_days: Some(30),
+    })
+}
+
+fn calls(fake: &Fake) -> Vec<String> {
+    let mut calls = fake.calls.borrow().clone();
+    calls.retain(|c| c != "abandon");
+    calls
+}
+
+fn error_lines(view: &Entity<ConnectView>, vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.read_entity(view, |v, _| {
+        v.flow()
+            .error_lines()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    })
+}
+
+/// Opens the register dialog, fills it and submits.
+fn register(view: &Entity<ConnectView>, vcx: &mut VisualTestContext, fields: [&str; 4]) {
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_register(w, cx)));
+    let dialog = vcx
+        .read_entity(view, |v, _| v.register_dialog())
+        .expect("the dialog opened");
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(fields, w, cx)));
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.submit(w, cx)));
+    vcx.run_until_parked();
+}
+
+fn dialog_open(view: &Entity<ConnectView>, vcx: &mut VisualTestContext) -> bool {
+    vcx.read_entity(view, |v, _| {
+        v.register_dialog().is_some() || v.recover_dialog().is_some()
+    })
+}
+
+/// UI-44: the link opens the dialog with the form's address and the focus on
+/// the username; a pasted invite link is sent as its code, and the account
+/// signs in.
+#[gpui::test]
+fn registering_with_a_pasted_invite_link_signs_in(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat.example");
+    vcx.run_until_parked();
+    let link = vcx.debug_bounds("register-link").expect("the link");
+    vcx.simulate_click(link.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert!(dialog_open(&view, &mut vcx));
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("long enough");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("owncord://invite/ABCDEF0123456789");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        calls(&fake),
+        ["register chat.example alice long enough abcdef0123456789"]
+    );
+    assert!(!dialog_open(&view, &mut vcx));
+    let route = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
+    assert_eq!(route, Route::Server { session: session() });
+}
+
+/// Wrong input stays in the dialog and nothing is sent; each problem names
+/// its field.
+#[gpui::test]
+fn a_wrong_register_form_sends_nothing(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    register(&view, &mut vcx, ["", "alice", "long enough", "abc123"]);
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("stays open");
+    let mut submit = |fields: [&str; 4]| {
+        vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(fields, w, cx)));
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| dialog.update(cx, |d, cx| d.submit(w, cx)));
+        vcx.read_entity(&dialog, |d, _| d.error())
+    };
+    let field = |k| Some(FormError::Field(k));
+    assert_eq!(submit(["", "a", "", ""]), field(Key::HostRequired));
+    assert_eq!(submit(["h", "", "", ""]), field(Key::UsernameRequired));
+    assert!(matches!(
+        submit(["h", "a", "", ""]),
+        Some(FormError::Username(_))
+    ));
+    assert_eq!(submit(["h", "alice", "", ""]), field(Key::PasswordRequired));
+    assert_eq!(
+        submit(["h", "alice", "short", ""]),
+        Some(FormError::PasswordTooShort)
+    );
+    assert_eq!(
+        submit(["h", "alice", "long enough", " "]),
+        field(Key::InviteRequired)
+    );
+    assert!(calls(&fake).is_empty());
+}
+
+/// Edge case: a server not seen before. The dialog asks how it takes
+/// registrations first, which shows its certificate over the dialog; the
+/// form goes out only after the certificate is trusted, and refusing it
+/// keeps the dialog.
+#[gpui::test]
+fn a_new_servers_certificate_is_asked_over_the_dialog(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let prompt = CertPrompt {
+        host: "h:8443".into(),
+        fingerprint: "AA".into(),
+        previous: None,
+    };
+    let found = takes(RegistrationMode::Open).unwrap();
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::Certificate(prompt.clone())),
+        Ok(BackendStep::Certificate(prompt)),
+        Ok(BackendStep::Registrations(found)),
+        Ok(BackendStep::PendingApproval),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    register(&view, &mut vcx, ["h", "alice", "long enough", ""]);
+    assert_eq!(calls(&fake), ["look_up h"]);
+    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("the dialog is still there");
+    assert!(vcx.debug_bounds("dialog-error").is_some());
+
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.submit(w, cx)));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        calls(&fake),
+        [
+            "look_up h",
+            "look_up h",
+            "trust AA",
+            "register h alice long enough -"
+        ]
+    );
+    assert!(vcx.read_entity(&dialog, |d, _| d.is_received()));
+    assert!(vcx.debug_bounds("register-notice").is_some());
+}
+
+/// Edge case: the answer to a registration is lost. The dialog makes way for
+/// the sign-in form, filled in, which says it is not sure.
+#[gpui::test]
+fn a_lost_registration_answer_leads_to_the_sign_in_form(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Open));
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::Unconfirmed.into()));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    register(&view, &mut vcx, ["h", "alice", "long enough", ""]);
+    assert!(!dialog_open(&view, &mut vcx));
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("h", "alice"));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(Key::ErrorRegisterUnconfirmed)
+    );
+    assert!(vcx.debug_bounds("register-link").is_some());
+}
+
+/// Edge case: the fields change while a registration runs and its answer is
+/// lost. The sign-in form gets the server and name that were sent.
+#[gpui::test]
+fn a_lost_answer_fills_the_form_with_what_was_sent(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        retry_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.registrations.set(takes(RegistrationMode::Open));
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::Unconfirmed.into()));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    register(&view, &mut vcx, ["h", "alice", "long enough", ""]);
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("held while the step runs");
+    let other = ["other", "bob", "long enough", ""];
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(other, w, cx)));
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert!(!dialog_open(&view, &mut vcx));
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("h", "alice"));
+}
+
+/// A pasted link that names its server brings the address along; an address
+/// typed after it stays.
+#[gpui::test]
+fn an_invite_link_brings_its_server(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    let link = "owncord://invite/abcdef0123456789?host=friends.example%3A8443";
+    register(&view, &mut vcx, ["h", "alice", "long enough", link]);
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("stays open");
+    let again = ["lan.example", "alice", "long enough", link];
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(again, w, cx)));
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.submit(w, cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        calls(&fake),
+        [
+            "register friends.example:8443 alice long enough abcdef0123456789",
+            "register lan.example alice long enough abcdef0123456789"
+        ]
+    );
+}
+
+/// The keyboard still reaches the dialog when the field that had the focus
+/// goes: a server that turns out closed, and a registration that waits.
+#[gpui::test]
+fn a_field_that_goes_leaves_the_keyboard_in_the_dialog(cx: &mut TestAppContext) {
+    for (mode, reply) in [
+        (RegistrationMode::Closed, None),
+        (RegistrationMode::Open, Some(BackendStep::PendingApproval)),
+    ] {
+        let fake = Rc::new(Fake::default());
+        fake.registrations.set(takes(mode));
+        fake.replies.borrow_mut().extend(reply.map(Ok));
+        let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+        vcx.simulate_input("chat.example");
+        vcx.update(|w, cx| view.update(cx, |v, cx| v.open_register(w, cx)));
+        vcx.simulate_input("alice");
+        vcx.simulate_keystrokes("tab");
+        vcx.simulate_input("long enough");
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("register-notice").is_some(), "{mode:?}");
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert!(!dialog_open(&view, &mut vcx), "{mode:?}");
+    }
+}
+
+/// A dialog stays while its step runs and shows the server's own words when
+/// it is refused; Escape then closes it and its error goes along.
+#[gpui::test]
+fn a_dialog_stays_while_its_step_runs(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        retry_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.registrations.set(takes(RegistrationMode::Closed));
+    fake.replies.borrow_mut().push_back(Err(StepFailure {
+        kind: FailureKind::InvalidInput,
+        said: Some(owncord_client::RefusalText {
+            message: Some("this password is too common".into()),
+            ..Default::default()
+        }),
+    }));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    register(&view, &mut vcx, ["h", "alice", "long enough", ""]);
+    assert!(calls(&fake).is_empty(), "closed: nothing to send");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!dialog_open(&view, &mut vcx));
+
+    fake.registrations.set(takes(RegistrationMode::Open));
+    register(&view, &mut vcx, ["h", "alice", "long enough", ""]);
+    assert!(vcx.read_entity(&view, |v, _| v.flow().is_busy()));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(dialog_open(&view, &mut vcx), "held while the step runs");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(
+        error_lines(&view, &mut vcx),
+        ["This password is too common"]
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!dialog_open(&view, &mut vcx));
+    assert!(error_lines(&view, &mut vcx).is_empty());
+}
+
+/// UI-45: recovery needs an address on the form, takes the server and
+/// username from it, and signs in.
+#[gpui::test]
+fn recovery_uses_the_forms_server(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies.borrow_mut().extend([
+        Err(FailureKind::InvalidCredentials.into()),
+        Err(FailureKind::RecoveredSignInRequired.into()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_recover(w, cx)));
+    assert!(!dialog_open(&view, &mut vcx));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(Key::HostRequired)
+    );
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_recover(w, cx)));
+    vcx.run_until_parked();
+    // The username is filled in: the secret has the focus.
+    vcx.simulate_input("kit-secret");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("short");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.recover_dialog())
+        .expect("open");
+    assert_eq!(
+        vcx.read_entity(&dialog, |d, _| d.error()),
+        Some(Key::PasswordTooShort)
+    );
+    assert!(calls(&fake).is_empty());
+    vcx.simulate_input("er than short");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        calls(&fake),
+        ["recover h alice kit-secret shorter than short"]
+    );
+    assert!(
+        dialog_open(&view, &mut vcx),
+        "a wrong secret can be retyped"
+    );
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(Key::RecoverFailed)
+    );
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(!dialog_open(&view, &mut vcx));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(Key::ErrorRecoveredSignInFailed)
+    );
+}
+
+/// A busy server: the sign-in is sent again after the wait it asks for, and
+/// Cancel (or Escape) stops the wait without another try.
+#[gpui::test]
+fn a_busy_server_is_tried_again_until_cancelled(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let busy = || Ok(BackendStep::Busy(Some(Duration::from_secs(20))));
+    fake.replies
+        .borrow_mut()
+        .extend([busy(), busy(), Ok(connected())]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    assert_eq!(stage(&view, &mut vcx), Stage::Busy);
+    vcx.executor().advance_clock(Duration::from_secs(19));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake).len(), 1, "not before the asked wait");
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake).last().map(String::as_str), Some("retry"));
+    assert_eq!(stage(&view, &mut vcx), Stage::Busy);
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("abandon")
+    );
+    vcx.executor().advance_clock(Duration::from_secs(60));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake).len(), 2, "nothing more was sent");
+}
+
+/// The dash of a recovery code may be left out.
+#[gpui::test]
+fn a_recovery_code_without_its_dash_is_sent_with_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::NeedsTotp));
+    let (_view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    vcx.simulate_input("abcde12345");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("totp abcde-12345")
+    );
+}
+
+/// UI-46: a server the user asked to come back to signs in as soon as the
+/// screen shows, once; a session that is over fills the form and says so.
+#[gpui::test]
+fn coming_back_to_a_server_signs_in_once(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    use owncord_viewmodel::ComeBack;
+    let ended = SessionId::new(3).unwrap();
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", "alice"), saved("work", "Work", "bob")]);
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::SignInAgain.into()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            let to = ComeBack {
+                server: "work".into(),
+                user: owncord_client::types::UserId::new(7),
+            };
+            n.come_back_to(ended, to);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(calls(&fake).is_empty(), "its session has not ended yet");
+    vcx.update(|_, cx| {
+        let over = DeltaGroup::new(ended, Rev(1), vec![DeltaKind::SessionEnded]);
+        models.update(cx, |m, cx| m.apply_group(over, cx));
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |_, cx| cx.notify());
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |_, cx| cx.notify());
+    });
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), ["come_back work 7"]);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(owncord_ui::Key::ErrorSignInAgain)
+    );
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("work:8443", "bob"));
+    vcx.simulate_input("pw");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        calls(&fake).last().map(String::as_str),
+        Some("sign_in work:8443 bob pw"),
+        "the password field has the focus"
+    );
+}
+
+fn go_to(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, to: OnConnect) {
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.go_to_connect(to);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn invite(link: &str) -> OnConnect {
+    OnConnect::Invite(owncord_client::platform::deep_link::invite_input(link).unwrap())
+}
+
+/// UI-47: what the + menu and an invite link ask for is done on the sign-in
+/// screen: a saved server signs in, a server never used only fills the
+/// form, an invite fills the register dialog and asks its server nothing by
+/// itself, and an invite to a server with an account fills the form.
+#[gpui::test]
+fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
+    use owncord_viewmodel::ComeBack;
+    let fake = Rc::new(Fake::default());
+    let used = |mut s: SavedServer| {
+        s.accounts = vec![owncord_client::types::UserId::new(7).unwrap()];
+        s
+    };
+    fake.servers.borrow_mut().extend([
+        used(saved("home:8443", "Home", "alice")),
+        saved("new:8443", "New", ""),
+    ]);
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let sign_in = |key: &str| {
+        let server = key.into();
+        OnConnect::SignIn(ComeBack { server, user: None })
+    };
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::SignInAgain.into()));
+    go_to(&models, &mut vcx, sign_in("home:8443"));
+    assert_eq!(calls(&fake), ["come_back home:8443 0"]);
+
+    go_to(&models, &mut vcx, sign_in("new:8443"));
+    assert_eq!(calls(&fake).len(), 1, "nobody signed in there yet");
+    let host = vcx.read_entity(&view, |v, cx| v.form_values(cx)).0;
+    assert_eq!(host.as_ref(), "new:8443:8443");
+
+    go_to(&models, &mut vcx, OnConnect::AddServer);
+    vcx.simulate_input("Typed in the Add Server dialog");
+    let host = vcx.read_entity(&view, |v, cx| v.form_values(cx)).0;
+    assert_eq!(host.as_ref(), "new:8443:8443", "not in the form");
+    // The next wish replaces the dialog of the last one.
+    go_to(
+        &models,
+        &mut vcx,
+        invite("owncord://invite/abc123?host=chat.example"),
+    );
+    assert!(dialog_open(&view, &mut vcx));
+    vcx.executor().advance_clock(Duration::from_secs(5));
+    vcx.run_until_parked();
+    assert_eq!(fake.questions.borrow().as_slice(), [""; 0]);
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("long enough");
+    vcx.executor().advance_clock(Duration::from_secs(5));
+    vcx.run_until_parked();
+    assert_eq!(fake.questions.borrow().as_slice(), ["chat.example"]);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let sent = calls(&fake);
+    assert_eq!(
+        sent.last().map(String::as_str),
+        Some("register chat.example alice long enough abc123")
+    );
+
+    go_to(
+        &models,
+        &mut vcx,
+        invite("owncord://invite/abc123?host=home:8443"),
+    );
+    assert!(!dialog_open(&view, &mut vcx));
+    assert_eq!(calls(&fake), sent, "the user signs in");
+    let user = vcx.read_entity(&view, |v, cx| v.form_values(cx)).1;
+    assert_eq!(user.as_ref(), "alice");
+}
+
+/// A server has one session: registering or recovering at a server that is
+/// signed in to shows it and sends nothing.
+#[gpui::test]
+fn a_dialog_for_an_open_server_shows_that_server(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Open));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |s, _| {
+            s.signed_in("home:8443", "Home", session());
+        });
+    });
+    go_to(
+        &models,
+        &mut vcx,
+        invite("owncord://invite/abc123?host=home:8443"),
+    );
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("long enough");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), [""; 0]);
+    assert!(!dialog_open(&view, &mut vcx));
+    let main = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
+    assert_eq!(
+        main,
+        owncord_viewmodel::Route::Server { session: session() }
+    );
+}
+
 /// The screen is kept while a server is open: servers imported in Settings
 /// meanwhile are listed when it shows again, and the answered card is gone.
 #[gpui::test]
@@ -926,7 +1656,7 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
         cx.notify();
     });
     vcx.run_until_parked();
-    Shared(Rc::clone(&fake)).import_now();
+    vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx));
     // A server added in the current client since the start.
     fake.offer.borrow_mut().push(offered("new.example", "New"));
     navigator.update(&mut vcx, |n, cx| {
@@ -939,4 +1669,27 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
     assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
     let offer = vcx.read_entity(&view, |v, _| v.import_offer().len());
     assert_eq!(offer, 2, "the offer lists what an import would take now");
+}
+
+/// What a sign-in left to say names its server and stays until it is closed.
+#[gpui::test]
+fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let BackendStep::Connected(mut info) = connected() else {
+        unreachable!()
+    };
+    info.notes = vec![
+        SignInNote::RecoveryCodesLeft(2),
+        SignInNote::PasswordNotSaved,
+    ];
+    let reply = Ok(BackendStep::Connected(info));
+    fake.replies.borrow_mut().push_back(reply);
+    let (_view, _, mut vcx) = open(cx, fake);
+    sign_in_by_keyboard(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(60));
+    vcx.run_until_parked();
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
 }

@@ -119,6 +119,7 @@ fn in_voice(r: &mut Rig, rooms: &[(i64, &[i64])]) {
                     user: UserId::new(*n).unwrap(),
                     name: "x".into(),
                     speaking: false,
+                    silence: None,
                 })
                 .collect();
             (super::ch(*channel), people)

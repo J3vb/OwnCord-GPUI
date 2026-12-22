@@ -94,16 +94,16 @@ fn the_search_finds_by_any_name(cx: &mut TestAppContext) {
 fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
     let menu = r.dm_menu(DM);
-    assert_eq!(labels(&menu), ["Close DM"], "a server without pins");
+    assert_eq!(labels(&menu), ["Mute Conversation", "Close DM"], "a server without pins");
 
     apply(&mut r, 50, vec![support(), pins(&[])]);
     let menu = r.dm_menu(DM + 1);
-    assert_eq!(labels(&menu), ["Pin Conversation", "Close DM"]);
+    assert_eq!(labels(&menu), ["Pin Conversation", "Mute Conversation", "Close DM"]);
     r.sent.11.set(Some(ActionOutcome::Done));
     r.pick(&menu, "Pin Conversation");
     assert_eq!(*r.sent.10.borrow(), [(ch(DM + 1), true)]);
     assert_eq!(chats(&mut r).0, Vec::<String>::new(), "not before the list");
-    assert_eq!(r.notice(), None);
+    assert!(r.toasts().is_empty());
 
     // The list names a channel too, which is no conversation.
     apply(&mut r, 51, vec![pins(&[DM + 1, 1, GROUP])]);
@@ -132,7 +132,7 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
         let menu = r.dm_menu(DM);
         r.pick(&menu, "Pin Conversation");
         assert_eq!(chats(&mut r).0, ["Trip"]);
-        r.notice()
+        r.toasts().pop()
     };
     assert_eq!(
         try_pin(Some(ActionOutcome::Refused(Some(WsErrorCode::BadRequest)))).as_deref(),

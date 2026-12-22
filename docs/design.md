@@ -4,7 +4,7 @@ Picks by @J3vb on 2026-12-17, made from drawn mockup options (three per pick).
 Each section names the decision and the details a builder needs. The picture
 next to each one is the chosen mockup, drawn in the Gunmetal theme at 1x; it
 shows layout and content, not exact pixels. Where a picture and this text
-differ, the text wins.
+differ, the text wins. New screens are files of their own, `design/UI-NN.md`.
 
 Colours are the Gunmetal tokens (section 10.4 of `architecture.md`):
 background `0c0f13` / `12161b` / `181d24`, input `202731`, border `29313c`,
@@ -43,6 +43,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   connect, Sign in (accent), the register and account-recovery links.
 - Picking a row fills the form. Removing a server confirms first and never
   touches the account on the server.
+- A remembered account signs in with its running session, without its password
+  or a two-factor code, until the server ends that session.
 - Add server opens a dialog for a name and an address, as the current client
   does. A server is also saved when a sign-in to it reaches a session.
 
@@ -52,9 +54,15 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 
 - Replaces the form in the same place. One monospace field for a 6-digit code
   or an 11-character recovery code (`000000 or XXXXX-XXXXX`).
-- A 6-digit code submits by itself after the sixth digit; a recovery code
+- A 6-digit code submits by itself 0.4 s after the last digit, as a recovery
+  code typed without its dash can start with six digits; a recovery code
   submits with Enter or Verify. Back to sign in returns to the form.
-- After a recovery code is used, the remaining count shows as today.
+- A wrong code keeps the step. When the server dropped the sign-in the code
+  belongs to (too late, or too many wrong codes), the form comes back and says
+  so.
+- After a recovery code is used, a toast says how many are left, until it is
+  closed. Another says when a password that was to be remembered could not be
+  saved.
 
 ## UI-03 Certificate prompts
 
@@ -112,6 +120,9 @@ shows the full date and time.
 - Offline: a yellow banner under the top bar with the retry countdown and
   Retry now; content stays readable but dimmed; the composer says the message
   waits until the client is back online (the outbox, section 4.6).
+- No posting here: the composer is read-only and its placeholder says why, as
+  in the current client; text it still holds stays, with the reason on a
+  muted line above it.
 
 ## UI-08 Server tabs
 
@@ -250,8 +261,10 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-15](design/15A-settings-deck-window.png)
 
 - A window over the app with a dimmed backdrop, at most 1280 x 960 px; below
-  900 px wide or 600 px tall it fills the app. Esc or the close button shuts it.
-- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search,
+  900 px wide or 600 px tall it fills the app. Esc, the close button or a
+  click outside shuts it.
+- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search
+  (Ctrl+F; marks its hits),
   an ESC key chip and close.
 - 224 px nav: avatar, name and an Edit profile link; USER SETTINGS (Account,
   Privacy & safety, My uploads) then APP SETTINGS (Appearance, Accessibility,

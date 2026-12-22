@@ -101,9 +101,13 @@ impl Rig {
             .read_with(&self.vcx, |s, cx| s.group_panel_members(cx))
     }
 
-    pub(super) fn notice(&mut self) -> Option<String> {
-        self.shell
-            .read_with(&self.vcx, |s, _| s.group_notice().map(str::to_owned))
+    /// What the toasts say, oldest first.
+    pub(super) fn toasts(&mut self) -> Vec<String> {
+        self.vcx
+            .update(|_, cx| owncord_ui::toast::shown(cx))
+            .into_iter()
+            .map(|t| t.message)
+            .collect()
     }
 
     pub(super) fn rename(&mut self) -> Option<(String, Option<String>)> {
@@ -345,13 +349,7 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     );
     // The server says no: its words show where the owner is looking.
     r.answer(Err(DmError::Refused));
-    assert_eq!(
-        r.notice().as_deref(),
-        Some("Only the group owner can do that")
-    );
-    assert!(r.drawn("group-notice"));
-    r.click("group-notice-close");
-    assert!(r.notice().is_none() && !r.drawn("group-notice"));
+    assert_eq!(r.toasts(), ["Only the group owner can do that"]);
 
     let menu = r.member_menu(3);
     r.pick(&menu, "Make Group Owner");
@@ -366,8 +364,11 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     );
     r.answer(Err(DmError::NotFound));
     assert_eq!(
-        r.notice().as_deref(),
-        Some("That person isn't in this group anymore")
+        r.toasts(),
+        [
+            "Only the group owner can do that",
+            "That person isn't in this group anymore"
+        ]
     );
 }
 
@@ -378,17 +379,24 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
-    assert_eq!(labels(&r.dm_menu(GROUP)), ["Rename Group", "Leave Group"]);
+    assert_eq!(
+        labels(&r.dm_menu(GROUP)),
+        ["Mute Conversation", "Rename Group", "Leave Group"]
+    );
     let one = r.dm_menu(DM);
-    assert_eq!(labels(&one), ["Close DM"]);
+    assert_eq!(labels(&one), ["Mute Conversation", "Close DM"]);
     assert!(r.dm_menu(999).is_empty(), "no DM, no menu");
     r.pick(&one, "Close DM");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
     r.answer(Err(DmError::Failed));
-    assert_eq!(
-        r.notice().as_deref(),
-        Some("Could not leave that conversation")
-    );
+    assert_eq!(r.toasts(), ["Could not leave that conversation"]);
+
+    // A refusal that arrives after the server left the screen says nothing.
+    r.pick(&one, "Close DM");
+    r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+    r.nav(|n| n.session_ended(session()));
+    r.answer(Err(DmError::Failed));
+    assert!(r.toasts().is_empty());
 }
 
 /// Leave Group asks, Cancel keeps the group, Leave closes it.
@@ -408,7 +416,7 @@ fn leave_asks_then_closes_the_dm(cx: &mut TestAppContext) {
     r.click("dm-leave-confirm");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(GROUP) }]);
     r.answer(Ok(()));
-    assert!(r.notice().is_none());
+    assert!(r.toasts().is_empty());
 }
 
 /// Rename Group: a one-line dialog with the name in it; Save (and Enter)
@@ -665,7 +673,7 @@ fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppConte
     // The menu of a 1:1 DM that is gone offers nothing, and a pick from an
     // old menu does nothing.
     let old = r.dm_menu(DM);
-    assert_eq!(labels(&old), ["Close DM"]);
+    assert_eq!(labels(&old), ["Mute Conversation", "Close DM"]);
 }
 
 /// The viewer stops being the owner while the owner's confirm is open: the
@@ -720,4 +728,87 @@ fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut Te
     );
     assert!(!r.drawn("group-owner-confirm"));
     assert!(r.asked().is_empty());
+}
+
+// ---- mark read, mute, closed elsewhere ---------------------------------
+
+/// A DM's menu reads it while it is unread and mutes it; a muted DM leaves
+/// the Direct button and the app's badge only its mentions.
+#[gpui::test]
+fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let models = r.models.clone();
+    let _levels = r
+        .vcx
+        .update(|_, cx| owncord_viewmodel::ViewModels::follow_levels(&models, cx));
+    let items = r.dm_menu(DM);
+    assert_eq!(labels(&items), ["Mute Conversation", "Close DM"]);
+    r.vcx
+        .update(|_, cx| fixtures::set_unread(&models, session(), DM, 3, 1, cx));
+    let direct = |r: &mut Rig| {
+        r.models
+            .read_with(&r.vcx, |m, cx| m.servers.read(cx).entries()[0].direct)
+    };
+    assert_eq!(direct(&mut r), 3);
+    let items = r.dm_menu(DM);
+    assert_eq!(
+        labels(&items),
+        ["Mark As Read", "Mute Conversation", "Close DM"]
+    );
+    r.pick(items[1].items(), "For 1 Hour");
+    assert_eq!(direct(&mut r), 1, "muted: its mention only");
+    let items = r.dm_menu(DM);
+    assert_eq!(items[1].label(), "Unmute Conversation");
+    r.pick(&items, "Unmute Conversation");
+    assert_eq!(direct(&mut r), 3);
+    r.pick(&items, "Mark As Read");
+    assert_eq!(r.sent.16.borrow().as_slice(), [vec![ch(DM)]]);
+}
+
+/// Edge case: a DM that is open goes away. Closed on another device or a
+/// group the user was taken out of says so; closed here says nothing, also
+/// after a close the server first refused.
+#[gpui::test]
+fn an_open_dm_that_goes_away_says_why(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let gone = |r: &mut Rig, channel: i64| {
+        let models = r.models.clone();
+        r.vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                let removed = DeltaKind::ChannelRemoved {
+                    channel: ch(channel),
+                };
+                m.apply_group(DeltaGroup::new(session(), Rev(900), vec![removed]), cx);
+            });
+        });
+        r.vcx.run_until_parked();
+    };
+    gone(&mut r, GROUP);
+    assert_eq!(r.toasts(), ["You're no longer in this group conversation"]);
+
+    r.nav(|n| n.open_dm_popup(ch(DM)));
+    gone(&mut r, DM);
+    assert_eq!(r.toasts().last().unwrap(), "This conversation was closed");
+    r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+
+    // Closed here: refused once, then done.
+    r.nav(|n| n.open_dm_popup(ch(DM)));
+    let items = r.dm_menu(DM);
+    r.pick(&items, "Close DM");
+    r.answer(Err(DmError::Failed));
+    assert_eq!(r.toasts().len(), 1, "the refusal");
+    r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+    gone(&mut r, DM);
+    assert_eq!(
+        r.toasts(),
+        ["This conversation was closed"],
+        "a refused close is not the user's: this one came from elsewhere"
+    );
+    r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+
+    r.nav(|n| n.open_dm_popup(ch(DM)));
+    r.pick(&items, "Close DM");
+    gone(&mut r, DM);
+    r.answer(Ok(()));
+    assert!(r.toasts().is_empty());
 }

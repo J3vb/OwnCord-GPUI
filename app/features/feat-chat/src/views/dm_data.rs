@@ -169,6 +169,7 @@ pub(super) fn chat_line(
         let resolve = ChatResolve {
             index: names,
             tz: m.tz(),
+            times: m.times.read(cx),
             now,
         };
         one_line(&entry.row.preview, &resolve)
