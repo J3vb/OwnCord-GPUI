@@ -16,7 +16,8 @@ use gpui::{AppContext as _, TestAppContext};
 use owncord_bridge::Wake;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
-    MessageKey, MessageRow, Rev, RowState, SessionId, SharedAccumulator, UserId, WindowKey,
+    MessageKey, MessageRow, NotificationLevel, Rev, RowState, SessionId, SharedAccumulator, UserId,
+    WindowKey,
 };
 use owncord_client::types::{
     CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
@@ -48,6 +49,7 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
+        notification_default: NotificationLevel::Unset,
     })
 }
 

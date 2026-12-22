@@ -17,12 +17,13 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, WebStore, read_capped,
-    read_web_store,
+    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile, WebStore,
+    read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
+use crate::notify_choices::{self, NotifyChoices};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};

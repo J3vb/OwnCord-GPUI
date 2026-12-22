@@ -487,5 +487,11 @@ time, so the current client is also the reference for any state not drawn.
   icon and check. Off: grey, no check. A click on the tile turns the sound on
   or off; the arrow plays it either way and turns into a stop square while it
   plays.
-- The notification level rows and the CHANNELS section in the drawing come
-  with the notification levels.
+- ALERTS starts with Notification level (All messages | Only @mentions |
+  Nothing) and "Level for <server>", a menu for the server on screen: Follow
+  global setting, or Use server default (its level) while the admin's default
+  counts, then the three levels.
+- CHANNELS, for the server on screen: Muted channels, one line each with the
+  end of a timed mute and Unmute; Channel notification overrides, one line
+  each with the level and Reset. A channel that is gone stays listed by its
+  number.

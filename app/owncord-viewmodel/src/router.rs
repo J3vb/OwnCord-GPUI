@@ -10,9 +10,11 @@ use std::time::{Duration, Instant};
 use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
+use owncord_client::notify::Level;
+use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, ServerPolicies, SessionId,
-    SharedAccumulator, UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
+    SessionId, SharedAccumulator, UserId, WindowKey,
 };
 
 use crate::activity::Activity;
@@ -23,6 +25,7 @@ use crate::emoji_catalog::RecentEmoji;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
+use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
@@ -83,10 +86,14 @@ pub struct ViewModels {
     pub pins: Entity<PinChanges>,
     /// The threads each session knows (chips, the thread panel).
     pub threads: Entity<ThreadList>,
+    /// The user's notification levels and mutes, by server.
+    pub notify_levels: Entity<NotifyLevels>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
+    /// Each session's channels: the tree holds only the one on screen.
+    channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -121,8 +128,10 @@ impl ViewModels {
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
             threads: cx.new(|_| ThreadList::new()),
+            notify_levels: cx.new(|_| NotifyLevels::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
+            channels: HashMap::new(),
             policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
@@ -135,6 +144,44 @@ impl ViewModels {
     /// `session`'s server policies; the defaults until its `auth_ok`.
     pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
         self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// Channel `channel` of `session`, on screen or not.
+    pub fn channel(&self, session: SessionId, channel: ChannelId) -> Option<&Arc<ChannelRow>> {
+        let list = self.channels.get(&session)?;
+        list.iter().find(|c| c.id == channel)
+    }
+
+    /// The notification level in force for `channel` of `session`: the
+    /// user's choices, then the admin's defaults (D-232).
+    pub fn notify_level(&self, session: SessionId, channel: ChannelId, cx: &App) -> Level {
+        let admin = AdminLevels {
+            server: self
+                .policies
+                .get(&session)
+                .map(|p| p.notification_default)
+                .unwrap_or_default(),
+            channel: self
+                .channel(session, channel)
+                .map(|c| c.notification_default)
+                .unwrap_or_default(),
+        };
+        let levels = self.notify_levels.read(cx);
+        match self.server_key(session, cx) {
+            Some(key) => levels.level(key, channel, admin),
+            None => levels.global(),
+        }
+    }
+
+    /// The mute of `channel` of `session` that holds now.
+    pub fn muted(&self, session: SessionId, channel: ChannelId, cx: &App) -> Option<Mute> {
+        let key = self.server_key(session, cx)?;
+        self.notify_levels.read(cx).muted(key, channel)
+    }
+
+    /// The server key of `session`: what saved choices are kept under.
+    fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
+        self.servers.read(cx).entry(session).map(|e| &e.key)
     }
 
     /// Whether `session`'s server has threads (a message may start one).
@@ -224,6 +271,17 @@ impl ViewModels {
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     voice = true;
                     names = true;
+                    match &delta.kind {
+                        DeltaKind::ChannelTreeChanged { channels } => {
+                            self.channels.insert(session, Arc::clone(channels));
+                        }
+                        DeltaKind::ChannelRemoved { channel } => {
+                            if let Some(list) = self.channels.get_mut(&session) {
+                                *list = list.iter().filter(|c| c.id != *channel).cloned().collect();
+                            }
+                        }
+                        _ => {}
+                    }
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     if let DeltaKind::ChannelRemoved { channel } = &delta.kind {
                         if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
@@ -249,7 +307,11 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
-                    self.policies.insert(session, Arc::clone(policies));
+                    let before = self.policies.insert(session, Arc::clone(policies));
+                    let level = before.map(|p| p.notification_default).unwrap_or_default();
+                    if level != policies.notification_default {
+                        self.notify_levels.update(cx, |_, cx| cx.notify());
+                    }
                     // Embeds under messages follow the link-card switch.
                     if cards {
                         for (key, w) in &self.windows {
@@ -272,6 +334,7 @@ impl ViewModels {
                         cx.notify();
                     });
                     self.policies.remove(&session);
+                    self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));

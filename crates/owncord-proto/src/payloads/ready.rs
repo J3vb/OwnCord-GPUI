@@ -2,8 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    DmSummary, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember, WireRole,
-    WireTimeout,
+    DmSummary, NotificationLevel, ReadyActivity, ReadyListening, ServerPayload, SidebarPins,
+    WireMember, WireRole, WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};

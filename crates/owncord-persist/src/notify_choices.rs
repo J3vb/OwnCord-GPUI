@@ -105,10 +105,7 @@ mod tests {
         };
         doc.value.servers.insert("chat.example".into(), entry);
         doc.save().unwrap();
-        assert_eq!(
-            NotifyChoicesFile::load(&file).unwrap().value,
-            doc.value
-        );
+        assert_eq!(NotifyChoicesFile::load(&file).unwrap().value, doc.value);
 
         let long = "k".repeat(MAX_NOTIFY_FIELD_BYTES + 1);
         doc.value.servers.insert(long, NotifyServerEntry::default());

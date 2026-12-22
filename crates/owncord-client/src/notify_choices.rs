@@ -176,7 +176,13 @@ impl NotifyChoices {
 
     /// The level in force for `channel` (see the module docs).
     #[must_use]
-    pub fn level(&self, server: &str, channel: ChannelId, global: Level, admin: AdminLevels) -> Level {
+    pub fn level(
+        &self,
+        server: &str,
+        channel: ChannelId,
+        global: Level,
+        admin: AdminLevels,
+    ) -> Level {
         self.channel_level(server, channel)
             .or_else(|| self.server_level(server))
             .unwrap_or_else(|| default_level(global, admin))
@@ -337,7 +343,11 @@ pub fn from_current_client(
         let Some((what, host)) = name.split_once(':') else {
             continue;
         };
-        let known = ["notificationLevel", "channelNotificationLevels", "mutedChannels"];
+        let known = [
+            "notificationLevel",
+            "channelNotificationLevels",
+            "mutedChannels",
+        ];
         if !known.contains(&what) || file.servers.len() >= MAX_NOTIFY_SERVERS {
             continue;
         }
@@ -403,8 +413,14 @@ mod tests {
         let c = NotifyChoices::default();
         let at = |global, admin| c.level(HOME, ch(7), global, admin);
         assert_eq!(at(Level::All, AdminLevels::NONE), Level::All);
-        assert_eq!(at(Level::All, admin(N::Mentions, N::Unset)), Level::Mentions);
-        assert_eq!(at(Level::Mentions, admin(N::All, N::Unset)), Level::Mentions);
+        assert_eq!(
+            at(Level::All, admin(N::Mentions, N::Unset)),
+            Level::Mentions
+        );
+        assert_eq!(
+            at(Level::Mentions, admin(N::All, N::Unset)),
+            Level::Mentions
+        );
         assert_eq!(at(Level::Nothing, admin(N::All, N::All)), Level::Nothing);
         // The channel's default stands before the server's.
         assert_eq!(at(Level::All, admin(N::Mentions, N::All)), Level::All);

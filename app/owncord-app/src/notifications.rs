@@ -2,11 +2,13 @@
 //! taskbar flash and badge follow `notifications.*` in the settings store.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{App, Global};
+use gpui::{App, Entity, Global, Subscription, Task};
 use owncord_client::notify::AlertPrefs;
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
+use owncord_viewmodel::NotifyLevels;
 
 struct NotificationSettings(Arc<SettingsStore>);
 
@@ -23,6 +25,39 @@ pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The longest wait for the end of a mute: the timer stands still while the
+/// computer sleeps, and the clock can be set.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// Takes ended mutes out of `levels` as they end, so what draws them
+/// changes, while the returned subscription lives.
+pub fn end_mutes(levels: &Entity<NotifyLevels>, cx: &mut App) -> Subscription {
+    let mut timer = wait_for_end(levels, cx);
+    cx.observe(levels, move |levels, cx| {
+        drop(std::mem::replace(&mut timer, wait_for_end(&levels, cx)));
+    })
+}
+
+/// Waits for each end and drops what ended, until no timed mute is left.
+fn wait_for_end(levels: &Entity<NotifyLevels>, cx: &mut App) -> Option<Task<()>> {
+    let mut next = levels.read(cx).next_end();
+    next?;
+    let weak = levels.downgrade();
+    Some(cx.spawn(async move |cx| {
+        while let Some(left) = next {
+            let wait = left.min(LONGEST_WAIT);
+            cx.background_executor().timer(wait).await;
+            next = weak
+                .update(cx, |l, cx| {
+                    l.end_mutes(cx);
+                    l.next_end()
+                })
+                .ok()
+                .flatten();
+        }
+    }))
 }
 
 /// The alert switches as set; the defaults before [`follow`].

@@ -24,7 +24,7 @@ use owncord_client::types::{
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
 struct Recorder {
@@ -62,6 +62,12 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let signed_in = Rc::new(Cell::new(true));
     let runs = Rc::clone(&signed_in);
     let store = Arc::new(SettingsStore::new());
+    store
+        .set(
+            registry::NOTIFICATION_LEVEL,
+            SettingValue::Text("all".into()),
+        )
+        .unwrap();
     let (models, follows) = cx.update(|cx| {
         alerts::install_silent(cx);
         notifications::follow(Arc::clone(&store), cx);
@@ -70,6 +76,10 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| {
                 s.set_user(session(), UserId::new(1).unwrap());
+            });
+            let settings = Arc::clone(&store);
+            m.notify_levels.update(cx, |l, _| {
+                *l = NotifyLevels::new(Arc::default(), settings);
             });
         });
         let sink: Arc<dyn SoundOut> = Arc::clone(&out) as _;

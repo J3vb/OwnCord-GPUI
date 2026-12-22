@@ -147,8 +147,8 @@ impl SettingsWindow {
             }),
         ];
         let notifications = {
-            let actions = Rc::clone(&actions);
-            cx.new(|cx| NotificationsPage::new(actions, cx))
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
         };
         let mut this = Self {
             models,
@@ -457,6 +457,11 @@ impl SettingsWindow {
                 .arg("name", id)
                 .resolve(),
         }
+    }
+
+    /// The Notifications page (tests).
+    pub fn notifications(&self) -> &Entity<NotificationsPage> {
+        &self.notifications
     }
 
     /// The active server's live session and name.

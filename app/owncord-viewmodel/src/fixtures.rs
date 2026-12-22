@@ -10,8 +10,9 @@ use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
     ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
     EngineState, GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind,
-    MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState,
-    SessionId, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
+    MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
+    RequestSender, Rev, RowState, SessionId, UnreadRow, UserId, UserStatus, VoiceOwner,
+    VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -56,6 +57,7 @@ fn channel(
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
+        notification_default: NotificationLevel::Unset,
     })
 }
 

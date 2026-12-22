@@ -29,6 +29,7 @@ pub mod member_groups;
 pub mod member_list;
 pub mod message_window;
 pub mod navigator;
+pub mod notify_levels;
 pub mod pins;
 pub mod requests;
 pub mod router;
@@ -53,6 +54,7 @@ pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
+pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
@@ -66,7 +68,7 @@ pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,
-    parse_rfc3339, relative, time_label, today, until_next_day, until_tomorrow,
+    parse_rfc3339, relative, time_and_day, time_label, today, until_next_day, until_tomorrow,
 };
 pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,

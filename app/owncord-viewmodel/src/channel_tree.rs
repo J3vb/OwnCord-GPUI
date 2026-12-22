@@ -298,7 +298,7 @@ impl ChannelTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::Rev;
+    use owncord_client::types::{NotificationLevel, Rev};
 
     pub(crate) fn row(
         id: i64,
@@ -323,6 +323,7 @@ mod tests {
             nsfw: false,
             private: false,
             nsfw_acknowledged: false,
+            notification_default: NotificationLevel::Unset,
         })
     }
 

@@ -632,6 +632,13 @@ impl Button {
         self
     }
 
+    /// Shows the arrow of a button that opens a list of choices.
+    #[must_use]
+    pub fn caret(mut self) -> Self {
+        self.inner = self.inner.dropdown_caret(true);
+        self
+    }
+
     /// Shows a busy spinner and ignores clicks.
     #[must_use]
     pub fn loading(mut self, loading: bool) -> Self {

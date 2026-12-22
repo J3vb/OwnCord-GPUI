@@ -7,11 +7,10 @@
 //! the popup, `sounds` plays the chime and the main window asks the OS for
 //! attention (the taskbar flash).
 //!
-//! The view the policy asks answers for the live session only: the channel
-//! tree and member list belong to one session at a time, so another signed-in
-//! session's channels are unknown (a message there is titled with the
-//! channel fallback and its activity entries do not alert). DMs and threads
-//! are not in the view models yet, so they are unknown places too.
+//! Channel names, levels and mutes are known for every signed-in session.
+//! The member list belongs to one session at a time, so in another one the
+//! user's roles and the authors of activity entries are unknown. DMs and
+//! threads are unknown places still.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -314,16 +313,13 @@ impl AlertView for ModelView<'_> {
     }
 
     fn place(&self, channel: ChannelId) -> Option<PlaceInfo> {
-        if !self.live {
-            return None;
-        }
-        let row = self.models.tree.read(self.cx).channel(channel)?;
+        let row = self.models.channel(self.session, channel)?;
         Some(PlaceInfo::Channel {
             name: row.name.to_string(),
         })
     }
 
-    // None of these exist in this client yet; the current client's defaults.
+    // Not known here yet.
     fn blocked(&self, _user: UserId) -> bool {
         false
     }
@@ -332,12 +328,12 @@ impl AlertView for ModelView<'_> {
         self.member(user).map(|m| m.name.to_string())
     }
 
-    fn level(&self, _channel: ChannelId) -> Level {
-        Level::All
+    fn level(&self, channel: ChannelId) -> Level {
+        self.models.notify_level(self.session, channel, self.cx)
     }
 
-    fn muted(&self, _channel: ChannelId) -> bool {
-        false
+    fn muted(&self, channel: ChannelId) -> bool {
+        self.models.muted(self.session, channel, self.cx).is_some()
     }
 
     fn prefs(&self) -> AlertPrefs {

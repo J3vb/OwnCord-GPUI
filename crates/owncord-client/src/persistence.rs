@@ -619,6 +619,8 @@ mod tests {
                 .remember("a", "a:8443", "alice", None, 1)
                 .unwrap();
             p.profiles.remember("b", "b", "bob", None, 2).unwrap();
+            let channel = owncord_proto::ChannelId::new(4).unwrap();
+            p.notify_choices.set_mute("b", channel, None, 1);
             assert!(p.profiles.forget("a").is_some());
             p.stop().await;
             // After the stop, a change stays in memory only.
@@ -628,6 +630,7 @@ mod tests {
             let again = Persistence::open(&root);
             let keys: Vec<String> = again.profiles.list().into_iter().map(|s| s.key).collect();
             assert_eq!(keys, vec!["b".to_owned()]);
+            assert_eq!(again.notify_choices.mutes("b", 1).len(), 1);
             again.stop().await;
         }
     }

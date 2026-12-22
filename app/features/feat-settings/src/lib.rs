@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod keybinds;
 pub mod notifications;
+mod notify_lists;
 pub mod pages;
 pub mod privacy;
 pub mod profile;

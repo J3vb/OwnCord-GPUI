@@ -47,11 +47,11 @@ pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::profile_input;
-pub use notify_choices::NotifyChoices;
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,

@@ -11,17 +11,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
 use owncord_ui::kit::{IconName, SliderField, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
+use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, row, section};
 
 /// The silence between two sounds of one preview.
@@ -51,6 +54,13 @@ const ALERTS: &[(&str, Key, Key)] = &[
     ),
 ];
 
+/// The levels: setting value and label, in `Level::CHOICES` order.
+const LEVELS: &[(&str, Key)] = &[
+    ("all", Key::NotifyLevelAll),
+    ("mentions", Key::NotifyLevelMentions),
+    ("nothing", Key::NotifyLevelNothing),
+];
+
 /// The sound styles: setting value and label.
 const STYLES: &[(&str, Key)] = &[
     ("modern", Key::SettingsSoundModern),
@@ -59,6 +69,9 @@ const STYLES: &[(&str, Key)] = &[
 
 /// What the settings search finds on this page.
 pub const SEARCH_LABELS: &[(&str, Key)] = &[
+    (registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
+    ("", Key::SettingsMutedChannels),
+    ("", Key::SettingsChannelLevels),
     (
         registry::DESKTOP_NOTIFICATIONS,
         Key::SettingsDesktopNotifications,
@@ -108,19 +121,27 @@ struct Preview {
 
 /// The page.
 pub struct NotificationsPage {
+    pub(crate) models: Entity<ViewModels>,
     actions: Rc<dyn SettingsActions>,
     volume: SliderField,
+    level_focus: [FocusHandle; 3],
     alert_focus: Vec<[FocusHandle; 2]>,
     style_focus: [FocusHandle; 2],
     /// Each tile, and its arrow.
     tile_focus: Vec<[FocusHandle; 2]>,
     preview: Option<Preview>,
-    _volume_changed: Subscription,
+    pub(crate) lists: Lists,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl NotificationsPage {
-    /// The page, changing settings through `actions`.
-    pub fn new(actions: Rc<dyn SettingsActions>, cx: &mut Context<Self>) -> Self {
+    /// The page over `models`, changing settings through `actions`.
+    pub fn new(
+        models: Entity<ViewModels>,
+        actions: Rc<dyn SettingsActions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let pair = |cx: &mut Context<Self>| {
             std::array::from_fn::<_, 2, _>(|_| cx.focus_handle().tab_stop(true))
         };
@@ -133,14 +154,27 @@ impl NotificationsPage {
                 this.play_from(SoundSwitch::Message, 0, cx);
             }
         });
+        let m = models.read(cx);
+        let (levels, servers) = (m.notify_levels.clone(), m.servers.clone());
+        let (tree, direct) = (m.tree.clone(), m.direct.clone());
+        let subs = vec![
+            changed,
+            cx.observe_in(&levels, window, |this, _, w, cx| this.sync_lists(w, cx)),
+            cx.observe_in(&servers, window, |this, _, w, cx| this.sync_lists(w, cx)),
+            cx.observe_in(&tree, window, |this, _, w, cx| this.sync_lists(w, cx)),
+            cx.observe_in(&direct, window, |this, _, w, cx| this.sync_lists(w, cx)),
+        ];
         Self {
+            models,
             actions,
             volume,
+            level_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            lists: Lists::new(cx),
             alert_focus: ALERTS.iter().map(|_| pair(cx)).collect(),
             style_focus: pair(cx),
             tile_focus: SoundSwitch::ALL.iter().map(|_| pair(cx)).collect(),
             preview: None,
-            _volume_changed: changed,
+            _subscriptions: subs,
         }
     }
 
@@ -154,7 +188,7 @@ impl NotificationsPage {
             .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(100);
         self.volume.set_value(saved, window, cx);
-        cx.notify();
+        self.sync_lists(window, cx);
     }
 
     fn set(&mut self, key: &'static str, value: SettingValue, cx: &mut Context<Self>) {
@@ -244,7 +278,38 @@ impl NotificationsPage {
                 row(label, Some(Text::new(desc).resolve()), control, cx)
             })
             .collect();
+        let rows = std::iter::once(self.global_level(window, cx))
+            .chain(self.server_level(cx))
+            .chain(rows);
         section(Key::SettingsNotificationsHeading, rows, cx)
+    }
+
+    fn global_level(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.models.read(cx).notify_levels.read(cx).global();
+        let chosen = LEVELS.iter().position(|(v, _)| *v == saved.as_str());
+        let me = cx.entity().downgrade();
+        let set: SetSegment = Rc::new(move |i, _, cx| {
+            let Some((value, _)) = LEVELS.get(i) else {
+                return;
+            };
+            me.update(cx, |this, cx| {
+                let value = SettingValue::Text(Arc::from(*value));
+                this.set(registry::NOTIFICATION_LEVEL, value, cx);
+            })
+            .ok();
+        });
+        let control = pages::segments(
+            "level",
+            LEVELS,
+            &self.level_focus,
+            chosen.unwrap_or(0),
+            true,
+            set,
+            window,
+            cx,
+        );
+        let desc = Some(Text::new(Key::SettingsLevelDesc).resolve());
+        row(Key::SettingsLevel, desc, control, cx)
     }
 
     fn sounds(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -443,6 +508,7 @@ impl Render for NotificationsPage {
         div()
             .child(self.alerts(window, cx))
             .child(self.sounds(window, cx))
+            .children(self.channels(cx))
     }
 }
 
@@ -455,6 +521,7 @@ mod tests {
         let found = |key: &str| SEARCH_LABELS.iter().any(|(k, _)| *k == key);
         assert!(ALERTS.iter().all(|(k, ..)| found(k)));
         assert!(SoundSwitch::ALL.iter().all(|s| found(s.key())));
+        assert!(found(registry::NOTIFICATION_LEVEL));
         assert!(found(registry::SOUND_VOLUME) && found(registry::SOUND_STYLE));
     }
 }

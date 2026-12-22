@@ -157,9 +157,24 @@ pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A row's label: app text, or text with a name in it.
+pub struct RowLabel(SharedString);
+
+impl From<Key> for RowLabel {
+    fn from(key: Key) -> Self {
+        Self(Text::new(key).resolve())
+    }
+}
+
+impl From<SharedString> for RowLabel {
+    fn from(text: SharedString) -> Self {
+        Self(text)
+    }
+}
+
 /// A row: label and optional description left, `control` right.
 pub fn row(
-    label: Key,
+    label: impl Into<RowLabel>,
     description: Option<SharedString>,
     control: impl IntoElement,
     cx: &App,
@@ -183,7 +198,7 @@ pub fn row(
                         .text_size(t.text.sm)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_normal)
-                        .child(Text::new(label).resolve()),
+                        .child(label.into().0),
                 )
                 .children(description.map(|d| {
                     div()

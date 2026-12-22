@@ -323,6 +323,48 @@ pub enum Key {
     SettingsTheme,
     /// Notifications section heading.
     SettingsNotificationsHeading,
+    /// Which messages alert you.
+    SettingsLevel,
+    /// Its description.
+    SettingsLevelDesc,
+    /// "Level for {server}".
+    SettingsServerLevel,
+    /// Its description.
+    SettingsServerLevelDesc,
+    /// Every message alerts.
+    NotifyLevelAll,
+    /// Only mentions alert.
+    NotifyLevelMentions,
+    /// Nothing alerts.
+    NotifyLevelNothing,
+    /// A server without a level of its own.
+    NotifyFollowGlobal,
+    /// The same, while the server admin's "{level}" counts.
+    NotifyFollowServer,
+    /// The Notifications page's channels section.
+    SettingsChannelsHeading,
+    /// The list of muted channels.
+    SettingsMutedChannels,
+    /// What a mute does.
+    SettingsMutedChannelsDesc,
+    /// No channel is muted.
+    SettingsMutedChannelsEmpty,
+    /// Ends a mute.
+    SettingsUnmute,
+    /// "Until {time}": the end of a mute, today.
+    NotifyMutedUntil,
+    /// The same on another day.
+    NotifyMutedUntilDate,
+    /// A listed channel that is gone, by its number.
+    NotifyUnknownChannel,
+    /// The list of channels with their own level.
+    SettingsChannelLevels,
+    /// What such a level does.
+    SettingsChannelLevelsDesc,
+    /// No channel has one.
+    SettingsChannelLevelsEmpty,
+    /// Takes a channel's own level away.
+    SettingsLevelReset,
     /// Desktop notifications switch.
     SettingsDesktopNotifications,
     /// Its description.
@@ -1294,6 +1336,31 @@ fn english(key: Key) -> &'static str {
         Key::SettingsDevices => "Devices",
         Key::SettingsTheme => "Theme",
         Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsLevel => "Notification level",
+        Key::SettingsLevelDesc => "Which messages alert you",
+        Key::SettingsServerLevel => "Level for {server}",
+        Key::SettingsServerLevelDesc => "Only for this server",
+        Key::NotifyLevelAll => "All messages",
+        Key::NotifyLevelMentions => "Only @mentions",
+        Key::NotifyLevelNothing => "Nothing",
+        Key::NotifyFollowGlobal => "Follow global setting",
+        Key::NotifyFollowServer => "Use server default ({level})",
+        Key::SettingsChannelsHeading => "Channels",
+        Key::SettingsMutedChannels => "Muted channels",
+        Key::SettingsMutedChannelsDesc => {
+            "A muted channel only alerts you when a message mentions you"
+        }
+        Key::SettingsMutedChannelsEmpty => "Nothing is muted.",
+        Key::SettingsUnmute => "Unmute",
+        Key::NotifyMutedUntil => "Until {time}",
+        Key::NotifyMutedUntilDate => "Until {date}, {time}",
+        Key::NotifyUnknownChannel => "Channel {id}",
+        Key::SettingsChannelLevels => "Channel notification overrides",
+        Key::SettingsChannelLevelsDesc => {
+            "Channels with their own level, whatever the server level is"
+        }
+        Key::SettingsChannelLevelsEmpty => "No channel has its own level.",
+        Key::SettingsLevelReset => "Reset",
         Key::SettingsDesktopNotifications => "Desktop notifications",
         Key::SettingsDesktopNotificationsDesc => {
             "A popup for messages and mentions while the app is not in front"
