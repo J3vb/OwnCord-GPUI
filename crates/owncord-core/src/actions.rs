@@ -440,12 +440,18 @@ impl PendingActions {
         );
     }
 
-    /// A `voice_channel_session` of `channel` arrived.
-    pub(crate) fn voice_status_shown(&mut self, channel: ChannelId) {
-        self.finish_all(
-            ActionOutcome::Done,
-            |w| matches!(w, Waits::Call(CallAction::Status { channel: c, .. }) if *c == channel),
-        );
+    /// A `voice_channel_session` of `channel` arrived, with a status line
+    /// this user set (`mine`) or without one (`None`). It answers the
+    /// oldest change that fits; the server cleans the text, so that is not
+    /// matched.
+    pub(crate) fn voice_status_shown(&mut self, channel: ChannelId, mine: Option<bool>) {
+        self.finish_oldest(ActionOutcome::Done, |w| match w {
+            Waits::Call(CallAction::Status { channel: c, status }) => {
+                *c == channel
+                    && mine.map_or(status.trim().is_empty(), |m| m && !status.trim().is_empty())
+            }
+            _ => false,
+        });
     }
 
     /// A reaction change of `message` with `emoji` is still waiting.
@@ -588,6 +594,34 @@ mod tests {
         assert_eq!(rx4.try_recv(), Ok(ActionOutcome::Done));
         assert!(rx5.try_recv().is_err());
         assert_eq!(p.refused(rid(5), None), Some(Waits::Edit(mid(5))));
+    }
+
+    /// Edge case: two status changes in flight, and somebody else's between.
+    #[test]
+    fn a_status_line_answers_only_the_change_it_shows() {
+        let mut p = PendingActions::default();
+        let (now, room) = (Instant::now(), ChannelId::new(1).unwrap());
+        let status = |text: &str| {
+            Waits::Call(CallAction::Status {
+                channel: room,
+                status: text.into(),
+            })
+        };
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        let (tx3, mut rx3) = oneshot::channel();
+        p.add(rid(1), status("raid"), now, tx1);
+        p.add(rid(2), status("break"), now, tx2);
+        p.add(rid(3), status(" "), now, tx3);
+        p.voice_status_shown(room, Some(false));
+        assert!(rx1.try_recv().is_err(), "somebody else's");
+        p.voice_status_shown(room, Some(true));
+        assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Done));
+        assert!(rx2.try_recv().is_err());
+        assert_eq!(p.refused(rid(2), None), Some(status("break")));
+        assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Refused(None)));
+        p.voice_status_shown(room, None);
+        assert_eq!(rx3.try_recv(), Ok(ActionOutcome::Done));
     }
 
     fn row(author: i64, kind: &str) -> MessageRow {

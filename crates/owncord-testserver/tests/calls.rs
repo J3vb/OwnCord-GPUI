@@ -378,13 +378,19 @@ async fn a_held_back_ring_is_spaced_and_dropped_with_the_connection() {
     assert!(start.elapsed() >= Duration::from_secs(3));
     assert_eq!(kinds(&mut alice, "call_incoming").len(), 2, "none refused");
 
+    // Given up while it is held back: it does not go out.
+    drop(h.act(CallAction::Ring { channel: ch(dm) }));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(server.client_frames("call_ring").len(), 2);
+
+    let _now = h.act(CallAction::Ring { channel: ch(dm) });
     let third = h.act(CallAction::Ring { channel: ch(dm) });
     tokio::time::sleep(Duration::from_millis(100)).await;
     server.cut_token(TOKEN);
     assert_eq!(third.await, Ok(ActionOutcome::NotSent));
     h.online().await;
     tokio::time::sleep(Duration::from_secs(10)).await;
-    assert_eq!(server.client_frames("call_ring").len(), 2);
+    assert_eq!(server.client_frames("call_ring").len(), 3);
     h.finish().await;
 }
 

@@ -173,7 +173,8 @@ impl ClientHandle {
 
     /// Declines a DM call, acts on somebody in voice, or sets the status
     /// line of the voice channel the user is in (see [`CallAction`]). The
-    /// receiver answers once the server applied or refused it.
+    /// receiver answers once the server applied or refused it; dropping it
+    /// gives up a ring that waits for the server's limit.
     ///
     /// # Errors
     ///
