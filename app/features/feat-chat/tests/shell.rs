@@ -7126,3 +7126,33 @@ fn the_heavy_parts_are_drawn_again_only_on_a_change(cx: &mut TestAppContext) {
         "{typed:?} {changed:?}"
     );
 }
+
+/// A display name that begins with the username would find the same member
+/// again in the text a pick put in.
+#[gpui::test]
+fn a_pick_shuts_the_list_until_the_text_there_changes(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, MemberRow, UserId};
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = MemberRow::new(UserId::new(2).unwrap(), "fox").with_display_name(Some("fox cooper"));
+    let delta = DeltaKind::MemberChanged { row: Arc::new(row) };
+    apply(&models, &mut vcx, 90, delta);
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(rows(&shell, &mut vcx), None);
+    assert!(sent.0.borrow().is_empty());
+
+    // Taking the space away edits the pick: the list is back.
+    vcx.simulate_keystrokes("backspace");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let last = sent.0.borrow().last().map(|(_, _, t)| t.clone());
+    assert_eq!(last.as_deref(), Some("hey <@2> "));
+}
