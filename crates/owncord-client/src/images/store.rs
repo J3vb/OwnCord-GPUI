@@ -729,6 +729,9 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
                             (TransportError::Http { status: 404, .. }, ImageSource::Sticker(_)) => {
                                 ImageFailure::Missing
                             }
+                            (TransportError::BodyTooLarge { .. }, _) => {
+                                ImageFailure::Decode(DecodeFailure::TooLarge)
+                            }
                             _ => ImageFailure::Unavailable,
                         })?
                         .bytes,

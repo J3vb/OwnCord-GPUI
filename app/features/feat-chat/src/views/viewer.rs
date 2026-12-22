@@ -41,6 +41,7 @@ use super::files::failure_text;
 use super::gif;
 use super::group_dialogs::present;
 use super::picture_menu;
+use super::pictures;
 use super::shell::ServerShell;
 use crate::downloads::{Download, Downloads};
 use crate::{ExternalContent, Pictures};
@@ -150,6 +151,18 @@ impl Opener {
             })
             .map(|item| picture_menu::items(self.session, &item))
             .unwrap_or_default()
+    }
+
+    /// Saves the file behind `target`.
+    pub(super) fn save(&self, target: &Target, scale: f32, cx: &mut App) {
+        let item = find_row(&self.source, self.session, self.key, cx).and_then(|row| {
+            items(&row, &self.models, self.session, scale, target, cx)
+                .into_iter()
+                .find(|i| i.target == *target)
+        });
+        if let Some(item) = item {
+            item.save(self.session, cx);
+        }
     }
 }
 
@@ -611,7 +624,7 @@ impl ImageViewer {
         item: &Item,
         shown: Option<Arc<RenderImage>>,
         stage: (f32, f32),
-        failed: bool,
+        failed: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Div {
         let c = Theme::of(cx).colors;
@@ -636,10 +649,25 @@ impl ImageViewer {
             .items_center()
             .justify_center()
             .text_color(c.text_muted);
-        if !failed {
+        let Some(oversize) = failed else {
             return place.child(icon(IconName::Image).size(px(32.)));
-        }
+        };
         let (item, session, large) = (item.clone(), self.session, self.large);
+        if oversize {
+            return place
+                .child(icon(IconName::ImageOff).size(px(28.)))
+                .child(Text::new(Key::ImageTooLarge).resolve())
+                .child(
+                    div().debug_selector(|| "image-viewer-save".into()).child(
+                        Button::new(
+                            "image-viewer-save",
+                            ButtonKind::Secondary,
+                            Text::new(Key::PictureSave),
+                        )
+                        .on_click(move |_, cx| item.save(session, cx)),
+                    ),
+                );
+        }
         place
             .child(icon(IconName::ImageOff).size(px(28.)))
             .child(Text::new(Key::ImageUnavailable).resolve())
@@ -738,8 +766,11 @@ impl Render for ImageViewer {
         if let Some(n) = natural {
             self.view.set_frame(n, stage);
         }
-        let failed_both =
-            matches!(large, ImageState::Failed(_)) && matches!(small, ImageState::Failed(_));
+        let oversize = matches!(large, ImageState::Failed(f) if pictures::too_large(f));
+        // `Some` when neither came: whether a retry would be refused again.
+        let failed_both = (matches!(large, ImageState::Failed(_))
+            && matches!(small, ImageState::Failed(_)))
+        .then_some(oversize);
         let full_failed = shown.is_some() && matches!(large, ImageState::Failed(_));
         let me = cx.entity().downgrade();
 
@@ -895,17 +926,19 @@ impl Render for ImageViewer {
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
                         .child(Text::new(Key::ViewerFullFailed).resolve())
-                        .child(
-                            div().debug_selector(|| "image-viewer-retry".into()).child(
-                                Button::new(
-                                    "image-viewer-retry",
-                                    ButtonKind::Secondary,
-                                    Text::new(Key::RetryImage),
-                                )
-                                .small()
-                                .on_click(move |_, cx| item.retry(session, large, cx)),
-                            ),
-                        ),
+                        .when(!oversize, |d| {
+                            d.child(
+                                div().debug_selector(|| "image-viewer-retry".into()).child(
+                                    Button::new(
+                                        "image-viewer-retry",
+                                        ButtonKind::Secondary,
+                                        Text::new(Key::RetryImage),
+                                    )
+                                    .small()
+                                    .on_click(move |_, cx| item.retry(session, large, cx)),
+                                ),
+                            )
+                        }),
                 )
             })
             .child(tool(
