@@ -69,6 +69,14 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
         gpui::Task::ready(None)
     }
+    fn load_thread(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut gpui::App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        gpui::Task::ready(owncord_client::types::JumpLanding::Failed)
+    }
     fn load_message(
         &self,
         _: SessionId,

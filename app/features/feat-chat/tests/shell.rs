@@ -81,6 +81,9 @@ struct Sent(
     RefCell<Vec<String>>,
     /// The saved servers.
     RefCell<Vec<owncord_client::SavedServer>>,
+    /// Threads read alone, in order, and how such a read ends.
+    RefCell<Vec<ChannelId>>,
+    Cell<Option<owncord_client::types::JumpLanding>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +175,20 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
         self.0.13.borrow_mut().push((message, emoji.to_owned()));
         gpui::Task::ready(Some(self.0.12.borrow().clone()))
+    }
+    fn load_thread(
+        &self,
+        _: SessionId,
+        thread: ChannelId,
+        _: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        self.0.27.borrow_mut().push(thread);
+        gpui::Task::ready(
+            self.0
+                .28
+                .get()
+                .unwrap_or(owncord_client::types::JumpLanding::Failed),
+        )
     }
     fn load_message(
         &self,
@@ -5418,17 +5435,13 @@ fn ctrl_f_searches_messages_into_a_grouped_panel(cx: &mut TestAppContext) {
 }
 
 /// A click and Enter open a hit: its channel opens and the window is asked
-/// to jump to the message. A hit in a thread opens the parent channel only.
+/// to jump to the message.
 #[gpui::test]
 fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
-    let mut thread = hit(103, 5, "Map vote", 4, "lobby rules");
-    thread.thread_parent_id = Some(ch(3));
-    let mut page = three_hits();
-    page.results.push(thread);
-    script(&sent, 0, Ok(page));
+    script(&sent, 0, Ok(three_hits()));
     search_for(&mut vcx, "lobby");
-    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101, 103]);
+    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
 
     // Click: the `games` hit is third in the list.
     click(&mut vcx, "search-hit-2");
@@ -5448,20 +5461,78 @@ fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
         Some((WindowKey(ch(1)), msg(100)))
     );
 
-    vcx.simulate_keystrokes("ctrl-f down down down enter");
-    vcx.run_until_parked();
-    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(3));
-    assert_eq!(
-        open_channel(&shell, &mut vcx),
-        Some(ch(3)),
-        "the thread's parent"
-    );
-    assert_eq!(sent.19.borrow().len(), 2, "a thread hit does not jump");
     assert_eq!(
         searches(&sent).len(),
         1,
         "Enter on the same words does not search again"
     );
+}
+
+/// A hit in a thread opens the thread beside its parent channel, in the
+/// results' place, at the message.
+#[gpui::test]
+fn a_thread_hit_opens_the_thread_and_jumps(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    script(&sent, 0, Ok(thread_hit()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    assert_eq!(
+        sent.19.borrow().as_slice(),
+        [(session(), WindowKey(ch(50)), msg(103))]
+    );
+    assert!(sent.27.borrow().is_empty(), "a known thread is not read");
+}
+
+/// A thread the client does not know is read first. One that is gone says
+/// so and the results stay; one that arrives after the viewer went to
+/// another channel does not open.
+#[gpui::test]
+fn a_hit_in_an_unknown_thread_reads_it_first(cx: &mut TestAppContext) {
+    use owncord_client::types::JumpLanding;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(thread_hit()));
+    search_for(&mut vcx, "lobby");
+
+    sent.28.set(Some(JumpLanding::Gone));
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    assert_eq!(sent.27.borrow().as_slice(), [ch(50)]);
+    bounds(&mut vcx, "search-panel");
+    thread_delta(&models, &mut vcx, 2, vec![]);
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+
+    // Read, but the viewer leaves before it arrives.
+    sent.28.set(Some(JumpLanding::Found));
+    click(&mut vcx, "search-hit-0");
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    vcx.run_until_parked();
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(3)));
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+    assert!(sent.19.borrow().is_empty());
+
+    // Read, and it arrives.
+    thread_delta(&models, &mut vcx, 4, vec![]);
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    thread_delta(&models, &mut vcx, 5, vec![map_vote(false)]);
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert_eq!(
+        sent.19.borrow().as_slice(),
+        [(session(), WindowKey(ch(50)), msg(103))]
+    );
+}
+
+fn thread_hit() -> SearchPage {
+    let mut hit = hit(103, 50, "Map vote", 4, "lobby rules");
+    hit.thread_parent_id = Some(ch(fixtures::GENERAL));
+    fixtures::search_page(vec![hit], None)
 }
 
 /// Changing the sort or the scope asks again with the right request; a

@@ -200,6 +200,16 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>>;
 
+    /// Reads `thread` alone when it is not among the known ones (a search
+    /// hit in an old thread). `Found` when it is known now; the thread
+    /// itself arrives through the deltas, which can be after the answer.
+    fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding>;
+
     /// Creates, changes, deletes or follows a thread (UI-31). The thread
     /// itself arrives through the deltas; `None` when it was not sent.
     fn thread_action(

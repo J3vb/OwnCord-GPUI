@@ -19,9 +19,9 @@ use std::time::Duration;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::threads::{ThreadAction, ThreadRow};
 use owncord_core::{
-    ConnectionState, DeltaView, MessageRow, ReplySnippet, ReplyTo, ServerSession, SessionCommand,
-    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery, VisiblePanes,
-    WindowKey, new_request_id,
+    ConnectionState, DeltaView, JumpLanding, MessageRow, ReplySnippet, ReplyTo, ServerSession,
+    SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery,
+    VisiblePanes, WindowKey, new_request_id,
 };
 use owncord_proto::payloads::ReactionAction;
 use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
@@ -572,6 +572,18 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
     let page = rx.await.unwrap().unwrap();
     assert_eq!(page.threads.len(), 1);
     assert_eq!(page.threads[0].id, thread);
+
+    // Read alone it is known; one that is not there is gone.
+    let read = async |thread: ChannelId| {
+        let (reply, rx) = oneshot::channel();
+        h.handle
+            .command(SessionCommand::LoadThread { thread, reply })
+            .unwrap();
+        rx.await.unwrap()
+    };
+    assert_eq!(read(thread).await, JumpLanding::Found);
+    let other = ChannelId::new(tid + 100).unwrap();
+    assert_eq!(read(other).await, JumpLanding::Gone);
 
     assert_eq!(
         thread_act(&h, ThreadAction::Delete { thread }).await,

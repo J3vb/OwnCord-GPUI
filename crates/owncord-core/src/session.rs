@@ -635,6 +635,13 @@ pub enum SessionCommand {
         /// The page.
         reply: thread_actions::ThreadsReply,
     },
+    /// Read `thread` alone (REST); it joins the known set before the reply.
+    LoadThread {
+        /// The thread.
+        thread: ChannelId,
+        /// Whether it is known now, gone, or could not be read.
+        reply: oneshot::Sender<crate::delta::JumpLanding>,
+    },
     /// Read the pins of `channel` (REST), most recently pinned first.
     LoadPins {
         /// The channel or DM.
@@ -710,6 +717,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::ThreadAct { .. } => "ThreadAct",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
+            Self::LoadThread { .. } => "LoadThread",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
@@ -3136,7 +3144,7 @@ impl Task {
                     && code == Some(WsErrorCode::ThreadExists)
                     && let Some(t) = e.thread_id
                 {
-                    self.thread_exists(t);
+                    self.read_thread(t, None);
                 }
                 self.undo_refused(waits);
                 return None;
@@ -3485,6 +3493,7 @@ impl Task {
                 pinned,
                 reply,
             } => self.set_sidebar_pin(live, request, channel, pinned, reply),
+            SessionCommand::LoadThread { thread, reply } => self.read_thread(thread, Some(reply)),
             SessionCommand::LoadThreads {
                 channel,
                 query,

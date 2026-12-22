@@ -166,6 +166,9 @@ pub struct ServerShell {
     pub(crate) dock: Entity<super::direct::DirectDock>,
     /// A created thread to open once it arrives: (session, channel, starter).
     pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
+    /// A search hit in a thread being read: it opens once the thread is
+    /// known.
+    pub(crate) pending_hit: Option<super::search_panel::ThreadHit>,
     /// The thread panel (UI-31), its own view like the DM popup.
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
@@ -264,6 +267,7 @@ impl ServerShell {
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
                 this.open_pending_thread(cx);
+                this.open_pending_hit(cx);
             }),
         ];
         // Fields bind Up and Escape to their own actions, which run before
@@ -485,6 +489,7 @@ impl ServerShell {
             dock,
             thread_panel,
             pending_thread: None,
+            pending_hit: None,
             voice_panel,
             voice_strip,
             ping,
@@ -1339,6 +1344,14 @@ mod tests {
             _: &mut gpui::App,
         ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
             gpui::Task::ready(None)
+        }
+        fn load_thread(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: &mut App,
+        ) -> gpui::Task<owncord_client::types::JumpLanding> {
+            gpui::Task::ready(owncord_client::types::JumpLanding::Failed)
         }
         fn load_message(
             &self,

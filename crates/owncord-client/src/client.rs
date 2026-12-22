@@ -1415,6 +1415,23 @@ impl ClientHandle {
         Ok(rx)
     }
 
+    /// Reads `thread` alone, so it joins the known threads. The answer says
+    /// whether it did, or why not.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+    ) -> Result<oneshot::Receiver<owncord_core::JumpLanding>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadThread { thread, reply })?;
+        Ok(rx)
+    }
+
     /// Reads the pins of `channel`, most recently pinned first.
     ///
     /// # Errors

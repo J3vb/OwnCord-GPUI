@@ -188,6 +188,24 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        use owncord_client::types::JumpLanding;
+        let rx = match self.0.load_thread(session, thread) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "thread not read");
+                return gpui::Task::ready(JumpLanding::Failed);
+            }
+        };
+        cx.background_executor()
+            .spawn(async move { rx.await.unwrap_or(JumpLanding::Failed) })
+    }
+
     fn thread_action(
         &self,
         session: SessionId,
