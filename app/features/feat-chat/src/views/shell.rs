@@ -30,6 +30,7 @@ use owncord_viewmodel::{
 };
 
 use super::messages::{Names, Revealed};
+use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
 use super::search_panel::SearchMode;
 use crate::ChatActions;
@@ -77,6 +78,7 @@ pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: ComposerEditor,
+    own_typing: OwnTyping,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -192,7 +194,10 @@ impl ServerShell {
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.refresh_autocomplete(window, cx),
+                ComposerEvent::Changed => {
+                    this.tell_typing(cx);
+                    this.refresh_autocomplete(window, cx);
+                }
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => match this.search_mode {
@@ -383,6 +388,7 @@ impl ServerShell {
             reactors: super::reactors::ReactorCache::default(),
             autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
+            own_typing: OwnTyping::default(),
             open: None,
             today,
             today_cell,
@@ -553,6 +559,18 @@ impl ServerShell {
             d.set_picks(key, picks);
         });
         self.composer.set_value("", window, cx);
+        self.own_typing.put("");
+    }
+
+    /// Tells the others the viewer types here, when a change of the
+    /// composer's text is theirs.
+    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.value(cx);
+        if self.own_typing.typed(&text)
+            && let Some(open) = &self.open
+        {
+            self.chat.typing(open.session, open.channel, cx);
+        }
     }
 
     fn show_window(
@@ -633,6 +651,7 @@ impl ServerShell {
         // is empty here, so an insert puts the caret after the draft.
         if !draft.is_empty() {
             self.composer.insert(&draft, window, cx);
+            self.own_typing.put(&draft);
         }
         self.autocomplete.picks = picks;
         self.composer.focus(window, cx);
@@ -775,6 +794,7 @@ impl ServerShell {
         };
         if sent.is_ok() {
             self.composer.set_value("", window, cx);
+            self.own_typing.put("");
             self.autocomplete.picks.clear();
             self.autocomplete_reset();
             self.cancel_reply(cx);
@@ -1190,6 +1210,7 @@ mod tests {
         ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
             gpui::Task::ready(None)
         }
+        fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
         fn message_action(
             &self,
             _: SessionId,

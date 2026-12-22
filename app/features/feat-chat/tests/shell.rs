@@ -53,6 +53,8 @@ struct Sent(
     /// Thread actions, in order, and the answer to give (`None`: done).
     RefCell<Vec<owncord_client::types::ThreadAction>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Typing signals asked for, in order.
+    RefCell<Vec<ChannelId>>,
     /// Searches asked, in order.
     RefCell<Vec<(SessionId, SearchRequest)>>,
     /// The replies to come, one per search: how long it takes, and what.
@@ -94,6 +96,9 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.16.borrow_mut().push(channel);
     }
     fn thread_action(
         &self,
@@ -207,10 +212,10 @@ impl ChatActions for Chat {
         request: SearchRequest,
         cx: &mut App,
     ) -> gpui::Task<Result<SearchPage, SearchFailure>> {
-        self.0.16.borrow_mut().push((session, request));
+        self.0.17.borrow_mut().push((session, request));
         let (wait, reply) = self
             .0
-            .17
+            .18
             .borrow_mut()
             .pop_front()
             .unwrap_or_else(|| (Duration::ZERO, Ok(fixtures::search_page(Vec::new(), None))));
@@ -223,7 +228,7 @@ impl ChatActions for Chat {
         })
     }
     fn jump_to_message(&self, session: SessionId, w: WindowKey, message: MessageId, _: &mut App) {
-        self.0.18.borrow_mut().push((session, w, message));
+        self.0.19.borrow_mut().push((session, w, message));
     }
 }
 
@@ -321,6 +326,27 @@ fn the_keyboard_path_sends_and_moves_between_channels(cx: &mut TestAppContext) {
     vcx.simulate_input("x");
     vcx.simulate_keystrokes("enter");
     assert_eq!(sent.0.borrow().last().map(|s| s.1), Some(ch(4)));
+}
+
+/// Each change the viewer makes to the text tells the client they type;
+/// sending, switching channels and a draft that comes back do not.
+#[gpui::test]
+fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("ab");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1)]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.16.borrow().len(), 2, "sending is not typing");
+
+    vcx.simulate_input("c");
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
+
+    vcx.simulate_keystrokes("backspace");
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+    assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
 
 fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
@@ -2749,6 +2775,7 @@ fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestApp
     ));
 
     vcx.simulate_input("gg");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(50), ch(50)]);
     vcx.simulate_keystrokes("enter");
     assert_eq!(
         sent.0.borrow().last().cloned(),
@@ -2974,13 +3001,13 @@ fn three_hits() -> SearchPage {
 }
 
 fn script(sent: &Rc<Sent>, wait_ms: u64, reply: Result<SearchPage, SearchFailure>) {
-    sent.17
+    sent.18
         .borrow_mut()
         .push_back((Duration::from_millis(wait_ms), reply));
 }
 
 fn searches(sent: &Rc<Sent>) -> Vec<SearchRequest> {
-    sent.16.borrow().iter().map(|(_, r)| r.clone()).collect()
+    sent.17.borrow().iter().map(|(_, r)| r.clone()).collect()
 }
 
 fn hit_ids(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<i64> {
@@ -3100,7 +3127,7 @@ fn ctrl_f_searches_messages_into_a_grouped_panel(cx: &mut TestAppContext) {
     assert_eq!(asked[0].query, "lobby from:fox");
     assert_eq!(asked[0].sort, SearchSort::Recent, "newest is the default");
     assert_eq!(asked[0].channel, None, "the whole server is the default");
-    assert_eq!(sent.16.borrow()[0].0, session());
+    assert_eq!(sent.17.borrow()[0].0, session());
 
     assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
     assert_eq!(bounds(&mut vcx, "search-panel").size.width, px(380.));
@@ -3150,7 +3177,7 @@ fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
     click(&mut vcx, "search-hit-2");
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
     assert_eq!(
-        sent.18.borrow().as_slice(),
+        sent.19.borrow().as_slice(),
         [(session(), WindowKey(ch(2)), msg(101))]
     );
 
@@ -3160,7 +3187,7 @@ fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(0));
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
     assert_eq!(
-        sent.18.borrow().last().map(|j| (j.1, j.2)),
+        sent.19.borrow().last().map(|j| (j.1, j.2)),
         Some((WindowKey(ch(1)), msg(100)))
     );
 
@@ -3172,7 +3199,7 @@ fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
         Some(ch(3)),
         "the thread's parent"
     );
-    assert_eq!(sent.18.borrow().len(), 2, "a thread hit does not jump");
+    assert_eq!(sent.19.borrow().len(), 2, "a thread hit does not jump");
     assert_eq!(
         searches(&sent).len(),
         1,
