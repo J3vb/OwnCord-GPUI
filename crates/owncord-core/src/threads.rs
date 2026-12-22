@@ -317,7 +317,10 @@ impl Threads {
 
     /// `ready.threads`: the followed threads, authoritative. `None` (a
     /// server without follows) leaves every follow unknown.
-    pub fn apply_ready(&mut self, followed: Option<&[ThreadInfo]>) -> Vec<DeltaKind> {
+    pub fn apply_ready<'a>(
+        &mut self,
+        followed: Option<impl IntoIterator<Item = &'a ThreadInfo>>,
+    ) -> Vec<DeltaKind> {
         self.deleted.clear();
         let Some(list) = followed else {
             return Vec::new();

@@ -217,13 +217,17 @@ fn replaced(window: WindowKey, row: Option<Arc<MessageRow>>) -> Vec<DeltaKind> {
 impl DomainState {
     /// `reaction_update`. The viewer's own change applies once whether it
     /// is the echo of an optimistic change or comes from another device.
+    /// (nothing for a change this build does not know).
     pub fn apply_reaction_update(&mut self, r: &ReactionUpdate) -> Vec<DeltaKind> {
+        let Some(action) = r.action else {
+            return Vec::new();
+        };
         let mine = self.me.as_ref().is_some_and(|me| me.id == r.user_id);
         self.react(
             WindowKey(r.channel_id),
             r.message_id,
             &r.emoji,
-            r.action,
+            action,
             mine,
         )
     }
@@ -509,7 +513,7 @@ mod tests {
             channel_id: ChannelId::new(CH).unwrap(),
             emoji: emoji.into(),
             user_id: UserId::new(user).unwrap(),
-            action,
+            action: Some(action),
         }
     }
 

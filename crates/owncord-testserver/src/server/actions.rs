@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use owncord_core::ApiError;
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, frame};
+use super::{FakeServer, State, frame, rows};
 
 impl State {
     pub(super) fn find(&self, id: i64) -> Option<(i64, &Value)> {
@@ -47,7 +47,7 @@ impl State {
         if msg["user"]["id"].as_i64() != Some(user) {
             return self.refuse(conn, id, "FORBIDDEN");
         }
-        let edited_at = "2026-12-16T00:01:00Z";
+        let edited_at = rows::EDITED;
         if let Some(m) = self
             .messages
             .get_mut(&channel)
@@ -59,7 +59,8 @@ impl State {
         self.broadcast(
             "chat_edited",
             json!({"message_id": mid, "channel_id": channel, "content": p["content"],
-                   "edited_at": edited_at, "mentions": []}),
+                   "edited_at": edited_at, "mentions": [], "mention_roles": [],
+                   "mentions_everyone": false, "mentions_here": false}),
             Some(channel),
         );
     }
@@ -189,7 +190,8 @@ impl FakeServer {
     pub(super) fn with_reactions(&self, msgs: Vec<Value>, viewer: Option<i64>) -> Vec<Value> {
         let st = self.lock();
         msgs.into_iter()
-            .map(|mut m| {
+            .map(|m| {
+                let mut m = rows::as_history(m);
                 let id = m["id"].as_i64().unwrap_or(0);
                 let list: Vec<Value> = st
                     .reactions

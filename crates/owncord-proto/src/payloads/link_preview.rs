@@ -192,6 +192,7 @@ pub struct MessageLinkPreviews {
     pub channel_id: ChannelId,
     /// The message version the cards were built for (its `edited_at`, else
     /// its `timestamp`); plain string order is time order.
+    #[serde(deserialize_with = "super::wire::time")]
     pub content_version: String,
     /// The cards; empty removes them.
     #[serde(deserialize_with = "cards")]
@@ -239,7 +240,7 @@ mod tests {
         }])))
         .unwrap();
         assert_eq!(f.message_id.get(), 1104);
-        assert_eq!(f.content_version, "2026-11-13 10:15:30");
+        assert_eq!(f.content_version, "2026-11-13T10:15:30Z");
         let c = &f.link_previews[0];
         assert_eq!(c.title.as_deref(), Some("A post"));
         let img = c.image.as_ref().unwrap();
