@@ -71,8 +71,8 @@ pub use ready::{
     Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
 };
 pub use rest::{
-    HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser, ReactionUsers,
-    RestError, RestUser, VerifyTotpRequest,
+    AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
+    ReactionUsers, RestError, RestUser, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{

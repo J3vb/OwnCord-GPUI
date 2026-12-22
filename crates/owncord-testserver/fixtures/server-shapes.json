@@ -145,6 +145,75 @@
       "username": "string"
     }
   },
+  "GET messages around": {
+    "": {
+      "has_more_after": "bool",
+      "has_more_before": "bool",
+      "messages": "list"
+    },
+    "messages[]": {
+      "attachments": "list",
+      "channel_id": "number",
+      "content": "string",
+      "deleted": "bool",
+      "edited_at": "null|stored time",
+      "id": "number",
+      "kind": "absent|string",
+      "mention_roles": "list",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "pinned": "bool",
+      "reactions": "list",
+      "referenced_message": "null|object",
+      "reply_to": "null|number",
+      "thread": "absent|object",
+      "timestamp": "stored time",
+      "user": "object"
+    },
+    "messages[].attachments[]": {
+      "filename": "string",
+      "id": "string",
+      "mime": "string",
+      "size": "number",
+      "url": "string"
+    },
+    "messages[].mentions[]": {
+      "*": "number"
+    },
+    "messages[].reactions[]": {
+      "count": "number",
+      "emoji": "string",
+      "me": "bool"
+    },
+    "messages[].referenced_message": {
+      "content": "string",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "user": "null|object"
+    },
+    "messages[].referenced_message.user": {
+      "id": "number",
+      "username": "string"
+    },
+    "messages[].thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    },
+    "messages[].user": {
+      "id": "number",
+      "username": "string"
+    }
+  },
   "GET pins": {
     "": {
       "has_more": "bool",

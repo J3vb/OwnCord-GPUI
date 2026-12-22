@@ -122,6 +122,7 @@ async fn the_fake_sends_what_the_real_server_sends() {
     let mid = MessageId::new(first).unwrap();
     history.set_pinned(ch(1), mid, true).await.unwrap();
     history.fetch(ch(1), HistoryQuery::Latest).await.unwrap();
+    history.around(ch(1), mid).await.unwrap();
     history.fetch(group, HistoryQuery::Latest).await.unwrap();
     history.pins(ch(1)).await.unwrap();
     history.reaction_users(ch(1), mid, "👍").await.unwrap();

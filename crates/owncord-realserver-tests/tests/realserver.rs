@@ -764,6 +764,8 @@ async fn a_used_account_and_the_recorded_shapes() {
     // The reads.
     let messages = format!("/api/v1/channels/{general}/messages?limit=50");
     alice.get("GET messages", &messages).await;
+    let around = format!("/api/v1/channels/{general}/messages/around/{first}?limit=50");
+    alice.get("GET messages around", &around).await;
     let pins = format!("/api/v1/channels/{general}/pins");
     alice.get("GET pins", &pins).await;
     for group in &groups[..2] {
