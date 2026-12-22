@@ -49,12 +49,12 @@ use crate::connection::{
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
 use crate::dm_api::DmSource;
 use crate::error::{Busy, TerminalReason};
-use crate::history::{HistoryQuery, HistorySource};
+use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
 use crate::members::ReadyMembers;
 use crate::outbox::{Delivery, MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
 use crate::rows::{FailReason, MessageKey, MessageRow};
-use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket};
+use crate::state::{DomainState, FetchTicket, HISTORY_ROWS, JumpStart, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 mod msg_actions;
@@ -68,6 +68,8 @@ pub const VOICE_QUEUE: usize = 256;
 const HISTORY_QUEUE: usize = 64;
 /// At most this many `after` pages fill a gap during one revalidation.
 const MAX_GAP_PAGES: usize = 5;
+/// The most older pages one revalidation reads again: a full history window.
+const MAX_RECHECK_PAGES: usize = HISTORY_ROWS / PAGE_LIMIT as usize;
 /// Waits before each new try of a revalidation that failed in transport or
 /// with a 5xx (then the window stays stale until the next `auth_ok`); any
 /// other failure is not tried again.
@@ -2394,6 +2396,7 @@ impl Task {
         drop(live.out);
         self.pings.clear();
         while live.tasks.join_next().await.is_some() {}
+        self.domain.connection_lost();
         // Read again after the reconnect's revalidation.
         let lost = self.actions.connection_lost();
         self.recheck_unanswered(lost, false);
@@ -2752,6 +2755,9 @@ impl Task {
     /// after a full resync (`full`) every window is, DMs included, because
     /// nothing was replayed.
     fn revalidate_all(&mut self, full: bool) {
+        if full {
+            self.domain.frames_lost();
+        }
         for w in self.domain.window_keys() {
             if full
                 || !self.domain.is_dm(w)
@@ -2918,6 +2924,17 @@ impl Task {
                     .into();
                 let d = self.domain.apply_channel_activity(&a.channels);
                 self.emit(d);
+                // The server sends a hint for a channel on screen when the
+                // message was stored before the focus took hold.
+                for e in a.channels.iter() {
+                    let w = WindowKey(e.channel_id);
+                    if self.subs.is_live(w) && !self.domain.is_dm(w) {
+                        self.domain.hint_activity(w, e.message_id);
+                        if self.domain.take_behind(w) {
+                            self.start_fetch(w);
+                        }
+                    }
+                }
                 if !fresh.is_empty() {
                     self.alert(LiveAlert::Activity(fresh));
                 }
@@ -3993,15 +4010,15 @@ impl Task {
         {
             self.emit(vec![d]);
         }
-        let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
         let anchor = ticket.anchor;
+        let (gap_from, recheck_from) = (ticket.gap_from, ticket.recheck_from);
         let task = self.aux.spawn(async move {
             let read = || async {
                 match anchor {
                     Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
-                    None => fetch_window(history.as_ref(), w.0, newest)
+                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck_from)
                         .await
                         .map(FetchReply::Tail),
                 }
@@ -4105,6 +4122,11 @@ impl Task {
                 );
                 self.emit(d);
                 self.start_rechecks();
+                if !online {
+                    self.domain.connection_lost();
+                } else if self.domain.take_behind(ticket.window) {
+                    self.start_fetch(ticket.window);
+                }
             }
             Ok(FetchReply::Around(page)) => {
                 let next = self.rev.next();
@@ -4114,6 +4136,9 @@ impl Task {
                     self.start_fetch(ticket.window);
                 }
                 self.start_rechecks();
+                if !online {
+                    self.domain.connection_lost();
+                }
             }
             Err(_) if ticket.anchor.is_some() && !online => {
                 // The connection is gone: the jump stays owed and the
@@ -4189,18 +4214,21 @@ async fn fetch_window(
     history: &dyn HistorySource,
     channel: ChannelId,
     newest: Option<owncord_proto::MessageId>,
+    recheck_from: Option<owncord_proto::MessageId>,
 ) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
     let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
+    let has_more = latest.has_more;
     let mut pages = vec![latest];
     // Fill a gap between what we hold and the newest page, at most
     // MAX_GAP_PAGES pages.
-    let (Some(mut after), Some(oldest)) = (newest, oldest_in_page) else {
+    let Some(oldest) = oldest_in_page else {
         return Ok(Fetched {
             pages,
             contiguous: true,
         });
     };
+    let mut after = newest.unwrap_or(oldest);
     let mut closed = after >= oldest;
     for _ in 0..MAX_GAP_PAGES {
         if closed {
@@ -4219,6 +4247,21 @@ async fn fetch_window(
         // More is missing than one revalidation reads: show the newest page
         // alone rather than a window with a hole in it.
         pages.truncate(1);
+    } else if let Some(floor) = recheck_from {
+        // Read the older held rows again, so that edits and deletes reach
+        // them.
+        let (mut before, mut more) = (oldest, has_more);
+        for _ in 0..MAX_RECHECK_PAGES {
+            if before <= floor || !more {
+                break;
+            }
+            let page = history.fetch(channel, HistoryQuery::Before(before)).await?;
+            let Some(min) = page.messages.iter().map(|m| m.id).min() else {
+                break;
+            };
+            (before, more) = (min, page.has_more);
+            pages.push(page);
+        }
     }
     Ok(Fetched {
         pages,

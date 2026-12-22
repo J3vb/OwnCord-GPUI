@@ -10,7 +10,7 @@ use std::sync::Arc;
 use owncord_proto::MessageId;
 use owncord_proto::payloads::AroundPage;
 
-use super::{DomainState, FetchTicket};
+use super::{Coverage, DomainState, FetchTicket};
 use crate::delta::{DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
 use crate::rows::MessageRow;
 
@@ -216,6 +216,12 @@ impl DomainState {
         win.anchor = (page.has_more_after && found).then_some(target);
         win.deleted_during_fetch.clear();
         win.stale = !live;
+        win.unseen_changes = !live;
+        win.coverage = match win.newest() {
+            _ if live => Coverage::Whole,
+            Some(n) => Coverage::Through(n),
+            None => Coverage::Never,
+        };
         let edges = win.edges(w);
         let mut deltas = vec![self.snapshot(w, rev), edges];
         deltas.extend(self.read_sync());

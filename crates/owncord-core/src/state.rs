@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest, DmRequestList,
-    DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
+    Capabilities, ChannelKind, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest,
+    DmRequestList, DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn,
+    VoiceStateRow,
 };
 use owncord_proto::{
     ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
@@ -55,6 +56,18 @@ pub const CACHED_ROWS: usize = 100;
 pub const CACHED_WINDOWS: usize = 8;
 /// Deletes remembered while a revalidation fetch is in flight.
 const MAX_DELETES_DURING_FETCH: usize = 1_024;
+
+/// How far a window's rows are known to have no hole.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Coverage {
+    /// Up to the newest row: nothing was missed since the last read.
+    Whole,
+    /// Nothing is known: no read of the window has landed.
+    #[default]
+    Never,
+    /// Up to this message; rows above it arrived live around a gap.
+    Through(MessageId),
+}
 
 /// One message window.
 #[derive(Debug, Default)]
@@ -120,6 +133,12 @@ pub struct Window {
     anchor: Option<MessageId>,
     /// A jump the view has not been answered for yet.
     jump_owed: bool,
+    coverage: Coverage,
+    /// Edits and deletes may have been missed: the next revalidation reads
+    /// back to the oldest held row, and rows it does not reach are dropped.
+    unseen_changes: bool,
+    /// The newest message an activity hint named for this window.
+    hinted: Option<MessageId>,
 }
 
 /// Which end of a window a history page extends.
@@ -320,6 +339,22 @@ impl Window {
     pub fn newest(&self) -> Option<MessageId> {
         self.rows.keys().next_back().copied()
     }
+
+    /// Frames stop arriving: what is complete now ends at the newest row.
+    fn interrupt(&mut self) {
+        if self.coverage == Coverage::Whole {
+            self.coverage = self.newest().map_or(Coverage::Never, Coverage::Through);
+        }
+    }
+
+    /// Where a revalidation starts filling the gap to the newest page.
+    fn gap_from(&self) -> Option<MessageId> {
+        match self.coverage {
+            Coverage::Whole => self.newest(),
+            Coverage::Through(id) => Some(id),
+            Coverage::Never => None,
+        }
+    }
 }
 
 /// The signed-in user as the reducer needs it.
@@ -343,6 +378,15 @@ pub struct FetchTicket {
     pub anchor: Option<MessageId>,
     /// The threads' live-change count when the fetch started.
     pub threads_from: u64,
+    /// The newest message the window is complete up to: the fetch reads on
+    /// from it until it meets the newest page.
+    pub gap_from: Option<MessageId>,
+    /// Read older pages down to this message too: changes to the held rows
+    /// may have been missed.
+    pub recheck_from: Option<MessageId>,
+    /// The newest row held when the fetch started: one the fetched pages
+    /// end below was deleted.
+    pub held_to: Option<MessageId>,
 }
 
 /// The per-session domain state.
@@ -1093,6 +1137,14 @@ impl DomainState {
 
     /// `channel_create` or `channel_update`.
     pub fn apply_channel_upsert(&mut self, c: &ReadyChannel) -> Vec<DeltaKind> {
+        // A channel that appears while connected starts with counters, or
+        // nothing in it would count or be marked read.
+        let counted = !self.channels.contains_key(&c.id)
+            && matches!(
+                c.kind,
+                ChannelKind::Text | ChannelKind::Voice | ChannelKind::Announcement
+            )
+            && self.read.get(c.id).is_none();
         let row = match self.channels.get(&c.id) {
             Some(old) => old.updated_by(c),
             None => ChannelRow::from_wire(c),
@@ -1101,9 +1153,22 @@ impl DomainState {
             return Vec::new();
         }
         self.channels.insert(c.id, Arc::new(row));
-        vec![DeltaKind::ChannelTreeChanged {
+        let mut out = vec![DeltaKind::ChannelTreeChanged {
             channels: self.channel_tree(),
-        }]
+        }];
+        if counted {
+            out.extend(self.read.seed(
+                c.id,
+                UnreadRow {
+                    unread: c.unread_count.unwrap_or(0),
+                    mentions: c.mention_count.unwrap_or(0),
+                    last_read: c.last_read_message_id,
+                    last_message: c.last_message_id,
+                },
+            ));
+            out.extend(self.read_sync());
+        }
+        out
     }
 
     /// `channel_delete`.
@@ -1245,14 +1310,19 @@ impl DomainState {
     /// cache. Returns the deltas.
     pub fn mark_stale(&mut self, w: WindowKey, visible: &[WindowKey]) -> Vec<DeltaKind> {
         let mut out = Vec::new();
-        if let Some(win) = self.windows.get_mut(&w)
-            && !win.stale
-        {
-            win.stale = true;
-            out.push(DeltaKind::WindowFreshness {
-                window: w,
-                stale: true,
-            });
+        if let Some(win) = self.windows.get_mut(&w) {
+            // DMs arrive without a subscription.
+            if !win.dm {
+                win.interrupt();
+                win.unseen_changes = true;
+            }
+            if !win.stale {
+                win.stale = true;
+                out.push(DeltaKind::WindowFreshness {
+                    window: w,
+                    stale: true,
+                });
+            }
         }
         // Keep at most CACHED_WINDOWS non-visible windows, trimmed.
         let mut hidden: Vec<(u64, WindowKey)> = self
@@ -1283,6 +1353,43 @@ impl DomainState {
         out
     }
 
+    /// The connection is gone: each window is complete up to what it holds.
+    pub fn connection_lost(&mut self) {
+        for win in self.windows.values_mut() {
+            win.interrupt();
+        }
+    }
+
+    /// The server replays nothing (a full resync): any window may have
+    /// missed messages, edits and deletes.
+    pub fn frames_lost(&mut self) {
+        for win in self.windows.values_mut() {
+            win.interrupt();
+            win.unseen_changes = true;
+        }
+    }
+
+    /// Records an activity hint for an open window.
+    pub fn hint_activity(&mut self, w: WindowKey, newest: MessageId) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.hinted = win.hinted.max(Some(newest));
+        }
+    }
+
+    /// Whether a hint named a message `w` does not hold and nothing is
+    /// reading: the window needs a revalidation. Answers once per hint.
+    pub fn take_behind(&mut self, w: WindowKey) -> bool {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return false;
+        };
+        if win.fetching || win.detached() {
+            return false;
+        }
+        let behind = win.hinted > win.newest();
+        win.hinted = None;
+        behind
+    }
+
     /// Starts a revalidation of `w`: bumps its generation. `None` when the
     /// window is not open.
     pub fn begin_fetch(&mut self, w: WindowKey) -> Option<FetchTicket> {
@@ -1311,6 +1418,12 @@ impl DomainState {
             generation: win.fetch_gen,
             anchor: win.anchor,
             threads_from: self.threads.mark(),
+            gap_from: win.gap_from(),
+            recheck_from: win
+                .unseen_changes
+                .then(|| win.rows.keys().next().copied())
+                .flatten(),
+            held_to: win.newest(),
         })
     }
 
@@ -1389,15 +1502,26 @@ impl DomainState {
             .flat_map(|p| p.messages.iter())
             .filter(|m| m.channel_id == ticket.window.0)
             .collect();
+        let mut below_dropped = false;
         if let (Some(lo), Some(hi)) = (
             fetched.iter().map(|m| m.id).min(),
             fetched.iter().map(|m| m.id).max(),
         ) {
             let listed: std::collections::BTreeSet<MessageId> =
                 fetched.iter().map(|m| m.id).collect();
-            // A gap: everything up to the newest fetched row is replaced.
-            win.rows
-                .retain(|id, _| (contiguous && *id < lo) || *id > hi || listed.contains(id));
+            // A gap: everything up to the newest fetched row is replaced,
+            // and so are older rows when nothing vouches for them. Rows
+            // above the pages stay when they arrived during the read.
+            let keep_below = contiguous && !win.unseen_changes && win.coverage != Coverage::Never;
+            let before = win.rows.len();
+            win.rows.retain(|id, _| {
+                (keep_below && *id < lo)
+                    || (*id > hi && ticket.held_to.is_none_or(|held| *id > held))
+                    || listed.contains(id)
+            });
+            if contiguous && !keep_below && win.rows.len() < before {
+                below_dropped = win.rows.keys().next().is_none_or(|first| *first >= lo);
+            }
         } else if !contiguous {
             win.rows.clear();
         }
@@ -1433,6 +1557,17 @@ impl DomainState {
             } else {
                 HistoryEdge::End
             };
+        } else if below_dropped {
+            // The oldest page read says what is above the rows now.
+            let oldest = pages
+                .iter()
+                .filter(|p| !p.messages.is_empty())
+                .min_by_key(|p| p.messages.iter().map(|m| m.id).min());
+            win.older = if oldest.is_none_or(|p| p.has_more) {
+                HistoryEdge::More
+            } else {
+                HistoryEdge::End
+            };
         } else if win.rows.len() <= pages.first().map_or(0, |p| p.messages.len())
             && pages.first().is_some_and(|p| !p.has_more)
         {
@@ -1455,6 +1590,12 @@ impl DomainState {
         win.evict_oldest();
         win.deleted_during_fetch.clear();
         win.stale = !live;
+        win.unseen_changes = !live;
+        win.coverage = match newest_fetched {
+            _ if live => Coverage::Whole,
+            Some(n) => Coverage::Through(n),
+            None => Coverage::Never,
+        };
         let edges = win.edges(ticket.window);
         let mut out = vec![self.snapshot(ticket.window, rev), edges];
         out.extend(self.read_sync());
@@ -2550,6 +2691,23 @@ mod tests {
             .map(MessageId::get)
             .collect();
         assert_eq!(ids, vec![900, 901, 950]);
+    }
+
+    #[test]
+    fn a_channel_created_while_connected_counts_and_is_read() {
+        let mut s = state();
+        let new: owncord_proto::payloads::ReadyChannel = serde_json::from_value(
+            serde_json::json!({"id": 9, "name": "new", "type": "text", "position": 0}),
+        )
+        .unwrap();
+        let c = ChannelId::new(9).unwrap();
+        s.apply_channel_upsert(&new);
+        assert_eq!(s.unread(c), Some(UnreadRow::default()));
+        s.apply_chat_message(&msg(4, 9, 2, "x", None), Rev(1));
+        assert_eq!(s.unread(c).map(|u| u.unread), Some(1));
+        // An update later keeps the counters.
+        s.apply_channel_upsert(&new);
+        assert_eq!(s.unread(c).map(|u| u.unread), Some(1));
     }
 
     #[test]
