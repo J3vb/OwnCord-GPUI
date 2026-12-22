@@ -348,7 +348,7 @@ impl DirectDock {
         }
         // A Delete or Block confirm opened from the panel is over it: a press
         // on that dialog is not a click away from the panel (G-560).
-        if self.request_confirm_open() {
+        if self.request_confirm_open() || self.covered(cx) {
             return;
         }
         let open = self.models.read(cx).navigator.read(cx).direct_open();
@@ -357,14 +357,23 @@ impl DirectDock {
         }
     }
 
+    /// Whether a dialog or the image viewer covers the window.
+    fn covered(&self, cx: &App) -> bool {
+        self.shell
+            .upgrade()
+            .is_some_and(|s| s.read(cx).overlay.read(cx).depth() > 0)
+    }
+
     /// A press outside the popup minimises it (a click away, as Esc and the
     /// "-" button do), unless it landed on what shows or toggles it: its
     /// own tab, the Direct and "+N" buttons (whose clicks act on their own,
     /// G-402) and the panel and menu they open. A press on another tab
-    /// minimises too, and that tab's click then shows its popup.
+    /// minimises too, and that tab's click then shows its popup. A press on
+    /// a dialog or the image viewer over the window is not a click away.
     pub(super) fn press_outside_popup(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
         let on = |b: &Rc<Cell<Bounds<Pixels>>>| b.get().contains(&ev.position);
-        if self.drag.is_some()
+        if self.covered(cx)
+            || self.drag.is_some()
             || self
                 .tab_bounds
                 .get()

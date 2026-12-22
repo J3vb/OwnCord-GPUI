@@ -24,6 +24,7 @@ pub mod emoji_catalog;
 pub mod files;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod image_view;
 pub mod media_layout;
 pub mod member_groups;
 pub mod member_list;

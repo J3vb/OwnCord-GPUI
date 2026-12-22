@@ -7,7 +7,9 @@ pub mod decode;
 pub mod previews;
 pub mod store;
 
-pub use decode::{DecodeFailure, DecodedImage, Fit, ImageFormat, decode, fit_size, sniff};
+pub use decode::{
+    DecodeFailure, DecodedImage, Fit, ImageFormat, decode, encode_png, fit_size, sniff,
+};
 pub use owncord_transport::Failure as ExternalFailure;
 pub use owncord_transport::{MediaReply, TransportError};
 pub use previews::{PreviewState, SitePreview, SitePreviews};

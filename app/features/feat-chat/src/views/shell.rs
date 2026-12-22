@@ -126,6 +126,8 @@ pub struct ServerShell {
     pub(crate) confirm_session: Option<SessionId>,
     /// The external-content dialog last opened (UI-21).
     pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
+    /// The image viewer, while it is open (UI-22).
+    pub(crate) viewer: Option<gpui::WeakEntity<super::viewer::ImageViewer>>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -394,6 +396,7 @@ impl ServerShell {
             overlay: cx.new(OverlayHost::new),
             confirm: None,
             consent: None,
+            viewer: None,
             confirm_session: None,
             typing,
             offline,

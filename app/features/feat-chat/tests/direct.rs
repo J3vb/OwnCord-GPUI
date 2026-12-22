@@ -468,6 +468,49 @@ fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
     );
 }
 
+/// A dialog opened from the popup covers the window: a press on it outside
+/// the popup's box leaves the popup shown.
+#[gpui::test]
+fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
+    r.vcx
+        .update(|_, cx| feat_chat::init_external_content(profiles, cx));
+    r.open_tab(0);
+    let rows = fixtures::messages_with(DM, &["https://pics.example/a.png"]);
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: rows.to_vec(),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+
+    r.click("external-load-0-0");
+    let (popup, cancel) = (r.bounds("dm-popup"), r.bounds("external-consent-cancel"));
+    assert!(!popup.contains(&cancel.center()), "{popup:?} {cancel:?}");
+    r.click("external-consent-cancel");
+    assert!(!r.drawn("external-consent-dialog"));
+    assert!(r.drawn("dm-popup"), "the press was on the dialog");
+
+    r.click_at(gpui::point(px(640.), px(200.)));
+    assert!(!r.drawn("dm-popup"), "a click away still minimises");
+}
+
 /// Escape in the popup minimises it; the main composer gets the focus back.
 #[gpui::test]
 fn escape_minimises_the_popup(cx: &mut TestAppContext) {

@@ -2947,6 +2947,402 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     );
 }
 
+/// A 1 x 1 PNG.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// Waits, in real time, until `name` is drawn `width` wide.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn width_soon(vcx: &mut VisualTestContext, name: &'static str, width: Pixels) -> bool {
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if vcx
+            .debug_bounds(name)
+            .is_some_and(|b| b.size.width == width)
+        {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// A server that serves every picture as [`PNG`], failing each fetch from
+/// the `fail_from`-th on (0: never), and sites that serve a 64 x 48 one.
+#[derive(Default)]
+struct Pics {
+    fetches: std::sync::atomic::AtomicUsize,
+    fail_from: std::sync::atomic::AtomicUsize,
+}
+
+impl Pics {
+    fn fetched(&self) -> usize {
+        self.fetches.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl owncord_client::images::MediaFetch for Pics {
+    fn fetch(
+        &self,
+        _: SessionId,
+        _: String,
+        _: u64,
+    ) -> owncord_client::images::BoxFuture<
+        '_,
+        Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
+    > {
+        use std::sync::atomic::Ordering;
+        let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_from.load(Ordering::SeqCst);
+        let fail = from != 0 && n >= from;
+        Box::pin(async move {
+            if fail {
+                return Err(owncord_client::images::TransportError::Closed);
+            }
+            Ok(owncord_client::images::MediaReply {
+                bytes: PNG.to_vec(),
+                content_type: None,
+            })
+        })
+    }
+
+    fn external(
+        &self,
+        _: SessionId,
+        _: Arc<str>,
+    ) -> owncord_client::images::BoxFuture<
+        '_,
+        Result<Arc<Vec<u8>>, owncord_client::images::ExternalFailure>,
+    > {
+        let png = owncord_client::images::encode_png(64, 48, &[128; 64 * 48 * 4]).unwrap();
+        Box::pin(async move { Ok(Arc::new(png)) })
+    }
+}
+
+fn picture(id: &str) -> owncord_client::types::Attachment {
+    owncord_client::types::Attachment {
+        id: id.into(),
+        filename: format!("{id}.png"),
+        size: 2_400_000,
+        mime_type: Some("image/png".into()),
+        url: None,
+        width: Some(4032),
+        height: Some(3024),
+    }
+}
+
+/// Opens the shell with the [`Pics`] fake behind the image store and row
+/// 12 holding `text` and the pictures `ids`; content from other sites
+/// loads automatically on the server.
+fn with_pictures(
+    cx: &mut TestAppContext,
+    text: &str,
+    ids: &[&str],
+    fail_from: usize,
+) -> (
+    Entity<ServerShell>,
+    VisualTestContext,
+    Entity<ViewModels>,
+    Arc<Pics>,
+    Arc<owncord_client::types::MessageRow>,
+) {
+    use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let pics = Arc::new(Pics::default());
+    pics.fail_from
+        .store(fail_from, std::sync::atomic::Ordering::SeqCst);
+    let fetch = Arc::clone(&pics) as Arc<dyn owncord_client::images::MediaFetch>;
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_pictures(fetch, cx);
+    });
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
+    profiles
+        .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
+        .unwrap();
+    profiles
+        .set_external_content(
+            "chat.example:8443",
+            Some(owncord_client::ExternalChoice::Auto),
+        )
+        .unwrap();
+    vcx.update(|_, cx| feat_chat::init_external_content(profiles, cx));
+    let mut texts = vec!["hello"; 12];
+    texts.push(text);
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    row.attachments = Arc::from(ids.iter().map(|id| picture(id)).collect::<Vec<_>>());
+    let row = Arc::new(row);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::clone(&row)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    (shell, vcx, models, pics, row)
+}
+
+fn viewer(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<(usize, usize)> {
+    vcx.update(|_, cx| shell.read(cx).viewer_position(cx))
+}
+
+fn composer_focused(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> bool {
+    vcx.update(|w, cx| shell.read(cx).composer().is_focused(w, cx))
+}
+
+fn apply(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    kind: owncord_client::types::DeltaKind,
+) {
+    use owncord_client::types::{DeltaGroup, Rev};
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// A click on a picture opens the viewer over the window on that picture
+/// (UI-22); the arrow keys, the arrows and the thumbnails step through the
+/// message's pictures, wrapping round; +/- and the buttons zoom; Escape
+/// closes it and gives the focus back.
+#[gpui::test]
+fn a_picture_opens_the_viewer_which_steps_and_closes_on_escape(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &["p0", "p1", "p2"], 0);
+    assert!(composer_focused(&shell, &mut vcx));
+    assert_eq!(viewer(&shell, &mut vcx), None);
+
+    click(&mut vcx, "picture-12-1");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 3)));
+    let full = bounds(&mut vcx, "image-viewer");
+    assert_eq!((full.size.width, full.size.height), (px(1280.), px(720.)));
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    assert!(drawn_soon(&mut vcx, "image-viewer-thumb-2"));
+    let focused = vcx.update(|w, cx| shell.read(cx).viewer_focused(w, cx));
+    assert_eq!(focused, Some(true));
+    assert!(vcx.debug_bounds("image-viewer-save").is_some());
+    assert!(
+        vcx.debug_bounds("image-viewer-open").is_none(),
+        "an attachment has no public address to open"
+    );
+
+    vcx.simulate_keystrokes("right");
+    assert_eq!(viewer(&shell, &mut vcx), Some((2, 3)));
+    vcx.simulate_keystrokes("right");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 3)), "wraps round");
+    vcx.simulate_keystrokes("left");
+    assert_eq!(viewer(&shell, &mut vcx), Some((2, 3)));
+    click(&mut vcx, "image-viewer-prev");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 3)));
+    click(&mut vcx, "image-viewer-next");
+    assert_eq!(viewer(&shell, &mut vcx), Some((2, 3)));
+    click(&mut vcx, "image-viewer-thumb-0");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 3)));
+
+    let zoom = |vcx: &mut VisualTestContext| vcx.update(|_, cx| shell.read(cx).viewer_zoom(cx));
+    vcx.simulate_keystrokes("=");
+    assert_eq!(zoom(&mut vcx), Some(130));
+    vcx.simulate_keystrokes("-");
+    assert_eq!(zoom(&mut vcx), Some(100));
+    click(&mut vcx, "image-viewer-zoom-in");
+    assert_eq!(zoom(&mut vcx), Some(130));
+    click(&mut vcx, "image-viewer-fit");
+    assert_eq!(zoom(&mut vcx), Some(100));
+    click(&mut vcx, "image-viewer-zoom-out");
+    vcx.simulate_keystrokes("right");
+    assert_eq!(
+        zoom(&mut vcx),
+        Some(100),
+        "a step shows the next picture fitted"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(viewer(&shell, &mut vcx), None);
+    assert!(vcx.debug_bounds("image-viewer").is_none());
+    assert!(composer_focused(&shell, &mut vcx), "the focus comes back");
+
+    click(&mut vcx, "picture-12-0");
+    click(&mut vcx, "image-viewer-close");
+    assert_eq!(viewer(&shell, &mut vcx), None);
+    assert!(composer_focused(&shell, &mut vcx));
+}
+
+/// Edge case (a): an edit that drops the picture on show steps to one
+/// that is left; deleting the message closes the viewer, and so does the
+/// end of the session, without a panic and with the focus given back.
+#[gpui::test]
+fn deleting_or_editing_the_message_under_the_viewer(cx: &mut TestAppContext) {
+    use owncord_client::types::DeltaKind;
+
+    let (shell, mut vcx, models, _, row) = with_pictures(cx, "trip", &["p0", "p1", "p2"], 0);
+    click(&mut vcx, "picture-12-1");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 3)));
+
+    let mut edited = (*row).clone();
+    edited.attachments = Arc::from(vec![picture("p0"), picture("p2")]);
+    let window = WindowKey(ch(fixtures::GENERAL));
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced {
+            window,
+            row: Arc::new(edited),
+        },
+    );
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 2)), "p2, in p1's place");
+    vcx.simulate_keystrokes("right");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 2)));
+
+    apply(
+        &models,
+        &mut vcx,
+        4,
+        DeltaKind::MessageRemoved {
+            window,
+            key: row.key,
+        },
+    );
+    assert_eq!(viewer(&shell, &mut vcx), None);
+    assert!(vcx.debug_bounds("image-viewer").is_none());
+    assert!(composer_focused(&shell, &mut vcx));
+    assert!(vcx.debug_bounds("picture-12-0").is_none());
+}
+
+/// Edge case (a), the session: its end closes the viewer.
+#[gpui::test]
+fn the_end_of_the_session_closes_the_viewer(cx: &mut TestAppContext) {
+    let (shell, mut vcx, models, _, _) = with_pictures(cx, "trip", &["p0"], 0);
+    click(&mut vcx, "picture-12-0");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
+    assert!(
+        vcx.debug_bounds("image-viewer-prev").is_none(),
+        "one picture: no arrows"
+    );
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        owncord_client::types::DeltaKind::SessionEnded,
+    );
+    assert_eq!(viewer(&shell, &mut vcx), None);
+    assert!(vcx.debug_bounds("image-viewer").is_none());
+}
+
+/// Waits, in real time, until `name` is no longer drawn.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn gone_soon(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if vcx.debug_bounds(name).is_none() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// Edge case (b): the window-size decode fails. The viewer keeps the
+/// message-size picture and offers Retry image; nothing is fetched again
+/// until it is pressed.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn a_failed_full_size_decode_keeps_the_small_one_and_retries_once(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, pics, _) = with_pictures(cx, "trip", &["p0"], 2);
+    assert!(drawn_soon(&mut vcx, "picture-12-0"));
+    // The row's own decode asks first, so it gets the fetch that works.
+    for _ in 0..300 {
+        if pics.fetched() == 1 {
+            break;
+        }
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(pics.fetched(), 1);
+    click(&mut vcx, "picture-12-0");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
+    assert!(drawn_soon(&mut vcx, "image-viewer-full-failed"));
+    assert!(
+        drawn_soon(&mut vcx, "image-viewer-picture"),
+        "the small one stays"
+    );
+    assert_eq!(pics.fetched(), 2);
+    for _ in 0..20 {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(pics.fetched(), 2, "no fetch loop");
+
+    pics.fail_from.store(0, std::sync::atomic::Ordering::SeqCst);
+    click(&mut vcx, "image-viewer-retry");
+    assert!(gone_soon(&mut vcx, "image-viewer-full-failed"));
+    assert_eq!(pics.fetched(), 3);
+    assert!(vcx.debug_bounds("image-viewer-picture").is_some());
+}
+
+/// An image link the user let load joins the message's pictures; it has
+/// Open original and no Save, and on Linux, whose clipboard takes no
+/// images (G-455), its Copy copies the link while an attachment has none.
+#[gpui::test]
+fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) =
+        with_pictures(cx, "look https://i.example.net/cat.png", &["p0"], 0);
+    // The picture's box changes to its own size once it decodes.
+    assert!(drawn_soon(&mut vcx, "external-open-12-0"));
+    assert!(width_soon(&mut vcx, "external-open-12-0", px(64.)));
+    click(&mut vcx, "external-open-12-0");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 2)));
+    assert!(vcx.debug_bounds("image-viewer-open").is_some());
+    assert!(vcx.debug_bounds("image-viewer-save").is_none());
+    if cfg!(target_os = "linux") {
+        click(&mut vcx, "image-viewer-copy");
+        let copied = vcx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some("https://i.example.net/cat.png"));
+    }
+    vcx.simulate_keystrokes("left");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 2)));
+    assert_eq!(
+        vcx.debug_bounds("image-viewer-copy").is_none(),
+        cfg!(target_os = "linux")
+    );
+    vcx.simulate_keystrokes("right");
+    click(&mut vcx, "image-viewer-open");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://i.example.net/cat.png")
+    );
+}
+
 /// A message that was not sent says why under it, with Retry and Delete;
 /// one too old to send again has only Delete (UI-50).
 #[gpui::test]
