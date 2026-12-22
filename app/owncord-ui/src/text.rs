@@ -2512,6 +2512,10 @@ pub enum Key {
     ServersRemoveConfirm,
     /// The pins file did not load; sign-in is off (`{path}`).
     SavedPinsUnreadable,
+    /// Toast: a saved file can't be written.
+    SaveFailing,
+    /// Sign-in: a folder of saved files can't be used: `{path}`.
+    SavedFolderUnusable,
     /// The saved-server file did not load (`{path}`).
     SavedServersUnreadable,
     /// The voice peer pin file did not load; voice is off (`{path}`).
@@ -4811,6 +4815,12 @@ fn english(key: Key) -> &'static str {
         }
         Key::SavedPinsUnreadable => {
             "Saved certificates could not be read from {path}. Sign-in is off, so a changed certificate cannot pass as a new server. Fix or remove that file, then restart OwnCord."
+        }
+        Key::SaveFailing => {
+            "OwnCord can't save your latest changes. Free up disk space or close programs that hold its files. It keeps trying."
+        }
+        Key::SavedFolderUnusable => {
+            "OwnCord can't use its folder {path}, so nothing saved was loaded. Sign-in is off, so a changed certificate cannot pass as a new server. Free up disk space or fix the folder's permissions, then restart OwnCord."
         }
         Key::SavedServersUnreadable => {
             "Saved servers could not be read from {path}. The list starts empty and changes are not saved until the file is fixed or removed."

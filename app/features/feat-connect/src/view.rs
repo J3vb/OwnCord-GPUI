@@ -1226,6 +1226,7 @@ impl ConnectView {
             .map(|(i, n)| {
                 let (key, path) = match n {
                     SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+                    SavedFileNotice::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
                     SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
                     SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
                     SavedFileNotice::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),

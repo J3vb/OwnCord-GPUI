@@ -34,7 +34,7 @@ use owncord_transport::{PendingCert, TransportError, WsEvent};
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -44,8 +44,8 @@ use crate::actions::{ActionOutcome, MessageAction, PendingActions};
 use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 use crate::asset_api::AssetSource;
 use crate::connection::{
-    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
-    SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
+    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,
+    SeqState, SeqVerdict, SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
 };
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
 use crate::dm_api::DmSource;
@@ -1342,7 +1342,8 @@ impl ServerSession {
 // ---------------------------------------------------------------------------
 
 enum Inbound {
-    Text(String),
+    /// A frame, holding its share of [`READER_QUEUE_BYTES`] until handled.
+    Text(String, OwnedSemaphorePermit),
     Activity,
     Closed,
     Failed,
@@ -2639,7 +2640,7 @@ impl Task {
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
                 healthy: healthy(ctx),
             }),
-            Inbound::Text(text) => self.on_frame(&text, live, ctx),
+            Inbound::Text(text, _queued) => self.on_frame(&text, live, ctx),
         }
     }
 
@@ -4507,6 +4508,7 @@ async fn reader_task(
     overflow: Arc<Notify>,
     overflowed: Arc<AtomicBool>,
 ) {
+    let room = Arc::new(Semaphore::new(READER_QUEUE_BYTES));
     loop {
         // Cancel safety: `FrameReader::next` is cancel-safe by contract.
         let ev = tokio::select! {
@@ -4518,12 +4520,16 @@ async fn reader_task(
             .unwrap_or(u64::MAX);
         last_rx.store(ms, Ordering::Release);
         let (msg, last) = match ev {
-            Ok(WsEvent::Text(t)) => (Inbound::Text(t), false),
-            Ok(WsEvent::Activity) => (Inbound::Activity, false),
-            Ok(WsEvent::Closed { .. }) => (Inbound::Closed, true),
-            Err(_) => (Inbound::Failed, true),
+            Ok(WsEvent::Text(t)) => {
+                let size = u32::try_from(t.len()).unwrap_or(u32::MAX);
+                let held = Arc::clone(&room).try_acquire_many_owned(size);
+                (held.ok().map(|held| Inbound::Text(t, held)), false)
+            }
+            Ok(WsEvent::Activity) => (Some(Inbound::Activity), false),
+            Ok(WsEvent::Closed { .. }) => (Some(Inbound::Closed), true),
+            Err(_) => (Some(Inbound::Failed), true),
         };
-        if tx.try_send(msg).is_err() {
+        if msg.is_none_or(|msg| tx.try_send(msg).is_err()) {
             overflowed.store(true, Ordering::Release);
             overflow.notify_one();
             return;
@@ -4627,6 +4633,42 @@ mod warm_save;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_proto::MAX_WS_MESSAGE_BYTES;
+
+    /// A connection that only ever has large frames.
+    struct Flood;
+
+    impl FrameReader for Flood {
+        fn next(&mut self) -> crate::connection::BoxFuture<'_, Result<WsEvent, TransportError>> {
+            Box::pin(async { Ok(WsEvent::Text("x".repeat(MAX_WS_MESSAGE_BYTES))) })
+        }
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+    )]
+    async fn unread_frames_end_the_attempt_at_the_byte_budget() {
+        let (tx, mut rx) = mpsc::channel(READER_QUEUE);
+        let overflowed = Arc::new(AtomicBool::new(false));
+        reader_task(
+            Box::new(Flood),
+            tx,
+            CancellationToken::new(),
+            Instant::now(),
+            Arc::default(),
+            Arc::default(),
+            Arc::clone(&overflowed),
+        )
+        .await;
+        assert!(overflowed.load(Ordering::Acquire));
+        let mut queued = 0;
+        while let Ok(Inbound::Text(text, _)) = rx.try_recv() {
+            queued += text.len();
+        }
+        assert_eq!(queued, READER_QUEUE_BYTES);
+    }
 
     #[test]
     fn the_auth_frame_is_serialised_without_reallocating() {
