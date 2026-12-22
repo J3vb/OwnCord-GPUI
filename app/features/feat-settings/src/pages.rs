@@ -178,7 +178,12 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 })
                 .collect();
         }
-        SettingsTab::Advanced => &[Key::ClearImagesDesc],
+        SettingsTab::Advanced => &[
+            Key::AdvancedGeneral,
+            Key::DeveloperModeDesc,
+            Key::CloseToTrayDesc,
+            Key::ClearImagesDesc,
+        ],
         SettingsTab::Logs => &[
             Key::DiagIntro,
             Key::DiagLimits,
