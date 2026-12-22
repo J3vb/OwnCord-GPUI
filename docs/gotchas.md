@@ -196,6 +196,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
 
+### G-611 The SDK does not say that the media server withdrew a published track
+- Symptom: after a moderator's mute is lifted the user's microphone looks live and nobody hears it.
+- Cause: OwnCord takes the microphone source out of the participant's permission, which makes the media server drop the publication; livekit 0.13.0 has no handler for that message, so the local publication stays. A restored permission does not bring the track back.
+- Fix: follow `RoomEvent::ParticipantPermissionChanged` of the local participant (and its permission at the join): end the publication when the microphone source goes and publish a new one when it returns. A republish the SDK makes after a full reconnect can fail too, with only a log line; compare the track with `track_publications()` once the room is back.
+- Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/rtc_engine/rtc_session.rs` (signal messages), `src/room/mod.rs` (`handle_restarted`), `crates/owncord-voice/src/engine/task.rs` (`mic_permission`, `check_microphone`).
+
 ### G-202 livekit-net's `has_ws_client()` is true for anyone's client
 - Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
 - Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
@@ -710,6 +717,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: free space (delete `target/debug/incremental` and stale test binaries, or `cargo clean`), and on a small disk build with `CARGO_INCREMENTAL=0`.
 - Date: 2026-12-17; Status: workaround (developer machines).
 - Refs: rustc 1.100.1, GNU ld.
+
+### G-612 Two worktrees with one `CARGO_TARGET_DIR` build each other's old code
+- Symptom: `cargo check` in a second git worktree reports fields and variants missing that are in its files.
+- Cause: cargo keys a workspace crate by its path inside the workspace and compares file times, so a build from the other worktree counts as up to date when it is newer than the last edit here.
+- Fix: a target directory per worktree, or `git ls-files '*.rs' | xargs touch` after switching.
+- Date: 2026-12-22; Status: workaround.
+- Refs: cargo's fingerprint check on `CARGO_TARGET_DIR`.
 
 ## Voice interop
 
