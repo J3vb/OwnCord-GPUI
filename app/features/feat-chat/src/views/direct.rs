@@ -34,6 +34,8 @@ pub struct DirectDock {
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
     pub(super) own_typing: super::own_typing::OwnTyping,
+    /// Where the reader left each conversation, shared with the main pane.
+    pub(super) places: super::conversation::Places,
     /// The mentions and the reply of the draft the popup took over from the
     /// main chat, where the popup shows neither (its text is unused).
     pub(super) carried: owncord_viewmodel::Draft,
@@ -137,6 +139,7 @@ impl DirectDock {
             shell,
             composer,
             own_typing: super::own_typing::OwnTyping::default(),
+            places: super::conversation::Places::default(),
             carried: owncord_viewmodel::Draft::default(),
             typing,
             popup: None,

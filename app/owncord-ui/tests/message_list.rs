@@ -368,6 +368,44 @@ fn an_empty_window_shows_placeholders_then_the_start_then_rows(cx: &mut TestAppC
     );
 }
 
+/// Scrolled up, the list says that the end is far and which newest message
+/// came into view; back near the end it says so without a scroll event of
+/// its own.
+#[gpui::test]
+fn the_list_reports_what_came_into_view(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(20, 0.);
+    let seen = |o: &Open| {
+        o.events.borrow().iter().rev().find_map(|e| match e {
+            MessageListEvent::Seen(id) => Some(*id),
+            _ => None,
+        })
+    };
+    assert!(o.events.borrow().contains(&MessageListEvent::Away(true)));
+    let first = seen(&o).expect("rows in view");
+    o.scroll_to(30, 0.);
+    let next = seen(&o).unwrap();
+    assert!(next > first);
+    o.scroll_to(20, 0.);
+    assert_eq!(seen(&o), Some(next), "only newer ones are reported");
+
+    // Everything after the last row fits: the end is followed again.
+    let last = o.rows.last().unwrap().key;
+    let list = o.list.clone();
+    o.vcx
+        .update(|_, cx| list.update(cx, |l, cx| l.open_at(last, cx)));
+    o.vcx.run_until_parked();
+    let events = o.events.borrow();
+    assert_eq!(
+        events
+            .iter()
+            .rev()
+            .find(|e| matches!(e, MessageListEvent::AtBottom(_))),
+        Some(&MessageListEvent::AtBottom(true))
+    );
+    assert!(events.contains(&MessageListEvent::Away(false)));
+}
+
 /// A jump answered with a snapshot around the message scrolls to it, with a
 /// few rows above for context, off the live tail; a jump to a message the
 /// window does not hold is reported as not found and leaves the reader.

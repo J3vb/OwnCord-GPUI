@@ -185,8 +185,9 @@ impl Navigator {
         true
     }
 
-    /// Shows `channel` of `session` in the main pane; a new conversation
-    /// opens scrolled to the bottom. Returns whether anything changed.
+    /// Shows `channel` of `session` in the main pane. Nothing of a new
+    /// conversation is read until its view says where it opened
+    /// ([`Self::set_main_at_bottom`]). Returns whether anything changed.
     pub fn open_channel(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let next = Route::Channel { session, channel };
         if self.main == next {
@@ -202,7 +203,7 @@ impl Navigator {
         }
         self.main = next;
         self.close_cover();
-        self.main_at_bottom = true;
+        self.main_at_bottom = false;
         true
     }
 
@@ -326,7 +327,8 @@ impl Navigator {
         }
         let changed = self.open_dm != Some(channel) || self.direct_open;
         if self.open_dm != Some(channel) {
-            self.dm_at_bottom = true;
+            // As the main pane: its view says when it is read.
+            self.dm_at_bottom = false;
         }
         self.open_dm = Some(channel);
         self.direct_open = false;
@@ -595,17 +597,17 @@ mod tests {
         let p = n.take_publish().unwrap();
         assert_eq!(p.session_id, Some(s(1)));
         assert_eq!(p.main_channel, Some(c(5)));
-        assert!(p.window_focused && p.main_at_bottom);
+        assert!(p.window_focused && !p.main_at_bottom);
         assert_eq!(p.thread, None);
 
-        // Scrolling up stops read marking; it is one publish.
-        assert!(n.set_main_at_bottom(false));
-        assert!(!n.take_publish().unwrap().main_at_bottom);
-        // A new channel opens at the bottom.
+        // Its view says where it opened; scrolling is one publish.
+        assert!(n.set_main_at_bottom(true));
+        assert!(n.take_publish().unwrap().main_at_bottom);
+        // Nothing of the next channel is read before its view says so.
         n.open_channel(s(1), c(6));
         let p = n.take_publish().unwrap();
         assert_eq!(p.main_channel, Some(c(6)));
-        assert!(p.main_at_bottom);
+        assert!(!p.main_at_bottom);
     }
 
     #[test]
@@ -746,17 +748,17 @@ mod tests {
         n.set_window_focused(true);
         n.open_dm_popup(c(40));
         let p = n.visible_panes();
-        assert_eq!((p.open_dm, p.dm_at_bottom), (Some(c(40)), true));
-        assert!(n.set_dm_at_bottom(false));
-        assert!(!n.visible_panes().dm_at_bottom);
+        assert_eq!((p.open_dm, p.dm_at_bottom), (Some(c(40)), false));
+        assert!(n.set_dm_at_bottom(true));
+        assert!(n.visible_panes().dm_at_bottom);
         assert!(n.click_dm_tab(c(40)), "clicking the shown tab minimises");
         let p = n.visible_panes();
         assert_eq!((p.open_dm, p.dm_at_bottom), (None, false));
         assert_eq!(n.dm_tabs(), [c(40)]);
         assert!(n.click_dm_tab(c(40)));
         assert!(
-            n.visible_panes().dm_at_bottom,
-            "a reopened popup starts at the bottom"
+            !n.visible_panes().dm_at_bottom,
+            "a reopened popup is read once its view says so"
         );
         assert!(!n.click_dm_tab(c(99)), "no tab, no popup");
         n.open_dm_popup(c(41));

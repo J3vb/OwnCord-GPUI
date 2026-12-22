@@ -1609,6 +1609,24 @@ impl ClientHandle {
             .command(SessionCommand::JumpToPresent { window })?)
     }
 
+    /// The reader saw `channel` up to `message` while scrolling through its
+    /// unread messages: it is read that far. Reaching the end needs no call,
+    /// the panes ([`navigate`](Self::navigate)) say so.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_seen(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: owncord_proto::MessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Seen { channel, message })?)
+    }
+
     /// Searches `session`'s server for messages: one page of hits. The
     /// request runs outside the session (no deltas); a session that ends
     /// meanwhile still answers.

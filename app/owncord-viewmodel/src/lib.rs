@@ -22,7 +22,7 @@ pub mod dm_view;
 pub mod embeds;
 pub mod emoji_catalog;
 pub mod files;
-#[cfg(feature = "fixtures")]
+#[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod image_view;
 pub mod media_layout;
@@ -39,6 +39,7 @@ pub mod settings_tab;
 pub mod source;
 pub mod threads;
 pub mod time;
+pub mod visit;
 pub mod voice;
 
 pub use activity::Activity;
@@ -69,6 +70,7 @@ pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,
     parse_rfc3339, relative, time_label, today, until_next_day, until_tomorrow,
 };
+pub use visit::{OpenAt, UnreadBar, Visit};
 pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
     VoiceRoster, format_call_timer,

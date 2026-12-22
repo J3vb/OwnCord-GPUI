@@ -241,6 +241,7 @@ time, so the current client is also the reference for any state not drawn.
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
 | UI-50 | Message that was not sent | Faded text, a grey reason, Retry and Delete as links |
+| UI-51 | New messages | A NEW line, an accent bar with Mark as read, a round button back to the newest |
 
 ## UI-15 Settings window
 
@@ -471,3 +472,25 @@ time, so the current client is also the reference for any state not drawn.
   message was never sent.
 - A message too old to send again has no Retry and says to copy the text
   (Copy Text stays in the right-click menu).
+
+## UI-51 New messages
+
+![UI-51](design/51A-new-line-and-unread-bar.png)
+
+- A channel or DM with unread messages opens at the first of them. A red line
+  with a filled NEW label sits above it, under the day divider when both fall
+  there, and stays until the reader leaves. The message under it names its
+  author again.
+- A bar in the accent colour under the header: "12 new messages since 14:02"
+  (the day too when it was not today) and Mark as read. From 100 on it says
+  "99+ new messages". It goes at the newest message, or with Mark as read or
+  Esc, which also go there.
+- Unread messages that all fit in view are read at once, without a bar.
+- With nothing unread the conversation opens where the reader left it, else at
+  the newest message.
+- More than 100 px above the end: a round 40 px button with an arrow at the
+  bottom right, with a count of the messages of others that arrived since.
+- In old history the rows end before the newest message: an accent pill at the
+  bottom centre, "Jump to Present".
+- The reader's own message scrolls into view when it is sent.
+- The same in the DM popup.

@@ -18,6 +18,7 @@ use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, now_unix};
 
+use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
 use super::dm_data::{chat_line, dm_title};
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
@@ -28,6 +29,8 @@ pub(crate) struct PopupWindow {
     pub(crate) session: SessionId,
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
+    pub(crate) pane: Entity<Conversation>,
+    _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
@@ -43,6 +46,10 @@ impl DirectDock {
             .filter(|_| !Self::narrow(window));
         if target != self.popup.as_ref().map(|p| (p.session, p.channel)) {
             self.show_popup(target, window, cx);
+        } else if let Some(p) = &self.popup {
+            // The navigator may have left and come back since.
+            let reading = p.pane.read(cx).reading();
+            self.set_dm_at_bottom(reading, cx);
         }
         self.update_placeholder(window, cx);
         cx.notify();
@@ -58,6 +65,7 @@ impl DirectDock {
         let Some(open) = self.popup.take() else {
             return;
         };
+        open.pane.update(cx, Conversation::leave);
         self.composer.end_composition(window, cx);
         let draft = self.draft(cx);
         self.carried = Draft::default();
@@ -119,12 +127,14 @@ impl DirectDock {
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
+        let line = NewLine::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
             shell: self.shell.clone(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            line: Rc::clone(&line),
             session,
             window: entity.clone(),
         });
@@ -160,12 +170,30 @@ impl DirectDock {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        // A new list opens at the live edge.
-        self.set_dm_at_bottom(true, cx);
+        let pane = {
+            let parts = ConversationParts {
+                models: self.models.clone(),
+                chat: Rc::clone(&self.chat),
+                session,
+                channel,
+                list: list.clone(),
+                line,
+                places: Rc::clone(&self.places),
+                today: Rc::clone(&self.today),
+            };
+            cx.new(|cx| Conversation::new(parts, cx))
+        };
+        let reading = cx.subscribe(&pane, |this, _, ev, cx| {
+            let ConversationEvent::Reading(on) = ev;
+            this.set_dm_at_bottom(*on, cx);
+        });
+        self.set_dm_at_bottom(pane.read(cx).reading(), cx);
         self.popup = Some(PopupWindow {
             session,
             channel,
             list,
+            pane,
+            _reading: reading,
             _events: events,
             _media: media,
         });
@@ -193,12 +221,12 @@ impl DirectDock {
     ) {
         let w = WindowKey(channel);
         match ev {
-            MessageListEvent::AtBottom(at) => self.set_dm_at_bottom(at, cx),
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            // Jumps open in the main pane.
-            MessageListEvent::Jumped { .. } => {}
+            // Jumps open in the main pane; the conversation's own view
+            // follows the rest.
+            _ => {}
         }
     }
 
@@ -246,6 +274,9 @@ impl DirectDock {
             return;
         }
         if self.chat.send_message(session, channel, text, cx).is_ok() {
+            if let Some(p) = &self.popup {
+                p.pane.clone().update(cx, Conversation::show_sent);
+            }
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.carried = Draft::default();
@@ -369,7 +400,7 @@ impl DirectDock {
                         .debug_selector(|| "dm-popup-messages".into())
                         .flex_1()
                         .min_h_0()
-                        .child(open.list.clone()),
+                        .child(open.pane.clone()),
                 )
                 .child(self.typing.clone())
                 .child(

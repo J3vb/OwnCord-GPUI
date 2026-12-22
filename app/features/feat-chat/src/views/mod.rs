@@ -2,7 +2,8 @@
 
 pub(crate) mod autocomplete;
 pub mod chrome;
-pub(crate) mod create_thread;
+pub(crate) mod conversation;
+mod create_thread;
 pub mod direct;
 pub mod dm_bar;
 pub mod dm_data;

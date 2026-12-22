@@ -45,6 +45,14 @@ impl Activity {
             .map_or((0, 0), |r| (r.unread, r.mentions))
     }
 
+    /// `channel`'s counters and read pointer in `session`, when known.
+    pub fn unread_row(&self, session: SessionId, channel: ChannelId) -> Option<UnreadRow> {
+        self.sessions
+            .get(&session)
+            .and_then(|s| s.unread.get(&channel))
+            .copied()
+    }
+
     /// Whether any channel of `session` has unread messages, and its
     /// mentions summed (the server tab). DMs are not counted.
     pub fn totals(&self, session: SessionId) -> (bool, u32) {

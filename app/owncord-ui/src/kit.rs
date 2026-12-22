@@ -26,6 +26,7 @@ pub use gpui_kit::base::Root;
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
+        ArrowDown,
         Hash,
         Volume2,
         Headphones,

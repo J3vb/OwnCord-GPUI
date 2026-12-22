@@ -424,6 +424,7 @@ pub struct MessageRowView {
     time: SharedString,
     starts_group: bool,
     day: Option<SharedString>,
+    new_line: bool,
     tag: Option<AuthorTag>,
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
@@ -447,6 +448,7 @@ impl MessageRowView {
             time,
             starts_group,
             day: None,
+            new_line: false,
             tag: None,
             detail: None,
             reply: None,
@@ -478,6 +480,13 @@ impl MessageRowView {
     /// A day divider labelled `label` above the row.
     pub fn day(mut self, label: Option<SharedString>) -> Self {
         self.day = label;
+        self
+    }
+
+    /// The NEW line above the row (UI-51), under the day divider; the row
+    /// then starts a group.
+    pub fn new_line(mut self, on: bool) -> Self {
+        self.new_line = on;
         self
     }
 
@@ -519,6 +528,50 @@ pub fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
         .child(line())
 }
 
+/// The line above the first message the reader has not seen (UI-51).
+pub fn new_divider(t: &ThemeTokens) -> impl IntoElement {
+    let c = t.colors;
+    let line = || div().flex_1().h(px(1.)).bg(c.red);
+    div()
+        .debug_selector(|| "new-line".into())
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .pt(t.space.s2)
+        .ml(t.space.s4)
+        .mr(t.layout.message_content_right)
+        .child(line())
+        .child(
+            div()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(t.radius.sm)
+                .bg(c.danger_fill)
+                .text_color(c.on_fill)
+                .text_size(t.text.xxs)
+                .font_weight(FontWeight::BOLD)
+                .child(Text::new(Key::NewLine).resolve()),
+        )
+        .child(line())
+}
+
+/// `row` under its day divider and the NEW line, where it has them.
+pub fn under_dividers(
+    row: impl IntoElement,
+    day: Option<SharedString>,
+    new_line: bool,
+    t: &ThemeTokens,
+) -> AnyElement {
+    if day.is_none() && !new_line {
+        return row.into_any_element();
+    }
+    div()
+        .children(day.map(|label| day_divider(label, t)))
+        .children(new_line.then(|| new_divider(t)))
+        .child(row)
+        .into_any_element()
+}
+
 impl RenderOnce for MessageRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
@@ -557,7 +610,7 @@ impl RenderOnce for MessageRowView {
                 )
             });
         let row = if self.starts_group {
-            row.mt(if self.day.is_some() {
+            row.mt(if self.day.is_some() || self.new_line {
                 t.space.s2
             } else {
                 l.message_group_spacing
@@ -622,13 +675,7 @@ impl RenderOnce for MessageRowView {
                 .child(body)
                 .into_any_element()
         };
-        match self.day {
-            Some(label) => div()
-                .child(day_divider(label, t))
-                .child(row)
-                .into_any_element(),
-            None => row,
-        }
+        under_dividers(row, self.day, self.new_line, t)
     }
 }
 

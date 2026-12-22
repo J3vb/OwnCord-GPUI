@@ -1,0 +1,347 @@
+//! One visit of a conversation (design UI-51): what was unread when it
+//! opened, where the NEW line goes, and what arrived below the reader since.
+//!
+//! The line sits above the first loaded message newer than the read pointer
+//! the conversation had when it opened, so it stays on its message while the
+//! visit reads the channel, while older pages load, and moves to the next
+//! message when its own is deleted. The counters are taken from the moment
+//! the first rows are here: a conversation opened before the server's `ready`
+//! only then knows what is unread.
+
+use jiff::civil::DateTime;
+use owncord_client::types::{HistoryEdge, MessageId, MessageKey, UnreadRow, UserId};
+
+use crate::message_window::MessageWindow;
+
+/// The server's cap on a channel's unread count: at it, the real number is
+/// not known.
+const UNREAD_CAP: u32 = 100;
+
+/// Where a conversation opens once its rows are here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAt {
+    /// At the NEW line, above this row.
+    Line(MessageKey),
+    /// Where the reader left it, or at the newest message: nothing unread.
+    End,
+}
+
+/// The unread bar over the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnreadBar {
+    /// Messages unread when the visit began, capped as the server does.
+    pub count: u32,
+    /// When the first of them was sent; `None` when there are more than the
+    /// server counts, whose first may not be loaded.
+    pub since: Option<DateTime>,
+}
+
+/// The unread state of one visit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Visit {
+    unread: u32,
+    pointer: Option<MessageId>,
+    placed: bool,
+    dismissed: bool,
+    line: Option<MessageId>,
+    since: Option<DateTime>,
+    attached: bool,
+    at_end: bool,
+    /// The newest message when the reader was last at the end.
+    newest: Option<MessageId>,
+    below: u32,
+}
+
+impl Visit {
+    /// A visit that has not been placed yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The conversation's counters, taken until the visit is placed.
+    pub fn counters(&mut self, row: UnreadRow) {
+        if !self.placed {
+            self.unread = row.unread;
+            self.pointer = row.last_read;
+        }
+    }
+
+    /// Follows the rows of `w`; `me` is the viewer. Answers once, when the
+    /// rows are here, where the conversation opens.
+    pub fn follow(&mut self, w: &MessageWindow, me: Option<UserId>) -> Option<OpenAt> {
+        self.attached = w.newer() == HistoryEdge::End;
+        self.find_line(w);
+        self.count_below(w, me);
+        if self.placed {
+            return None;
+        }
+        let loaded = !w.is_empty() || w.older() == HistoryEdge::End;
+        // A window painted from an earlier visit does not hold what arrived
+        // since: with something unread, wait for the fresh rows.
+        if !loaded || (self.unread > 0 && self.line.is_none() && w.is_stale()) {
+            return None;
+        }
+        self.placed = true;
+        match self.line {
+            Some(id) => Some(OpenAt::Line(MessageKey::Server(id))),
+            None => {
+                // What was unread is gone (deleted): the next arrival is not
+                // the first unread message.
+                self.unread = 0;
+                Some(OpenAt::End)
+            }
+        }
+    }
+
+    fn find_line(&mut self, w: &MessageWindow) {
+        self.line = None;
+        self.since = None;
+        if self.unread == 0 {
+            return;
+        }
+        let first = w.rows().iter().enumerate().find_map(|(ix, r)| {
+            let id = r.row.server_id()?;
+            (Some(id) > self.pointer).then_some((ix, id, r.local_time))
+        });
+        let Some((ix, id, time)) = first else {
+            return;
+        };
+        // History the reader jumped to that lies wholly after the pointer
+        // does not hold the first unread message.
+        if ix == 0 && !self.attached && w.older() != HistoryEdge::End {
+            return;
+        }
+        self.line = Some(id);
+        self.since = time;
+    }
+
+    fn count_below(&mut self, w: &MessageWindow, me: Option<UserId>) {
+        let latest = w.rows().iter().rev().find_map(|r| r.row.server_id());
+        // Rows of a window deep in history are not arrivals.
+        if !self.attached {
+            self.newest = None;
+            self.below = 0;
+            return;
+        }
+        if self.at_end || self.newest.is_none() {
+            self.newest = latest;
+        }
+        let newest = self.newest;
+        let below = w
+            .rows()
+            .iter()
+            .rev()
+            .take_while(|r| r.row.server_id().is_none_or(|id| Some(id) > newest))
+            .filter(|r| r.row.server_id().is_some() && Some(r.row.author) != me)
+            .count();
+        self.below = u32::try_from(below).unwrap_or(u32::MAX);
+    }
+
+    /// The reader reached the newest message, or left it. Reaching it ends
+    /// the unread bar. Call [`Self::follow`] after it.
+    pub fn set_at_end(&mut self, at_end: bool) {
+        self.at_end = at_end;
+        if at_end && self.placed {
+            self.dismissed = true;
+        }
+    }
+
+    /// Hides the unread bar for the rest of the visit.
+    pub fn dismiss(&mut self) {
+        self.dismissed = true;
+    }
+
+    /// Whether it is decided where the conversation opened. Nothing counts
+    /// as read before that.
+    #[must_use]
+    pub fn placed(&self) -> bool {
+        self.placed
+    }
+
+    /// The message the NEW line sits above.
+    #[must_use]
+    pub fn line(&self) -> Option<MessageId> {
+        self.line
+    }
+
+    /// Whether the window reaches the newest message.
+    #[must_use]
+    pub fn attached(&self) -> bool {
+        self.attached
+    }
+
+    /// Messages of others that arrived below the reader.
+    #[must_use]
+    pub fn below(&self) -> u32 {
+        self.below
+    }
+
+    /// The unread bar, while the visit has unread messages the reader has
+    /// not reached the end of.
+    #[must_use]
+    pub fn bar(&self) -> Option<UnreadBar> {
+        if self.dismissed || !self.placed || self.unread == 0 || !self.attached {
+            return None;
+        }
+        self.line?;
+        Some(UnreadBar {
+            count: self.unread,
+            since: self.since.filter(|_| self.unread < UNREAD_CAP),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::tz::TimeZone;
+    use owncord_client::types::{Delta, DeltaKind, Rev, SessionId, WindowKey};
+
+    use super::*;
+    use crate::fixtures;
+
+    fn window(rows: usize, older: HistoryEdge, newer: HistoryEdge, stale: bool) -> MessageWindow {
+        let key = WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
+        let mut w = MessageWindow::new(key, TimeZone::UTC);
+        put(&mut w, rows, older, newer, stale);
+        w
+    }
+
+    fn put(
+        w: &mut MessageWindow,
+        rows: usize,
+        older: HistoryEdge,
+        newer: HistoryEdge,
+        stale: bool,
+    ) {
+        let window = w.key();
+        let kinds = [
+            DeltaKind::WindowSnapshot {
+                window,
+                rev: Rev(1),
+                rows: fixtures::messages(fixtures::GENERAL, rows),
+                stale,
+            },
+            DeltaKind::HistoryChanged {
+                window,
+                older,
+                newer,
+            },
+        ];
+        for kind in kinds {
+            w.apply(&Delta {
+                session_id: SessionId::new(1).unwrap(),
+                rev: Rev(1),
+                kind,
+            });
+        }
+    }
+
+    fn id(w: &MessageWindow, ix: usize) -> MessageId {
+        w.rows()[ix].row.server_id().unwrap()
+    }
+
+    fn unread(count: u32, last_read: Option<MessageId>) -> UnreadRow {
+        let mut r = UnreadRow::default();
+        r.unread = count;
+        r.last_read = last_read;
+        r
+    }
+
+    const END: HistoryEdge = HistoryEdge::End;
+    const MORE: HistoryEdge = HistoryEdge::More;
+
+    #[test]
+    fn a_visit_opens_at_the_first_unread_message_and_the_line_stays() {
+        let w = window(6, END, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(2, Some(id(&w, 3))));
+        assert_eq!(v.bar(), None, "not placed yet");
+        let line = id(&w, 4);
+        assert_eq!(
+            v.follow(&w, None),
+            Some(OpenAt::Line(MessageKey::Server(line)))
+        );
+        let bar = v.bar().unwrap();
+        assert_eq!((bar.count, bar.since), (2, w.rows()[4].local_time));
+        // Reading the channel moves the pointer; the visit keeps its own.
+        v.counters(unread(0, Some(id(&w, 5))));
+        v.set_at_end(true);
+        assert_eq!(v.follow(&w, None), None, "answered once");
+        assert_eq!((v.line(), v.bar()), (Some(line), None));
+    }
+
+    /// A window painted from an earlier visit holds nothing unread yet: the
+    /// visit waits for the fresh rows instead of opening at the end.
+    #[test]
+    fn a_stale_window_waits_for_its_fresh_rows() {
+        let mut w = window(4, END, END, true);
+        let mut v = Visit::new();
+        v.counters(unread(2, Some(id(&w, 3))));
+        assert_eq!(v.follow(&w, None), None);
+        assert!(!v.placed());
+        put(&mut w, 6, END, END, false);
+        let line = MessageKey::Server(id(&w, 4));
+        assert_eq!(v.follow(&w, None), Some(OpenAt::Line(line)));
+    }
+
+    #[test]
+    fn nothing_unread_opens_at_the_end_and_later_arrivals_get_no_line() {
+        let mut w = window(4, END, END, true);
+        let mut v = Visit::new();
+        v.counters(unread(0, Some(id(&w, 3))));
+        assert_eq!(v.follow(&w, None), Some(OpenAt::End));
+        put(&mut w, 6, END, END, false);
+        assert_eq!((v.follow(&w, None), v.line()), (None, None));
+        // Unread, but deleted since.
+        let mut v = Visit::new();
+        v.counters(unread(1, Some(id(&w, 5))));
+        assert_eq!(v.follow(&w, None), Some(OpenAt::End));
+        put(&mut w, 8, END, END, false);
+        v.follow(&w, None);
+        assert_eq!((v.line(), v.bar()), (None, None));
+        // An empty conversation is placed too.
+        let mut v = Visit::new();
+        assert_eq!(v.follow(&window(0, MORE, END, false), None), None);
+        let empty = window(0, END, END, false);
+        assert_eq!(v.follow(&empty, None), Some(OpenAt::End));
+    }
+
+    #[test]
+    fn at_the_servers_cap_the_bar_names_no_time() {
+        let w = window(6, MORE, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(100, None));
+        v.follow(&w, None);
+        assert_eq!(
+            v.bar(),
+            Some(UnreadBar {
+                count: 100,
+                since: None
+            })
+        );
+    }
+
+    #[test]
+    fn arrivals_below_the_reader_are_counted_without_the_viewers_own() {
+        let mut w = window(4, END, END, false);
+        let mut v = Visit::new();
+        v.follow(&w, None);
+        v.set_at_end(true);
+        v.follow(&w, None);
+        v.set_at_end(false);
+        put(&mut w, 9, END, END, false);
+        let me = w.rows()[6].row.author;
+        let mine = w.rows()[4..].iter().filter(|r| r.row.author == me).count();
+        v.follow(&w, Some(me));
+        assert_eq!(v.below() as usize, 5 - mine);
+        // Deep in history nothing counts as new, and no bar shows.
+        put(&mut w, 9, END, MORE, false);
+        v.follow(&w, Some(me));
+        assert_eq!((v.below(), v.attached()), (0, false));
+        put(&mut w, 9, END, END, false);
+        v.set_at_end(true);
+        v.follow(&w, Some(me));
+        assert_eq!(v.below(), 0);
+    }
+}

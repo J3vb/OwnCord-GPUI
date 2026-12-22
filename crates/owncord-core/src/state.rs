@@ -491,6 +491,11 @@ impl DomainState {
         out
     }
 
+    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]).
+    pub fn seen(&mut self, channel: ChannelId, id: owncord_proto::MessageId) -> Option<DeltaKind> {
+        self.read.seen(channel, id)
+    }
+
     /// A mark that could not be written goes back in the queue.
     pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
         self.read.requeue(channel, id);

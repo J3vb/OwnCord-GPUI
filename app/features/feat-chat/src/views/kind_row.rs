@@ -13,7 +13,7 @@ use gpui::{
     div, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
-use owncord_ui::components::day_divider;
+use owncord_ui::components::under_dividers;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 
@@ -178,7 +178,7 @@ pub(crate) fn kind_row(
     ix: usize,
     line: KindLine,
     time: SharedString,
-    day: Option<SharedString>,
+    (day, new_line): (Option<SharedString>, bool),
     open_pins: Option<OpenPins>,
     cx: &App,
 ) -> AnyElement {
@@ -206,13 +206,7 @@ pub(crate) fn kind_row(
                 .child(sentence(ix, line, open_pins, cx)),
         )
         .child(div().flex_none().text_size(t.text.xs).child(time));
-    match day {
-        Some(label) => div()
-            .child(day_divider(label, t))
-            .child(row)
-            .into_any_element(),
-        None => row.into_any_element(),
-    }
+    under_dividers(row, day, new_line, t)
 }
 
 #[cfg(test)]

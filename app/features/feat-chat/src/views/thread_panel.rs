@@ -217,6 +217,7 @@ impl ThreadPanel {
             shell: self.shell.clone(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            line: super::conversation::NewLine::default(),
             session,
             window: entity.clone(),
         });
@@ -233,7 +234,7 @@ impl ThreadPanel {
                 MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
                 MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
                 // Jumps open in the main pane.
-                MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
+                _ => {}
             }
         });
         let redraw = list.downgrade();

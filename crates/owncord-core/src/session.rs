@@ -401,6 +401,14 @@ pub enum SessionCommand {
         /// The window.
         window: WindowKey,
     },
+    /// The reader saw `channel` up to `message` while scrolling through
+    /// unread messages short of the end: it is read that far.
+    Seen {
+        /// The conversation.
+        channel: ChannelId,
+        /// The newest message seen.
+        message: MessageId,
+    },
     /// Show the newest messages: a detached window is revalidated, which
     /// replaces it with the newest page. A jump to a message not yet
     /// answered is dropped.
@@ -569,6 +577,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadNewer { .. } => "LoadNewer",
             Self::ReleaseHistory { .. } => "ReleaseHistory",
             Self::JumpToPresent { .. } => "JumpToPresent",
+            Self::Seen { .. } => "Seen",
             Self::JumpToMessage { .. } => "JumpToMessage",
             Self::VoiceFrame(_) => "VoiceFrame",
             Self::SetPresence(_) => "SetPresence",
@@ -2925,6 +2934,13 @@ impl Task {
             SessionCommand::ReleaseHistory { window } => {
                 let d = self.domain.release_history(window);
                 self.emit(d);
+            }
+            SessionCommand::Seen { channel, message } => {
+                let d = self.domain.seen(channel, message);
+                self.emit(d.into_iter().collect());
+                if let Some(l) = live {
+                    self.send_marks(l);
+                }
             }
             SessionCommand::JumpToPresent { window } => {
                 let jumping = self

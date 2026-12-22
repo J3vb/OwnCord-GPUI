@@ -203,6 +203,18 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn jump_to_present(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
+        if let Err(e) = self.0.jump_to_present(session, window) {
+            tracing::debug!(error = %e, "present not asked for");
+        }
+    }
+
+    fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, _cx: &mut App) {
+        if let Err(e) = self.0.mark_seen(session, channel, message) {
+            tracing::debug!(error = %e, "read mark not sent");
+        }
+    }
+
     fn join_voice(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
             tracing::warn!(error = %e, "voice join not sent");

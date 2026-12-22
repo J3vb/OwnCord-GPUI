@@ -66,6 +66,8 @@ pub(crate) struct RowContext {
     pub(crate) shell: WeakEntity<ServerShell>,
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
+    /// The message the NEW line sits above.
+    pub(crate) line: super::conversation::NewLine,
     pub(crate) session: SessionId,
 }
 
@@ -216,7 +218,10 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
-    let time = match (r.starts_group, r.local_time) {
+    let new_line = ctx.line.get().is_some() && ctx.line.get() == r.row.server_id();
+    // Under the NEW line a message names its author again.
+    let starts_group = r.starts_group || new_line;
+    let time = match (starts_group, r.local_time) {
         (true, Some(local)) => time_text(time_label(local, today)),
         (false, Some(local)) => clock(local).into(),
         (_, None) => SharedString::default(),
@@ -234,7 +239,7 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        return super::kind_row::kind_row(ix, line, time, (day, new_line), open_pins, cx);
     }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
@@ -359,9 +364,10 @@ fn row(
                 UserText::new(r.row.author_name.to_string()),
                 body,
                 time,
-                r.starts_group,
+                starts_group,
             )
             .day(day)
+            .new_line(new_line)
             .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
@@ -619,7 +625,7 @@ pub fn main_pane(
         .flex_1()
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
-        .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
+        .when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
     div()
         .debug_selector(|| "main-pane".into())
         .flex_1()

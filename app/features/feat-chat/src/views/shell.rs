@@ -30,6 +30,7 @@ use owncord_viewmodel::{
     ConnectionBadge, Date, Draft, DraftKey, DraftReply, TimeZone, ViewModels, today, until_tomorrow,
 };
 
+use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
@@ -44,6 +45,9 @@ pub(crate) struct OpenWindow {
     pub(crate) session: SessionId,
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
+    /// The list with its NEW line, bar and buttons.
+    pub(crate) pane: Entity<Conversation>,
+    _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
@@ -155,6 +159,8 @@ pub struct ServerShell {
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
+    /// Where the reader left each conversation.
+    places: super::conversation::Places,
     /// The clock the press budget reads (tests move it).
     clock: Rc<dyn Fn() -> std::time::Instant>,
     /// The unread revision drawn last: only a counter change redraws the
@@ -341,6 +347,7 @@ impl ServerShell {
                 super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
             })
         };
+        let places = Rc::clone(&dock.read(cx).places);
         let thread_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let (shell, today_cell, names) = (
@@ -419,6 +426,7 @@ impl ServerShell {
             pending_thread: None,
             voice_panel,
             voice_buttons,
+            places,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
             focus: cx.focus_handle(),
@@ -483,6 +491,16 @@ impl ServerShell {
         &self.thread_panel
     }
 
+    /// The unread bar's text now (tests).
+    pub fn unread_bar_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
+        self.open.as_ref()?.pane.read(cx).bar_text()
+    }
+
+    /// The message under the NEW line (tests).
+    pub fn new_line(&self, cx: &gpui::App) -> Option<MessageId> {
+        self.open.as_ref()?.pane.read(cx).new_line()
+    }
+
     /// The DM dock (tests).
     pub fn dock(&self) -> &Entity<super::direct::DirectDock> {
         &self.dock
@@ -536,6 +554,10 @@ impl ServerShell {
         let target = session.zip(channel);
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
+        } else if let Some(open) = &self.open {
+            // The navigator may have left and come back since.
+            let reading = open.pane.read(cx).reading();
+            self.set_main_at_bottom(reading, cx);
         }
         self.update_placeholder(window, cx);
         self.open_pending_thread(cx);
@@ -549,6 +571,7 @@ impl ServerShell {
         let Some(open) = self.open.take() else {
             return;
         };
+        open.pane.update(cx, Conversation::leave);
         self.composer.end_composition(window, cx);
         let draft = self.draft(cx);
         let key = DraftKey {
@@ -623,6 +646,7 @@ impl ServerShell {
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        let line = super::conversation::NewLine::default();
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
             window: entity.clone(),
@@ -630,6 +654,7 @@ impl ServerShell {
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            line: Rc::clone(&line),
             session,
         });
         let padding = Theme::of(cx).space.s4;
@@ -664,12 +689,30 @@ impl ServerShell {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        // A new list opens at the live edge.
-        self.set_main_at_bottom(true, cx);
+        let pane = {
+            let parts = ConversationParts {
+                models: self.models.clone(),
+                chat: Rc::clone(&self.chat),
+                session,
+                channel,
+                list: list.clone(),
+                line,
+                places: Rc::clone(&self.places),
+                today: Rc::clone(&self.today_cell),
+            };
+            cx.new(|cx| Conversation::new(parts, cx))
+        };
+        let reading = cx.subscribe(&pane, |this, _, ev, cx| {
+            let ConversationEvent::Reading(on) = ev;
+            this.set_main_at_bottom(*on, cx);
+        });
+        self.set_main_at_bottom(pane.read(cx).reading(), cx);
         self.open = Some(OpenWindow {
             session,
             channel,
             list,
+            pane,
+            _reading: reading,
             _events: events,
             _media: media,
         });
@@ -692,22 +735,15 @@ impl ServerShell {
         self.refresh_autocomplete(window, cx);
     }
 
-    /// Turns the list's paging asks into client commands, and keeps the
-    /// navigator's read-state flag.
+    /// Turns the list's paging asks into client commands, and ends the
+    /// flash of a jump.
     fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
-        match ev {
-            MessageListEvent::AtBottom(at) => {
-                self.set_main_at_bottom(at, cx);
-                return;
-            }
-            MessageListEvent::Jumped { message, found } => {
-                // A message the list does not show is not marked, so it
-                // is not marked later when it loads.
-                let delay = if found { JUMP_FLASH } else { Duration::ZERO };
-                self.end_flash(channel, message, delay, cx);
-                return;
-            }
-            _ => {}
+        if let MessageListEvent::Jumped { message, found } = ev {
+            // A message the list does not show is not marked, so it is not
+            // marked later when it loads.
+            let delay = if found { JUMP_FLASH } else { Duration::ZERO };
+            self.end_flash(channel, message, delay, cx);
+            return;
         }
         let Some(session) = self.session(cx) else {
             return;
@@ -717,7 +753,8 @@ impl ServerShell {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
+            // The conversation's own view follows the rest.
+            _ => {}
         }
     }
 
@@ -827,6 +864,7 @@ impl ServerShell {
             None => self.chat.send_message(session, channel, text, cx),
         };
         if sent.is_ok() {
+            open.pane.clone().update(cx, Conversation::show_sent);
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.autocomplete.picks.clear();
@@ -1044,6 +1082,11 @@ impl ServerShell {
             self.cancel_reply(cx);
             cx.stop_propagation();
         } else if self.close_pins(cx) || self.close_thread(cx) {
+            cx.stop_propagation();
+        } else if let Some(open) = &self.open
+            && open.pane.clone().update(cx, Conversation::escape)
+        {
+            // Nothing left to close: back to the newest message.
             cx.stop_propagation();
         }
     }
@@ -1280,6 +1323,8 @@ mod tests {
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut gpui::App) {}
         fn set_presence(
             &self,
             _: SessionId,

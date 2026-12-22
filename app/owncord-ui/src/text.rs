@@ -813,6 +813,20 @@ pub enum Key {
     TagImportedTitle,
     /// Drops the message that was not sent.
     SendDelete,
+    /// The label on the line above the first unread message (UI-51).
+    NewLine,
+    /// The unread bar: "{count} new messages since {time}".
+    UnreadSince,
+    /// The same, for one message: "1 new message since {time}".
+    UnreadSinceOne,
+    /// The unread bar with more than the server counts.
+    UnreadMany,
+    /// The unread bar's button.
+    UnreadMarkRead,
+    /// The round button back to the newest message.
+    ToNewest,
+    /// The pill over old history.
+    JumpToPresent,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -1623,6 +1637,13 @@ fn english(key: Key) -> &'static str {
         Key::TagImported => "IMPORTED",
         Key::TagImportedTitle => "Imported from Discord",
         Key::SendDelete => "Delete",
+        Key::NewLine => "NEW",
+        Key::UnreadSince => "{count} new messages since {time}",
+        Key::UnreadSinceOne => "{count} new message since {time}",
+        Key::UnreadMany => "{count} new messages",
+        Key::UnreadMarkRead => "Mark as read",
+        Key::ToNewest => "Scroll to bottom",
+        Key::JumpToPresent => "Jump to Present",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",
