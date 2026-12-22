@@ -170,6 +170,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_danger_active = c.danger_fill_hover;
     k.button_danger_foreground = c.on_fill;
     k.link = c.text_link;
+    k.slider_bar = c.accent;
+    k.slider_thumb = c.on_fill;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.title_bar = c.bg_tertiary;
     k.title_bar_border = c.bg_tertiary;
