@@ -9,18 +9,19 @@
 )]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
-    App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
+    App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, Size, TestAppContext,
+    VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure,
-    SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE,
+    SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -67,6 +68,10 @@ struct Sent(
     RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
     /// Marks as read, in order.
     RefCell<Vec<Vec<ChannelId>>>,
+    /// Joins with a password, in order.
+    RefCell<Vec<(ChannelId, String)>>,
+    /// How the people whose volume was changed play.
+    RefCell<HashMap<owncord_client::types::UserId, owncord_client::PeerSound>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +194,48 @@ impl ChatActions for Chat {
     }
     fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
         self.0.5.borrow_mut().push(VoiceAsk::Join(session, channel));
+    }
+    fn join_voice_with_password(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        password: owncord_client::types::SecretString,
+        _: &mut App,
+    ) -> bool {
+        use owncord_client::types::ExposeSecret as _;
+        let password = password.expose_secret().to_owned();
+        self.0.23.borrow_mut().push((channel, password));
+        true
+    }
+    fn peer_sound(
+        &self,
+        _: SessionId,
+        user: owncord_client::types::UserId,
+        _: &App,
+    ) -> owncord_client::PeerSound {
+        let saved = self.0.24.borrow().get(&user).copied();
+        saved.unwrap_or(owncord_client::PeerSound::DEFAULT)
+    }
+    fn set_peer_volume(
+        &self,
+        _: SessionId,
+        user: owncord_client::types::UserId,
+        percent: u16,
+        _: &mut App,
+    ) {
+        let volume = owncord_client::types::PeerVolume::new(percent);
+        self.0.24.borrow_mut().insert(user, volume.into());
+    }
+    fn set_peer_muted(
+        &self,
+        session: SessionId,
+        user: owncord_client::types::UserId,
+        muted: bool,
+        cx: &mut App,
+    ) {
+        let volume = self.peer_sound(session, user, cx).volume;
+        let sound = owncord_client::PeerSound { volume, muted };
+        self.0.24.borrow_mut().insert(user, sound);
     }
     fn leave_voice(&self, session: SessionId, _: &mut App) {
         self.0.5.borrow_mut().push(VoiceAsk::Leave(session));
@@ -1824,6 +1871,152 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
     assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
     click(&mut vcx, "voice-leave");
     assert_eq!(sent.5.borrow().as_slice(), [VoiceAsk::Leave(session())]);
+}
+
+/// UI-10: below 900 px a held call is a strip in the bottom bar, between
+/// the user bar and Direct; widening brings the panel back.
+#[gpui::test]
+fn the_narrow_layout_keeps_the_call_in_the_bottom_bar(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(640.), px(480.)));
+    assert!(vcx.debug_bounds("voice-strip").is_none(), "no call");
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(761), cx);
+    });
+    vcx.run_until_parked();
+    let strip = bounds(&mut vcx, "voice-strip");
+    let bar = bounds(&mut vcx, "user-bar");
+    assert!(strip.left() >= bar.right(), "{strip:?} beside {bar:?}");
+    assert!(strip.right() <= px(640.), "{strip:?} fits");
+    bounds(&mut vcx, "voice-strip-secured");
+    bounds(&mut vcx, "voice-strip-timer");
+    click(&mut vcx, "voice-strip-leave");
+    assert_eq!(sent.5.borrow().as_slice(), [VoiceAsk::Leave(session())]);
+
+    vcx.simulate_resize(size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("voice-strip").is_none());
+    bounds(&mut vcx, "voice-panel");
+}
+
+/// UI-58: the top bar shows the ping once the call measured one.
+#[gpui::test]
+fn the_top_bar_shows_the_ping_of_a_call(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("call-ping").is_none(), "not measured yet");
+    vcx.update(|_, cx| {
+        let mut status = models.read(cx).voice.read(cx).status().clone();
+        if let CallStatus::Held { media, .. } = &mut status {
+            media.rtt_ms = Some(24);
+        }
+        models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let ping = bounds(&mut vcx, "call-ping");
+    let members = bounds(&mut vcx, "toggle-members");
+    assert!(ping.right() < members.left(), "{ping:?} before {members:?}");
+}
+
+/// UI-57: a right click on someone in voice opens their volume: the slider
+/// sets it, the switch mutes them here and keeps it, Reset goes back.
+#[gpui::test]
+fn the_volume_menu_turns_a_person_up_down_and_off(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, _models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let user = owncord_client::types::UserId::new(2).unwrap();
+    let sound = |percent, muted| owncord_client::PeerSound {
+        volume: owncord_client::types::PeerVolume::new(percent),
+        muted,
+    };
+    let row = bounds(&mut vcx, "participant-2");
+    let right_click = |vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+        vcx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
+        vcx.run_until_parked();
+    };
+    let marks = |vcx: &mut VisualTestContext| vcx.debug_bounds("participant-mark");
+    right_click(&mut vcx);
+    let slider = bounds(&mut vcx, "volume-slider");
+    vcx.simulate_click(
+        gpui::point(slider.left() + slider.size.width * 0.7, slider.center().y),
+        Modifiers::default(),
+    );
+    vcx.run_until_parked();
+    assert_eq!(sent.24.borrow().get(&user), Some(&sound(140, false)));
+    click(&mut vcx, "volume-mute");
+    assert_eq!(sent.24.borrow().get(&user), Some(&sound(140, true)));
+    assert!(marks(&mut vcx).is_some(), "marked on the row");
+    click(&mut vcx, "volume-reset");
+    assert_eq!(sent.24.borrow().get(&user), Some(&sound(100, false)));
+    assert!(marks(&mut vcx).is_none());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("volume-menu").is_none());
+}
+
+/// UI-59: a refused join asks for the channel's password; a wrong one is
+/// said in the dialog, the right one closes it, and so does Escape.
+#[gpui::test]
+fn a_voice_channel_with_a_password_asks_for_it(cx: &mut TestAppContext) {
+    use owncord_client::types::WsErrorCode;
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let lounge = ch(fixtures::LOUNGE);
+    let refuse = |vcx: &mut VisualTestContext, code| {
+        let said = vcx.update(|_, cx| {
+            models.read(cx).voice.clone().update(cx, |v, cx| {
+                cx.notify();
+                v.join_refused(session(), lounge, code)
+            })
+        });
+        vcx.run_until_parked();
+        said
+    };
+    assert!(
+        !refuse(&mut vcx, Some(WsErrorCode::ChannelFull)),
+        "not about a password"
+    );
+    assert!(vcx.debug_bounds("voice-password").is_none());
+
+    assert!(refuse(&mut vcx, Some(WsErrorCode::PasswordRequired)));
+    assert!(vcx.debug_bounds("voice-password").is_some());
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.23.borrow().is_empty(), "nothing typed, nothing sent");
+    vcx.simulate_input("guess");
+    vcx.simulate_keystrokes("enter enter");
+    assert_eq!(*sent.23.borrow(), [(lounge, "guess".to_owned())], "once");
+    for code in [
+        Some(WsErrorCode::WrongPassword),
+        Some(WsErrorCode::RateLimited),
+        None,
+    ] {
+        assert!(refuse(&mut vcx, code), "{code:?}");
+        assert!(vcx.debug_bounds("voice-password-error").is_some());
+        click(&mut vcx, "voice-password-confirm");
+        assert!(vcx.debug_bounds("voice-password-error").is_none());
+    }
+    assert_eq!(sent.23.borrow().len(), 4);
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::ZERO, cx);
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("voice-password").is_none(), "joined");
+
+    assert!(refuse(&mut vcx, Some(WsErrorCode::PasswordRequired)));
+    assert!(vcx.debug_bounds("voice-password").is_some());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("voice-password").is_none());
+    assert!(
+        refuse(&mut vcx, Some(WsErrorCode::WrongPassword)),
+        "late answer"
+    );
+    assert!(vcx.debug_bounds("voice-password").is_none(), "stays closed");
 }
 
 /// UI-14: the mic and deafen buttons send their controls; deafen also

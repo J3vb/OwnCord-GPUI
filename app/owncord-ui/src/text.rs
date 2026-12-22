@@ -1147,8 +1147,6 @@ pub enum Key {
     SettingsDeviceDefault,
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing,
-    /// When a device change takes effect.
-    SettingsDevicesNextCall,
     /// Keybinds group heading.
     KeybindsNavigation,
     /// Keybinds group heading.
@@ -1181,6 +1179,112 @@ pub enum Key {
     MutedByModerator,
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator,
+    /// The microphone settings' first heading (UI-60).
+    MicSensitivityHeading,
+    /// When the microphone opens.
+    MicSensitivity,
+    /// Its explanation.
+    MicSensitivityDesc,
+    /// The client finds the level itself.
+    MicAutomatic,
+    /// The user sets the level.
+    MicManual,
+    /// A refused join: the channel has no room.
+    VoiceChannelFull,
+    /// A refused join: the user may not join.
+    VoiceJoinForbidden,
+    /// A refused join, for any other reason.
+    VoiceJoinRefused,
+    /// The server ended the call.
+    VoiceKicked,
+    /// The call goes on on another device of the account.
+    VoiceElsewhere,
+    /// Moved to `{channel}` for being idle.
+    VoiceMovedAfk,
+    /// `{name}` moved the user to `{channel}`.
+    VoiceMovedBy,
+    /// Moved to `{channel}`.
+    VoiceMoved,
+    /// The AFK channel when its name is unknown.
+    VoiceAfkUnnamed,
+    /// The microphone in use went away.
+    VoiceInputSwitched,
+    /// The speakers in use went away.
+    VoiceOutputSwitched,
+    /// No microphone is connected.
+    VoiceNoInput,
+    /// No speakers are connected.
+    VoiceNoOutput,
+    /// The microphone does not open.
+    VoiceInputFailed,
+    /// The speakers do not open.
+    VoiceOutputFailed,
+    /// The microphone could not be sent to the call.
+    VoiceMicNotSent,
+    /// The level the microphone opens at: `{db}`.
+    MicDecibels,
+    /// That level before the client knows it.
+    MicDecibelsUnknown,
+    /// The level bar is empty: muted in a call.
+    MicLevelMuted,
+    /// The level bar is empty: nothing comes from the microphone.
+    MicLevelNone,
+    /// The microphone settings' second heading.
+    MicProcessingHeading,
+    /// Noise suppression.
+    MicNoise,
+    /// Its explanation.
+    MicNoiseDesc,
+    /// The usual amount.
+    MicNoiseNormal,
+    /// Everything that is not speech.
+    MicNoiseStrong,
+    /// Echo cancellation.
+    MicEcho,
+    /// Its explanation.
+    MicEchoDesc,
+    /// Automatic gain control.
+    MicAutoGain,
+    /// Its explanation.
+    MicAutoGainDesc,
+    /// The volume menu's reset row (UI-57).
+    VolumeReset,
+    /// Its mute switch.
+    VolumeMuteForMe,
+    /// A participant muted on this device only.
+    ParticipantMutedForYou,
+    /// The voice password dialog's title (UI-59).
+    VoicePasswordTitle,
+    /// Its explanation: `{channel}`.
+    VoicePasswordHelp,
+    /// The field's label.
+    VoicePasswordField,
+    /// Its main button.
+    VoicePasswordJoin,
+    /// The password was wrong.
+    VoicePasswordWrong,
+    /// The server takes no more tries for a while.
+    VoicePasswordTooMany,
+    /// A voice channel whose name is not known.
+    VoiceChannelUnnamed,
+    /// A join got no answer.
+    VoiceJoinNoAnswer,
+    /// The top bar's ping in words (UI-58): `{ms}`, `{quality}`.
+    CallPingQuality,
+    /// Call quality "Good".
+    QualityGood,
+    /// Call quality "Fair".
+    QualityFair,
+    /// Call quality "Poor".
+    QualityPoor,
+    /// Call quality "Bad".
+    QualityBad,
+    /// A voice participant a moderator muted (UI-56).
+    ParticipantMutedByModerator,
+    /// A voice participant a moderator deafened.
+    ParticipantDeafenedByModerator,
+    /// A voice participant who deafened themselves.
+    ParticipantDeafened,
     /// "Voice connected" (voice panel row 1, UI-11).
     VoiceConnected,
     /// "Connecting…": the join or the room is on its way.
@@ -2667,7 +2771,6 @@ fn english(key: Key) -> &'static str {
         Key::SettingsOutputVolume => "Output volume",
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
-        Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
         Key::KeybindsNavigation => "Navigation",
         Key::KeybindsMessages => "Messages",
         Key::KeybindsQuickSwitcher => "Quick switcher",
@@ -2684,6 +2787,45 @@ fn english(key: Key) -> &'static str {
         Key::Undeafen => "Undeafen",
         Key::MutedByModerator => "You were muted by a moderator",
         Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::MicSensitivityHeading => "Input sensitivity",
+        Key::MicSensitivity => "Sensitivity",
+        Key::MicSensitivityDesc => "Automatic learns your room, Manual uses the handle",
+        Key::MicAutomatic => "Automatic",
+        Key::MicManual => "Manual",
+        Key::MicDecibels => "{db} dB",
+        Key::MicDecibelsUnknown => "\u{2013} dB",
+        Key::MicLevelMuted => "Your microphone is muted in the call. Unmute to see its level.",
+        Key::MicLevelNone => "No sound from this microphone.",
+        Key::MicProcessingHeading => "Microphone processing",
+        Key::MicNoise => "Noise suppression",
+        Key::MicNoiseDesc => {
+            "Strong also removes keyboard, pets and other sounds that are not speech"
+        }
+        Key::MicNoiseNormal => "Normal",
+        Key::MicNoiseStrong => "Strong",
+        Key::MicEcho => "Echo cancellation",
+        Key::MicEchoDesc => "Reduce echo from speakers feeding back into microphone",
+        Key::MicAutoGain => "Automatic gain control",
+        Key::MicAutoGainDesc => "Automatically adjust microphone volume",
+        Key::VolumeReset => "Reset to 100%",
+        Key::VolumeMuteForMe => "Mute for me",
+        Key::ParticipantMutedForYou => "Muted for you",
+        Key::VoicePasswordTitle => "Password required",
+        Key::VoicePasswordHelp => "{channel} is protected by a password. Enter it to join.",
+        Key::VoicePasswordField => "Password",
+        Key::VoicePasswordJoin => "Join",
+        Key::VoicePasswordWrong => "Wrong password",
+        Key::VoicePasswordTooMany => "Too many tries, wait a minute",
+        Key::VoiceChannelUnnamed => "another voice channel",
+        Key::VoiceJoinNoAnswer => "Could not join voice: the server did not answer. Try again.",
+        Key::CallPingQuality => "Ping {ms} ms. Quality: {quality}",
+        Key::QualityGood => "Good",
+        Key::QualityFair => "Fair",
+        Key::QualityPoor => "Poor",
+        Key::QualityBad => "Bad",
+        Key::ParticipantMutedByModerator => "Muted by a moderator",
+        Key::ParticipantDeafenedByModerator => "Deafened by a moderator",
+        Key::ParticipantDeafened => "Deafened",
         Key::VoiceConnected => "Voice connected",
         Key::VoiceConnecting => "Connecting\u{2026}",
         Key::VoiceSecuring => "Securing\u{2026}",
@@ -2694,6 +2836,22 @@ fn english(key: Key) -> &'static str {
             "Couldn't secure the voice call \u{2014} no encryption key arrived. Try joining again."
         }
         Key::VoiceDisconnected => "Voice connection lost \u{2014} disconnected",
+        Key::VoiceChannelFull => "That voice channel is full",
+        Key::VoiceJoinForbidden => "You don't have permission to join that voice channel",
+        Key::VoiceJoinRefused => "Could not join voice. Try again.",
+        Key::VoiceKicked => "You were disconnected from voice",
+        Key::VoiceElsewhere => "Your call goes on on another device",
+        Key::VoiceMovedAfk => "Moved to {channel} because you were idle",
+        Key::VoiceMovedBy => "{name} moved you to {channel}",
+        Key::VoiceMoved => "You were moved to {channel}",
+        Key::VoiceAfkUnnamed => "the AFK channel",
+        Key::VoiceInputSwitched => "Audio device disconnected \u{2014} switched to default",
+        Key::VoiceOutputSwitched => "Audio output device disconnected \u{2014} switched to default",
+        Key::VoiceNoInput => "No audio input device available",
+        Key::VoiceNoOutput => "No audio output device available",
+        Key::VoiceInputFailed => "The microphone could not be opened",
+        Key::VoiceOutputFailed => "The audio output could not be opened",
+        Key::VoiceMicNotSent => "Your microphone could not be sent to the call. Trying again.",
         Key::VoiceSecured => "Secured",
         Key::VoiceSecuredTooltip => "End-to-end encrypted",
         Key::VoicePing => "{ms} ms",

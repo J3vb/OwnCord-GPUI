@@ -48,7 +48,9 @@ pub mod voice;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
-pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use channel_tree::{
+    ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
+};
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
@@ -80,8 +82,8 @@ pub use time::{
     until_next_day, until_tomorrow,
 };
 pub use voice::{
-    CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
-    VoiceRoster, format_call_timer,
+    CallFailure, CallPing, CallQuality, Moderation, PanelPhase, PasswordAsk, PasswordProblem,
+    SelfVoice, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
 

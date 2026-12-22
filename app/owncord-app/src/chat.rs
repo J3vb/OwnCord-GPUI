@@ -6,10 +6,11 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
@@ -214,6 +215,36 @@ impl ChatActions for ClientChat {
     fn join_voice(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
             tracing::warn!(error = %e, "voice join not sent");
+        }
+    }
+
+    fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        self.0
+            .join_voice_with_password(session, channel, password)
+            .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
+            .is_ok()
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
+        self.0.peer_sound(session, user)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _cx: &mut App) {
+        let volume = PeerVolume::new(percent);
+        if let Err(e) = self.0.set_peer_volume(session, user, volume) {
+            tracing::debug!(error = %e, "volume not set");
+        }
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _cx: &mut App) {
+        if let Err(e) = self.0.set_peer_muted(session, user, muted) {
+            tracing::debug!(error = %e, "mute not set");
         }
     }
 

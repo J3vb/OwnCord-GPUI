@@ -56,7 +56,7 @@ use crate::alert_queue::AlertQueue;
 use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
-use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
+use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -2014,7 +2014,8 @@ impl ClientHandle {
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the
-    /// held call and every later call on that server.
+    /// held call and every later call on that server; a mute on this
+    /// device ends with it.
     ///
     /// # Errors
     ///
@@ -2025,12 +2026,37 @@ impl ClientHandle {
         user: UserId,
         volume: PeerVolume,
     ) -> Result<(), ClientError> {
-        self.inner.voice.set_peer_volume(session, user, volume)
+        self.inner
+            .voice
+            .set_peer_sound(session, user, |_| volume.into())
     }
 
-    /// The playback volume of `user` on `session`'s server.
-    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
-        self.inner.voice.peer_volume(session, user)
+    /// Mutes `user` on this device only, or plays them again at the volume
+    /// they had (the default one when that was 0).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_muted(
+        &self,
+        session: SessionId,
+        user: UserId,
+        muted: bool,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_peer_sound(session, user, |s| {
+            let silent = !muted && s.volume.percent() == 0;
+            let volume = if silent {
+                PeerVolume::DEFAULT
+            } else {
+                s.volume
+            };
+            PeerSound { volume, muted }
+        })
+    }
+
+    /// How this device plays `user` on `session`'s server.
+    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
+        self.inner.voice.peer_sound(session, user)
     }
 
     /// What the user has to be told about voice; `None` when taken before.

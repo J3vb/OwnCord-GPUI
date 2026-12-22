@@ -1,0 +1,182 @@
+//! What the voice notices say (UI-35, UI-59), over the sample session of the
+//! view-model fixtures.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use gpui::{AppContext as _, Entity, TestAppContext};
+use owncord_app::voice_notices::show;
+use owncord_client::types::{
+    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
+    WsErrorCode,
+};
+use owncord_ui::ToastKind;
+use owncord_ui::toast::shown;
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+
+const LOUNGE: i64 = fixtures::LOUNGE;
+
+fn session(n: u64) -> SessionId {
+    SessionId::new(n).unwrap()
+}
+
+fn channel(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+fn open(cx: &mut TestAppContext) -> Entity<ViewModels> {
+    cx.update(|cx| {
+        owncord_ui::init(cx);
+        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, std::rc::Rc::new(|_| {})));
+        fixtures::load(&models, session(1), 5, cx);
+        models
+    })
+}
+
+/// The toast `notice` shows, if any.
+fn said(
+    notice: &VoiceNotice,
+    models: &Entity<ViewModels>,
+    cx: &mut TestAppContext,
+) -> Option<(ToastKind, String)> {
+    cx.update(|cx| {
+        owncord_ui::toast::clear(cx);
+        show(notice, models, cx);
+        shown(cx).pop().map(|t| (t.kind, t.message))
+    })
+}
+
+fn moved(on: SessionId, to: i64, by: Option<i64>, afk: bool) -> VoiceNotice {
+    VoiceNotice::Moved {
+        session: on,
+        to: channel(to),
+        by: by.and_then(UserId::new),
+        afk,
+    }
+}
+
+#[gpui::test]
+fn a_move_names_who_and_where(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let here = session(1);
+    for (notice, text) in [
+        (
+            moved(here, LOUNGE, Some(2), false),
+            "fox moved you to Lounge",
+        ),
+        (moved(here, LOUNGE, None, false), "You were moved to Lounge"),
+        (
+            moved(here, LOUNGE, Some(999), false),
+            "You were moved to Lounge",
+        ),
+        (
+            moved(here, 999, None, false),
+            "You were moved to another voice channel",
+        ),
+        (
+            moved(here, LOUNGE, None, true),
+            "Moved to Lounge because you were idle",
+        ),
+        (
+            moved(here, 999, None, true),
+            "Moved to the AFK channel because you were idle",
+        ),
+        // User 2 of another server is somebody else.
+        (
+            moved(session(2), LOUNGE, Some(2), false),
+            "You were moved to another voice channel",
+        ),
+    ] {
+        let got = said(&notice, &models, cx);
+        assert_eq!(got, Some((ToastKind::Info, text.to_owned())), "{notice:?}");
+    }
+}
+
+#[gpui::test]
+fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let refused = |code| VoiceNotice::JoinRefused {
+        session: session(1),
+        channel: channel(LOUNGE),
+        code,
+    };
+    for (code, text) in [
+        (Some(WsErrorCode::ChannelFull), "That voice channel is full"),
+        (
+            Some(WsErrorCode::Forbidden),
+            "You don't have permission to join that voice channel",
+        ),
+        (
+            Some(WsErrorCode::Internal),
+            "Could not join voice. Try again.",
+        ),
+        (
+            None,
+            "Could not join voice: the server did not answer. Try again.",
+        ),
+    ] {
+        let got = said(&refused(code), &models, cx);
+        assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{code:?}");
+    }
+    let ask = |cx: &mut TestAppContext| {
+        cx.update(|cx| models.read(cx).voice.read(cx).password_ask().is_some())
+    };
+    assert!(!ask(cx));
+    let locked = refused(Some(WsErrorCode::PasswordRequired));
+    assert_eq!(said(&locked, &models, cx), None, "the dialog says it");
+    assert!(ask(cx));
+}
+
+#[gpui::test]
+fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
+    use ToastKind::{Error, Info};
+    let models = open(cx);
+    let ended = |moved_to_other_device| VoiceNotice::Disconnected {
+        session: session(1),
+        channel: channel(LOUNGE),
+        moved_to_other_device,
+    };
+    let failed = |error, was_connected| VoiceNotice::Failed {
+        session: session(1),
+        channel: channel(LOUNGE),
+        error,
+        was_connected,
+    };
+    let device = |kind, status| VoiceNotice::Device(DeviceReport { kind, status });
+    for (notice, want) in [
+        (
+            ended(false),
+            Some((Error, "You were disconnected from voice")),
+        ),
+        (
+            ended(true),
+            Some((Info, "Your call goes on on another device")),
+        ),
+        (
+            failed(VoiceError::Connect, false),
+            Some((Error, "Failed to join voice \u{2014} connection error")),
+        ),
+        (
+            failed(VoiceError::Connect, true),
+            Some((Error, "Voice connection lost \u{2014} failed to reconnect")),
+        ),
+        (failed(VoiceError::Superseded, true), None),
+        (
+            device(DeviceKind::AudioInput, DeviceStatus::Switched),
+            Some((
+                Info,
+                "Audio device disconnected \u{2014} switched to default",
+            )),
+        ),
+        (
+            device(DeviceKind::AudioInput, DeviceStatus::Missing),
+            Some((Error, "No audio input device available")),
+        ),
+        (device(DeviceKind::AudioOutput, DeviceStatus::Working), None),
+    ] {
+        let want = want.map(|(kind, text)| (kind, text.to_owned()));
+        assert_eq!(said(&notice, &models, cx), want, "{notice:?}");
+    }
+}

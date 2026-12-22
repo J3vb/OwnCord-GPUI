@@ -94,16 +94,16 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOwner, VoiceParticipant, VoiceToken,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective,
+    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::error::ClientError;
-use crate::peer_volumes::ServerVolumes;
+use crate::peer_volumes::{PeerSound, ServerVolumes};
 
 /// Call ownership of every live session.
 pub type OwnershipMap = BTreeMap<SessionId, CallOwnership>;
@@ -126,6 +126,8 @@ pub struct CallMedia {
     /// How often the engine's statistics said that sound from someone else
     /// arrived, in this room (the connection test waits for one more).
     pub heard: u32,
+    /// Recent audio packet loss in per mille, measured with it.
+    pub loss_permille: u16,
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
@@ -155,6 +157,7 @@ impl CallMedia {
             VoiceOutputKind::Stats(stats) => {
                 self.rtt_ms = stats.rtt_ms;
                 self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
+                self.loss_permille = stats.packet_loss_permille;
             }
             VoiceOutputKind::Error(
                 e @ (VoiceError::Connect | VoiceError::E2ee(_) | VoiceError::HeldElsewhere),
@@ -203,6 +206,8 @@ pub enum VoiceNotice {
         channel: ChannelId,
         /// What went wrong.
         error: VoiceError,
+        /// The call was up before.
+        was_connected: bool,
     },
     /// The server moved the call held here to another channel; this client
     /// follows it there.
@@ -1429,18 +1434,18 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// Sets the playback volume of `user` on `session`'s server: the held
+    /// Changes how `user` plays on `session`'s server: the held
     /// call at once when it is that session's, and every later call on that
     /// server from its start.
     ///
     /// # Errors
     ///
     /// [`ClientError::NoSession`].
-    pub fn set_peer_volume(
+    pub fn set_peer_sound(
         &self,
         session: SessionId,
         user: UserId,
-        volume: PeerVolume,
+        change: impl FnOnce(PeerSound) -> PeerSound,
     ) -> Result<(), ClientError> {
         let mut st = self.lock();
         let s = st
@@ -1448,14 +1453,15 @@ impl VoiceOrchestrator {
             .get_mut(&session)
             .filter(|s| s.gate_open)
             .ok_or(ClientError::NoSession)?;
-        s.volumes.set(user, volume);
+        let sound = change(s.volumes.get(user));
+        s.volumes.set(user, sound);
         if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             self.submit(
                 &mut st,
                 VoiceDirective::SetPeerVolume {
                     owner,
                     user,
-                    volume,
+                    volume: sound.heard(),
                 },
             );
         }
@@ -1463,14 +1469,14 @@ impl VoiceOrchestrator {
         Ok(())
     }
 
-    /// The playback volume of `user` on `session`'s server.
-    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
+    /// How `user` plays on `session`'s server.
+    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
         let volumes = self
             .lock()
             .sessions
             .get(&session)
             .map(|s| s.volumes.clone());
-        volumes.map_or(PeerVolume::DEFAULT, |v| v.get(user))
+        volumes.map_or(PeerSound::DEFAULT, |v| v.get(user))
     }
 
     /// Hands the user's mute, deafen and peer volumes to the engine for
@@ -1826,6 +1832,7 @@ impl VoiceOrchestrator {
             session: owner.session_id,
             channel: owner.channel,
             error: st.media.error.clone().unwrap_or(VoiceError::Connect),
+            was_connected: st.media.was_connected,
         });
         let switching = st
             .sessions

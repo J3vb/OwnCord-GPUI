@@ -63,7 +63,7 @@ pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::{profile_input, username_input};
-pub use peer_volumes::{PeerVolumeSink, PeerVolumeStore, ServerVolumes};
+pub use peer_volumes::{PeerSound, PeerVolumeSink, PeerVolumeStore, ServerVolumes};
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,

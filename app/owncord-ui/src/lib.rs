@@ -33,7 +33,7 @@ pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, SliderField, TextField,
+    MenuItem, SliderField, TextField, Toggle,
 };
 pub use logo::OcLogo;
 pub use message_list::{
