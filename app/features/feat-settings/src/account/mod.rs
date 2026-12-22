@@ -32,7 +32,7 @@ use owncord_ui::qr::QrCode;
 use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
-use crate::kept_secret::{SecretKind, expect, keep};
+use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::privacy::Load;
 use crate::{SettingsActions, ask};
 
@@ -796,6 +796,7 @@ impl AccountPage {
         };
         self.secret_of = self.whose(cx);
         self.open(form, window, cx);
+        on_page(cx.weak_entity(), cx);
     }
 
     fn refused(&mut self, e: AccountError, window: &mut Window, cx: &mut Context<Self>) {
