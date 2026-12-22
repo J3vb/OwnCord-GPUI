@@ -409,7 +409,7 @@ were accepted ends the sign-in: nothing stays pending and the form shows.
 
 ### 3.6 Process shutdown
 
-1. Quit is requested (window close with quit, tray Quit, OS session end)
+1. Quit is requested (window close with quit, tray Quit, `SIGTERM` on Linux)
    through `owncord-bridge`'s `Quit::request`. The windows close at once and
    the watchdog (step 6) is armed.
 2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
@@ -433,10 +433,10 @@ were accepted ends the sign-in: nothing stays pending and the form shows.
    stuck keychain prompt or device call can never leave an invisible process
    holding the single-instance lock. It is disarmed when step 5 ends, so the
    final drops and the log flush after GPUI returns are never cut.
-7. Windows session end: the one place that may block the UI thread is the
-   `WM_QUERYENDSESSION`/`WM_ENDSESSION` handler in `owncord-app`, which runs
-   steps 2-3 with the same deadlines (Windows ends the process when the handler
-   returns).
+7. Windows session end (`WM_ENDSESSION`) is not handled yet. When it is, its
+   handler in `owncord-app` is the one place that may block the UI thread: it
+   runs steps 2-3 with the same deadlines, because Windows ends the process
+   when the handler returns.
 
 Every file write is atomic, so a crash at any point leaves files consistent.
 
@@ -726,7 +726,7 @@ reach participants whatever they focus.
   window never shows a hole; rows delivered live while the fetch ran stay.
 - The `after` pages start at the newest row the window was complete up to,
   noted when frames stop (a dropped connection, a lost subscription), not at
-  the newest row held: live rows can arrive above a gap (G-760).
+  the newest row held: live rows can arrive above a gap (G-770).
 - After a lost subscription or a full resync, the revalidation reads
   `before` pages down to the oldest held row instead (at most the pages
   those rows need plus five), so missed edits and deletes reach it; rows it

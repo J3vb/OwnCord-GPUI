@@ -13,7 +13,7 @@ use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, sp
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::settings::registry as setting;
-use owncord_client::types::{CallStatus, ConnectionState, SessionId};
+use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
 use owncord_client::{ClientHandle, PersistRoot, Persistence, SettingGroup, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::text::{Key, Text};
@@ -23,7 +23,7 @@ use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
 use crate::logging::Logs;
-use crate::platform::{InstanceListener, MainWindow, ReopenMain};
+use crate::platform::{InstanceListener, JumpTo, MainWindow, ReopenMain};
 use crate::settings::ClientSettings;
 use crate::shell::AppShell;
 use feat_chat::CallCard;
@@ -591,6 +591,13 @@ pub fn install_quit(
         },
     );
     cx.on_window_closed(crate::platform::window_closed).detach();
+    let terminated = spawn_tokio(cx, os::terminate_requested());
+    cx.spawn(async move |cx| {
+        if terminated.await.is_ok() {
+            cx.update(Quit::request);
+        }
+    })
+    .detach();
 }
 
 fn open_main_window(
@@ -630,6 +637,12 @@ fn open_main_window(
             });
         })
         .detach();
+    })));
+    let jumper = client.clone();
+    cx.set_global(JumpTo(Rc::new(move |session, channel, message, _| {
+        if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
+            tracing::debug!(error = %e, "jump not asked for");
+        }
     })));
     cx.set_global(MainWindow::default());
     MainWindow::opening(cx);
@@ -685,6 +698,7 @@ fn open_shell(
             crate::appearance::follow_os(window, cx);
             crate::health::follow_window(window, cx);
             crate::window_place::follow(&m, window, cx);
+            crate::platform::watch_focus(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })
     })

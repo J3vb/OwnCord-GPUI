@@ -30,6 +30,14 @@ pub enum PlatformEvent {
     Tray(TrayCommand),
     /// The user clicked a notification.
     NotificationActivated(NoticeTarget),
+    /// A link that carries a notice token (Windows: a toast launches it).
+    /// A click on a live notice of this run, else an ordinary link.
+    NoticeLink {
+        /// The token the link carries.
+        token: String,
+        /// The link itself.
+        link: DeepLink,
+    },
     /// Whether a tray host shows the tray icon now (`false`: the desktop's
     /// tray went away, so a closed window can no longer be reopened from
     /// it).

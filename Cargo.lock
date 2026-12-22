@@ -6875,6 +6875,7 @@ dependencies = [
  "owncord-text",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

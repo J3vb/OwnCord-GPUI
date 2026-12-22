@@ -70,6 +70,11 @@ pub fn follow(models: &gpui::Entity<ViewModels>, window: &mut Window, cx: &mut C
     let layout = models.read(cx).layout.clone();
     // Ends with the window.
     cx.observe_window_bounds(window, move |_, window, cx| {
+        // X11 reports a full screen as a normal window that large, so the
+        // place it had before full screen is the one to keep.
+        if window.is_fullscreen() {
+            return;
+        }
         // With its shadow, as `opening` gives it back.
         if let Some(place) = place_of(window.window_bounds()) {
             // Nothing draws by it: no notify.

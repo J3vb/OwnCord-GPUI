@@ -186,6 +186,9 @@ impl Render for AppShell {
                 .on_modifiers_changed(|event, _, cx| {
                     crate::voice_keys::modifiers_changed(event.modifiers, cx);
                 })
+                .capture_any_mouse_down(|_, _, cx| crate::idle::input(cx))
+                .on_mouse_move(|_, _, cx| crate::idle::input(cx))
+                .on_scroll(|_, _, cx| crate::idle::input(cx))
                 // Its own element, without a size: focus would follow every
                 // click on the shell itself.
                 .child(div().absolute().track_focus(&self.rest))

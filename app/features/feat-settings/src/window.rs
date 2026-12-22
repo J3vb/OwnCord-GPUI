@@ -251,6 +251,9 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                if open && navigator.update(cx, |n, _| n.take_close_request()) {
+                    this.close(window, cx);
+                }
                 this.follow_microphone(cx);
                 this.follow_camera(cx);
                 let shown = this.shown_tab(cx);

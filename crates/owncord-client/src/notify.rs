@@ -398,7 +398,16 @@ impl AlertPolicy {
         words: &NoticeWords,
         now: Instant,
     ) -> Option<Alert> {
-        if msg.kind.is_some() || msg.user.id == view.me() || view.blocked(msg.user.id) {
+        if msg.kind.is_some() || msg.user.id == view.me() {
+            return None;
+        }
+        let direct = msg.mentions.contains(&view.me())
+            || msg.mention_roles.iter().any(|r| view.has_role(*r));
+        // This message is what its mention count would announce.
+        if direct || msg.mentions_everyone {
+            self.match_entry(msg.channel_id, now);
+        }
+        if view.blocked(msg.user.id) {
             return None;
         }
         let place = view.place(msg.channel_id);
@@ -406,8 +415,6 @@ impl AlertPolicy {
         if s.viewing {
             return None;
         }
-        let direct = msg.mentions.contains(&view.me())
-            || msg.mention_roles.iter().any(|r| view.has_role(*r));
         let mentioned = resolve_mention(&view.prefs(), direct, msg.mentions_everyone)?;
         if !channel_allows(view, s.authority, mentioned, s.is_dm) {
             return None;
@@ -943,6 +950,21 @@ mod tests {
         let mut e = entry(GENERAL, 9);
         e.mentions_everyone = true;
         assert!(r.activity(&e, 20).is_none());
+    }
+
+    #[test]
+    fn a_mention_in_a_covered_chat_is_announced_once() {
+        let mut r = Rig::new();
+        r.view.main = None;
+        let mut m = message(GENERAL, 5, ANA, "<@1>");
+        m.mentions = vec![user(ME)];
+        assert!(r.msg(&m, 0).is_some());
+        r.rise(GENERAL, 0, 1, 1);
+        assert!(r.poll(10).is_empty(), "the rise after its message");
+        r.rise(GENERAL, 1, 2, 20);
+        m.id = mid(6);
+        assert!(r.msg(&m, 21).is_some());
+        assert!(r.poll(30).is_empty(), "the rise before its message");
     }
 
     #[test]

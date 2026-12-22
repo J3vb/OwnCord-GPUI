@@ -536,3 +536,43 @@ fn another_sessions_member_list_is_not_asked(cx: &mut TestAppContext) {
 fn tracked_sessions_of(cx: &mut TestAppContext) -> usize {
     cx.update(|cx| tracked_sessions(cx))
 }
+
+/// A chat hidden beside a call, or covered by Settings, is not being read,
+/// so its channel alerts as any other; after a reconnect too, when the
+/// server reports it as activity.
+#[gpui::test]
+fn a_chat_that_nobody_can_see_still_alerts(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    let navigator = rig.models.read_with(cx, |m, _| m.navigator.clone());
+    navigator.update(cx, |n, _| n.set_chat_hidden(true));
+    rig.offer(1, chat(GENERAL, 40, FOX), cx);
+    assert_eq!(rig.recorder.notices().len(), 1, "chat turned off");
+
+    navigator.update(cx, |n, _| {
+        n.set_chat_hidden(false);
+        n.open_settings(owncord_viewmodel::SettingsTab::Account);
+    });
+    let entry = serde_json::from_value(serde_json::json!({
+        "channel_id": GENERAL,
+        "message_id": 90,
+        "author_id": FOX,
+        "mentions_you": true,
+        "mentions_everyone": false,
+    }))
+    .unwrap();
+    let activity = LiveAlert::Activity(vec![entry].into());
+    rig.offer(1, activity, cx);
+    assert_eq!(rig.recorder.notices().len(), 2, "covered by Settings");
+}
+
+#[gpui::test]
+fn a_blocked_person_does_not_alert(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        fixtures::set_blocks(&rig.models, session(1), vec![UserId::new(FOX).unwrap()], cx);
+    });
+    assert!(!rig.alerts(GAMES, 50, cx));
+    cx.update(|cx| fixtures::set_blocks(&rig.models, session(1), Vec::new(), cx));
+    assert!(rig.alerts(GAMES, 51, cx));
+}
