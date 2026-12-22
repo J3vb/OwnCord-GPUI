@@ -16,6 +16,7 @@
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
 //! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
 //!   tab (the names of `SettingsTab`; screenshots).
+//! - `MEASURE_KEYS=1`: global keys as in a real run (X11 and Windows only).
 //! - `MEASURE_PREFS=key=value,..`: settings to change first, by registry key,
 //!   such as `appearance.large_font=true` (screenshots).
 //! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
@@ -305,6 +306,9 @@ fn main() {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
             set_prefs(&started.client.settings());
+            if std::env::var("MEASURE_KEYS").is_ok() {
+                owncord_app::voice_keys::start_global(cx).detach();
+            }
             match mode.as_str() {
                 "fixture" => {
                     if let Some(session) = SessionId::new(1) {

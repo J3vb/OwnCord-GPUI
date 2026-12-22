@@ -1165,6 +1165,72 @@ pub enum Key {
     KeybindsEditLastNote,
     /// Keybinds row.
     KeybindsZoom,
+    /// Keybinds: voice keys.
+    VoiceKeysHeading,
+    /// Keybinds: voice keys.
+    VoiceKeysEverywhere,
+    /// Keybinds: voice keys.
+    VoiceKeysPortal,
+    /// Keybinds: voice keys.
+    VoiceKeysHereOnly,
+    /// Keybinds: voice keys.
+    VoiceKeysSetUp,
+    /// Keybinds: voice keys.
+    VoiceKeysSystem,
+    /// Keybinds: voice keys.
+    VoiceKeysWhere,
+    /// Keybinds: voice keys.
+    VoiceKeysUnnamed,
+    /// Keybinds: voice keys.
+    VoiceKeysRefused,
+    /// Keybinds: voice keys.
+    VoiceKeysCancelled,
+    /// Keybinds: voice keys.
+    VoiceKeysFailed,
+    /// Keybinds: voice keys.
+    VoiceKeyTalk,
+    /// Keybinds: voice keys.
+    VoiceKeyHeld,
+    /// Keybinds: voice keys.
+    VoiceKeyNotPressed,
+    /// Keybinds: voice keys.
+    VoiceKeyUnavailable,
+    /// Keybinds: voice keys.
+    VoiceKeyNotSet,
+    /// Keybinds: voice keys.
+    VoiceKeySetInDesktop,
+    /// Keybinds: voice keys.
+    VoiceKeyChange,
+    /// Keybinds: voice keys.
+    VoiceKeyClear,
+    /// Keybinds: voice keys.
+    VoiceKeyReset,
+    /// Keybinds: voice keys.
+    VoiceKeySet,
+    /// Keybinds: voice keys.
+    VoiceKeyPress,
+    /// Keybinds: voice keys.
+    VoiceKeyPressFunction,
+    /// Keybinds: voice keys.
+    VoiceKeyAsking,
+    /// Keybinds: voice keys.
+    VoiceKeyTaken,
+    /// Keybinds: voice keys.
+    VoiceKeyUsedBy,
+    /// Keybinds: voice keys.
+    VoiceKeyTalkOff,
+    /// Keybinds: voice keys.
+    VoiceKeyRelease,
+    /// Keybinds: voice keys.
+    VoiceKeyReleaseDesc,
+    /// Keybinds: voice keys.
+    VoiceKeyMs,
+    /// Keybinds: voice keys.
+    VoiceKeyDisconnect,
+    /// Keybinds: voice keys.
+    VoiceKeyDisconnectDesc,
+    /// Keybinds: voice keys.
+    KeybindsCommunication,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -2798,6 +2864,53 @@ fn english(key: Key) -> &'static str {
         Key::KeybindsEditLast => "Edit last message",
         Key::KeybindsZoom => "Zoom in / out / reset",
         Key::KeybindsEditLastNote => "In an empty message box.",
+        Key::VoiceKeysHeading => "Voice keys",
+        Key::VoiceKeysEverywhere => {
+            "These also work while another app is in front. Press a key to test it."
+        }
+        Key::VoiceKeysPortal => {
+            "Your desktop manages these keys. They work while another app is in front too, but your desktop keeps them for OwnCord, so choose keys you do not need elsewhere. Press a key to test it."
+        }
+        Key::VoiceKeysHereOnly => {
+            "Mute and deafen work while OwnCord is in front. This desktop gives an app no keys while another one is in front, so push to talk cannot work here."
+        }
+        Key::VoiceKeysSetUp => "Set up global keys",
+        Key::VoiceKeysSystem => "Change in system settings",
+        Key::VoiceKeysWhere => {
+            "To change these keys, open the shortcut settings of your desktop: GNOME Settings > Keyboard > Shortcuts, or KDE System Settings > Shortcuts."
+        }
+        Key::VoiceKeysUnnamed => {
+            "Your desktop knows these keys but does not say which they are. Assign them in its own settings: push-to-talk, toggle-mute and toggle-deafen."
+        }
+        Key::VoiceKeysRefused => {
+            "Your desktop refused global keys for OwnCord. Restart OwnCord. If it keeps happening, check that xdg-desktop-portal is running."
+        }
+        Key::VoiceKeysCancelled => "Cancelled. No key was changed.",
+        Key::VoiceKeysFailed => "Your desktop could not set up global keys. Try again.",
+        Key::VoiceKeyTalk => "Push to talk",
+        Key::VoiceKeyHeld => "Held now",
+        Key::VoiceKeyNotPressed => "Not pressed",
+        Key::VoiceKeyUnavailable => "Not possible here",
+        Key::VoiceKeyNotSet => "Not set",
+        Key::VoiceKeySetInDesktop => "Set in your desktop",
+        Key::VoiceKeyChange => "Change",
+        Key::VoiceKeyClear => "Clear",
+        Key::VoiceKeyReset => "Reset",
+        Key::VoiceKeySet => "Set",
+        Key::VoiceKeyPress => "Press a key...",
+        Key::VoiceKeyPressFunction => "Press F1 to F24...",
+        Key::VoiceKeyAsking => "Waiting for your desktop...",
+        Key::VoiceKeyTaken => "That combination is already used by another shortcut.",
+        Key::VoiceKeyUsedBy => "That key is already used by {action}.",
+        Key::VoiceKeyTalkOff => {
+            "Push to talk is off, so its key does nothing. Turn it on in Voice & video under Input mode."
+        }
+        Key::VoiceKeyRelease => "Keep talking after release",
+        Key::VoiceKeyReleaseDesc => "So the end of your sentence is not cut off",
+        Key::VoiceKeyMs => "{ms} ms",
+        Key::VoiceKeyDisconnect => "Disconnect from voice",
+        Key::VoiceKeyDisconnectDesc => "Ctrl + Shift with this key, while OwnCord is in front.",
+        Key::KeybindsCommunication => "Communication",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",
         Key::SettingsAboutLicence => "Licence",

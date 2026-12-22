@@ -482,6 +482,14 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
         Some(SettingValue::Int(i64::from(key.vk())))
     };
+    // Its other combinations have no place here.
+    let leave_key = pref("keybinds").and_then(|v| {
+        let combo = v.get("bindings")?.get("disconnect")?;
+        let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
+        let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
+    });
     // A saved key without a saved mode means push-to-talk there.
     let talk_key = pref("pttVk")
         .and_then(|v| i32::try_from(v.as_i64()?).ok())
@@ -593,6 +601,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
+        ("voice.disconnect_key", leave_key),
         ("notifications.desktop", flag("desktopNotifications")),
         (
             "notifications.level",
@@ -1261,6 +1270,10 @@ mod tests {
             ("owncord:settings:pttReleaseDelayMs", "9000"),
             ("owncord:settings:globalMuteVk", "27"),
             ("owncord:settings:globalDeafenVk", "119"),
+            (
+                "owncord:settings:keybinds",
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false}}}"#,
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1280,6 +1293,7 @@ mod tests {
                 ("voice.push_to_talk_key", SettingValue::Int(5)),
                 ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
+                ("voice.disconnect_key", SettingValue::Int(76)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);

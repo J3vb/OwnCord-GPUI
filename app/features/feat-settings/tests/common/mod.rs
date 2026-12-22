@@ -10,9 +10,11 @@
 )]
 
 mod fake_account;
+mod fake_keys;
 mod fake_uploads;
 
 pub use fake_account::FakeAccount;
+pub use fake_keys::FakeKeys;
 pub use fake_uploads::FakeUploads;
 
 use std::cell::RefCell;
@@ -20,7 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_settings::{MicMeter, SettingsActions, SettingsWindow, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, SettingsWindow, StepHeard, VoiceKeysApi};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, RenderImage, SharedString, Subscription, Task,
     TestAppContext, VisualTestContext, px, size,
@@ -67,6 +69,7 @@ pub struct Fake {
     pub test_hold: std::cell::Cell<bool>,
     /// What the watched microphone hears; each watcher holds a clone.
     pub level: Rc<std::cell::Cell<Option<MicLevel>>>,
+    pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
 }
 
 struct Meter(Rc<std::cell::Cell<Option<MicLevel>>>);
@@ -219,6 +222,10 @@ impl SettingsActions for Actions {
     fn diagnostics_report(&self, tests: &[StageResult]) -> String {
         format!("report with {} steps", tests.len())
     }
+    fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
+        let keys = self.0.keys.get_or_init(|| Rc::new(FakeKeys::new(cx)));
+        Some(Rc::clone(keys) as Rc<dyn VoiceKeysApi>)
+    }
     fn version(&self) -> SharedString {
         "9.9.9".into()
     }
@@ -259,6 +266,7 @@ pub fn fake() -> Fake {
         steps: RefCell::default(),
         test_hold: std::cell::Cell::default(),
         level: Rc::default(),
+        keys: std::cell::OnceCell::new(),
     }
 }
 

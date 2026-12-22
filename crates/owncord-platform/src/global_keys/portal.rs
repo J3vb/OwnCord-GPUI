@@ -19,8 +19,8 @@ use futures_util::future::{BoxFuture, FutureExt as _};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
-    Backend, BindError, F1, F24, KeyCode, KeyEvent, KeysStatus, ShortcutNames, Sink, Triggers,
-    Watched,
+    Backend, BindError, Held, KeyCode, KeyEvent, KeysStatus, ShortcutNames, Sink, Triggers,
+    Watched, say_held,
 };
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -46,6 +46,9 @@ struct Keys {
     status: KeysStatus,
     sink: Sink,
     shown: watch::Sender<KeysStatus>,
+    /// The keys that are down, as the portal says it.
+    down: Held,
+    held: watch::Sender<Held>,
 }
 
 impl Keys {
@@ -53,12 +56,19 @@ impl Keys {
         if std::mem::replace(&mut self.talking, down) != down {
             (self.sink)(KeyEvent::PushToTalk(down));
         }
+        self.down.push_to_talk = down;
+        say_held(&self.held, self.down);
     }
 
     fn show(&mut self, status: KeysStatus) {
         self.status = status;
         if !self.status.push_to_talk_works() {
             self.talk(false);
+        }
+        // No key is bound: the release of one that is down cannot come.
+        if self.status.triggers == Triggers::default() && !self.status.unnamed {
+            self.down = Held::default();
+            say_held(&self.held, self.down);
         }
         self.shown.send_if_modified(|s| {
             let changed = *s != self.status;
@@ -74,21 +84,34 @@ impl Keys {
         if keys.push_to_talk.is_none() {
             self.talk(false);
         }
+        self.down = self.down.of(keys);
+        say_held(&self.held, self.down);
     }
 
     fn activated(&mut self, id: &str) {
         match id {
             PUSH_TO_TALK if self.watched.push_to_talk.is_some() => self.talk(true),
-            MUTE if self.watched.mute.is_some() => (self.sink)(KeyEvent::Mute),
-            DEAFEN if self.watched.deafen.is_some() => (self.sink)(KeyEvent::Deafen),
+            MUTE if self.watched.mute.is_some() => {
+                (self.sink)(KeyEvent::Mute);
+                self.down.mute = true;
+            }
+            DEAFEN if self.watched.deafen.is_some() => {
+                (self.sink)(KeyEvent::Deafen);
+                self.down.deafen = true;
+            }
             _ => {}
         }
+        say_held(&self.held, self.down);
     }
 
     fn deactivated(&mut self, id: &str) {
-        if id == PUSH_TO_TALK {
-            self.talk(false);
+        match id {
+            PUSH_TO_TALK => self.talk(false),
+            MUTE => self.down.mute = false,
+            DEAFEN => self.down.deafen = false,
+            _ => {}
         }
+        say_held(&self.held, self.down);
     }
 
     /// The portal holds these shortcuts: `(id, key as the desktop names
@@ -129,13 +152,9 @@ fn pairs(list: &[Shortcut]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The key to suggest for push-to-talk: F1 to F24 only. The desktop keeps a
-/// bound key from the other apps, so one they need is never suggested.
+/// The key to suggest for push-to-talk.
 fn suggest_push_to_talk(key: Option<KeyCode>) -> Option<String> {
-    let n = key?.0;
-    (F1..=F24)
-        .contains(&n)
-        .then(|| format!("F{}", n.saturating_sub(F1).saturating_add(1)))
+    key.filter(|k| k.portal_push_to_talk()).map(KeyCode::name)
 }
 
 /// The key to suggest for a shortcut: Ctrl+Shift with a letter or digit.
@@ -175,6 +194,7 @@ impl Portal {
         app_id: &str,
         names: ShortcutNames,
         sink: Sink,
+        held: watch::Sender<Held>,
     ) -> (Self, watch::Receiver<KeysStatus>) {
         let (commands, rx) = mpsc::channel(4);
         let (watched, wanted) = watch::channel(Watched::default());
@@ -190,6 +210,8 @@ impl Portal {
                 status: KeysStatus::default(),
                 sink,
                 shown,
+                down: Held::default(),
+                held,
             },
             bound: None,
             waiting: None,
@@ -366,20 +388,26 @@ impl Worker {
             .fuse();
 
         let version = portal.version();
-        self.keys.show(KeysStatus {
-            backend: Backend::Portal,
-            can_configure: version >= 2,
-            ..KeysStatus::default()
-        });
-        match in_time(async {
+        let listed = in_time(async {
             let request = portal.list_shortcuts(&session, Default::default()).await?;
             request.response()
         })
-        .await
-        {
-            Ok(list) => self.keys.bound(&pairs(list.shortcuts())),
-            Err(e) => tracing::info!(error = %e, "global keys: the shortcuts were not listed"),
-        }
+        .await;
+        // Said with what is bound already, so nobody takes a portal that is
+        // still answering for one that holds nothing.
+        self.keys.status = KeysStatus {
+            backend: Backend::Portal,
+            can_configure: version >= 2,
+            ..KeysStatus::default()
+        };
+        let listed = listed.map_or_else(
+            |e| {
+                tracing::info!(error = %e, "global keys: the shortcuts were not listed");
+                Vec::new()
+            },
+            |list| pairs(list.shortcuts()),
+        );
+        self.keys.bound(&listed);
 
         let bind = |names: &ShortcutNames, keys: Watched| -> Binding<'_> {
             let wanted = shortcuts(names, keys);
@@ -519,6 +547,8 @@ mod tests {
             },
             sink: Arc::new(move |e| s.lock().unwrap().push(e)),
             shown: watch::channel(KeysStatus::default()).0,
+            down: Held::default(),
+            held: watch::channel(Held::default()).0,
         };
         (keys, seen)
     }
@@ -577,6 +607,35 @@ mod tests {
         assert!(k.status.unnamed && k.status.push_to_talk_works());
         k.bound(&list("", "", "")[..1]);
         assert!(!k.status.unnamed, "not all three are there");
+    }
+
+    #[test]
+    fn the_light_follows_the_keys_that_are_down() {
+        let (mut k, _) = keys();
+        k.bound(&list("F9", "Ctrl+Shift+M", ""));
+        let held = k.held.subscribe();
+        k.activated(PUSH_TO_TALK);
+        k.activated(MUTE);
+        let both = Held {
+            push_to_talk: true,
+            mute: true,
+            deafen: false,
+        };
+        assert_eq!(*held.borrow(), both);
+        k.deactivated(MUTE);
+        assert!(!held.borrow().mute && held.borrow().push_to_talk);
+        k.activated(MUTE);
+        // Not watched any more: its release may not come.
+        k.watch(Watched::default());
+        assert_eq!(*held.borrow(), Held::default());
+        k.watch(Watched {
+            mute: Some(KeyCode(b'M')),
+            ..Watched::default()
+        });
+        k.activated(MUTE);
+        assert!(held.borrow().mute);
+        drop(k);
+        assert_eq!(*held.borrow(), Held::default());
     }
 
     #[test]

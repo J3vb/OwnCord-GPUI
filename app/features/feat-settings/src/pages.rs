@@ -90,6 +90,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::ECHO_CANCELLATION, Key::MicEcho),
             (registry::AUTO_GAIN, Key::MicAutoGain),
         ],
+        SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
         _ => &[],
@@ -157,6 +158,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                     let rows = g.rows.iter().flat_map(|r| [Some(r.label), r.note]);
                     std::iter::once(g.title).chain(rows.flatten())
                 })
+                .chain(crate::voice_keys::TEXTS.iter().copied())
                 .collect();
         }
         SettingsTab::Advanced => &[Key::ClearImagesDesc],

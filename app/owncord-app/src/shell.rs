@@ -225,6 +225,7 @@ mod tests {
                 Arc::new(SettingsStore::new()),
                 &models,
                 Box::new(move |c| out.borrow_mut().push(c)),
+                Box::new(|_| {}),
                 cx,
             );
             task.detach();

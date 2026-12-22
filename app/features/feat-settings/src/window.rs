@@ -43,6 +43,7 @@ use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 use crate::search::{self, marked};
+use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
@@ -154,6 +155,7 @@ pub struct SettingsWindow {
     account: Entity<AccountPage>,
     uploads: Entity<UploadsPage>,
     diagnostics: Entity<DiagnosticsPage>,
+    voice_keys: Option<Entity<VoiceKeys>>,
     /// Newest and Largest.
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
@@ -200,6 +202,9 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             DiagnosticsPage::new(models, actions, cx)
         });
+        let voice_keys = actions
+            .voice_keys(cx)
+            .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let mut subs = vec![
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
@@ -310,6 +315,7 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
         };
+        subs.extend((voice_keys.iter()).map(|k| cx.observe(k, |_, _, cx| cx.notify())));
         let mut this = Self {
             models,
             actions,
@@ -371,6 +377,7 @@ impl SettingsWindow {
             account,
             uploads,
             diagnostics,
+            voice_keys,
             uploads_sort_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             profile,
             was_open: false,
@@ -611,6 +618,10 @@ impl SettingsWindow {
         let logs =
             (self.shown_tab(cx) == Some(SettingsTab::Logs)).then(|| self.active_session_id(cx));
         self.diagnostics.update(cx, |d, cx| d.show(logs, cx));
+        if let Some(keys) = &self.voice_keys {
+            let shown = self.shown_tab(cx) == Some(SettingsTab::Keybinds);
+            keys.update(cx, |k, cx| k.show(shown, window, cx));
+        }
         let navigator = self.models.read(cx).navigator.clone();
         // A request the page cannot take now waits until it can.
         if session.is_some()
@@ -2211,7 +2222,13 @@ impl SettingsWindow {
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
-            SettingsTab::Keybinds => keybinds_page(cx),
+            SettingsTab::Keybinds => {
+                let mut page = (self.voice_keys.as_ref())
+                    .map(|k| k.update(cx, |k, cx| k.sections(cx)))
+                    .unwrap_or_default();
+                page.extend(keybinds_page(cx));
+                page
+            }
             SettingsTab::Advanced => self.advanced_page(cx),
             SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Logs => self.diagnostics_page(window, cx),

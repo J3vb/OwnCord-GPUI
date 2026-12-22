@@ -287,6 +287,12 @@ pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
 pub const MUTE_KEY: &str = "voice.mute_key";
 /// `voice.deafen_key`: as [`MUTE_KEY`].
 pub const DEAFEN_KEY: &str = "voice.deafen_key";
+/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
+/// no key.
+pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
+/// next start asks for them again. No page shows it.
+pub const KEYS_BOUND: &str = "voice.keys_bound";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -617,6 +623,22 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(0x44),
                 "settings.deafen_key",
                 &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DISCONNECT_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.disconnect_key",
+                &["shortcut", "hotkey", "hang up", "leave"],
+            ),
+            def(
+                KEYS_BOUND,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.keys_bound",
+                &[],
             ),
             def(
                 DESKTOP_NOTIFICATIONS,

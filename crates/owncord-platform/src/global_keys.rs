@@ -101,6 +101,48 @@ impl KeyCode {
         Self::shortcut(i32::from(vk))
     }
 
+    /// The push-to-talk key a key press in our own window names, for a
+    /// portal: F1 to F24.
+    pub fn function_key(name: &str) -> Option<Self> {
+        let n = name.strip_prefix('f')?.parse::<u8>().ok()?;
+        (1..=24).contains(&n).then(|| Self(F1 + n - 1))
+    }
+
+    /// The name of the key, as the current client writes it; the arrows as
+    /// arrows.
+    pub fn name(self) -> String {
+        let named = match self.0 {
+            MOUSE_4 => "Mouse 4",
+            MOUSE_5 => "Mouse 5",
+            SHIFT => "Shift",
+            CTRL => "Ctrl",
+            ALT => "Alt",
+            CAPS_LOCK => "Caps Lock",
+            SPACE => "Space",
+            0x21 => "Page Up",
+            0x22 => "Page Down",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "\u{2190}",
+            0x26 => "\u{2191}",
+            0x27 => "\u{2192}",
+            0x28 => "\u{2193}",
+            0x2D => "Insert",
+            DELETE => "Delete",
+            BACKTICK => "`",
+            n @ F1..=F24 => return format!("F{}", n.saturating_sub(F1).saturating_add(1)),
+            n => return char::from(n).to_string(),
+        };
+        named.to_owned()
+    }
+
+    /// Whether the portal can be asked for it as the push-to-talk key: F1
+    /// to F24. The desktop keeps a bound key from the other apps, so one
+    /// they need is never asked for.
+    pub fn portal_push_to_talk(self) -> bool {
+        (F1..=F24).contains(&self.0)
+    }
+
     /// The code as stored.
     pub fn vk(self) -> i32 {
         i32::from(self.0)
@@ -135,6 +177,33 @@ pub enum KeyEvent {
     Mute,
     /// The deafen shortcut was pressed.
     Deafen,
+}
+
+/// Which of the watched keys are down now, for a light that shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The push-to-talk key.
+    pub push_to_talk: bool,
+    /// Ctrl+Shift with the mute key.
+    pub mute: bool,
+    /// Ctrl+Shift with the deafen key.
+    pub deafen: bool,
+}
+
+impl Held {
+    /// `self` where `keys` still watches it.
+    pub(crate) fn of(self, keys: Watched) -> Self {
+        Self {
+            push_to_talk: self.push_to_talk && keys.push_to_talk.is_some(),
+            mute: self.mute && keys.mute.is_some(),
+            deafen: self.deafen && keys.deafen.is_some(),
+        }
+    }
+}
+
+/// Says `now` to whoever looks at `held`, if it changed.
+pub(crate) fn say_held(held: &watch::Sender<Held>, now: Held) {
+    held.send_if_modified(|h| std::mem::replace(h, now) != now);
 }
 
 /// How this session delivers global keys.
@@ -225,6 +294,7 @@ enum Source {
 pub struct GlobalKeys {
     source: Source,
     status: watch::Receiver<KeysStatus>,
+    held: watch::Receiver<Held>,
 }
 
 impl std::fmt::Debug for GlobalKeys {
@@ -248,12 +318,14 @@ impl GlobalKeys {
         sink: impl Fn(KeyEvent) + Send + Sync + 'static,
     ) -> Self {
         let sink: Sink = Arc::new(sink);
+        let (held_tx, held) = watch::channel(Held::default());
         #[cfg(target_os = "linux")]
         if wayland_session(|k| std::env::var(k).ok()) {
-            let (portal, status) = portal::Portal::start(app_id, names, sink);
+            let (portal, status) = portal::Portal::start(app_id, names, sink, held_tx);
             return Self {
                 source: Source::Portal(portal),
                 status,
+                held,
             };
         }
         let _ = (app_id, names);
@@ -263,13 +335,18 @@ impl GlobalKeys {
         #[cfg(target_os = "linux")]
         let open = x11::Keyboard::open;
         #[cfg(any(windows, target_os = "linux"))]
-        let source = poll::Poller::start(open, sink, status_tx).map_or(Source::None, Source::Poll);
+        let source =
+            poll::Poller::start(open, sink, status_tx, held_tx).map_or(Source::None, Source::Poll);
         #[cfg(not(any(windows, target_os = "linux")))]
         let source = {
-            let _ = (sink, status_tx);
+            let _ = (sink, status_tx, held_tx);
             Source::None
         };
-        Self { source, status }
+        Self {
+            source,
+            status,
+            held,
+        }
     }
 
     /// Watches `keys` from now on, in place of what was watched.
@@ -298,6 +375,11 @@ impl GlobalKeys {
     /// What global keys can do, now and on every change.
     pub fn status(&self) -> watch::Receiver<KeysStatus> {
         self.status.clone()
+    }
+
+    /// Which watched keys are down, now and on every change.
+    pub fn held(&self) -> watch::Receiver<Held> {
+        self.held.clone()
     }
 
     /// Portal: asks the desktop to bind the three shortcuts, with `keys` as
@@ -389,6 +471,10 @@ mod tests {
         ] {
             assert_eq!(KeyCode::from_key_name(name).map(KeyCode::vk), Some(vk));
         }
+        assert_eq!(KeyCode::function_key("f13").map(KeyCode::vk), Some(0x7C));
+        for name in ["f", "f0", "f25", "m"] {
+            assert_eq!(KeyCode::function_key(name), None, "{name}");
+        }
         for name in ["f0", "f13", "é", "+", "shift", "enter", ""] {
             assert_eq!(KeyCode::from_key_name(name), None, "{name}");
         }
@@ -405,6 +491,19 @@ mod tests {
         assert!(!s.push_to_talk_works());
         s.triggers.push_to_talk = Some("F9".into());
         assert!(s.push_to_talk_works());
+    }
+
+    #[test]
+    fn keys_have_the_names_people_know() {
+        let name = |vk| KeyCode(vk).name();
+        assert_eq!(name(0x05), "Mouse 4");
+        assert_eq!(name(b'M'), "M");
+        assert_eq!(name(0x70), "F1");
+        assert_eq!(name(0x87), "F24");
+        assert_eq!(name(0x26), "\u{2191}");
+        for key in KeyCode::all_push_to_talk() {
+            assert!(!key.name().chars().any(char::is_control), "{key:?}");
+        }
     }
 
     #[cfg(target_os = "linux")]

@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
 
-use super::{ALT, Backend, CTRL, KeyCode, KeyEvent, KeysStatus, SHIFT, SUPER, Sink, Watched};
+use super::{
+    ALT, Backend, CTRL, Held, KeyCode, KeyEvent, KeysStatus, SHIFT, SUPER, Sink, Watched, say_held,
+};
 
 /// How often the keyboard is looked at.
 const TICK: Duration = Duration::from_millis(20);
@@ -48,6 +50,17 @@ impl Edges {
     fn watch(&mut self, keys: Watched) {
         self.fresh |= keys != self.watched;
         self.watched = keys;
+        // A shortcut that is not watched is not read again either.
+        self.mute &= keys.mute.is_some();
+        self.deafen &= keys.deafen.is_some();
+    }
+
+    fn held(&self) -> Held {
+        Held {
+            push_to_talk: self.talking,
+            mute: self.mute,
+            deafen: self.deafen,
+        }
     }
 
     fn idle(&self) -> bool {
@@ -132,6 +145,7 @@ impl Edges {
         let mut out = Vec::new();
         self.capture = None;
         self.talk(false, &mut out);
+        (self.mute, self.deafen) = (false, false);
         out
     }
 }
@@ -162,6 +176,7 @@ impl Poller {
         open: impl FnOnce() -> Option<K> + Send + 'static,
         sink: Sink,
         status: watch::Sender<KeysStatus>,
+        held: watch::Sender<Held>,
     ) -> Option<Self> {
         let (wake, rx) = sync_channel(1);
         let asked = Arc::new(Mutex::new(Asked::default()));
@@ -180,7 +195,7 @@ impl Poller {
                     });
                 };
                 set(Backend::Polling);
-                if !run(&mut keyboard, &asks, &rx, &sink) {
+                if !run(&mut keyboard, &asks, &rx, &sink, &held) {
                     tracing::warn!("global keys: the keyboard can no longer be read");
                     set(Backend::None);
                 }
@@ -209,6 +224,7 @@ fn run(
     asked: &Mutex<Asked>,
     wake: &Receiver<()>,
     sink: &Sink,
+    held: &watch::Sender<Held>,
 ) -> bool {
     let mut edges = Edges::default();
     loop {
@@ -222,6 +238,7 @@ fn run(
                 let Asked { watch, capture } = std::mem::take(&mut *lock(asked));
                 if let Some(keys) = watch {
                     edges.watch(keys);
+                    say_held(held, edges.held());
                 }
                 if let Some(reply) = capture {
                     edges.capture = Some(Capture { reply, held: None });
@@ -236,9 +253,11 @@ fn run(
         }
         let Some(down) = keyboard.down(&edges.keys()) else {
             edges.lost().into_iter().for_each(|e| sink(e));
+            say_held(held, edges.held());
             return false;
         };
         edges.read(&down).into_iter().for_each(|e| sink(e));
+        say_held(held, edges.held());
     }
 }
 
@@ -361,11 +380,13 @@ mod tests {
         let held = Arc::new(Mutex::new(Some(Vec::new())));
         let (seen_tx, mut seen) = tokio::sync::mpsc::channel(4);
         let (status_tx, mut status) = watch::channel(KeysStatus::default());
+        let (light_tx, mut light) = watch::channel(Held::default());
         let h = Arc::clone(&held);
         let poller = Poller::start(
             move || Some(Fake(h)),
             Arc::new(move |e| seen_tx.try_send(e).unwrap()),
             status_tx,
+            light_tx,
         )
         .unwrap();
         poller.watch(Watched {
@@ -377,10 +398,27 @@ mod tests {
             .unwrap();
         *held.lock().unwrap() = Some(vec![F9]);
         assert_eq!(soon(seen.recv()).await, Some(KeyEvent::PushToTalk(true)));
+        soon(light.wait_for(|l| l.push_to_talk)).await.unwrap();
         *held.lock().unwrap() = None;
         assert_eq!(soon(seen.recv()).await, Some(KeyEvent::PushToTalk(false)));
         soon(status.wait_for(|s| s.backend == Backend::None))
             .await
             .unwrap();
+        assert_eq!(*light.borrow(), Held::default());
+    }
+
+    /// The light shows a shortcut that is down, also one that was down
+    /// before its key was picked and so does nothing.
+    #[test]
+    fn the_light_shows_what_is_down() {
+        let mut e = edges(None);
+        e.watch(Watched {
+            mute: Some(M),
+            ..Watched::default()
+        });
+        assert!(e.read(&[C, S, M]).is_empty(), "down before it was picked");
+        assert!(e.held().mute);
+        e.watch(Watched::default());
+        assert_eq!(e.held(), Held::default());
     }
 }
