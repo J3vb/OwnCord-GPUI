@@ -124,14 +124,12 @@ impl<S: PumpSource> EventPump<S> {
         }
     }
 
-    /// One turn: swaps in what the producers pushed, then applies whole
-    /// groups in order until the budget is spent.
+    /// One turn: applies whole groups in order until the budget is spent.
+    /// What the producers pushed is taken only once nothing is left over, so
+    /// waiting work stays where it still merges.
     pub fn turn(&mut self, mut apply: impl FnMut(S::Group)) -> TurnOutcome {
-        let mut fresh = self.source.take_all();
         if self.pending.is_empty() {
-            self.pending = fresh;
-        } else {
-            self.pending.append(&mut fresh);
+            self.pending = self.source.take_all();
         }
         let start = Instant::now();
         let mut out = TurnOutcome::default();
@@ -255,6 +253,21 @@ mod tests {
         src.push(vec![9; 1]);
         while p.turn(|g| seen.push(g[0])).groups > 0 {}
         assert_eq!(seen, [0, 1, 2, 3, 4, 9]);
+    }
+
+    #[test]
+    fn a_producer_faster_than_the_pump_keeps_its_backlog() {
+        let (src, mut p) = pump();
+        for i in 0..3u32 {
+            src.push(vec![i; 2000]);
+        }
+        p.turn(|_| {});
+        src.push(vec![9]);
+        assert_eq!(p.turn(|_| {}).pending, 1);
+        assert_eq!(src.0.lock().unwrap().len(), 1, "not taken yet");
+        let mut seen = Vec::new();
+        while p.turn(|g| seen.push(g[0])).groups > 0 {}
+        assert_eq!(seen, [2, 9]);
     }
 
     #[tokio::test(start_paused = true)]
