@@ -60,6 +60,7 @@ jobs:
           mode=full
           if [ "$PASSED" = "true" ]; then mode=passed; fi
           if [ "$DRAFT" = "true" ]; then mode=draft; fi
+          mode=full # TEMPORARY: measuring round
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   fmt:
@@ -126,12 +127,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true # TEMPORARY: measuring round
           cache-on-failure: true
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: matrix.part != 'clippy'
         with:
           tool: cargo-nextest@0.9.154
+      - name: TEMPORARY why does aws-lc-sys rebuild
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
+        run: |
+          cargo check --locked -p owncord-crypto > "$RUNNER_TEMP/fp.log" 2>&1 || true
+          grep -iE 'aws-lc' "$RUNNER_TEMP/fp.log" | cut -c1-400 | head -40
+          grep -iE 'dirty|stale' "$RUNNER_TEMP/fp.log" | cut -c1-300 | head -40
       - name: Clippy
         if: matrix.part != 'tests'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
