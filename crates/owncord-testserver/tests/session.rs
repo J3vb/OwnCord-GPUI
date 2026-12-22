@@ -825,6 +825,64 @@ async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
     h.finish().await;
 }
 
+/// What was typed offline goes out inside the server's rate limit and slow
+/// mode, in order and without a refusal; also over a connection that drops
+/// halfway.
+#[tokio::test(start_paused = true)]
+async fn messages_typed_offline_go_out_paced() {
+    let slow = server();
+    slow.patch_channel(2, &json!({"slow_mode": 5, "can_bypass_slow_mode": false}));
+    let mut h = Harness::mem(slow);
+    h.connected().await;
+    h.server.cut_all();
+    h.until("offline", Duration::from_secs(5), |h| {
+        !matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.conn().fail_next_dials(1);
+    let mut tickets = Vec::new();
+    for i in 0..30 {
+        let t = h.handle.send_message(ch(1), format!("{i}")).unwrap();
+        tickets.push(t);
+    }
+    for i in 0..3 {
+        let t = h.handle.send_message(ch(2), format!("slow {i}")).unwrap();
+        tickets.push(t);
+    }
+    for t in tickets {
+        t.result.await.unwrap().unwrap();
+    }
+    h.connected().await;
+    h.until("half", Duration::from_secs(10), |h| {
+        h.server.message_ids(1).len() >= 12
+    })
+    .await;
+    h.server.cut_all();
+    h.until("everything", Duration::from_secs(90), |h| {
+        h.server.message_ids(1).len() == 30 && h.server.message_ids(2).len() == 3
+    })
+    .await;
+    // In the order they were typed, each once.
+    let mut texts: Vec<String> = Vec::new();
+    for f in h.server.client_frames("chat_send") {
+        let p = &f["payload"];
+        let text = p["content"].as_str().unwrap().to_owned();
+        if p["channel_id"] == 1 && !texts.contains(&text) {
+            texts.push(text);
+        }
+    }
+    assert_eq!(texts, (0..30).map(|i| i.to_string()).collect::<Vec<_>>());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    h.pump();
+    assert!(
+        h.view.windows[&WindowKey(ch(1))]
+            .iter()
+            .all(|r| r.state == owncord_core::RowState::Delivered),
+        "nothing was refused"
+    );
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn backoff_waits_grow_within_bounds() {
     let server = server();

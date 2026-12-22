@@ -507,6 +507,51 @@ fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-popup"), "a click away still minimises");
 }
 
+/// A timeout holds the viewer in a DM too: the popup's box takes nothing.
+/// A channel that takes their messages again ends it.
+#[gpui::test]
+fn a_timeout_locks_the_popup(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MemberTimeout, Rev, UserId};
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let set = |r: &mut Rig, rev, can_send, timeouts: Vec<MemberTimeout>| {
+        let channels = fixtures::channels()
+            .iter()
+            .map(|c| {
+                let mut c = (**c).clone();
+                c.can_send = Some(can_send);
+                std::sync::Arc::new(c)
+            })
+            .collect();
+        let deltas = vec![
+            DeltaKind::TimeoutsChanged {
+                timeouts: timeouts.into(),
+            },
+            DeltaKind::ChannelTreeChanged { channels },
+        ];
+        let models = r.models.clone();
+        r.vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), deltas), cx);
+            });
+        });
+        r.vcx.run_until_parked();
+    };
+    let me = UserId::new(1).unwrap();
+    let year_2100 = MemberTimeout::new(me, 4_102_444_800_000);
+    set(&mut r, 2, false, vec![year_2100]);
+    r.vcx.simulate_input("hi");
+    r.vcx.simulate_keystrokes("enter");
+    assert!(r.sent.0.borrow().is_empty());
+    set(&mut r, 3, true, vec![year_2100]);
+    r.vcx.simulate_input("hi");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        r.sent.0.borrow().as_slice(),
+        [(session(), ch(DM), "hi".to_owned())]
+    );
+}
+
 /// Escape in the popup minimises it; the main composer gets the focus back.
 #[gpui::test]
 fn escape_minimises_the_popup(cx: &mut TestAppContext) {

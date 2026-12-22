@@ -677,6 +677,7 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
+                .children(shell.posting.line(&shell.composer, cx))
                 .child(shell.composer.render("composer".into()))
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )

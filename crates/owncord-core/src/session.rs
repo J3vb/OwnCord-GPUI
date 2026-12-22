@@ -1941,6 +1941,10 @@ impl Task {
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
             let presence_at = self.presence.due_at(Instant::now());
+            let outbox_at = connected
+                .then(|| self.domain.outbox_due(Instant::now()))
+                .flatten()
+                .map(|(at, _)| at);
             let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
@@ -2027,6 +2031,10 @@ impl Task {
                 // The viewer's waiting status change, once the budget allows.
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
+                }
+                // The next queued message, once its turn has come.
+                () = sleep_until(outbox_at.unwrap_or(far)), if outbox_at.is_some() => {
+                    self.flush_outbox(&live);
                 }
                 // Next typing expiry; `expire_typing` drops every typer due by now,
                 // so a past deadline fires once and moves on.
@@ -2408,8 +2416,9 @@ impl Task {
             self.signal_resumed();
         }
         for id in self.domain.outbox_mut().after_auth_ok() {
-            self.write_outbox(id, new_request_id(), live);
+            self.emit_echo(id);
         }
+        self.flush_outbox(live);
     }
 
     fn signal_resumed(&mut self) {
@@ -2481,7 +2490,16 @@ impl Task {
                     Some(&r.dm_channels),
                 );
                 let mut d = d;
+                let wait_until = r
+                    .new_member_wait_until
+                    .as_deref()
+                    .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                    .map(|t| {
+                        t.as_millisecond()
+                            .saturating_sub(self.domain.clock_offset_ms())
+                    });
                 let server = self.domain.server_mut();
+                d.extend(server.apply_new_member_wait(wait_until));
                 d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
@@ -2973,20 +2991,19 @@ impl Task {
                         self.start_fetch(w);
                     }
                     if let Some(l) = live {
-                        self.write_outbox(id, request, l);
+                        self.domain.outbox_mut().owe(id, Some(request));
+                        self.flush_outbox(l);
                     }
                 }
                 let _ = reply.send(result);
             }
             SessionCommand::Retry { id, reply } => {
                 let result = self.domain.outbox_mut().retry(id);
-                if result.is_ok()
-                    && let Some(channel) = self.domain.outbox_channel(id)
-                {
-                    let d = self.domain.echo_changed(id, channel);
-                    self.emit(d);
+                if result.is_ok() {
+                    self.emit_echo(id);
                     if let Some(l) = live {
-                        self.write_outbox(id, new_request_id(), l);
+                        self.domain.outbox_mut().owe(id, None);
+                        self.flush_outbox(l);
                     }
                 }
                 let _ = reply.send(result);
@@ -3126,11 +3143,28 @@ impl Task {
         }
     }
 
-    fn write_outbox(&mut self, id: ClientMessageId, request: RequestId, live: &Live) {
+    /// Writes every outbox entry whose turn it is.
+    fn flush_outbox(&mut self, live: &Live) {
         let now = Instant::now();
-        if let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) {
+        while let Some((_, id)) = self.domain.outbox_due(now).filter(|(at, _)| *at <= now) {
+            let request = self
+                .domain
+                .outbox_mut()
+                .take_request(id)
+                .unwrap_or_else(new_request_id);
+            let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) else {
+                return;
+            };
             // A full writer queue leaves the entry for the next auth_ok.
             let _ = write(live, Some(request), &frame);
+        }
+    }
+
+    /// An outbox entry's shown state changed.
+    fn emit_echo(&mut self, id: ClientMessageId) {
+        if let Some(channel) = self.domain.outbox_channel(id) {
+            let d = self.domain.echo_changed(id, channel);
+            self.emit(d);
         }
     }
 
@@ -3149,10 +3183,7 @@ impl Task {
             .map_or(MAX_RETRY_WINDOW, Duration::from_secs);
         let changed = self.domain.outbox_mut().expire(now, now_ms, window);
         for id in changed {
-            if let Some(channel) = self.domain.outbox_channel(id) {
-                let d = self.domain.echo_changed(id, channel);
-                self.emit(d);
-            }
+            self.emit_echo(id);
         }
     }
 

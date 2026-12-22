@@ -25,6 +25,7 @@ pub(crate) mod own_typing;
 pub mod panels;
 pub(crate) mod pictures;
 pub mod pins;
+pub(crate) mod posting;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rich;

@@ -1952,6 +1952,21 @@ impl DomainState {
         self.channels.get(&channel).map(|c| &**c)
     }
 
+    /// The next outbox entry to write and when its turn is: slow mode
+    /// spaces the messages queued for a channel that holds the viewer to it.
+    pub fn outbox_due(
+        &self,
+        now: tokio::time::Instant,
+    ) -> Option<(tokio::time::Instant, ClientMessageId)> {
+        self.outbox.next_due(now, |channel| {
+            let secs = self
+                .channel_row(channel)
+                .filter(|c| c.can_bypass_slow_mode != Some(true))
+                .map_or(0, |c| c.slow_mode);
+            std::time::Duration::from_secs(u64::from(secs))
+        })
+    }
+
     /// The channel of an outbox entry.
     pub fn outbox_channel(&self, id: ClientMessageId) -> Option<ChannelId> {
         let me = self.me.as_ref()?;

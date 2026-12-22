@@ -79,6 +79,7 @@ pub struct ServerShell {
     pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: ComposerEditor,
     own_typing: OwnTyping,
+    pub(crate) posting: super::posting::PostingGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -372,8 +373,10 @@ impl ServerShell {
             super::chrome::voice_buttons(v.controls(), v.moderation())
         };
         let unread_rev = activity.read(cx).unread_rev();
-        subs.push(cx.observe(&members, |this, _, cx| {
+        subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
+            // The viewer's own timeout.
+            this.update_placeholder(window, cx);
             cx.notify();
         }));
 
@@ -391,6 +394,7 @@ impl ServerShell {
             autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             own_typing: OwnTyping::default(),
+            posting: super::posting::PostingGate::default(),
             open: None,
             today,
             today_cell,
@@ -750,6 +754,23 @@ impl ServerShell {
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.open.as_ref().map(|o| (o.session, o.channel));
+        let was_locked = self.posting.locked();
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            if !was_locked {
+                self.autocomplete_reset();
+            }
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
         let Some(channel) = self.open_channel() else {
             return;
         };
@@ -784,6 +805,9 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
+        if self.posting.locked() {
+            return;
+        }
         // Picked mentions go out as their id tokens.
         let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.

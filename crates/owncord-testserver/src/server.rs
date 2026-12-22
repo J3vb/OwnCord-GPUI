@@ -160,6 +160,10 @@ struct State {
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
+    /// When each user's `chat_send`s of the last second came (10 a second).
+    sends_at: HashMap<i64, VecDeque<tokio::time::Instant>>,
+    /// Each user's last new message per slow-mode channel.
+    slow_at: HashMap<(i64, i64), tokio::time::Instant>,
     /// Open DM summaries by channel id (one viewer's seat; every account
     /// sees the same list).
     /// The shapes of the REST replies given, by route.
@@ -301,6 +305,8 @@ impl FakeServer {
                     held_tokens: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
+                    sends_at: HashMap::new(),
+                    slow_at: HashMap::new(),
                     replies: Shapes::default(),
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
@@ -726,6 +732,17 @@ impl FakeServer {
     /// while this one was away).
     pub fn drop_dm(&self, channel: i64) {
         self.lock().dms.remove(&channel);
+    }
+
+    /// Changes fields of a channel, as the next `ready` lists it.
+    pub fn patch_channel(&self, channel: i64, patch: &Value) {
+        let mut st = self.lock();
+        let row = st.channels.iter_mut().find(|c| c["id"] == channel);
+        if let (Some(row), Some(patch)) = (row, patch.as_object()) {
+            for (k, v) in patch {
+                row[k] = v.clone();
+            }
+        }
     }
 
     /// Sends `dm_channel_open` for a held DM to every authenticated
@@ -1157,6 +1174,19 @@ impl State {
         };
         let channel = p["channel_id"].as_i64().unwrap_or(0);
         let cmid = p["client_message_id"].as_str().map(str::to_owned);
+        let refuse = |st: &mut Self, code: &str| {
+            let e = json!({"code": code, "message": "not sent"});
+            st.push(conn, frame("error", e, None, None, id));
+        };
+        // As the server's limiters: the rate counts retries too, slow mode
+        // only a message that is new.
+        let now = tokio::time::Instant::now();
+        let recent = self.sends_at.entry(account.id).or_default();
+        recent.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(1));
+        if recent.len() >= 10 {
+            return refuse(self, "RATE_LIMITED");
+        }
+        recent.push_back(now);
         if let Some(c) = &cmid
             && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
         {
@@ -1172,6 +1202,21 @@ impl State {
             );
             return;
         }
+        let held = self
+            .channels
+            .iter()
+            .find(|c| c["id"] == channel && c["can_bypass_slow_mode"] == false)
+            .and_then(|c| c["slow_mode"].as_u64())
+            .unwrap_or(0);
+        let key = (account.id, channel);
+        if self
+            .slow_at
+            .get(&key)
+            .is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_secs(held))
+        {
+            return refuse(self, "SLOW_MODE");
+        }
+        self.slow_at.insert(key, now);
         let mid = self.next_msg;
         self.next_msg += 1;
         let ts = rows::WRITTEN.to_owned();

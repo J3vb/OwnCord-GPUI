@@ -2781,6 +2781,116 @@ fn thread_shown(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Opt
     vcx.read_entity(shell, |s, cx| s.thread_panel().read(cx).thread())
 }
 
+/// The sample's channels where the viewer's `can_send` in General is
+/// `general` and elsewhere `elsewhere`, and the viewer's timeout.
+fn posting(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    (general, elsewhere): (bool, bool),
+    timeout_until_ms: Option<i64>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MemberTimeout, Rev, UserId};
+    let channels = fixtures::channels()
+        .iter()
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.can_send = Some(if c.id == ch(fixtures::GENERAL) {
+                general
+            } else {
+                elsewhere
+            });
+            Arc::new(c)
+        })
+        .collect();
+    let timeouts = timeout_until_ms
+        .map(|ms| MemberTimeout::new(UserId::new(1).unwrap(), ms))
+        .into_iter()
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![
+                        DeltaKind::ChannelTreeChanged { channels },
+                        DeltaKind::TimeoutsChanged { timeouts },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// Where the viewer may not post, the box takes nothing and says why; what
+/// was typed stays, with the reason above it, and goes out once they may.
+#[gpui::test]
+fn a_box_where_the_viewer_may_not_post_is_locked(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let open_text = placeholder(&mut vcx);
+    vcx.simulate_input("half");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert_eq!(
+        placeholder(&mut vcx),
+        "You don't have permission to send messages here"
+    );
+    assert!(vcx.debug_bounds("posting-reason").is_some());
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    assert!(sent.0.borrow().is_empty());
+
+    // Another channel is open, and the draft comes back into the locked box.
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_input("elsewhere");
+    assert_eq!(composer_text(&shell, &mut vcx), "elsewhere");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+
+    posting(&models, &mut vcx, 3, (true, true), None);
+    assert_eq!(placeholder(&mut vcx), open_text);
+    assert!(vcx.debug_bounds("posting-reason").is_none());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().last().cloned(),
+        Some((session(), ch(1), "half".to_owned()))
+    );
+}
+
+/// A timeout locks the thread's box as well, which follows its channel, and
+/// both say when it ends.
+#[gpui::test]
+fn a_timeout_locks_the_thread_too(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    click(&mut vcx, "thread-chip-3");
+    let until = 4_102_444_800_000; // 2100-01-01 00:00 UTC
+    posting(&models, &mut vcx, 3, (false, false), Some(until));
+    let texts = vcx.read_entity(&shell, |s, cx| {
+        let thread = s.thread_panel().read(cx).composer().placeholder(cx);
+        [s.composer().placeholder(cx), thread]
+    });
+    for t in texts {
+        assert_eq!(t, "You can't send messages until 2100-01-01 00:00");
+    }
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    // Over, and the server says so.
+    posting(&models, &mut vcx, 4, (true, true), None);
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().len(), 1);
+}
+
 /// The starter's chip opens the thread in place of the members: the
 /// starter and its reply count on top, Follow sends the follow, Enter
 /// sends to the thread and Escape closes it (UI-31).

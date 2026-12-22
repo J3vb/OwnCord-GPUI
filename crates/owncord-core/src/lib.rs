@@ -23,6 +23,7 @@ pub mod error;
 pub mod history;
 pub mod members;
 pub mod outbox;
+pub mod posting;
 pub mod presence;
 pub mod privacy_api;
 pub mod profile_api;
@@ -52,6 +53,7 @@ pub use dm_requests::{RequestPreview, RequestRead, RequestRow, RequestSender, Re
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
+pub use posting::{PostingFacts, PostingLock, posting_lock};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
