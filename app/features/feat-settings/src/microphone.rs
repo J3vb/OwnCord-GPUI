@@ -1,4 +1,4 @@
-//! The microphone part of Voice & video (UI-60): when the microphone opens,
+//! The microphone part of Voice & video (UI-60): when the microphone opens (when the user speaks, or while the push-to-talk key is down),
 //! over a live bar of what it hears, and what is done to its sound.
 //!
 //! The bar is the voice gate's own view: the level it compares, where it
@@ -12,19 +12,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, InteractiveElement as _,
+    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Render, Styled as _, Task, WeakEntity, Window, canvas, div,
+    Pixels, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
+use owncord_client::platform::global_keys::KeyCode;
 use owncord_client::settings::registry;
 use owncord_client::types::{CallStatus, MicLevel};
 use owncord_client::{MicWatch, SettingValue};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use crate::SettingsActions;
 use crate::pages::{ON_OFF, SetSegment, row, section, segments};
+use crate::{KeysNow, SettingsActions};
 
 /// How often the bar reads the level.
 const TICK: Duration = Duration::from_millis(50);
@@ -80,6 +81,16 @@ impl Noise {
     }
 }
 
+/// What opens the microphone, as the bar draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    Automatic,
+    /// At the user's own level.
+    Manual,
+    /// The push-to-talk key, whatever the level.
+    Key,
+}
+
 /// What the bar shows, in whole percents: it is drawn again only when this
 /// changes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -105,6 +116,9 @@ fn whole(percent: f32) -> u8 {
 pub struct MicrophoneSettings {
     models: gpui::Entity<ViewModels>,
     actions: Rc<dyn SettingsActions>,
+    /// Whether the push-to-talk key can be seen; `None` where there are no
+    /// voice keys.
+    keys: Option<Entity<KeysNow>>,
     meter: Option<Box<dyn MicMeter>>,
     bar: Bar,
     /// The bar's length now, falling after a peak.
@@ -114,11 +128,13 @@ pub struct MicrophoneSettings {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     dragging: bool,
     handle: FocusHandle,
+    input_focus: [FocusHandle; 2],
     mode_focus: [FocusHandle; 2],
     noise_focus: [FocusHandle; 3],
     echo_focus: [FocusHandle; 2],
     gain_focus: [FocusHandle; 2],
     _tick: Task<()>,
+    _keys: Option<Subscription>,
 }
 
 impl MicrophoneSettings {
@@ -138,7 +154,10 @@ impl MicrophoneSettings {
         fn stops<const N: usize>(cx: &App) -> [FocusHandle; N] {
             std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
         }
+        let keys = actions.voice_keys(cx).map(|k| k.now());
         Self {
+            _keys: (keys.as_ref()).map(|k| cx.observe(k, |_, _, cx| cx.notify())),
+            keys,
             meter: actions.watch_microphone(),
             models,
             actions,
@@ -148,6 +167,7 @@ impl MicrophoneSettings {
             bounds: Rc::default(),
             dragging: false,
             handle: cx.focus_handle().tab_stop(true),
+            input_focus: stops(cx),
             mode_focus: stops(cx),
             noise_focus: stops(cx),
             echo_focus: stops(cx),
@@ -164,6 +184,27 @@ impl MicrophoneSettings {
 
     fn set_on(&self, key: &'static str, on: bool) {
         self.actions.store().set(key, SettingValue::Bool(on)).ok();
+    }
+
+    /// The push-to-talk mode is picked, and why its key does nothing if it
+    /// does not: the sensitivity decides then.
+    fn talk(&self, cx: &App) -> (bool, Option<Key>) {
+        let store = self.actions.store();
+        let mode = store.get(registry::INPUT_MODE);
+        if mode != Some(SettingValue::Text(registry::PUSH_TO_TALK.into())) {
+            return (false, None);
+        }
+        let key = (store.get(registry::PUSH_TO_TALK_KEY))
+            .and_then(|v| v.as_int())
+            .and_then(|code| i32::try_from(code).ok())
+            .and_then(KeyCode::push_to_talk);
+        let seen = (self.keys.as_ref()).is_some_and(|k| k.read(cx).status.push_to_talk_works());
+        let problem = if key.is_none() {
+            Some(Key::MicModeNoKey)
+        } else {
+            (!seen).then_some(Key::MicModeUnseen)
+        };
+        (true, problem)
     }
 
     /// The handle on a manual sensitivity, 0 to 100 from the left. The
@@ -241,14 +282,15 @@ impl MicrophoneSettings {
     }
 
     /// The bar: yellow up to the handle and green past it, all yellow while
-    /// the gate is closed.
-    fn level_bar(&self, auto: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// the microphone is closed. A key has no level to show a handle at.
+    fn level_bar(&self, opens: Opens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let threshold = if auto {
-            self.bar.threshold
-        } else {
-            Some(self.manual()).filter(|p| *p > 0)
+        let (auto, manual) = (opens == Opens::Automatic, opens == Opens::Manual);
+        let threshold = match opens {
+            Opens::Automatic => self.bar.threshold,
+            Opens::Manual => Some(self.manual()).filter(|p| *p > 0),
+            Opens::Key => None,
         };
         let at = threshold.unwrap_or(0);
         let share = |p: u8| relative(f32::from(p) / 100.0);
@@ -327,7 +369,7 @@ impl MicrophoneSettings {
                 .absolute()
                 .size_full(),
             )
-            .when(!auto || threshold.is_some(), |d| {
+            .when(manual || threshold.is_some(), |d| {
                 let focused = self.handle.is_focused(window);
                 d.child(
                     div()
@@ -348,7 +390,7 @@ impl MicrophoneSettings {
                         }),
                 )
             })
-            .when(!auto, |d| {
+            .when(manual, |d| {
                 d.cursor_pointer()
                     .track_focus(&self.handle)
                     .on_mouse_down(
@@ -380,15 +422,15 @@ impl MicrophoneSettings {
                     .items_center()
                     .gap(t.space.s4)
                     .child(bar)
-                    .child(
+                    .children((opens != Opens::Key).then(|| {
                         div()
                             .debug_selector(|| "mic-threshold".into())
                             .min_w(px(56.))
                             .text_right()
                             .text_size(t.text.sm)
                             .text_color(c.text_normal)
-                            .child(value.resolve()),
-                    ),
+                            .child(value.resolve())
+                    })),
             )
             .children(hint.map(|h| {
                 div()
@@ -413,6 +455,27 @@ impl Render for MicrophoneSettings {
                 }));
             })
         };
+        let (talk, problem) = self.talk(cx);
+        let input = segments(
+            "input_mode",
+            &[("voice", Key::MicModeVoice), ("key", Key::VoiceKeyTalk)],
+            &self.input_focus,
+            usize::from(talk),
+            true,
+            pick(|m, i| {
+                let mode = if i == 0 {
+                    registry::VOICE_ACTIVITY
+                } else {
+                    registry::PUSH_TO_TALK
+                };
+                let store = m.actions.store();
+                store
+                    .set(registry::INPUT_MODE, SettingValue::Text(mode.into()))
+                    .ok();
+            }),
+            window,
+            cx,
+        );
         let auto = self.on(registry::AUTO_SENSITIVITY);
         let mode = segments(
             "sensitivity",
@@ -465,16 +528,38 @@ impl Render for MicrophoneSettings {
             cx,
         );
         let note = |key| Some(Text::new(key).resolve());
-        let bar = self.level_bar(auto, window, cx);
+        // Only a key that works takes the sensitivity's place.
+        let by_key = talk && problem.is_none();
+        let bar = self.level_bar(
+            match (by_key, auto) {
+                (true, _) => Opens::Key,
+                (false, true) => Opens::Automatic,
+                (false, false) => Opens::Manual,
+            },
+            window,
+            cx,
+        );
+        let input = row(Key::MicInputMode, note(Key::MicInputModeDesc), input, cx);
+        let t = *Theme::of(cx);
+        let problem = problem.map(|why| {
+            div()
+                .py(px(10.))
+                .debug_selector(|| "mic-mode-problem".into())
+                .text_size(t.text.xs)
+                .text_color(t.colors.text_normal)
+                .child(Text::new(why).resolve())
+                .into_any_element()
+        });
+        let (first, second) = if by_key {
+            (vec![input, bar], None)
+        } else {
+            let first = std::iter::once(input).chain(problem).collect();
+            let sensitivity = row(Key::MicSensitivity, note(Key::MicSensitivityDesc), mode, cx);
+            (first, Some([sensitivity, bar]))
+        };
         div()
-            .child(section(
-                Key::MicSensitivityHeading,
-                [
-                    row(Key::MicSensitivity, note(Key::MicSensitivityDesc), mode, cx),
-                    bar,
-                ],
-                cx,
-            ))
+            .child(section(Key::MicInputMode, first, cx))
+            .children(second.map(|rows| section(Key::MicSensitivityHeading, rows, cx)))
             .child(section(
                 Key::MicProcessingHeading,
                 [

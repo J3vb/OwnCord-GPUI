@@ -43,6 +43,48 @@ pub struct Moderation {
     pub deafened: bool,
 }
 
+/// Push-to-talk as the call shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Talk {
+    /// Not in use: the sensitivity decides when the microphone sends.
+    #[default]
+    Off,
+    /// The key holds the microphone open.
+    Open,
+    /// The microphone waits for the key.
+    Closed,
+}
+
+/// What the user's own microphone is doing, for its button: the first that
+/// applies, as the current client's `micControlState` orders them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnMic {
+    /// Muted by a moderator.
+    MutedByModerator,
+    /// In the AFK channel, where nobody speaks.
+    AfkLocked,
+    /// Muted by the user.
+    Muted,
+    /// Closed until the push-to-talk key goes down.
+    WaitsForKey,
+    /// The user's to speak with.
+    Open,
+}
+
+impl OwnMic {
+    /// Whether nothing the user presses opens it.
+    #[must_use]
+    pub fn locked(self) -> bool {
+        matches!(self, Self::MutedByModerator | Self::AfkLocked)
+    }
+
+    /// Whether speaking, or the push-to-talk key, is heard.
+    #[must_use]
+    pub fn is_users(self) -> bool {
+        matches!(self, Self::WaitsForKey | Self::Open)
+    }
+}
+
 /// The user's own mute and deafen (the user bar's buttons). They hold in
 /// and out of a call and carry into the next one (D-59).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -273,6 +315,9 @@ pub struct VoiceCall {
     /// The voice channel names of each session, as its tree last showed
     /// them: the panel names the call's channel whichever server is open.
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
+    /// The AFK channels of each session, as its tree last showed them.
+    afk: HashMap<SessionId, BTreeSet<ChannelId>>,
+    talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
     /// The held call's pings.
@@ -319,6 +364,45 @@ impl VoiceCall {
         true
     }
 
+    /// Push-to-talk, as last set.
+    pub fn talk(&self) -> Talk {
+        self.talk
+    }
+
+    /// Sets push-to-talk; returns whether it changed.
+    pub fn set_talk(&mut self, talk: Talk) -> bool {
+        std::mem::replace(&mut self.talk, talk) != talk
+    }
+
+    /// Takes `session`'s AFK channels; returns whether the call is now in
+    /// one, or no longer is.
+    pub fn set_afk_channels(&mut self, session: SessionId, afk: BTreeSet<ChannelId>) -> bool {
+        let before = self.in_afk();
+        self.afk.insert(session, afk);
+        self.in_afk() != before
+    }
+
+    /// The call is in its server's AFK channel.
+    fn in_afk(&self) -> bool {
+        call_channel(&self.status)
+            .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
+    }
+
+    /// The user's own microphone.
+    pub fn own_mic(&self) -> OwnMic {
+        if self.moderation.muted {
+            OwnMic::MutedByModerator
+        } else if self.in_afk() {
+            OwnMic::AfkLocked
+        } else if self.controls.muted() {
+            OwnMic::Muted
+        } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
+            OwnMic::WaitsForKey
+        } else {
+            OwnMic::Open
+        }
+    }
+
     /// The call as its sounds follow it.
     pub fn view(&self) -> CallView {
         CallView {
@@ -333,6 +417,8 @@ impl VoiceCall {
             resyncs: self.others.1,
             muted: self.controls.muted(),
             deafened: self.controls.deafened(),
+            talk: self.talk,
+            can_talk: self.own_mic().is_users(),
         }
     }
 
@@ -368,6 +454,7 @@ impl VoiceCall {
     /// Forgets an ended session's channel names.
     pub fn session_ended(&mut self, session: SessionId) {
         self.names.remove(&session);
+        self.afk.remove(&session);
         self.password.take_if(|p| p.session == session);
     }
 
@@ -1149,6 +1236,34 @@ mod tests {
             t1,
         );
         assert_eq!(call.panel(t1).map(|p| p.elapsed), Some(Duration::ZERO));
+    }
+
+    /// The microphone's states, the strongest first; nothing outside a call
+    /// waits for a key.
+    #[test]
+    fn the_own_microphone_says_what_keeps_it_closed() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        assert!(call.set_talk(Talk::Closed));
+        assert_eq!(call.own_mic(), OwnMic::Open, "no call");
+        call.set_status(held(10, 1, CallMedia::default()), t0);
+        assert_eq!(call.own_mic(), OwnMic::WaitsForKey);
+        assert!(call.view().can_talk);
+        assert!(call.set_talk(Talk::Open));
+        assert_eq!(call.own_mic(), OwnMic::Open);
+        let _ = call.controls_mut().toggle_mute(Moderation::default());
+        assert_eq!(call.own_mic(), OwnMic::Muted);
+        // Another server's channel 10 is not this one.
+        let afk = || BTreeSet::from([ch(10)]);
+        assert!(!call.set_afk_channels(SessionId::new(2).unwrap(), afk()));
+        assert!(call.set_afk_channels(sid(), afk()));
+        assert_eq!(call.own_mic(), OwnMic::AfkLocked);
+        call.set_moderation(Moderation {
+            muted: true,
+            deafened: false,
+        });
+        assert_eq!(call.own_mic(), OwnMic::MutedByModerator);
+        assert!(!call.view().can_talk);
     }
 
     /// The panel names the call's channel from its own session's channels,

@@ -17,7 +17,7 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::theme::{avatar_color, avatar_initial};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Moderation, SelfVoice};
+use owncord_viewmodel::{ConnectionBadge, OwnMic, VoiceCall};
 
 use super::shell::{Fold, ServerShell};
 use super::status_menu::{status_menu, status_name};
@@ -588,28 +588,26 @@ pub struct VoiceButtons {
     pub deafen: VoiceButton,
 }
 
-/// The buttons for the user's own `controls` under `moderation`, as the
-/// current client's user bar: a moderator's mute or deafen shows the
-/// button off and disabled, and says why.
-pub fn voice_buttons(controls: SelfVoice, moderation: Moderation) -> VoiceButtons {
-    let mic = if moderation.muted {
-        VoiceButton {
-            icon: IconName::MicOff,
-            label: Key::MutedByModerator,
-            disabled: true,
-        }
-    } else if controls.muted() {
-        VoiceButton {
-            icon: IconName::MicOff,
-            label: Key::Unmute,
-            disabled: false,
-        }
-    } else {
-        VoiceButton {
-            icon: IconName::Mic,
-            label: Key::Mute,
-            disabled: false,
-        }
+/// The buttons for `voice`, as the current client's user bar: a
+/// moderator's mute or deafen and the AFK channel show the button off and
+/// disabled, and say why; a microphone that waits for the push-to-talk key
+/// says that.
+pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
+    let (controls, moderation, own) = (voice.controls(), voice.moderation(), voice.own_mic());
+    let mic = VoiceButton {
+        icon: if own.is_users() {
+            IconName::Mic
+        } else {
+            IconName::MicOff
+        },
+        label: match own {
+            OwnMic::MutedByModerator => Key::MutedByModerator,
+            OwnMic::AfkLocked => Key::MicAfkLocked,
+            OwnMic::Muted => Key::Unmute,
+            OwnMic::WaitsForKey => Key::MicWaitsForKey,
+            OwnMic::Open => Key::Mute,
+        },
+        disabled: own.locked(),
     };
     let deafen = if moderation.deafened {
         VoiceButton {

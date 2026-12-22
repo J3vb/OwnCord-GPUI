@@ -592,7 +592,7 @@ impl ViewModels {
             .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
-    /// Keeps the voice channel names of the tree's session for the panel.
+    /// Keeps the voice channel names and the AFK channels of the tree's session for the panel.
     fn refresh_channel_names(&mut self, cx: &mut App) {
         let tree = self.tree.read(cx);
         let Some(session) = tree.session() else {
@@ -605,8 +605,15 @@ impl ViewModels {
             .filter(|c| c.kind == ChannelKind::Voice)
             .map(|c| (c.id, Arc::clone(&c.name)))
             .collect();
+        let afk = tree
+            .groups()
+            .iter()
+            .flat_map(|g| g.channels.iter())
+            .filter(|c| c.kind == ChannelKind::Voice && c.voice.afk)
+            .map(|c| c.id)
+            .collect();
         self.voice.update(cx, |v, cx| {
-            if v.set_channel_names(session, names) {
+            if v.set_channel_names(session, names) | v.set_afk_channels(session, afk) {
                 cx.notify();
             }
         });
@@ -747,11 +754,12 @@ impl ViewModels {
     }
 
     /// The user bar's mic button at `now`: the controls to send, in order.
-    /// A press over the toggle budget does nothing.
+    /// A press over the toggle budget, or on a microphone that is not the
+    /// user's to open, does nothing.
     pub fn toggle_mute(&mut self, now: Instant, cx: &mut App) -> Vec<VoiceControl> {
         self.voice.update(cx, |v, cx| {
             let moderation = v.moderation();
-            if moderation.muted || !v.allow_toggle(now) {
+            if v.own_mic().locked() || !v.allow_toggle(now) {
                 return Vec::new();
             }
             let out = v.controls_mut().toggle_mute(moderation);

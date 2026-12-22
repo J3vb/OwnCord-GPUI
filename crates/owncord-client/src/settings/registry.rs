@@ -317,6 +317,9 @@ pub const SOUND_RINGBACK: &str = "notifications.sound_ringback";
 pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
 /// `notifications.sound_mute_deafen`: the user's own mute and deafen.
 pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
+/// `notifications.sound_push_to_talk`: the push-to-talk key opening and
+/// closing the microphone; off at first.
+pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
 /// `notifications.sound_connection`: the call dropping and coming back.
 pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
@@ -748,6 +751,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.sound_mute_deafen",
                 &["voice", "microphone"],
+            ),
+            def(
+                SOUND_TALK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.sound_push_to_talk",
+                &["ptt", "voice", "microphone"],
             ),
             def(
                 SOUND_CONNECTION,

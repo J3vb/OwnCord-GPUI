@@ -424,6 +424,23 @@ pub struct MicLevel {
     pub open: bool,
 }
 
+/// Push-to-talk: whether the microphone sends
+/// ([`crate::VoiceEngine::set_talk`]). It never lifts a mute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TalkGate {
+    /// Not in use: the sensitivity decides.
+    #[default]
+    Off,
+    /// The key is down: everything is sent.
+    Held,
+    /// The key is up: nothing is sent.
+    Released {
+        /// How long a microphone the key held open goes on sending, so the
+        /// tail of a word is not cut.
+        delay_ms: u16,
+    },
+}
+
 /// What the client tells the engine. Each names the owner it is for; the
 /// engine ignores directives for an owner other than its current one.
 #[derive(Debug, Clone)]

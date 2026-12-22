@@ -47,6 +47,10 @@ pub enum AppSound {
     Ringback,
     /// The user's own call ended without an answer.
     CallEnded,
+    /// The push-to-talk key opened the microphone.
+    TalkOn,
+    /// The microphone closed again after it.
+    TalkOff,
 }
 
 /// Which set of sounds plays.
@@ -101,19 +105,22 @@ pub enum SoundSwitch {
     JoinLeave,
     /// Mute and deafen, both ways.
     MuteDeafen,
+    /// Push-to-talk, both ways.
+    Talk,
     /// The call dropping, and coming back.
     Connection,
 }
 
 impl SoundSwitch {
     /// Every switch, in the order Settings shows them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Message,
         Self::Mention,
         Self::Ring,
         Self::Ringback,
         Self::JoinLeave,
         Self::MuteDeafen,
+        Self::Talk,
         Self::Connection,
     ];
 
@@ -127,6 +134,7 @@ impl SoundSwitch {
             Self::Ringback => registry::SOUND_RINGBACK,
             Self::JoinLeave => registry::SOUND_JOIN_LEAVE,
             Self::MuteDeafen => registry::SOUND_MUTE_DEAFEN,
+            Self::Talk => registry::SOUND_TALK,
             Self::Connection => registry::SOUND_CONNECTION,
         }
     }
@@ -136,7 +144,7 @@ impl SoundSwitch {
     pub const fn preview(self) -> &'static [AppSound] {
         use AppSound::{
             CallEnded, ConnectionLost, Deafen, Join, Leave, Mention, Message, Moved, Mute, Ring,
-            Ringback, Undeafen, Unmute,
+            Ringback, TalkOff, TalkOn, Undeafen, Unmute,
         };
         match self {
             Self::Message => &[Message],
@@ -145,6 +153,7 @@ impl SoundSwitch {
             Self::Ringback => &[Ringback, CallEnded],
             Self::JoinLeave => &[Join, Leave, Moved],
             Self::MuteDeafen => &[Mute, Unmute, Deafen, Undeafen],
+            Self::Talk => &[TalkOn, TalkOff],
             // Coming back sounds as a join.
             Self::Connection => &[ConnectionLost, Join],
         }
@@ -238,6 +247,12 @@ const SOFT: Voice = Voice {
     tail: 0.75,
     partials: &[(1., 1., 1.), (2., 0.14, 1.)],
 };
+const TICK: Voice = Voice {
+    attack: 0.001,
+    release: 0.004,
+    tail: 0.01,
+    partials: &[(1., 1., 1.), (2., 0.25, 0.7)],
+};
 
 const C4: f32 = 261.63;
 const E4: f32 = 329.63;
@@ -321,6 +336,8 @@ fn modern(sound: AppSound) -> Vec<Note> {
             0.156,
             &[(G4, 0., 0.11), (G4, 0.22, 0.11), (G4, 0.44, 0.11)],
         ),
+        AppSound::TalkOn => phrase(&TICK, 0.168, &[(1_250., 0., 0.035)]),
+        AppSound::TalkOff => phrase(&TICK, 0.182, &[(940., 0., 0.035)]),
     }
 }
 
@@ -361,7 +378,9 @@ fn classic(sound: AppSound) -> Option<Vec<Note>> {
             ]);
         }
         AppSound::Ringback => return Some(vec![plain(0., 0.5, 0.12, 440.)]),
-        AppSound::ConnectionLost | AppSound::CallEnded => return None,
+        AppSound::ConnectionLost | AppSound::CallEnded | AppSound::TalkOn | AppSound::TalkOff => {
+            return None;
+        }
     };
     Some(
         tones
@@ -461,7 +480,7 @@ impl Playback {
 mod tests {
     use super::*;
 
-    const ALL: [AppSound; 13] = [
+    const ALL: [AppSound; 15] = [
         AppSound::Message,
         AppSound::Mention,
         AppSound::Join,
@@ -475,6 +494,8 @@ mod tests {
         AppSound::Ring,
         AppSound::Ringback,
         AppSound::CallEnded,
+        AppSound::TalkOn,
+        AppSound::TalkOff,
     ];
 
     fn render(style: SoundStyle, sound: AppSound, volume: f32) -> Arc<[f32]> {
@@ -555,7 +576,13 @@ mod tests {
     fn a_sound_without_a_classic_version_is_the_same_in_both_styles() {
         for sound in ALL {
             let same = notes(SoundStyle::Classic, sound) == notes(SoundStyle::Modern, sound);
-            let modern_only = matches!(sound, AppSound::ConnectionLost | AppSound::CallEnded);
+            let modern_only = matches!(
+                sound,
+                AppSound::ConnectionLost
+                    | AppSound::CallEnded
+                    | AppSound::TalkOn
+                    | AppSound::TalkOff
+            );
             assert_eq!(same, modern_only, "{sound:?}");
         }
         assert_eq!(SoundStyle::from_setting("classic"), SoundStyle::Classic);

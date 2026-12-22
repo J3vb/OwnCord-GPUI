@@ -1353,8 +1353,24 @@ pub enum Key {
     Undeafen,
     /// The mic button under a moderator's mute.
     MutedByModerator,
+    /// The mic button in the AFK channel.
+    MicAfkLocked,
+    /// The mic button while push-to-talk keeps the microphone closed.
+    MicWaitsForKey,
+    /// The toast in a call whose push-to-talk has no key that can be seen.
+    TalkNotWorking,
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator,
+    /// What opens the microphone: speaking or a key.
+    MicInputMode,
+    /// What the two input modes do.
+    MicInputModeDesc,
+    /// The input mode that opens the microphone on speech.
+    MicModeVoice,
+    /// Push-to-talk is on without a key.
+    MicModeNoKey,
+    /// Push-to-talk is on where no key can be seen.
+    MicModeUnseen,
     /// The microphone settings' first heading (UI-60).
     MicSensitivityHeading,
     /// When the microphone opens.
@@ -3227,8 +3243,22 @@ fn english(key: Key) -> &'static str {
         Key::SettingsAboutLicenceValue => "AGPL-3.0",
         Key::Unmute => "Unmute",
         Key::Undeafen => "Undeafen",
+        Key::MicAfkLocked => "You can't speak in the AFK channel",
+        Key::MicWaitsForKey => "Push to talk: hold your key to talk",
+        Key::TalkNotWorking => {
+            "Push to talk is not working, so your microphone opens when you speak. Look under Keybinds."
+        }
         Key::MutedByModerator => "You were muted by a moderator",
         Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::MicInputMode => "Input mode",
+        Key::MicInputModeDesc => "Send when you speak, or only while you hold a key",
+        Key::MicModeVoice => "Voice activity",
+        Key::MicModeNoKey => {
+            "Push to talk has no key yet, so your microphone still opens when you speak. Pick a key under Keybinds."
+        }
+        Key::MicModeUnseen => {
+            "Push to talk cannot see your key on this desktop now, so your microphone still opens when you speak. Look under Keybinds."
+        }
         Key::MicSensitivityHeading => "Input sensitivity",
         Key::MicSensitivity => "Sensitivity",
         Key::MicSensitivityDesc => "Automatic learns your room, Manual uses the handle",

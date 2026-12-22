@@ -816,6 +816,12 @@ impl ClientHandle {
         self.inner.engine.devices()
     }
 
+    /// Opens or closes the microphone for push-to-talk, in this call and
+    /// later ones; a mute stays a mute. Takes effect at once. Any thread.
+    pub fn set_talk(&self, gate: owncord_voice_api::TalkGate) {
+        self.inner.engine.set_talk(gate);
+    }
+
     /// Keeps the microphone open for its level until the result is dropped,
     /// in a call or not. Nothing is sent, and in a muted call the
     /// microphone stays closed.

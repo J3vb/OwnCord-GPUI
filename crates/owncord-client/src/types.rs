@@ -40,6 +40,6 @@ pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, Server
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust,
-    PeerVolume, Traffic, VoiceError, VoiceOwner,
+    PeerVolume, TalkGate, Traffic, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

@@ -440,10 +440,7 @@ impl ServerShell {
                 }
             }),
         );
-        let voice_buttons = {
-            let v = voice.read(cx);
-            super::chrome::voice_buttons(v.controls(), v.moderation())
-        };
+        let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
@@ -1055,7 +1052,7 @@ impl ServerShell {
     /// The user bar's voice buttons now.
     pub fn voice_buttons(&self, cx: &App) -> super::chrome::VoiceButtons {
         let v = self.models.read(cx).voice.read(cx);
-        super::chrome::voice_buttons(v.controls(), v.moderation())
+        super::chrome::voice_buttons(v)
     }
 
     /// Replaces the clock the mute and deafen press budget reads.

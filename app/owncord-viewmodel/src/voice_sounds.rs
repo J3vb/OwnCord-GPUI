@@ -5,7 +5,8 @@
 //! The rules follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
 //! sounds when the call connects, never on the click; a switch to another
-//! channel sounds only there; a roster the server sent again as a whole
+//! channel sounds only there; push-to-talk ticks for the user's own presses
+//! only, never for a call that starts with the key up; a roster the server sent again as a whole
 //! makes no sound; a deafen owns its moment (the mute it implies is not
 //! heard), and while deafened nothing else is.
 
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{ChannelId, SessionId, UserId};
+
+use crate::voice::Talk;
 
 /// How long the user's own leave waits before it sounds: a moderator's move
 /// arrives as a leave and, right behind it, the move.
@@ -42,6 +45,10 @@ pub struct CallView {
     pub muted: bool,
     /// The user's own deafen.
     pub deafened: bool,
+    /// Push-to-talk.
+    pub talk: Talk,
+    /// The microphone is the user's to speak with.
+    pub can_talk: bool,
 }
 
 /// Tracks the call and says what each change sounds like. `play` tries one
@@ -61,6 +68,8 @@ pub struct VoiceSounds {
     lost: Option<Instant>,
     /// The drop was heard: coming back is too.
     lost_heard: bool,
+    /// A press opened the microphone: its release ticks too.
+    talking: bool,
 }
 
 impl VoiceSounds {
@@ -89,6 +98,7 @@ impl VoiceSounds {
         let prev = std::mem::replace(&mut self.last, next.clone());
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
+        let tick = self.tick(&prev, &next);
         if next.deafened != prev.deafened {
             play(if next.deafened {
                 AppSound::Deafen
@@ -105,7 +115,7 @@ impl VoiceSounds {
         } else if own.is_some() || next.place != prev.place {
             own
         } else {
-            others_edge(&prev, &next).or_else(|| {
+            others_edge(&prev, &next).or(tick).or_else(|| {
                 (next.muted != prev.muted).then_some(if next.muted {
                     AppSound::Mute
                 } else {
@@ -170,6 +180,27 @@ impl VoiceSounds {
         } else {
             AppSound::Join
         })
+    }
+
+    /// Push-to-talk opened or closed the microphone in the call. A press
+    /// that opens nothing (muted, the AFK channel) has no tick, nor has the
+    /// microphone closing as the call or push-to-talk starts.
+    fn tick(&mut self, prev: &CallView, next: &CallView) -> Option<AppSound> {
+        let live = prev.connected && next.connected && prev.place == next.place;
+        if !live || !next.can_talk || next.talk == Talk::Off {
+            self.talking = false;
+            return None;
+        }
+        match (prev.talk, next.talk) {
+            (Talk::Closed, Talk::Open) => {
+                self.talking = true;
+                Some(AppSound::TalkOn)
+            }
+            (Talk::Open, Talk::Closed) if std::mem::take(&mut self.talking) => {
+                Some(AppSound::TalkOff)
+            }
+            _ => None,
+        }
     }
 
     /// Follows the connection of the call the user is in. Returns whether
@@ -288,6 +319,29 @@ mod tests {
         assert!(c.to(joining(7)).is_empty());
         assert!(c.to(CallView::default()).is_empty());
         assert_eq!(c.rules.due(), None);
+    }
+
+    #[test]
+    fn push_to_talk_ticks_for_the_users_own_presses_only() {
+        let with = |talk, can_talk| CallView {
+            talk,
+            can_talk,
+            ..within(7, &[])
+        };
+        let mut c = Call::new(with(Talk::Off, true));
+        assert!(c.to(with(Talk::Closed, true)).is_empty(), "switched on");
+        assert_eq!(c.to(with(Talk::Open, true)), [AppSound::TalkOn]);
+        assert_eq!(c.to(with(Talk::Closed, true)), [AppSound::TalkOff]);
+        // Muted while the key is down: the release opens and closes nothing.
+        assert_eq!(c.to(with(Talk::Open, true)), [AppSound::TalkOn]);
+        assert!(c.to(with(Talk::Open, false)).is_empty());
+        assert!(c.to(with(Talk::Open, true)).is_empty());
+        assert!(c.to(with(Talk::Closed, true)).is_empty());
+        assert!(c.to(with(Talk::Open, false)).is_empty());
+        assert!(c.to(with(Talk::Off, true)).is_empty(), "switched off");
+        // A call that connects with the key up.
+        let mut c = Call::new(joining(7));
+        assert_eq!(c.to(with(Talk::Closed, true)), [AppSound::Join]);
     }
 
     /// Edge case: a moderator's move is a leave with the move behind it.

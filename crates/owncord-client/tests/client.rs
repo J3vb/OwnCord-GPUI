@@ -41,8 +41,8 @@ use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
     DeviceStatus, DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret,
     JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, PeerSecurity, PeerTrust,
-    TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
-    VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    TEST_IDENTITY_PUBLIC, TalkGate, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -3460,6 +3460,12 @@ async fn the_microphone_is_watched_until_the_last_watcher_is_gone() {
     };
     engine.set_mic_level(Some(level));
     assert_eq!(two.level(), Some(level));
+    // A busy engine's queue does not hold up push-to-talk.
+    engine.set_busy(true);
+    let up = TalkGate::Released { delay_ms: 20 };
+    client.handle().set_talk(up);
+    assert_eq!(engine.talk(), up);
+    engine.set_busy(false);
     drop(two);
     wait().await;
     let sent = engine.take_directives();

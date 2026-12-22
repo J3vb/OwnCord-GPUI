@@ -91,8 +91,9 @@ pub use time::{
     until_next_day, until_tomorrow,
 };
 pub use voice::{
-    CallFailure, CallPing, CallQuality, Moderation, PanelPhase, PasswordAsk, PasswordProblem,
-    SelfVoice, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, format_call_timer,
+    CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
+    PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster,
+    format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
 

@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use owncord_proto::UserId;
 use owncord_voice_api::{
-    AudioProcessing, DeviceInfo, DeviceReport, DeviceSelection, MicLevel, PeerVolume,
+    AudioProcessing, DeviceInfo, DeviceReport, DeviceSelection, MicLevel, PeerVolume, TalkGate,
 };
 use tokio::sync::mpsc;
 
@@ -115,6 +115,8 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn mic_level(&self) -> Option<MicLevel> {
         None
     }
+    /// Opens or closes the microphone for push-to-talk (also between calls).
+    fn set_talk(&self, _gate: TalkGate) {}
     /// Mutes or unmutes the microphone: muted, no frame is sent and the
     /// capture device is closed.
     fn set_muted(&self, muted: bool);

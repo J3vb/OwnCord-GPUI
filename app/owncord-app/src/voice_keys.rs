@@ -6,13 +6,17 @@
 //! sees the Ctrl+Shift keys too, whatever app is in front. Where it looks at
 //! the keyboard, the window leaves those to it, so one press toggles once; a
 //! portal keeps the keys it bound from us, so a press that comes here is
-//! ours. Outside a call nothing is watched. After J3vb/OwnCord (AGPL-3.0)
+//! ours. Outside a call nothing is watched.
+//!
+//! The push-to-talk key opens and closes the microphone right where its
+//! event arrives ([`TalkKey`], D-308): a release that waited for a busy UI
+//! thread would go on sending. The UI follows with what it shows. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/pages/main-page/globalVoiceKeys.ts` and
 //! `Client/src/features/settings/GlobalKeybinds.ts`.
 
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use feat_settings::{KeysNow, VoiceKeysApi};
 use gpui::{App, AppContext as _, Entity, Global, KeyDownEvent, Modifiers, Subscription, Task};
@@ -22,10 +26,10 @@ use owncord_client::platform::global_keys::{
     Backend, BindError, GlobalKeys, Held, KeyCode, KeyEvent, KeysStatus, ShortcutNames, Watched,
 };
 use owncord_client::settings::registry;
-use owncord_client::types::{CallStatus, SessionId};
+use owncord_client::types::{CallStatus, SessionId, TalkGate};
 use owncord_client::{ClientHandle, SettingGroup, SettingValue, SettingsStore};
-use owncord_ui::{Key, Text};
-use owncord_viewmodel::{ViewModels, VoiceControl};
+use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_viewmodel::{Talk, ViewModels, VoiceControl};
 use tokio::sync::mpsc;
 
 /// Presses waiting for the UI thread; the toggle budget is two a second.
@@ -57,11 +61,72 @@ pub(crate) type Send = Box<dyn Fn(VoiceControl)>;
 /// Where leaving the call goes.
 pub(crate) type Leave = Box<dyn Fn(SessionId)>;
 
+/// Where the push-to-talk gate goes; called on any thread, and must not
+/// block.
+pub(crate) type Gate = Box<dyn Fn(TalkGate) + std::marker::Send + Sync>;
+
+/// The push-to-talk key and the gate it moves. The key's thread writes the
+/// presses, the UI thread whether they count; the lock keeps the gate in
+/// the order they came.
+struct TalkKey {
+    state: Mutex<TalkKeyState>,
+    gate: Gate,
+}
+
+#[derive(Default)]
+struct TalkKeyState {
+    down: bool,
+    /// Push-to-talk is in use, with its release delay; `None` leaves the
+    /// microphone to the sensitivity.
+    armed: Option<u16>,
+    /// What the gate was last told.
+    told: TalkGate,
+}
+
+impl TalkKey {
+    fn new(gate: Gate) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::default(),
+            gate,
+        })
+    }
+
+    fn change(&self, change: impl FnOnce(&mut TalkKeyState)) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut state);
+        let gate = match state.armed {
+            None => TalkGate::Off,
+            Some(_) if state.down => TalkGate::Held,
+            Some(delay_ms) => TalkGate::Released { delay_ms },
+        };
+        if gate != state.told {
+            state.told = gate;
+            (self.gate)(gate);
+        }
+    }
+
+    fn key(&self, down: bool) {
+        self.change(|s| s.down = down);
+    }
+
+    fn arm(&self, armed: Option<u16>) {
+        self.change(|s| s.armed = armed);
+    }
+}
+
 struct VoiceKeys {
     settings: Arc<SettingsStore>,
     models: Entity<ViewModels>,
     send: Send,
     leave: Leave,
+    talk: Arc<TalkKey>,
+    /// Push-to-talk is in use: picked, with a key the operating system's
+    /// side can see.
+    armed: bool,
+    /// The user picked push-to-talk and is in a call where it cannot work.
+    failing: bool,
+    /// The last release still waits out its delay.
+    closing: Option<Task<()>>,
     /// The operating system's side, in a real run.
     global: Option<Arc<GlobalKeys>>,
     /// What it was last told to watch.
@@ -94,7 +159,7 @@ impl VoiceKeys {
         let deafen = key(registry::DEAFEN_KEY).filter(|k| Some(*k) != mute);
         let talk_key = code(registry::PUSH_TO_TALK_KEY).and_then(KeyCode::push_to_talk);
         Picked {
-            talk: talk_key.filter(|_| voice.text(registry::INPUT_MODE) == registry::PUSH_TO_TALK),
+            talk: talk_key.filter(|_| self.talks_by_key()),
             talk_key,
             mute,
             deafen,
@@ -126,6 +191,21 @@ impl VoiceKeys {
                 global.watch(keys);
             }
         }
+    }
+
+    /// Push-to-talk is the input mode, whatever its key.
+    fn talks_by_key(&self) -> bool {
+        let voice = self.settings.group(SettingGroup::Voice);
+        voice.text(registry::INPUT_MODE) == registry::PUSH_TO_TALK
+    }
+
+    /// Whether the push-to-talk key opens and closes the microphone, with
+    /// how long it stays open after a release. Without a key that can be
+    /// seen it would stay shut for good.
+    fn arms(&self, status: &KeysStatus) -> Option<u16> {
+        self.picked().talk.filter(|_| status.push_to_talk_works())?;
+        let voice = self.settings.group(SettingGroup::Voice);
+        Some(u16::try_from(voice.int(registry::PUSH_TO_TALK_RELEASE_MS)).unwrap_or(0))
     }
 
     /// Whether the operating system's side sees the same Ctrl+Shift presses
@@ -165,7 +245,70 @@ fn follow(cx: &mut App) {
     if let Some(models) = cx.try_global::<VoiceKeys>().map(|k| k.models.clone()) {
         let in_call = in_call(&models, cx);
         cx.global_mut::<VoiceKeys>().follow(in_call);
+        arm(cx);
     }
+}
+
+/// Puts push-to-talk in use, or out of it. Out of it the sensitivity
+/// decides again, as in the current client; a user who picked push-to-talk
+/// is told once per call, as their microphone is open against that choice.
+fn arm(cx: &mut App) {
+    let Some(keys) = cx.try_global::<VoiceKeys>() else {
+        return;
+    };
+    let armed = keys.arms(&keys.now.read(cx).status);
+    let failing = keys.talks_by_key() && armed.is_none() && in_call(&keys.models, cx);
+    let keys = cx.global_mut::<VoiceKeys>();
+    keys.armed = armed.is_some();
+    keys.talk.arm(armed);
+    let told = std::mem::replace(&mut keys.failing, failing);
+    show_talk(cx);
+    if failing && !told {
+        Toast::new(ToastKind::Warning, Text::new(Key::TalkNotWorking)).show(cx);
+    }
+}
+
+/// Shows the call whether push-to-talk keeps the microphone closed.
+fn set_talk(talk: Talk, cx: &mut App) {
+    let voice = cx.global::<VoiceKeys>().models.read(cx).voice.clone();
+    voice.update(cx, |v, cx| {
+        if v.set_talk(talk) {
+            cx.notify();
+        }
+    });
+}
+
+/// Follows the key: open at once, closed when the release delay is over, as
+/// the microphone itself.
+fn show_talk(cx: &mut App) {
+    let keys = cx.global_mut::<VoiceKeys>();
+    if !keys.armed || keys.seen.push_to_talk {
+        let talk = if keys.armed { Talk::Open } else { Talk::Off };
+        keys.closing = None;
+        return set_talk(talk, cx);
+    }
+    if keys.closing.is_some() {
+        return;
+    }
+    let models = keys.models.clone();
+    let delay = keys.settings.group(SettingGroup::Voice);
+    let delay = u64::try_from(delay.int(registry::PUSH_TO_TALK_RELEASE_MS)).unwrap_or(0);
+    // Only an open microphone waits.
+    if delay == 0 || models.read(cx).voice.read(cx).talk() != Talk::Open {
+        return set_talk(Talk::Closed, cx);
+    }
+    let closing = cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(delay))
+            .await;
+        cx.update(|cx| {
+            // The task that runs this: dropped last.
+            let spent = cx.global_mut::<VoiceKeys>().closing.take();
+            set_talk(Talk::Closed, cx);
+            drop(spent);
+        });
+    });
+    cx.global_mut::<VoiceKeys>().closing = Some(closing);
 }
 
 fn toggle(what: Toggle, cx: &mut App) {
@@ -205,7 +348,7 @@ pub fn start(
     cx: &mut App,
 ) -> (Task<()>, Subscription) {
     let settings = client.settings();
-    let calls = client.clone();
+    let (calls, talk) = (client.clone(), client.clone());
     start_with(
         settings,
         models,
@@ -214,6 +357,7 @@ pub fn start(
             VoiceControl::Deafen(on) => client.set_voice_deafened(on),
         }),
         Box::new(move |session| calls.leave_voice(session)),
+        Box::new(move |gate| talk.set_talk(gate)),
         cx,
     )
 }
@@ -223,6 +367,7 @@ pub(crate) fn start_with(
     models: &Entity<ViewModels>,
     send: Send,
     leave: Leave,
+    gate: Gate,
     cx: &mut App,
 ) -> (Task<()>, Subscription) {
     let now = cx.new(|_| KeysNow::default());
@@ -232,6 +377,10 @@ pub(crate) fn start_with(
         models: models.clone(),
         send,
         leave,
+        talk: TalkKey::new(gate),
+        armed: false,
+        failing: false,
+        closing: None,
         global: None,
         watched: Watched::default(),
         down: None,
@@ -262,11 +411,17 @@ pub fn start_global(cx: &mut App) -> Task<()> {
         mute: name(Key::Mute),
         deafen: name(Key::Deafen),
     };
+    let talk = cx.try_global::<VoiceKeys>().map(|k| Arc::clone(&k.talk));
     let global = GlobalKeys::start(APP_ID, names, move |event| {
         let what = match event {
             KeyEvent::Mute => Toggle::Mute,
             KeyEvent::Deafen => Toggle::Deafen,
-            KeyEvent::PushToTalk(_) => return,
+            KeyEvent::PushToTalk(down) => {
+                if let Some(talk) = &talk {
+                    talk.key(down);
+                }
+                return;
+            }
         };
         // Full: the user pressed far over the toggle budget.
         let _ = tx.try_send(what);
@@ -298,8 +453,7 @@ pub fn start_global(cx: &mut App) -> Task<()> {
                 let seen = *held.borrow_and_update();
                 cx.update(|cx| {
                     if cx.has_global::<VoiceKeys>() {
-                        cx.global_mut::<VoiceKeys>().seen = seen;
-                        show_held(cx);
+                        see(seen, cx);
                     }
                 });
             }
@@ -309,6 +463,13 @@ pub fn start_global(cx: &mut App) -> Task<()> {
         }
         drop((statuses, lights));
     })
+}
+
+/// Takes which keys are down, as the operating system's side sees them.
+fn see(seen: Held, cx: &mut App) {
+    cx.global_mut::<VoiceKeys>().seen = seen;
+    show_held(cx);
+    show_talk(cx);
 }
 
 /// Whether the desktop holds keys of ours.
@@ -326,6 +487,7 @@ fn show_status(status: KeysStatus, cx: &mut App) {
             cx.notify();
         }
     });
+    arm(cx);
 }
 
 /// The desktop held the keys in an earlier run and lists none now: some
@@ -519,6 +681,7 @@ mod tests {
     use super::*;
 
     type Sent = Rc<RefCell<Vec<VoiceControl>>>;
+    type Gates = Arc<Mutex<Vec<TalkGate>>>;
 
     fn joining() -> CallStatus {
         CallStatus::Joining {
@@ -529,6 +692,15 @@ mod tests {
     }
 
     fn started(cx: &mut TestAppContext) -> (Entity<ViewModels>, Arc<SettingsStore>, Sent) {
+        let (models, store, sent, _) = started_gated(cx);
+        (models, store, sent)
+    }
+
+    fn started_gated(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ViewModels>, Arc<SettingsStore>, Sent, Gates) {
+        let gates = Gates::default();
+        let gated = Arc::clone(&gates);
         let store = Arc::new(SettingsStore::new());
         let sent = Sent::default();
         let (st, out) = (Arc::clone(&store), Rc::clone(&sent));
@@ -539,13 +711,49 @@ mod tests {
                 &models,
                 Box::new(move |c| out.borrow_mut().push(c)),
                 Box::new(|_| {}),
+                Box::new(move |g| gated.lock().unwrap().push(g)),
                 cx,
             );
             task.detach();
             calls.detach();
             models
         });
-        (models, store, sent)
+        (models, store, sent, gates)
+    }
+
+    fn polling() -> KeysStatus {
+        KeysStatus {
+            backend: Backend::Polling,
+            ..KeysStatus::default()
+        }
+    }
+
+    /// The key goes down or up, as the operating system's side says it: on
+    /// its own thread first, then to the UI.
+    fn key(down: bool, cx: &mut TestAppContext) {
+        let talk = cx.update(|cx| Arc::clone(&cx.global::<VoiceKeys>().talk));
+        std::thread::spawn(move || talk.key(down)).join().unwrap();
+        cx.update(|cx| {
+            see(
+                Held {
+                    push_to_talk: down,
+                    ..Held::default()
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    }
+
+    fn push_to_talk(store: &SettingsStore, on: bool) {
+        let mode = if on {
+            registry::PUSH_TO_TALK
+        } else {
+            registry::VOICE_ACTIVITY
+        };
+        store
+            .set(registry::INPUT_MODE, SettingValue::Text(mode.into()))
+            .unwrap();
     }
 
     fn press(key: &'static str, held: bool, cx: &mut TestAppContext) -> bool {
@@ -657,6 +865,80 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_push_to_talk_key_opens_and_closes_the_microphone(cx: &mut TestAppContext) {
+        let (models, store, _, gates) = started_gated(cx);
+        let took = || std::mem::take(&mut *gates.lock().unwrap());
+        let shown = |cx: &mut TestAppContext| models.read_with(cx, |m, cx| m.voice.read(cx).talk());
+        store
+            .set(registry::PUSH_TO_TALK_KEY, SettingValue::Int(0x05))
+            .unwrap();
+        store
+            .set(registry::PUSH_TO_TALK_RELEASE_MS, SettingValue::Int(200))
+            .unwrap();
+        cx.update(|cx| show_status(polling(), cx));
+        cx.run_until_parked();
+        key(true, cx);
+        key(false, cx);
+        assert!(took().is_empty(), "voice activity: the key does nothing");
+        assert_eq!(shown(cx), Talk::Off);
+
+        push_to_talk(&store, true);
+        cx.run_until_parked();
+        let up = TalkGate::Released { delay_ms: 200 };
+        assert_eq!((took(), shown(cx)), (vec![up], Talk::Closed));
+        models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
+        cx.run_until_parked();
+        assert!(took().is_empty(), "a call starts with the gate it has");
+        key(true, cx);
+        assert_eq!((took(), shown(cx)), (vec![TalkGate::Held], Talk::Open));
+        key(false, cx);
+        assert_eq!((took(), shown(cx)), (vec![up], Talk::Open), "its tail");
+        cx.executor().advance_clock(Duration::from_millis(210));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Talk::Closed);
+        // A press within the tail keeps it open.
+        key(true, cx);
+        key(false, cx);
+        key(true, cx);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Talk::Open);
+        took();
+        push_to_talk(&store, false);
+        cx.run_until_parked();
+        assert_eq!((took(), shown(cx)), (vec![TalkGate::Off], Talk::Off));
+    }
+
+    /// Edge case: the operating system's side goes away while the
+    /// microphone waits for the key, and comes back.
+    #[gpui::test]
+    fn a_key_nobody_can_see_does_not_keep_the_microphone_shut(cx: &mut TestAppContext) {
+        let (models, store, _, gates) = started_gated(cx);
+        let took = || std::mem::take(&mut *gates.lock().unwrap());
+        let failing = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<VoiceKeys>().failing);
+        cx.update(|cx| show_status(polling(), cx));
+        push_to_talk(&store, true);
+        cx.run_until_parked();
+        assert!(took().is_empty(), "no key is picked");
+        assert!(!failing(cx), "no call");
+        models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
+        cx.run_until_parked();
+        assert!(failing(cx), "the user is told");
+        store
+            .set(registry::PUSH_TO_TALK_KEY, SettingValue::Int(0x05))
+            .unwrap();
+        cx.run_until_parked();
+        let up = TalkGate::Released { delay_ms: 20 };
+        assert_eq!(took(), [up]);
+        assert!(!failing(cx));
+        cx.update(|cx| show_status(KeysStatus::default(), cx));
+        assert_eq!(took(), [TalkGate::Off]);
+        assert!(failing(cx));
+        cx.update(|cx| show_status(polling(), cx));
+        assert_eq!(took(), [up]);
+    }
+
+    #[gpui::test]
     fn the_disconnect_key_leaves_the_call(cx: &mut TestAppContext) {
         let store = Arc::new(SettingsStore::new());
         let left = Rc::new(RefCell::new(Vec::new()));
@@ -664,7 +946,8 @@ mod tests {
         let models = cx.update(|cx| {
             let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
             let leave = Box::new(move |s| out.borrow_mut().push(s));
-            let (task, calls) = start_with(st, &models, Box::new(|_| {}), leave, cx);
+            let (task, calls) =
+                start_with(st, &models, Box::new(|_| {}), leave, Box::new(|_| {}), cx);
             task.detach();
             calls.detach();
             models

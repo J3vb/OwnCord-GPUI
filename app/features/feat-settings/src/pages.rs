@@ -83,6 +83,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
             (registry::INPUT_VOLUME, Key::SettingsInputVolume),
             (registry::OUTPUT_VOLUME, Key::SettingsOutputVolume),
+            (registry::INPUT_MODE, Key::MicInputMode),
             (registry::AUTO_SENSITIVITY, Key::MicSensitivity),
             (registry::SENSITIVITY, Key::MicSensitivity),
             (registry::NOISE_SUPPRESSION, Key::MicNoise),
@@ -137,6 +138,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         SettingsTab::VoiceVideo => &[
             Key::SettingsDevices,
+            Key::MicInputModeDesc,
             Key::MicSensitivityHeading,
             Key::MicSensitivityDesc,
             Key::MicProcessingHeading,

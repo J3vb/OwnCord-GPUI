@@ -334,7 +334,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         since: answered
             .filter(|a| mine && a.channel == dm)
             .map(|a| a.since),
-        buttons: super::chrome::voice_buttons(own, moderation),
+        buttons: super::chrome::voice_buttons(voice),
         connected: (server.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected),
         leaves,
         view,
