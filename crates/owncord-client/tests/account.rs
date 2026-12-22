@@ -312,7 +312,11 @@ async fn a_lost_deletion_answer_is_settled_by_asking() {
     ])
     .await;
     let gone = rig.account.delete(secret("pw")).await;
-    assert_eq!(gone.unwrap_err(), AccountError::Failed, "still there");
+    assert_eq!(
+        gone.unwrap_err(),
+        AccountError::Unconfirmed,
+        "still there, and may be on its way out"
+    );
     assert!(rig.hooks().is_empty());
     rig.account.delete(secret("pw")).await.unwrap();
     assert_eq!(rig.hooks(), ["deleted"]);

@@ -254,70 +254,19 @@ pub async fn write_pieces(
     Ok(total)
 }
 
-/// File types the system runs rather than shows when they are opened.
-const PROGRAMS: &[&str] = &[
-    "app",
-    "appimage",
-    "application",
-    "appref-ms",
-    "bat",
-    "bin",
-    "chm",
-    "cmd",
-    "com",
-    "command",
-    "cpl",
-    "deb",
-    "desktop",
-    "dmg",
-    "exe",
-    "gadget",
-    "hta",
-    "inf",
-    "iso",
-    "img",
-    "jar",
-    "js",
-    "jse",
-    "lnk",
-    "msc",
-    "msh",
-    "msi",
-    "msix",
-    "msp",
-    "pif",
-    "pl",
-    "ps1",
-    "psm1",
-    "py",
-    "pyw",
-    "rb",
-    "reg",
-    "rpm",
-    "run",
-    "scf",
-    "scr",
-    "settingcontent-ms",
-    "sh",
-    "url",
-    "vb",
-    "vbe",
-    "vbs",
-    "vhd",
-    "vhdx",
-    "ws",
-    "wsf",
-    "wsh",
+/// File types a viewer only shows: pictures, video, sound, PDF and text.
+const SHOWN: &[&str] = &[
+    "aac", "bmp", "flac", "gif", "jpeg", "jpg", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "oga",
+    "ogg", "opus", "pdf", "png", "txt", "wav", "webm", "webp",
 ];
 
-/// Whether opening the file at `path` would run it, or may.
+/// Whether the file at `path` is one the app offers to open. Any other kind,
+/// also one without an ending, the user opens from its folder.
 #[must_use]
-pub fn runs_when_opened(path: &std::path::Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        // Without an ending the system goes by the content.
-        return true;
-    };
-    PROGRAMS.iter().any(|p| ext.eq_ignore_ascii_case(p))
+pub fn offered_to_open(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| SHOWN.iter().any(|s| ext.eq_ignore_ascii_case(s)))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -361,18 +310,22 @@ mod tests {
     }
 
     #[test]
-    fn a_program_is_not_offered_to_open() {
-        for run in [
+    fn only_a_file_a_viewer_shows_is_offered_to_open() {
+        for other in [
             "setup.EXE",
             "x.ps1",
             "tool.AppImage",
             "noending",
             "a.pdf.lnk",
+            "page.html",
+            "logo.svg",
+            "sheet.xlsm",
+            "new.kind-of-file",
         ] {
-            assert!(runs_when_opened(std::path::Path::new(run)), "{run}");
+            assert!(!offered_to_open(std::path::Path::new(other)), "{other}");
         }
-        for show in ["report.pdf", "photo.JPG", "notes.txt", "clip.mp4"] {
-            assert!(!runs_when_opened(std::path::Path::new(show)), "{show}");
+        for shown in ["report.pdf", "photo.JPG", "notes.txt", "clip.mp4"] {
+            assert!(offered_to_open(std::path::Path::new(shown)), "{shown}");
         }
     }
 

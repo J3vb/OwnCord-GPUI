@@ -265,17 +265,16 @@ impl Account {
         }
     }
 
-    /// Whether the server still knows this sign-in; `None` when it did not
-    /// say.
-    async fn sign_in_stands(&self) -> Option<bool> {
-        match self.transport.get(ME, Some(&self.token), None).await {
-            Ok(_) => Some(true),
+    /// Whether the server says it does not know this sign-in any more.
+    async fn sign_in_gone(&self) -> bool {
+        let me = self.transport.get(ME, Some(&self.token), None).await;
+        matches!(
+            me,
             Err(TransportError::Http {
                 status: 401,
                 api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
-            }) => Some(false),
-            Err(_) => None,
-        }
+            })
+        )
     }
 
     async fn read(&self, path: &str) -> AccountResult<Vec<u8>> {
@@ -509,13 +508,9 @@ impl AccountApi for Account {
                 // The answer can be lost while the server erases the account,
                 // also behind a proxy that gives up first and says so (5xx).
                 let answered = matches!(e, TransportError::Http { status, .. } if status < 500);
-                if answered {
+                // A server that still knows the sign-in may yet be erasing.
+                if answered || !self.sign_in_gone().await {
                     return Err(refused(Route::Delete, &e));
-                }
-                match self.sign_in_stands().await {
-                    Some(false) => {}
-                    Some(true) => return Err(AccountError::Failed),
-                    None => return Err(refused(Route::Delete, &e)),
                 }
             }
             self.hooks.deleted().await;

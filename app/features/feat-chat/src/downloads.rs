@@ -15,7 +15,7 @@ use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
 use owncord_client::downloads::{
     FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, image_file_name,
-    open_path, runs_when_opened, save_bytes,
+    offered_to_open, open_path, save_bytes,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
@@ -116,7 +116,7 @@ fn saved(path: &Path, cx: &mut App) {
         ToastKind::Success,
         Text::new(Key::DownloadSaved).arg("name", name),
     );
-    if !runs_when_opened(path) {
+    if offered_to_open(path) {
         let open = path.to_owned();
         toast = toast.action(Text::new(Key::DownloadOpen), move |_, cx| {
             cx.open_with_system(&open);
