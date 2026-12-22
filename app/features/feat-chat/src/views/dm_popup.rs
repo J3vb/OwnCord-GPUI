@@ -6,22 +6,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Styled as _, Subscription, Window, div, px,
 };
-use owncord_client::types::{
-    ChannelId, SavedDraft, SessionId, UserStatus, WindowKey, message_too_long,
-};
-use owncord_ui::components::Avatar;
+use owncord_client::types::{ChannelId, SavedDraft, SessionId, WindowKey, message_too_long};
 use owncord_ui::kit::IconName;
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
-use owncord_viewmodel::{Draft, DraftKey, now_unix};
+use owncord_viewmodel::{Draft, DraftKey};
 
 use super::direct::DirectDock;
-use super::dm_data::{chat_line, dm_title};
+use super::dm_data::dm_title;
+use super::dm_heading::DmHeading;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::rich::NameIndex;
 use super::upload_tray::FileSend;
@@ -308,22 +305,14 @@ impl DirectDock {
         let size = self.popup_size_now(cx);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let m = self.models.read(cx);
-        let line = m
-            .direct
-            .read(cx)
-            .entry(open.session, open.channel)
-            .map(|e| chat_line(m, open.session, e, now_unix(), cx));
-        let (title, avatar, status) = line.map_or_else(
-            || {
-                (
-                    SharedString::default(),
-                    SharedString::default(),
-                    UserStatus::Offline,
-                )
-            },
-            |l| (l.title, l.avatar_name, l.status),
-        );
+        let heading = DmHeading::of(
+            self.models.read(cx),
+            open.session,
+            open.channel,
+            &self.names.borrow(),
+            cx,
+        )
+        .map(|h| h.render("dm-popup-title", self.shell.clone(), cx));
         let (main, min, close) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -361,18 +350,7 @@ impl DirectDock {
                         .gap(t.space.s2)
                         .border_b_1()
                         .border_color(c.border)
-                        .child(Avatar::new(avatar, px(32.)).status(status, c.bg_primary))
-                        .child(
-                            div()
-                                .debug_selector(|| "dm-popup-title".into())
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(t.text.lg)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.header_primary)
-                                .child(title),
-                        )
+                        .child(div().flex_1().min_w_0().flex().children(heading))
                         .child(
                             div().debug_selector(|| "dm-popup-main".into()).child(
                                 Button::icon(

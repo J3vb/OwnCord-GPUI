@@ -45,7 +45,7 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
-    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
+    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open, one_line,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{Key, Text, UserText, device_text, retention_text, time_text};

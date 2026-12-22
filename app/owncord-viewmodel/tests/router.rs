@@ -17,8 +17,8 @@ use owncord_bridge::Wake;
 use owncord_client::notify::Level;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
-    MessageKey, MessageRow, NotificationLevel, Rev, RowState, SessionId, SharedAccumulator,
-    UnreadRow, UserId, WindowKey,
+    MessageKey, MessageRow, NotificationLevel, Rev, RowState, ServerPolicies, SessionId,
+    SharedAccumulator, UnreadRow, UserId, WindowKey,
 };
 use owncord_client::types::{
     CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
@@ -224,7 +224,7 @@ fn dm(id: i64) -> Arc<owncord_client::types::DmRow> {
         owner: None,
         icon: Arc::from(""),
         last_message: None,
-        preview: Arc::from(""),
+        preview: owncord_client::types::rich_of(""),
         last_at: Arc::from(""),
     })
 }
@@ -764,6 +764,50 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         let m = models.read(cx);
         assert_eq!(m.requests.read(cx).count(sid(1)), 0);
     });
+}
+
+/// A pin list wakes the pins and nothing else, and goes with its session.
+#[gpui::test]
+fn sidebar_pins_reach_their_own_entity_only(cx: &mut TestAppContext) {
+    let s = sid(2);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let woken = Rc::new(RefCell::new(Vec::new()));
+    let _subs = cx.update(|cx| {
+        let m = models.read(cx);
+        let (pins, direct, tree) = (m.sidebar_pins.clone(), m.direct.clone(), m.tree.clone());
+        let (a, b, c) = (Rc::clone(&woken), Rc::clone(&woken), Rc::clone(&woken));
+        [
+            cx.observe(&pins, move |_, _| a.borrow_mut().push("pins")),
+            cx.observe(&direct, move |_, _| b.borrow_mut().push("direct")),
+            cx.observe(&tree, move |_, _| c.borrow_mut().push("tree")),
+        ]
+    });
+    let mut policies = ServerPolicies::default();
+    policies.sidebar_pins = true;
+    let group = DeltaGroup::new(
+        s,
+        Rev(1),
+        vec![
+            DeltaKind::PoliciesChanged {
+                policies: Arc::new(policies),
+            },
+            DeltaKind::SidebarPinsChanged {
+                channels: Arc::from([ch(2), ch(1)]),
+            },
+        ],
+    );
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    assert_eq!(*woken.borrow(), ["pins"]);
+    let pinned = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            m.sidebar_pins.read(cx).channels(s).to_vec()
+        })
+    };
+    assert_eq!(pinned(cx), [ch(2), ch(1)]);
+    let ended = DeltaGroup::new(s, Rev(2), vec![DeltaKind::SessionEnded]);
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(ended, cx)));
+    assert_eq!(pinned(cx), []);
 }
 
 /// Several servers are signed in at once. Channel ids of two servers may be

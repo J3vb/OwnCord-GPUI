@@ -495,6 +495,8 @@ pub enum Key {
     MembersEmpty,
     /// A member's game line: "Playing {game}".
     MemberPlaying,
+    /// "Listening to {song}".
+    MemberListening,
     /// "In a voice channel" (the speaker icon's tooltip).
     MemberInVoice,
     /// "{name} is typing...".
@@ -1556,6 +1558,9 @@ pub enum Key {
     /// "Spoiler": what a hidden spoiler shows in a notification
     /// body and in a search result.
     NoticeSpoiler,
+    /// "(spoiler)": what a hidden spoiler shows in a list's one-line
+    /// preview.
+    SpoilerHidden,
     /// "sent an attachment" (notification body).
     NoticeAttachmentOne,
     /// "sent {count} attachments" (notification body).
@@ -2107,6 +2112,28 @@ pub enum Key {
     DmTyping,
     /// The Direct panel with no conversation.
     DmEmpty,
+    /// The Chats tab's search field.
+    DmFind,
+    /// The Chats tab when no conversation answers to the search.
+    DmFindNone,
+    /// The heading over the pinned conversations.
+    DmPinned,
+    /// The heading over the others.
+    DmRecent,
+    /// The tooltip of the mark on a conversation that has a tab.
+    DmHasTab,
+    /// The x on a group's row.
+    DmLeaveShort,
+    /// The DM menu's entry that pins a conversation.
+    DmPin,
+    /// The DM menu's entry that unpins it.
+    DmUnpin,
+    /// A pin the server did not take.
+    DmPinFailed,
+    /// An unpin the server did not take.
+    DmUnpinFailed,
+    /// The pin list is full.
+    DmPinFull,
     /// The Direct panel's list heading.
     DmChats,
     /// The preview of a DM nobody wrote in.
@@ -2141,6 +2168,12 @@ pub enum Key {
     DmPeopleOnline,
     /// The "All" chip of the People tab, "All {count}".
     DmPeopleAll,
+    /// The People tab's chip of those in a voice channel, "In voice {count}".
+    DmPeopleVoice,
+    /// The People tab's chip of those in a game, "Playing {count}".
+    DmPeoplePlaying,
+    /// Joins the voice channel the person of a People row is in.
+    DmPeopleJoin,
     /// The People tab's search box.
     DmPeopleSearch,
     /// The People tab with nobody to list.
@@ -2167,6 +2200,8 @@ pub enum Key {
     GroupIcon,
     /// "{author} removed the group icon".
     GroupIconRemoved,
+    /// Above a group's messages, "{n} members: {names}".
+    DmHeadingMembers,
     /// The member panel's accessible name: "Group members".
     GroupPanelLabel,
     /// The member panel's heading, "Members: {count}".
@@ -2245,6 +2280,8 @@ pub enum Key {
     PickerSearch,
     /// The member picker with nobody to list.
     PickerNoMatches,
+    /// The tooltip of a picked person's chip, "Remove {name}".
+    PickerRemoveChip,
     /// The Direct panel's "+" button (tooltip): "New DM".
     DmNew,
     /// The new message picker's title.
@@ -2265,6 +2302,24 @@ pub enum Key {
     DmRequestsTab,
     /// The Requests tab's first line.
     RequestsIntro,
+    /// The Requests tab's second line: what the choices do.
+    RequestsHelp,
+    /// The Requests tab before the list was read.
+    RequestsLoading,
+    /// The Requests tab when the list could not be read.
+    RequestsUnavailable,
+    /// Reads the requests again.
+    RequestsRetry,
+    /// The Requests tab while the server is away.
+    RequestsReconnecting,
+    /// "Accepted {name}'s request. Opening your conversation…".
+    RequestAccepted,
+    /// "Ignored {name}'s request.".
+    RequestIgnored,
+    /// "Deleted {name}'s request.".
+    RequestDeleted,
+    /// "Blocked {name} and removed their request.".
+    RequestBlocked,
     /// The Requests tab with no waiting request.
     RequestsEmpty,
     /// A request whose held message has no text.
@@ -2667,6 +2722,7 @@ fn english(key: Key) -> &'static str {
         }
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
+        Key::MemberListening => "Listening to {song}",
         Key::MemberInVoice => "In a voice channel",
         Key::TypingOne => "{name} is typing...",
         Key::TypingTwo => "{first} and {second} are typing...",
@@ -3315,6 +3371,7 @@ fn english(key: Key) -> &'static str {
         Key::NoticeInThread => "{channel} \u{203a} {thread}",
         Key::NoticeChannelFallback => "Channel {id}",
         Key::NoticeSpoiler => "Spoiler",
+        Key::SpoilerHidden => "(spoiler)",
         Key::NoticeAttachmentOne => "sent an attachment",
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
@@ -3621,6 +3678,17 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholderDm => "Message @{name}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
+        Key::DmFind => "Find a conversation",
+        Key::DmFindNone => "No conversation found",
+        Key::DmPinned => "Pinned",
+        Key::DmRecent => "Recent",
+        Key::DmHasTab => "Has a tab",
+        Key::DmLeaveShort => "Leave group",
+        Key::DmPin => "Pin Conversation",
+        Key::DmUnpin => "Unpin Conversation",
+        Key::DmPinFailed => "Could not pin that conversation",
+        Key::DmUnpinFailed => "Could not unpin that conversation",
+        Key::DmPinFull => "You can't pin more conversations. Unpin one first.",
         Key::DmChats => "Chats",
         Key::DmNoMessages => "No messages yet",
         Key::DmCloseTab => "Close chat",
@@ -3638,6 +3706,9 @@ fn english(key: Key) -> &'static str {
         Key::DmPeople => "People",
         Key::DmPeopleOnline => "Online {count}",
         Key::DmPeopleAll => "All {count}",
+        Key::DmPeopleVoice => "In voice {count}",
+        Key::DmPeoplePlaying => "Playing {count}",
+        Key::DmPeopleJoin => "Join",
         Key::DmPeopleSearch => "Search people",
         Key::DmPeopleEmpty => "No one to show",
         Key::DmMessage => "Message",
@@ -3651,6 +3722,7 @@ fn english(key: Key) -> &'static str {
         Key::GroupRenameCleared => "{author} removed the group name",
         Key::GroupIcon => "{author} changed the group icon",
         Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::DmHeadingMembers => "{n} members: {names}",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",
         Key::GroupAddPeople => "Add People",
@@ -3695,6 +3767,7 @@ fn english(key: Key) -> &'static str {
         Key::PickerAddHint => "Select up to {max} more people to add to this group",
         Key::PickerAdd => "Add",
         Key::PickerSearch => "Search for people",
+        Key::PickerRemoveChip => "Remove {name}",
         Key::PickerNoMatches => "No one matches",
         Key::DmNew => "New DM",
         Key::PickerTitle => "New Direct Message",
@@ -3707,6 +3780,19 @@ fn english(key: Key) -> &'static str {
         }
         Key::DmCreateGroupFailed => "Failed to create group DM",
         Key::DmRequestsTab => "Requests",
+        Key::RequestsHelp => {
+            "Accept trusts the sender on this server and opens your conversation with them. Ignore and Delete remove the request without telling the sender."
+        }
+        Key::RequestsLoading => "Loading message requests…",
+        Key::RequestsUnavailable => {
+            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
+        }
+        Key::RequestsRetry => "Retry",
+        Key::RequestsReconnecting => "Reconnecting. This list may be out of date.",
+        Key::RequestAccepted => "Accepted {name}'s request. Opening your conversation…",
+        Key::RequestIgnored => "Ignored {name}'s request.",
+        Key::RequestDeleted => "Deleted {name}'s request.",
+        Key::RequestBlocked => "Blocked {name} and removed their request.",
         Key::RequestsIntro => {
             "First messages from people you haven't accepted yet. They are shown as plain text: links, images and attachments are not loaded."
         }

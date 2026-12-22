@@ -20,7 +20,8 @@ use std::time::Duration;
 
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, DmError};
 use owncord_core::{
-    ConnectionState, DeltaView, DmRow, RequestDecision, RequestRow, SessionConfig, VisiblePanes,
+    ConnectionState, DeltaView, DmRow, InboxState, RequestDecision, RequestRow, SessionConfig,
+    VisiblePanes,
 };
 use owncord_proto::{ChannelId, DmRequestId, SessionId, UserId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
@@ -171,11 +172,42 @@ async fn the_inbox_arrives_after_ready_and_holds_no_dm() {
     let row = me.request(second).unwrap();
     assert_eq!(row.sender.id, uid(22));
     assert_eq!(&*row.sender.username, "user22");
-    assert_eq!(&*row.preview.as_ref().unwrap().content, "hi, stranger");
+    assert_eq!(row.preview.as_ref().unwrap().content.text(), "hi, stranger");
     assert_eq!(Some(row.channel.get()), server.dm_request_channel(second));
     // A waiting request's DM is not an open DM: no row, no counters.
     assert!(me.dm_ids().is_empty());
     assert!(me.dm(row.channel.get()).is_none());
+}
+
+/// A read that fails says so and keeps what a frame brought; Retry reads
+/// the list again.
+#[tokio::test(start_paused = true)]
+async fn a_failed_inbox_read_says_so_and_a_retry_brings_the_list() {
+    let server = FakeServer::new();
+    let old = server.stage_dm_request(ME, 21, "hello there");
+    // Core tries a read a few times itself before it gives up.
+    server.fail_next_request_reads(u32::MAX);
+    let mut me = User::join(&server, ME).await;
+    me.until("the failed read", |v| v.dm_inbox == InboxState::Failed)
+        .await;
+    assert!(me.requests().is_empty());
+
+    let live = server.add_dm_request(ME, 22, "hi, stranger");
+    me.until_requests(&[live]).await;
+    assert_eq!(me.view.dm_inbox, InboxState::Failed, "a frame is no list");
+
+    // The first Retry fails too, the second one lands.
+    me.h.read_requests(me.sid).unwrap();
+    me.until("the retry", |v| v.dm_inbox == InboxState::Reading)
+        .await;
+    me.until("the retry failed", |v| v.dm_inbox == InboxState::Failed)
+        .await;
+    assert_eq!(me.requests(), vec![live]);
+    server.fail_next_request_reads(0);
+    me.h.read_requests(me.sid).unwrap();
+    me.until("the read list", |v| v.dm_inbox == InboxState::Ready)
+        .await;
+    assert_eq!(me.requests(), vec![live, old]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -190,7 +222,13 @@ async fn a_live_request_adds_a_row_and_a_frame_that_settles_it_removes_it() {
     let b = server.add_dm_request(ME, 22, "second");
     me.until_requests(&[b, a]).await;
     assert_eq!(
-        &*me.request(a).unwrap().preview.as_ref().unwrap().content,
+        me.request(a)
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap()
+            .content
+            .text(),
         "first"
     );
 
@@ -218,7 +256,8 @@ async fn accepting_moves_the_request_into_the_dm_list() {
     let dm = me.dm(channel.get()).expect("the DM is open");
     assert_eq!(dm.peers[0].id, uid(21));
     assert_eq!(
-        &*dm.preview, "hi, stranger",
+        dm.preview.text(),
+        "hi, stranger",
         "the held message is the last line"
     );
 
@@ -416,7 +455,7 @@ async fn accepting_opens_the_dm_even_when_no_frame_follows() {
 
     let channel = me.h.accept_dm_request(me.sid, rid(r)).await.unwrap();
     assert_eq!(me.dm_ids(), vec![channel.get()]);
-    assert_eq!(&*me.dm(channel.get()).unwrap().preview, "hi, stranger");
+    assert_eq!(me.dm(channel.get()).unwrap().preview.text(), "hi, stranger");
     assert!(me.requests().is_empty());
     settle().await;
     assert_eq!(me.dm_ids(), vec![channel.get()]);

@@ -19,7 +19,7 @@ use owncord_proto::{
 use tokio::time::Instant;
 
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
-use crate::dm_requests::{RequestRead, RequestRow, RequestState};
+use crate::dm_requests::{InboxState, RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
@@ -956,8 +956,26 @@ impl DomainState {
 
     /// Starts a `GET /dm-requests` read (every connection: the frame is
     /// not replayed). It supersedes every read begun before it.
-    pub fn begin_request_read(&mut self) -> RequestRead {
-        self.requests.begin_read()
+    pub fn begin_request_read(&mut self) -> (RequestRead, Vec<DeltaKind>) {
+        let was = self.requests.inbox();
+        let read = self.requests.begin_read();
+        (read, self.inbox_delta(was))
+    }
+
+    /// The inbox read failed.
+    pub fn request_read_failed(&mut self, read: RequestRead) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
+        self.requests.read_failed(read);
+        self.inbox_delta(was)
+    }
+
+    fn inbox_delta(&self, was: InboxState) -> Vec<DeltaKind> {
+        let state = self.requests.inbox();
+        if state == was {
+            Vec::new()
+        } else {
+            vec![DeltaKind::DmInboxChanged { state }]
+        }
     }
 
     /// The inbox read finished: see [`RequestState::apply_list`].
@@ -966,8 +984,11 @@ impl DomainState {
         read: RequestRead,
         list: &DmRequestList,
     ) -> Vec<DeltaKind> {
+        let was = self.requests.inbox();
         let changed = self.requests.apply_list(read, &list.requests);
-        self.requests_delta(changed)
+        let mut out = self.requests_delta(changed);
+        out.extend(self.inbox_delta(was));
+        out
     }
 
     /// A `dm_request` frame.

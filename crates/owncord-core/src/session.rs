@@ -437,6 +437,8 @@ pub enum SessionCommand {
         /// The channel, DM or thread.
         channel: ChannelId,
     },
+    /// Reads the message requests again (Retry after a failed read).
+    ReadRequests,
     /// Asks the server for a sign of life now (the connection test).
     /// Answered when its next `pong` arrives; dropped unanswered while
     /// offline, when the connection drops, or past [`MAX_PINGS`] waiting.
@@ -610,6 +612,18 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// Pins or unpins a channel or DM in the viewer's sidebar. The new
+    /// list arrives as [`DeltaKind::SidebarPinsChanged`].
+    SetSidebarPin {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// The channel or DM.
+        channel: ChannelId,
+        /// Pin or unpin.
+        pinned: bool,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
     /// Read a page of `channel`'s threads (REST); they join the known set.
     LoadThreads {
         /// The parent channel.
@@ -656,6 +670,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Discard { .. } => "Discard",
             Self::MarkRead { .. } => "MarkRead",
             Self::Typing { .. } => "Typing",
+            Self::ReadRequests => "ReadRequests",
             Self::Ping { .. } => "Ping",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
@@ -681,6 +696,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::ThreadAct { .. } => "ThreadAct",
+            Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
         };
@@ -1083,7 +1099,7 @@ impl SessionHandle {
 pub enum GroupDmOp {
     /// `POST /dms/group`.
     Create {
-        /// 2 to 8 other users.
+        /// 2 to 9 other users.
         recipients: Vec<UserId>,
         /// The name, or `""`.
         name: String,
@@ -2681,6 +2697,7 @@ impl Task {
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
                 d.extend(server.apply_threads(r.capabilities.threads));
+                d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
                 // Here the viewer has the status of all their devices
@@ -3323,6 +3340,7 @@ impl Task {
                     self.typing_out.sent(channel, now);
                 }
             }
+            SessionCommand::ReadRequests => self.start_request_read(),
             SessionCommand::VoiceJoin {
                 request,
                 channel,
@@ -3422,6 +3440,12 @@ impl Task {
                 action,
                 reply,
             } => self.thread_act(live, request, action, reply),
+            SessionCommand::SetSidebarPin {
+                request,
+                channel,
+                pinned,
+                reply,
+            } => self.set_sidebar_pin(live, request, channel, pinned, reply),
             SessionCommand::LoadThreads {
                 channel,
                 query,

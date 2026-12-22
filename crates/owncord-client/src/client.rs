@@ -1288,6 +1288,18 @@ impl ClientHandle {
             .command(SessionCommand::Typing { channel })?)
     }
 
+    /// Reads `session`'s message requests again after a read that failed;
+    /// the deltas say how it went.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn read_requests(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ReadRequests)?)
+    }
+
     /// Marks `channels` as read without opening them (channels, DMs or
     /// threads); asked for while offline, the marks go out once connected.
     ///
@@ -1347,6 +1359,30 @@ impl ClientHandle {
             .command(SessionCommand::ThreadAct {
                 request: new_request_id(),
                 action,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
+    /// Pins or unpins a channel or DM in the viewer's sidebar. The receiver
+    /// answers once the server applied or refused it; the new list arrives
+    /// as `DeltaKind::SidebarPinsChanged`, before that answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::SetSidebarPin {
+                request: new_request_id(),
+                channel,
+                pinned,
                 reply,
             })?;
         Ok(rx)
@@ -1569,7 +1605,7 @@ impl ClientHandle {
         }
     }
 
-    /// Creates a group DM of the viewer and 2 to 8 `recipients` in `session`
+    /// Creates a group DM of the viewer and 2 to 9 `recipients` in `session`
     /// (`name` may be `""`). Answers the new group once the DM list holds
     /// it (a `DmsChanged` delta went out first).
     ///

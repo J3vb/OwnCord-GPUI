@@ -31,6 +31,7 @@ use crate::shape::Shapes;
 
 mod actions;
 mod groups;
+mod pins;
 mod populate;
 mod requests;
 mod rows;
@@ -201,6 +202,8 @@ struct State {
     next_request: i64,
     /// Inbox reads still to park on the hold.
     request_hold: u32,
+    /// How many of the next inbox reads fail.
+    request_fail: u32,
     /// Inbox reads parked on the hold now.
     request_parked: u32,
     /// Inbox reads so far.
@@ -235,6 +238,8 @@ struct State {
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
     follows: threads::Follows,
+    /// Sidebar pins per user.
+    pins: pins::Pins,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
@@ -339,6 +344,7 @@ impl FakeServer {
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
                     request_hold: 0,
+                    request_fail: 0,
                     request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),
@@ -359,6 +365,7 @@ impl FakeServer {
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
+                    pins: pins::Pins::default(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     population: populate::Population::default(),
@@ -1047,6 +1054,7 @@ impl State {
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
+            "sidebar_pin" => self.sidebar_pin(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),
@@ -1237,9 +1245,15 @@ impl State {
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }
+            self.resumed_pins(conn);
         } else {
             let patch = self.script.ready_patches.pop_front();
-            let ready = patched(self.ready(self.author(conn)), patch);
+            let viewer = self.author(conn);
+            let mut ready = self.ready(viewer);
+            if let Some(user) = viewer {
+                self.ready_pins(user, &mut ready);
+            }
+            let ready = patched(ready, patch);
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }

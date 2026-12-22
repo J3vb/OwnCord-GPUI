@@ -60,7 +60,7 @@ pub trait DmSource: Send + Sync + 'static {
     fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>>;
 
     /// `POST /api/v1/dms/group` (201): creates a group of the caller and
-    /// 2 to 8 `recipients`; `name` may be `""`. Answers the new group from
+    /// 2 to 9 `recipients`; `name` may be `""`. Answers the new group from
     /// the creator's seat.
     fn create_group(
         &self,

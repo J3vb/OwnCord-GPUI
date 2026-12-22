@@ -12,11 +12,11 @@ pub use owncord_core::threads::{
 };
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
-    DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
-    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
-    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, TerminalReason,
-    UnreadRow, VisiblePanes, WindowKey, rich_of,
+    DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, InboxState, ListeningActivity,
+    LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction,
+    ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow,
+    RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator,
+    TerminalReason, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
 pub use owncord_persist::AppPaths;

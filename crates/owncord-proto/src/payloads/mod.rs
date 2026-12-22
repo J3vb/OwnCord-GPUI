@@ -86,8 +86,9 @@ pub use rest::{
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{
-    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
-    SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
+    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk,
+    SidebarPins, SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji,
+    WireSticker,
 };
 pub use threads::{
     AUTO_ARCHIVE_MINUTES, MAX_THREAD_NAME_CHARS, ThreadChanged, ThreadCreate, ThreadCreateOk,

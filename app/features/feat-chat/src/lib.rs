@@ -154,6 +154,8 @@ pub trait ChatActions: 'static {
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Reads the message requests again after a read that failed.
+    fn read_requests(&self, session: SessionId, cx: &mut App);
     /// Marks `channels` as read without opening them (Mark as Read).
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
 
@@ -184,6 +186,16 @@ pub trait ChatActions: 'static {
         &self,
         session: SessionId,
         action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// Pins or unpins a channel or DM in the viewer's sidebar (D-370). The
+    /// new list arrives through the deltas; `None` when it was not sent.
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 

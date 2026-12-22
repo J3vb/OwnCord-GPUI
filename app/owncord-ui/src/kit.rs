@@ -377,6 +377,14 @@ impl TextField {
         Input::new(&self.state).id(id).large()
     }
 
+    /// The field of a list's search: a magnifier before the text.
+    pub fn render_search(&self, id: ElementId, cx: &App) -> impl IntoElement + use<> {
+        let muted = Theme::of(cx).colors.text_muted;
+        Input::new(&self.state)
+            .id(id)
+            .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
+    }
+
     /// A masked field with an eye button that shows the text.
     pub fn render_password(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large().mask_toggle()
@@ -861,7 +869,7 @@ impl Button {
     fn styled(b: KitButton, kind: ButtonKind) -> Self {
         let inner = match kind {
             ButtonKind::Primary => b.primary(),
-            ButtonKind::Secondary => b,
+            ButtonKind::Secondary => b.secondary(),
             ButtonKind::Danger => b.danger(),
             ButtonKind::Ghost => b.ghost(),
         };

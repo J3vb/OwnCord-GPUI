@@ -98,6 +98,12 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.mark_read(session, channels) {
@@ -156,6 +162,24 @@ impl ChatActions for ClientChat {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::warn!(error = %e, "thread action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "sidebar pin not sent");
                 return gpui::Task::ready(None);
             }
         };

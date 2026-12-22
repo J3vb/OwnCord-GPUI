@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{TestAppContext, px, size};
 use owncord_client::DmError;
-use owncord_client::types::{ChannelId, RequestRow, SessionId};
+use owncord_client::types::{ChannelId, ConnectionState, InboxState, RequestRow, SessionId};
 use owncord_viewmodel::{DirectTab, fixtures};
 
 use super::{DM, Rig, ch, open, session};
@@ -25,6 +25,9 @@ fn req(n: i64) -> Arc<RequestRow> {
         Some(&format!("hi {n}")),
     )
 }
+
+const HANDLED: &str =
+    "sender2's request was already handled, perhaps on another device. The list was refreshed.";
 
 impl Rig {
     /// Core's list of waiting requests, newest first.
@@ -51,6 +54,23 @@ impl Rig {
     fn count(&mut self) -> usize {
         self.shell
             .read_with(&self.vcx, |s, cx| s.dock().read(cx).requests_count(cx))
+    }
+
+    /// The tab's status line and the line about the last decision.
+    fn lines(&mut self) -> (Option<String>, Option<String>) {
+        self.shell
+            .read_with(&self.vcx, |s, cx| s.dock().read(cx).requests_lines(cx))
+    }
+
+    fn outcome(&mut self) -> Option<String> {
+        self.lines().1
+    }
+
+    fn set_inbox(&mut self, state: InboxState) {
+        let models = self.models.clone();
+        self.vcx
+            .update(|_, cx| fixtures::set_inbox(&models, session(), state, cx));
+        self.vcx.run_until_parked();
     }
 
     fn confirm_open(&mut self) -> bool {
@@ -225,17 +245,13 @@ fn a_refusal_shows_its_words(cx: &mut TestAppContext) {
     assert_eq!(r.decisions().len(), 2);
     assert!(r.rows()[0].error.is_none());
     r.answer_dismiss(Err(DmError::Stale));
-    assert_eq!(
-        r.rows()[0].error.as_deref(),
-        Some(
-            "sender2's request was already handled, perhaps on another device. The list was refreshed."
-        )
-    );
+    assert_eq!(r.outcome().as_deref(), Some(HANDLED));
+    assert!(r.rows()[0].error.is_none() && !r.rows()[0].busy);
 
     // An accept's refusal reads the same way.
-    r.click("request-accept-1");
+    r.click("request-accept-0");
     r.answer_accept(Err(DmError::Failed));
-    assert!(r.rows()[1].error.is_some() && !r.rows()[1].busy);
+    assert!(r.rows()[0].error.is_some() && !r.rows()[0].busy);
     assert_eq!(r.open_dm(), None, "a refused accept opens nothing");
 }
 
@@ -331,8 +347,9 @@ fn a_request_removed_by_a_frame_takes_its_confirm_and_row_state_with_it(cx: &mut
     assert_eq!(r.decisions(), [(2, Some(Dismissal::Ignore))]);
     r.set_requests(vec![fixtures::request(3, HELD + 3, 23, "sender3", None)]);
     assert_eq!(r.rows().len(), 1);
-    // Its late answer finds no row: nothing shows, nothing is sent.
+    // Its late answer finds no row: the line above the list says it.
     r.answer_dismiss(Err(DmError::Stale));
+    assert_eq!(r.outcome().as_deref(), Some(HANDLED));
     assert!(r.rows()[0].error.is_none() && !r.rows()[0].busy);
     assert_eq!(r.decisions().len(), 1);
     // The same request back (another frame): it is not busy, not failed.
@@ -346,4 +363,86 @@ fn a_request_removed_by_a_frame_takes_its_confirm_and_row_state_with_it(cx: &mut
         "{rows:?}"
     );
     assert_eq!(r.decisions().len(), 1);
+}
+
+/// The status line says why the list may be missing: it is being read, it
+/// could not be read (with Retry), or the server is away. An unread list
+/// never says that nothing waits.
+#[gpui::test]
+fn the_tab_says_where_its_list_stands(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_requests();
+    assert!(r.drawn("requests-empty") && !r.drawn("requests-status"));
+
+    r.set_inbox(InboxState::Reading);
+    assert_eq!(r.lines().0.as_deref(), Some("Loading message requests…"));
+    assert!(!r.drawn("requests-empty") && !r.drawn("requests-retry"));
+
+    r.set_inbox(InboxState::Failed);
+    assert_eq!(
+        r.lines().0.as_deref(),
+        Some(
+            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
+        )
+    );
+    assert!(!r.drawn("requests-empty"));
+    r.click("requests-retry");
+    assert_eq!(r.sent.14.get(), 1, "Retry reads the list again");
+    // What a frame brought shows under the line.
+    r.set_requests(vec![req(1)]);
+    assert!(r.drawn("request-row-0") && r.drawn("requests-status"));
+
+    // Away: no Retry, a reconnect reads the list by itself.
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.set_state(session(), &ConnectionState::ServerBusy);
+            cx.notify();
+        });
+    });
+    r.vcx.run_until_parked();
+    assert_eq!(
+        r.lines().0.as_deref(),
+        Some("Reconnecting. This list may be out of date.")
+    );
+    assert!(!r.drawn("requests-retry"));
+}
+
+/// A decision that went through says so above the list, although its row is
+/// gone by then; the next decision, or closing the panel, takes the line
+/// away.
+#[gpui::test]
+fn a_decision_says_what_it_did(cx: &mut TestAppContext) {
+    let table = [
+        ("request-ignore-0", false, "Ignored sender2's request."),
+        ("request-delete-0", true, "Deleted sender2's request."),
+        (
+            "request-block-0",
+            true,
+            "Blocked sender2 and removed their request.",
+        ),
+    ];
+    for (button, asks, words) in table {
+        let mut r = open(cx, size(px(1280.), px(720.)), 1);
+        r.set_requests(vec![req(2), req(1)]);
+        r.open_requests();
+        r.click(button);
+        if asks {
+            r.click("request-dialog-confirm");
+        }
+        assert_eq!(r.outcome(), None, "nothing before the answer");
+        r.set_requests(vec![req(1)]);
+        r.answer_dismiss(Ok(()));
+        assert_eq!(r.outcome().as_deref(), Some(words));
+        assert!(r.drawn("requests-outcome"));
+
+        r.click("request-ignore-0");
+        assert_eq!(r.outcome(), None, "the next decision clears it");
+        r.answer_dismiss(Ok(()));
+        assert!(r.outcome().is_some());
+        r.click("direct-button");
+        r.open_requests();
+        assert_eq!(r.outcome(), None, "and so does closing the panel");
+    }
 }

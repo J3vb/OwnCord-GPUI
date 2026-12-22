@@ -1379,6 +1379,15 @@ mod tests {
         ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
             gpui::Task::ready(None)
         }
+        fn set_sidebar_pin(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: bool,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
+        }
         fn load_reaction_users(
             &self,
             _: SessionId,
@@ -1420,6 +1429,7 @@ mod tests {
         ) {
         }
         fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn read_requests(&self, _: SessionId, _: &mut gpui::App) {}
         fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
         fn message_action(
             &self,

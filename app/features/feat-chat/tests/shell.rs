@@ -145,6 +145,15 @@ impl ChatActions for Chat {
             outcome.unwrap_or(owncord_client::types::ActionOutcome::Done),
         ))
     }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
     fn load_reaction_users(
         &self,
         _: SessionId,
@@ -165,6 +174,7 @@ impl ChatActions for Chat {
         self.0.11.set(self.0.11.get() + 1);
         gpui::Task::ready(Some(self.0.10.borrow().clone()))
     }
+    fn read_requests(&self, _: SessionId, _: &mut App) {}
     fn message_action(
         &self,
         _: SessionId,

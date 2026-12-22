@@ -625,6 +625,45 @@ pub(crate) fn start_view(
     }
 }
 
+/// "#", a channel's name and its topic.
+fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) -> Vec<AnyElement> {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let mut parts = vec![
+        div()
+            .text_color(c.channel_icon)
+            .text_size(t.text.xl)
+            .child("#")
+            .into_any_element(),
+        div()
+            .debug_selector(|| "main-title".into())
+            .font_weight(FontWeight::BOLD)
+            .text_size(t.text.lg)
+            .text_color(c.header_primary)
+            .child(name)
+            .into_any_element(),
+    ];
+    if let Some(topic) = topic {
+        parts.push(
+            div()
+                .w(px(1.))
+                .h(px(24.))
+                .mx(t.space.s2)
+                .bg(c.border)
+                .into_any_element(),
+        );
+        parts.push(
+            div()
+                .truncate()
+                .text_size(t.text.md)
+                .text_color(c.text_muted)
+                .child(topic)
+                .into_any_element(),
+        );
+    }
+    parts
+}
+
 /// The main pane card.
 pub fn main_pane(
     shell: &ServerShell,
@@ -636,20 +675,20 @@ pub fn main_pane(
     let channel = shell
         .open_channel()
         .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned());
-    // A DM moved to the main pane is no channel of the tree: it shows the
-    // conversation's title with an "@".
-    let dm = shell.open_dm_title(cx);
-    let (name, topic): (SharedString, Option<SharedString>) = match (&dm, channel) {
-        (Some(title), _) => (title.clone(), None),
-        (None, Some(ch)) => (
-            ch.name.to_string().into(),
-            ch.topic
-                .as_ref()
-                .filter(|t| !t.is_empty())
-                .map(|t| t.to_string().into()),
-        ),
-        (None, None) => (SharedString::default(), None),
-    };
+    // A DM moved to the main pane is no channel of the tree.
+    let dm = shell
+        .dm_heading(cx)
+        .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
+    let (name, topic): (SharedString, Option<SharedString>) =
+        channel.map_or_else(Default::default, |ch| {
+            (
+                ch.name.to_string().into(),
+                ch.topic
+                    .as_ref()
+                    .filter(|t| !t.is_empty())
+                    .map(|t| t.to_string().into()),
+            )
+        });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
@@ -680,29 +719,9 @@ pub fn main_pane(
                 .gap(t.space.s2)
                 .border_b_1()
                 .border_color(c.border)
-                .child(
-                    div()
-                        .text_color(c.channel_icon)
-                        .text_size(t.text.xl)
-                        .child(if dm.is_some() { "@" } else { "#" }),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "main-title".into())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(t.text.lg)
-                        .text_color(c.header_primary)
-                        .child(name),
-                )
-                .when_some(topic, |d, topic| {
-                    d.child(div().w(px(1.)).h(px(24.)).mx(t.space.s2).bg(c.border))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(t.text.md)
-                                .text_color(c.text_muted)
-                                .child(topic),
-                        )
+                .map(|d| match dm {
+                    Some(heading) => d.child(heading),
+                    None => d.children(channel_heading(name, topic, cx)),
                 }),
         )
         .child(messages)

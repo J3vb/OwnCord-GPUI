@@ -165,7 +165,7 @@ pub struct OpenDmReply {
     pub created: bool,
 }
 
-/// `POST /api/v1/dms/group` request body (2 to 8 other users).
+/// `POST /api/v1/dms/group` request body (2 to 9 other users).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreateGroupDmRequest {
     /// The other members.

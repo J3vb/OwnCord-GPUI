@@ -7,7 +7,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use feat_chat::{
@@ -45,8 +45,15 @@ struct Sent(
     RefCell<Vec<RequestAccepted>>,
     /// The answers of the other decisions, still to be given (oldest first).
     RefCell<Vec<DmDone>>,
+    /// The sidebar pins asked for, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// The voice channels asked to join.
+    RefCell<Vec<ChannelId>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// How often the message requests were asked for again.
+    Cell<u32>,
     /// Draft texts handed over to keep, in order.
     RefCell<Vec<(ChannelId, String)>>,
     /// Marks as read, in order.
@@ -81,7 +88,9 @@ impl ChatActions for Chat {
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.12.borrow_mut().push(channel);
+    }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
@@ -110,6 +119,16 @@ impl ChatActions for Chat {
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         gpui::Task::ready(None)
+    }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.10.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
@@ -150,13 +169,16 @@ impl ChatActions for Chat {
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
-        self.0.11.borrow_mut().push((channel, draft.text));
+        self.0.15.borrow_mut().push((channel, draft.text));
     }
     fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
-        self.0.12.borrow_mut().push(channels);
+        self.0.16.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
-        self.0.10.borrow_mut().push(channel);
+        self.0.13.borrow_mut().push(channel);
+    }
+    fn read_requests(&self, _: SessionId, _: &mut App) {
+        self.0.14.set(self.0.14.get() + 1);
     }
     fn message_action(
         &self,
@@ -382,7 +404,7 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
     // The popup's composer has the focus and sends to its DM.
     r.vcx.simulate_input("hi there");
-    let typed = r.sent.10.borrow().clone();
+    let typed = r.sent.13.borrow().clone();
     assert!(typed.len() == 8 && typed.iter().all(|c| *c == ch(DM)));
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(
@@ -607,12 +629,12 @@ fn the_popup_keeps_its_draft_until_the_send(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.open_tab(0);
     r.vcx.simulate_input("yo");
-    let last = |r: &Rig| r.sent.11.borrow().last().cloned();
+    let last = |r: &Rig| r.sent.15.borrow().last().cloned();
     assert_eq!(last(&r), Some((ch(DM), "yo".to_owned())));
-    let handed = r.sent.11.borrow().len();
+    let handed = r.sent.15.borrow().len();
     r.click("dm-popup-minimise");
     r.click("dm-tab-0");
-    assert_eq!(r.sent.11.borrow().len(), handed, "a restore is no edit");
+    assert_eq!(r.sent.15.borrow().len(), handed, "a restore is no edit");
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(last(&r), Some((ch(DM), String::new())));
 }
@@ -785,7 +807,7 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(320.), px(420.)));
+    assert_eq!((panel.size.width, panel.size.height), (px(380.), px(420.)));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).
@@ -920,9 +942,12 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/chats.rs"]
+mod chats;
 #[path = "direct/groups.rs"]
 mod groups;
-
+#[path = "direct/heading.rs"]
+mod heading;
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]

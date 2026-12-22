@@ -718,6 +718,27 @@ fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
     assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
 }
 
+/// A blocked person's username stands beside a nickname, and only then; the
+/// one who left the server has neither.
+#[gpui::test]
+fn a_blocked_user_shows_the_username_behind_a_nickname(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    let member = |id: i64, name: &str| MemberRow::new(UserId::new(id).unwrap(), name);
+    own_row_changes(
+        &mut vcx,
+        &models,
+        member(2, "red_fox").with_display_name(Some("Red")),
+    );
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    let names = vcx.update(|_, cx| view.read(cx).blocked_names(cx));
+    assert_eq!(names[0], ("Red".into(), Some("@red_fox".into())));
+    assert_eq!(names[1].1, None, "nobody with this id on the server");
+
+    own_row_changes(&mut vcx, &models, member(2, "red_fox"));
+    let names = vcx.update(|_, cx| view.read(cx).blocked_names(cx));
+    assert_eq!(names[0], ("red_fox".into(), None));
+}
+
 #[gpui::test]
 fn a_reply_from_an_earlier_visit_is_dropped(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
