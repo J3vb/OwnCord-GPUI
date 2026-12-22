@@ -3186,6 +3186,120 @@ fn a_click_keeps_the_jump_search_over_open_results(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "gen");
 }
 
+fn filter_rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.read_entity(shell, |s, _| s.filter_rows())
+        .unwrap_or_default()
+}
+
+fn field(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(shell, |s, cx| s.search_text(cx))
+        .to_string()
+}
+
+/// An input method that starts composing while the list shows keeps its keys:
+/// Tab and the arrows do not reach the list.
+#[gpui::test]
+fn the_filter_list_leaves_a_composition_alone(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("in:gen");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "filter-list");
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.search_field().simulate_preedit("か", 1, window, cx);
+        });
+    });
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    let pick = vcx.read_entity(&shell, |s, _| s.filter_pick());
+    assert_eq!(pick, Some(0), "the pick did not move");
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(field(&shell, &mut vcx), "in:genか", "nothing completed");
+}
+
+/// UI-33: the list under the field offers what fits the filter being typed;
+/// Tab completes it, Enter searches and closes the list.
+#[gpui::test]
+fn the_filter_list_completes_what_is_typed(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "filter-list");
+    assert_eq!(filter_rows(&shell, &mut vcx).len(), 8, "the filter words");
+
+    vcx.simulate_input("lobby in:gen");
+    vcx.run_until_parked();
+    assert_eq!(filter_rows(&shell, &mut vcx)[0], "lobby in:general ");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "lobby in:general ");
+    assert!(searches(&sent).is_empty(), "Tab does not search");
+
+    // Down and Up move the pick, around the ends too.
+    vcx.simulate_keystrokes("down down up up up tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "lobby in:general pinned:");
+    vcx.simulate_keystrokes("tab enter");
+    vcx.run_until_parked();
+    assert_eq!(searches(&sent)[0].query, "lobby in:general pinned:true");
+    assert!(vcx.debug_bounds("filter-list").is_none());
+    assert_eq!(hit_ids(&shell, &mut vcx).len(), 3);
+
+    // The keys belong to the results now.
+    vcx.simulate_keystrokes("down");
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(1));
+}
+
+/// A click completes a row at the caret and keeps the words after it; a
+/// caret that moved since the list was drawn types nothing.
+#[gpui::test]
+fn a_clicked_filter_row_lands_at_the_caret(cx: &mut TestAppContext) {
+    let (shell, _sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("has:");
+    vcx.run_until_parked();
+    let list = bounds(&mut vcx, "filter-list");
+    let row = bounds(&mut vcx, "filter-row-1");
+    assert!(row.left() >= list.left() && row.right() <= list.right());
+    click(&mut vcx, "filter-row-1");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image ");
+
+    vcx.simulate_input("fr");
+    vcx.simulate_keystrokes("left");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image fr", "the caret moved");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image from:r");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("filter-list").is_none());
+}
+
+/// The jump search has no filter list, and a small window still shows the
+/// whole of it.
+#[gpui::test]
+fn the_filter_list_fits_a_small_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx) = open(cx, size(px(640.), px(480.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("from:");
+    vcx.run_until_parked();
+    let list = bounds(&mut vcx, "filter-list");
+    assert!(
+        list.left() >= px(0.) && list.right() <= px(640.) && list.bottom() <= px(480.),
+        "{list:?}"
+    );
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("from:");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("filter-list").is_none());
+}
+
 /// A click into the field keeps the words of a message search, while they
 /// are typed and while their results are open.
 #[gpui::test]
