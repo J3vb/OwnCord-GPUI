@@ -130,6 +130,13 @@ pub enum ConnectionState {
     },
     /// `SERVER_BUSY`: waiting silently.
     ServerBusy,
+    /// The server answered, but this build could not read what it sent at
+    /// sign-in (`auth_ok` or `ready`), so there is nothing to show. Waiting
+    /// before the next dial, which asks for the full state again.
+    Unreadable {
+        /// When the next dial starts.
+        retry_at: std::time::Instant,
+    },
     /// `server_restart` announced the drop in this many seconds.
     RestartCountdown {
         /// Seconds announced.
@@ -596,7 +603,8 @@ pub struct SessionCounters {
     pub duplicates: AtomicU64,
     /// Frames of a type this build does not know.
     pub unknown_types: AtomicU64,
-    /// Known sequenced frames that failed typed decode.
+    /// Known frames, and entries of `ready` and `channel_activity`, that
+    /// failed typed decode.
     pub decode_failures: AtomicU64,
     /// Attempts ended because the reducer queue was full.
     pub reader_overflows: AtomicU64,
@@ -1101,6 +1109,8 @@ enum Wait {
     Restart(Instant),
     /// `SERVER_BUSY`: wait at least this long.
     Busy(Duration),
+    /// The sign-in frames could not be read; may be cut short like `For`.
+    Unreadable(Duration),
 }
 
 enum AttemptEnd {
@@ -1111,6 +1121,8 @@ enum AttemptEnd {
     Busy(Duration),
     /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
     GapResume,
+    /// `auth_ok` or `ready` did not decode: the connection is of no use.
+    Unreadable,
     /// A terminal outcome.
     Terminal(TerminalReason),
     /// Teardown began: the writer is kept for the final frames.
@@ -1187,6 +1199,9 @@ struct AttemptCtx {
     last_tick: Instant,
     last_tick_wall: u64,
     expect_ready: bool,
+    /// `auth_ok` named a replay source this build does not know: a `ready`
+    /// that comes anyway starts a new seq epoch.
+    source_unknown: bool,
 }
 
 struct RestartPlan {
@@ -1623,6 +1638,10 @@ impl Task {
                             Wait::Now
                         }
                         AttemptEnd::Busy(d) => Wait::Busy(d),
+                        AttemptEnd::Unreadable => {
+                            // Never a healthy connection: the wait grows.
+                            Wait::Unreadable(self.backoff.fail(&mut self.rng))
+                        }
                         AttemptEnd::GapResume => Wait::Now,
                         AttemptEnd::Dropped { healthy } => self.after_drop(healthy),
                         AttemptEnd::Stopped => Wait::Now,
@@ -1670,6 +1689,13 @@ impl Task {
             Wait::Busy(d) => {
                 self.set_state(ConnectionState::ServerBusy);
                 (Instant::now() + d, false)
+            }
+            Wait::Unreadable(d) => {
+                let until = Instant::now() + d;
+                self.set_state(ConnectionState::Unreadable {
+                    retry_at: until.into_std(),
+                });
+                (until, true)
             }
             Wait::Restart(at) => {
                 self.set_state(ConnectionState::Reconnecting {
@@ -1755,6 +1781,7 @@ impl Task {
             last_tick: now,
             last_tick_wall: self.clock.now_ms(),
             expect_ready: false,
+            source_unknown: false,
         };
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
@@ -2178,7 +2205,10 @@ impl Task {
                     self.on_auth_ok(&ok, live, ctx);
                     None
                 }
-                Err(_) => Some(AttemptEnd::Dropped { healthy: None }),
+                Err(_) => {
+                    bump(&self.counters.decode_failures);
+                    Some(AttemptEnd::Unreadable)
+                }
             },
             Some(ServerMsgType::AuthError) => {
                 let err = env.decode::<AuthError>().ok();
@@ -2238,14 +2268,15 @@ impl Task {
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
-            // A new seq epoch: watermark 0, duplicate filter cleared. Only a
-            // full resync settles an owed `full_state`; a replay leaves it
-            // owed for the next auth.
+            // A new seq epoch: watermark 0, duplicate filter cleared.
             self.seq.new_epoch();
-            self.full_state_owed = false;
         }
+        // Only a `ready` that was read settles an owed `full_state`; a
+        // replay leaves it owed for the next auth.
+        self.full_state_owed |= ctx.expect_ready;
         self.set_state(ConnectionState::Connected { attempt: live.id });
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
@@ -2314,6 +2345,14 @@ impl Task {
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {
+                if std::mem::take(&mut ctx.source_unknown) {
+                    self.seq.new_epoch();
+                    ctx.expect_ready = true;
+                }
+                self.full_state_owed = false;
+                self.counters
+                    .decode_failures
+                    .fetch_add(u64::from(r.skipped()), Ordering::Relaxed);
                 let offset = r.server_time_ms.and_then(|t| {
                     i64::try_from(self.clock.now_ms())
                         .ok()
@@ -2351,7 +2390,7 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.clone(),
+                        roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
                     });
                 }
@@ -2395,6 +2434,9 @@ impl Task {
                 }
             }),
             ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
+                self.counters
+                    .decode_failures
+                    .fetch_add(u64::from(a.channels.skipped()), Ordering::Relaxed);
                 // Judged before the counters take the entries in: an entry
                 // at or below the channel's newest known message was seen.
                 let domain = &self.domain;
@@ -2646,6 +2688,12 @@ impl Task {
             // A known frame that fails typed decode: its seq is consumed by
             // the caller, full state is owed, and a gap resume is armed.
             bump(&self.counters.decode_failures);
+            if kind == ServerMsgType::Ready {
+                // Sent once and without a `seq`: nothing would bring it
+                // again on this socket.
+                self.full_state_owed = true;
+                return Some(AttemptEnd::Unreadable);
+            }
             if env.seq.is_some() {
                 self.full_state_owed = true;
                 self.arm_gap(ctx);

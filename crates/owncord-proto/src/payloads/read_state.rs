@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ClientPayload, ServerPayload};
+use super::{ClientPayload, Entries, ServerPayload};
 use crate::ids::{ChannelId, MessageId, UserId};
 use crate::{ClientMsgType, ServerMsgType};
 
@@ -73,8 +73,10 @@ pub struct ActivityEntry {
     pub channel_id: ChannelId,
     /// The message.
     pub message_id: MessageId,
-    /// Its author.
-    pub author_id: UserId,
+    /// Its author. Absent for an NSFW channel the reader has not
+    /// acknowledged.
+    #[serde(default)]
+    pub author_id: Option<UserId>,
     /// It names the reader with `@user`.
     pub mentions_you: bool,
     /// It pinged the reader with `@everyone`, or `@here` while present.
@@ -86,7 +88,7 @@ pub struct ActivityEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ChannelActivity {
     /// The entries, ascending `message_id` per channel.
-    pub channels: Vec<ActivityEntry>,
+    pub channels: Entries<ActivityEntry>,
 }
 
 impl ServerPayload for ChannelActivity {
@@ -113,6 +115,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(v, json!({"channel_id": 5, "message_id": 812}));
+    }
+
+    /// An NSFW channel the reader has not acknowledged names no author; the
+    /// other channels of the frame stay readable whatever it holds.
+    #[test]
+    fn activity_without_an_author_keeps_the_frame() {
+        let a: ChannelActivity = serde_json::from_value(json!({"channels": [
+            {"channel_id": 5, "message_id": 9, "author_id": 2,
+             "mentions_you": false, "mentions_everyone": false},
+            {"channel_id": 6, "message_id": 10, "mentions_you": true, "mentions_everyone": false},
+            {"channel_id": "x"}
+        ]}))
+        .unwrap();
+        assert_eq!((a.channels.len(), a.channels.skipped()), (2, 1));
+        assert_eq!(a.channels[0].author_id, UserId::new(2));
+        assert_eq!(a.channels[1].author_id, None);
+        assert!(a.channels[1].mentions_you);
     }
 
     #[test]

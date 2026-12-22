@@ -1,0 +1,1027 @@
+{
+  "GET auth/me": {
+    "": {
+      "about": "null",
+      "banner": "null",
+      "banner_color": "null",
+      "created_at": "stored time",
+      "custom_status": "null",
+      "custom_status_expires_at": "null",
+      "display_name": "null",
+      "id": "number",
+      "role_id": "number",
+      "status": "string",
+      "totp_enabled": "bool",
+      "username": "string"
+    }
+  },
+  "GET dm-requests": {
+    "": {
+      "requests": "list"
+    },
+    "requests[]": {
+      "channel_id": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "preview": "object",
+      "sender": "object"
+    },
+    "requests[].preview": {
+      "content": "string",
+      "message_id": "number",
+      "timestamp": "stored time"
+    },
+    "requests[].sender": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "GET dms": {
+    "": {
+      "dm_channels": "list"
+    },
+    "dm_channels[]": {
+      "channel_id": "number",
+      "icon": "string",
+      "is_group": "bool",
+      "last_message": "string",
+      "last_message_at": "stored time|string",
+      "last_message_id": "null|number",
+      "last_read_message_id": "number",
+      "mention_count": "number",
+      "name": "string",
+      "owner_id": "absent|number",
+      "recipient": "object",
+      "recipients": "list",
+      "unread_count": "number"
+    },
+    "dm_channels[].recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "dm_channels[].recipients[]": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    }
+  },
+  "GET messages": {
+    "": {
+      "has_more": "bool",
+      "messages": "list"
+    },
+    "messages[]": {
+      "attachments": "list",
+      "channel_id": "number",
+      "content": "string",
+      "deleted": "bool",
+      "edited_at": "null|stored time",
+      "group_event": "absent|object",
+      "id": "number",
+      "kind": "absent|string",
+      "mention_roles": "list",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "pinned": "bool",
+      "reactions": "list",
+      "referenced_message": "null|object",
+      "reply_to": "null|number",
+      "thread": "absent|object",
+      "timestamp": "stored time",
+      "user": "object"
+    },
+    "messages[].attachments[]": {
+      "filename": "string",
+      "id": "string",
+      "mime": "string",
+      "size": "number",
+      "url": "string"
+    },
+    "messages[].group_event": {
+      "name": "absent|string",
+      "target_user_id": "absent|number"
+    },
+    "messages[].mentions[]": {
+      "*": "number"
+    },
+    "messages[].reactions[]": {
+      "count": "number",
+      "emoji": "string",
+      "me": "bool"
+    },
+    "messages[].referenced_message": {
+      "content": "string",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "user": "null|object"
+    },
+    "messages[].referenced_message.user": {
+      "id": "number",
+      "username": "string"
+    },
+    "messages[].thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    },
+    "messages[].user": {
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "GET pins": {
+    "": {
+      "has_more": "bool",
+      "messages": "list"
+    },
+    "messages[]": {
+      "attachments": "list",
+      "channel_id": "number",
+      "content": "string",
+      "deleted": "bool",
+      "edited_at": "stored time",
+      "id": "number",
+      "mention_roles": "list",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "pinned": "bool",
+      "reactions": "list",
+      "referenced_message": "null",
+      "reply_to": "null",
+      "thread": "object",
+      "timestamp": "stored time",
+      "user": "object"
+    },
+    "messages[].mentions[]": {
+      "*": "number"
+    },
+    "messages[].reactions[]": {
+      "count": "number",
+      "emoji": "string",
+      "me": "bool"
+    },
+    "messages[].thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    },
+    "messages[].user": {
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "GET reaction users": {
+    "": {
+      "users": "list"
+    },
+    "users[]": {
+      "avatar": "string",
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "GET search": {
+    "": {
+      "next_before": "null",
+      "results": "list"
+    },
+    "results[]": {
+      "channel_id": "number",
+      "channel_name": "string",
+      "content": "string",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "message_id": "number",
+      "timestamp": "stored time",
+      "user": "object"
+    },
+    "results[].mentions[]": {
+      "*": "number"
+    },
+    "results[].user": {
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "GET thread": {
+    "": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    }
+  },
+  "GET threads": {
+    "": {
+      "has_more": "bool",
+      "next_before": "string",
+      "threads": "list"
+    },
+    "threads[]": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    }
+  },
+  "PATCH admin channels": {
+    "": {
+      "afk": "bool",
+      "archived": "bool",
+      "category": "string",
+      "category_id": "number",
+      "category_position": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "join_to_create": "bool",
+      "name": "string",
+      "nsfw": "bool",
+      "password_protected": "bool",
+      "position": "number",
+      "slow_mode": "number",
+      "temp_owner_id": "number",
+      "temp_room": "bool",
+      "topic": "string",
+      "type": "string",
+      "voice_max_users": "number",
+      "voice_max_video": "number"
+    }
+  },
+  "PATCH dms": {
+    "": {
+      "channel_id": "number",
+      "icon": "string",
+      "is_group": "bool",
+      "last_message": "string",
+      "last_message_at": "string",
+      "last_message_id": "null",
+      "mention_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "recipient": "object",
+      "recipients": "list",
+      "unread_count": "number"
+    },
+    "recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "recipients[]": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    }
+  },
+  "POST admin channels": {
+    "": {
+      "afk": "bool",
+      "archived": "bool",
+      "category": "string",
+      "category_id": "number",
+      "category_position": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "join_to_create": "bool",
+      "name": "string",
+      "nsfw": "bool",
+      "password_protected": "bool",
+      "position": "number",
+      "slow_mode": "number",
+      "temp_owner_id": "number",
+      "temp_room": "bool",
+      "topic": "string",
+      "type": "string",
+      "voice_max_users": "number",
+      "voice_max_video": "number"
+    }
+  },
+  "POST dm-requests": {
+    "": {
+      "decided_at": "stored time",
+      "id": "number",
+      "state": "string"
+    }
+  },
+  "POST dms": {
+    "": {
+      "channel_id": "number",
+      "created": "bool",
+      "recipient": "object"
+    },
+    "recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    }
+  },
+  "POST dms/group": {
+    "": {
+      "channel_id": "number",
+      "icon": "string",
+      "is_group": "bool",
+      "last_message": "string",
+      "last_message_at": "string",
+      "last_message_id": "null",
+      "mention_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "recipient": "object",
+      "recipients": "list",
+      "unread_count": "number"
+    },
+    "recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "recipients[]": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    }
+  },
+  "POST uploads": {
+    "": {
+      "filename": "string",
+      "id": "string",
+      "mime": "string",
+      "size": "number",
+      "url": "string"
+    }
+  },
+  "auth_ok": {
+    "": {
+      "game_activity_policy": "object",
+      "motd": "string",
+      "notification_default": "object",
+      "replay_source": "string",
+      "server_name": "string",
+      "server_settings": "object",
+      "upload_policy": "object",
+      "user": "object",
+      "video_bitrate_cap": "object",
+      "voice_text_chat": "object"
+    },
+    "game_activity_policy": {
+      "enabled": "bool"
+    },
+    "notification_default": {
+      "level": "string"
+    },
+    "server_settings": {
+      "default_notification_level": "string",
+      "game_activity_enabled": "bool",
+      "voice_max_video_kbps": "number",
+      "voice_text_chat_enabled": "bool",
+      "voice_video_fec_enabled": "bool"
+    },
+    "upload_policy": {
+      "blocked_extensions": "list",
+      "max_upload_bytes": "number",
+      "staged_lifetime_seconds": "number",
+      "thumbnails": "bool"
+    },
+    "upload_policy.blocked_extensions[]": {
+      "*": "string"
+    },
+    "user": {
+      "about": "null",
+      "avatar": "null",
+      "banner": "null",
+      "banner_color": "null",
+      "custom_status": "null",
+      "custom_status_expires_at": "null",
+      "display_name": "null",
+      "id": "number",
+      "role": "string",
+      "role_ids": "list",
+      "status": "string",
+      "username": "string"
+    },
+    "user.role_ids[]": {
+      "*": "number"
+    },
+    "video_bitrate_cap": {
+      "max_video_bitrate": "number"
+    },
+    "voice_text_chat": {
+      "enabled": "bool"
+    }
+  },
+  "channel_activity": {
+    "": {
+      "channels": "list"
+    },
+    "channels[]": {
+      "author_id": "absent|number",
+      "channel_id": "number",
+      "mentions_everyone": "bool",
+      "mentions_you": "bool",
+      "message_id": "number"
+    }
+  },
+  "channel_create": {
+    "": {
+      "afk": "bool",
+      "can_attach": "bool",
+      "can_bypass_slow_mode": "bool",
+      "can_delete_others": "bool",
+      "can_moderate_voice": "bool",
+      "can_move_voice": "bool",
+      "can_pin": "bool",
+      "can_react": "bool",
+      "can_send": "bool",
+      "category": "string",
+      "category_id": "number",
+      "category_position": "number",
+      "id": "number",
+      "join_to_create": "bool",
+      "name": "string",
+      "nsfw": "bool",
+      "password_protected": "bool",
+      "position": "number",
+      "private": "bool",
+      "slow_mode": "number",
+      "temp_owner_id": "number",
+      "temp_room": "bool",
+      "topic": "string",
+      "type": "string",
+      "voice_max_users": "number",
+      "voice_max_video": "number"
+    }
+  },
+  "channel_update": {
+    "": {
+      "afk": "bool",
+      "category": "string",
+      "category_id": "number",
+      "category_position": "number",
+      "id": "number",
+      "join_to_create": "bool",
+      "name": "string",
+      "nsfw": "bool",
+      "password_protected": "bool",
+      "position": "number",
+      "private": "bool",
+      "slow_mode": "number",
+      "temp_owner_id": "number",
+      "temp_room": "bool",
+      "topic": "string",
+      "type": "string",
+      "voice_max_users": "number",
+      "voice_max_video": "number"
+    }
+  },
+  "chat_deleted": {
+    "": {
+      "channel_id": "number",
+      "message_id": "number"
+    }
+  },
+  "chat_edited": {
+    "": {
+      "channel_id": "number",
+      "content": "string",
+      "edited_at": "stored time",
+      "mention_roles": "list",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "mentions_here": "bool",
+      "message_id": "number"
+    },
+    "mentions[]": {
+      "*": "number"
+    }
+  },
+  "chat_message": {
+    "": {
+      "attachments": "list",
+      "channel_id": "number",
+      "client_message_id": "absent|string",
+      "content": "string",
+      "group_event": "absent|object",
+      "id": "number",
+      "kind": "absent|string",
+      "mention_roles": "list",
+      "mentions": "list",
+      "mentions_everyone": "bool",
+      "mentions_here": "bool",
+      "pinned": "bool",
+      "reactions": "list",
+      "referenced_message": "null|object",
+      "reply_to": "null|number",
+      "timestamp": "stored time",
+      "user": "object"
+    },
+    "attachments[]": {
+      "filename": "string",
+      "id": "string",
+      "mime": "string",
+      "size": "number",
+      "url": "string"
+    },
+    "group_event": {
+      "name": "absent|string",
+      "target_user_id": "absent|number"
+    },
+    "mentions[]": {
+      "*": "number"
+    },
+    "referenced_message": {
+      "content": "string",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "user": "object"
+    },
+    "referenced_message.user": {
+      "id": "number",
+      "username": "string"
+    },
+    "user": {
+      "avatar": "null",
+      "id": "number",
+      "role": "string",
+      "username": "string"
+    }
+  },
+  "chat_pinned": {
+    "": {
+      "channel_id": "number",
+      "message_id": "number",
+      "pinned": "bool"
+    }
+  },
+  "chat_send_ok": {
+    "": {
+      "client_message_id": "absent|string",
+      "deduplicated": "absent|bool",
+      "message_id": "number",
+      "timestamp": "stored time"
+    }
+  },
+  "dm_channel_close": {
+    "": {
+      "channel_id": "number"
+    }
+  },
+  "dm_channel_open": {
+    "": {
+      "channel_id": "number",
+      "icon": "string",
+      "is_group": "bool",
+      "last_message": "string",
+      "last_message_at": "string",
+      "last_message_id": "null",
+      "mention_count": "number",
+      "name": "string",
+      "owner_id": "absent|number",
+      "recipient": "object",
+      "recipients": "list",
+      "unread_count": "number"
+    },
+    "recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "recipients[]": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    }
+  },
+  "dm_request": {
+    "": {
+      "channel_id": "number",
+      "created_at": "stored time",
+      "decided_at": "null|stored time",
+      "id": "number",
+      "preview": "null|object",
+      "sender": "object",
+      "state": "string"
+    },
+    "preview": {
+      "content": "string",
+      "message_id": "number",
+      "timestamp": "stored time"
+    },
+    "sender": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "username": "string"
+    }
+  },
+  "error": {
+    "": {
+      "code": "string",
+      "message": "string",
+      "thread_id": "absent|number"
+    }
+  },
+  "member_join": {
+    "": {
+      "status": "string",
+      "user": "object"
+    },
+    "user": {
+      "about": "null",
+      "avatar": "null",
+      "created_at": "rfc3339 time",
+      "id": "number",
+      "role": "string",
+      "role_ids": "list",
+      "username": "string"
+    },
+    "user.role_ids[]": {
+      "*": "number"
+    }
+  },
+  "mention_count": {
+    "": {
+      "channel_id": "number",
+      "count": "number"
+    }
+  },
+  "nsfw_ack": {
+    "": {
+      "acknowledged": "bool",
+      "channel_id": "number"
+    }
+  },
+  "pong": {},
+  "presence_batch": {
+    "": {
+      "updates": "list"
+    },
+    "updates[]": {
+      "activity": "null",
+      "custom_status": "null",
+      "listening": "null",
+      "status": "string",
+      "user_id": "number"
+    }
+  },
+  "reaction_update": {
+    "": {
+      "action": "string",
+      "channel_id": "number",
+      "emoji": "string",
+      "message_id": "number",
+      "user_id": "number"
+    }
+  },
+  "read_state": {
+    "": {
+      "channel_id": "number",
+      "last_read_message_id": "number",
+      "mention_count": "number",
+      "unread_count": "number"
+    }
+  },
+  "ready": {
+    "": {
+      "activities": "list",
+      "capabilities": "object",
+      "categories": "absent|list",
+      "channels": "list",
+      "dm_channels": "list",
+      "listening": "list",
+      "member_timeouts": "list",
+      "members": "list",
+      "motd": "string",
+      "notices": "list",
+      "roles": "list",
+      "server_name": "string",
+      "server_time_ms": "number",
+      "sidebar_pins": "object",
+      "threads": "list",
+      "voice_channel_sessions": "list",
+      "voice_states": "list"
+    },
+    "capabilities": {
+      "forums": "bool",
+      "game_activity": "bool",
+      "link_previews": "bool",
+      "listening_activity": "bool",
+      "message_retry_floor_ms": "number",
+      "message_retry_window_seconds": "number",
+      "sidebar_pins": "bool",
+      "thread_follows": "bool",
+      "threads": "bool"
+    },
+    "categories[]": {
+      "id": "number",
+      "name": "string",
+      "position": "number"
+    },
+    "channels[]": {
+      "afk": "bool",
+      "can_attach": "bool",
+      "can_bypass_slow_mode": "bool",
+      "can_delete_others": "bool",
+      "can_moderate_voice": "bool",
+      "can_move_voice": "bool",
+      "can_pin": "bool",
+      "can_react": "bool",
+      "can_send": "bool",
+      "category": "string",
+      "category_id": "number",
+      "category_position": "number",
+      "id": "number",
+      "join_to_create": "bool",
+      "last_message_id": "number",
+      "last_read_message_id": "number",
+      "mention_count": "number",
+      "name": "string",
+      "nsfw": "bool",
+      "nsfw_acknowledged": "bool",
+      "password_protected": "bool",
+      "position": "number",
+      "private": "bool",
+      "slow_mode": "number",
+      "temp_owner_id": "number",
+      "temp_room": "bool",
+      "topic": "string",
+      "type": "string",
+      "unread_count": "number",
+      "voice_max_users": "number",
+      "voice_max_video": "number"
+    },
+    "dm_channels[]": {
+      "channel_id": "number",
+      "icon": "string",
+      "is_group": "bool",
+      "last_message": "string",
+      "last_message_at": "stored time|string",
+      "last_message_id": "null|number",
+      "last_read_message_id": "number",
+      "mention_count": "number",
+      "name": "string",
+      "owner_id": "absent|number",
+      "recipient": "object",
+      "recipients": "list",
+      "unread_count": "number"
+    },
+    "dm_channels[].recipient": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "dm_channels[].recipients[]": {
+      "avatar": "string",
+      "display_name": "string",
+      "id": "number",
+      "status": "string",
+      "username": "string"
+    },
+    "members[]": {
+      "about": "null",
+      "avatar": "null",
+      "created_at": "rfc3339 time",
+      "custom_status": "null",
+      "display_name": "null",
+      "id": "number",
+      "role": "string",
+      "role_ids": "list",
+      "status": "string",
+      "username": "string"
+    },
+    "members[].role_ids[]": {
+      "*": "number"
+    },
+    "roles[]": {
+      "color": "null|string",
+      "hoist": "bool",
+      "id": "number",
+      "is_default": "bool",
+      "mentionable": "bool",
+      "name": "string",
+      "permissions": "number",
+      "position": "number"
+    },
+    "sidebar_pins": {
+      "channel_ids": "list",
+      "rev": "number"
+    },
+    "threads[]": {
+      "last_message_id": "number",
+      "last_read_message_id": "number",
+      "mention_count": "number",
+      "thread": "object",
+      "unread_count": "number"
+    },
+    "threads[].thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    },
+    "voice_channel_sessions[]": {
+      "channel_id": "number",
+      "rev": "number",
+      "started_at_ms": "number",
+      "status": "string",
+      "status_by": "number"
+    },
+    "voice_states[]": {
+      "ServerMutedBy": "null",
+      "camera": "bool",
+      "channel_id": "number",
+      "deafened": "bool",
+      "muted": "bool",
+      "screenshare": "bool",
+      "server_deafened": "bool",
+      "server_muted": "bool",
+      "user_id": "number",
+      "username": "string"
+    }
+  },
+  "thread_changed": {
+    "": {
+      "thread": "object"
+    },
+    "thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    }
+  },
+  "thread_create_ok": {
+    "": {
+      "thread": "object"
+    },
+    "thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    }
+  },
+  "thread_deleted": {
+    "": {
+      "channel_id": "number",
+      "thread_id": "number"
+    }
+  },
+  "thread_follow_ok": {
+    "": {
+      "following": "bool",
+      "thread_id": "number"
+    }
+  },
+  "thread_follow_update": {
+    "": {
+      "following": "bool",
+      "thread": "absent|object",
+      "thread_id": "number"
+    },
+    "thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "null|stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "starter_message_id": "number"
+    }
+  },
+  "thread_update_ok": {
+    "": {
+      "thread_id": "number"
+    }
+  },
+  "voice_channel_session": {
+    "": {
+      "channel_id": "number",
+      "rev": "number",
+      "started_at_ms": "number",
+      "status": "string",
+      "status_by": "number"
+    }
+  },
+  "voice_config": {
+    "": {
+      "bitrate": "number",
+      "channel_id": "number",
+      "max_users": "number",
+      "quality": "string"
+    }
+  },
+  "voice_disconnected": {
+    "": {
+      "channel_id": "number",
+      "reason": "string"
+    }
+  },
+  "voice_leave": {
+    "": {
+      "channel_id": "number",
+      "user_id": "number"
+    }
+  },
+  "voice_state": {
+    "": {
+      "camera": "bool",
+      "channel_id": "number",
+      "deafened": "bool",
+      "muted": "bool",
+      "screenshare": "bool",
+      "server_deafened": "bool",
+      "server_muted": "bool",
+      "user_id": "number",
+      "username": "string"
+    }
+  },
+  "voice_token": {
+    "": {
+      "channel_id": "number",
+      "direct_url": "string",
+      "is_key_holder": "bool",
+      "token": "string",
+      "url": "string"
+    }
+  }
+}
