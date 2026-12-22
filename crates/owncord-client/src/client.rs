@@ -603,8 +603,9 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
 }
 
 /// Hands the engine every change of the voice devices, the audio processing
-/// and whether the microphone is watched, so they apply in a running call. A new call brings its
-/// devices with it, and an engine starts with the default processing.
+/// and whether the microphone is watched, so they apply in a running call.
+/// An engine starts with the default devices and processing; a new call
+/// brings its devices with it.
 async fn follow_audio_settings(
     engine: Arc<dyn VoiceEngine>,
     mut devices: watch::Receiver<DeviceSelection>,
@@ -612,7 +613,7 @@ async fn follow_audio_settings(
     mut mic_watchers: watch::Receiver<usize>,
     stop: CancellationToken,
 ) {
-    let mut told_devices = devices.borrow_and_update().clone();
+    let mut told_devices = DeviceSelection::default();
     let mut told_processing = AudioProcessing::default();
     let mut told_watch = false;
     loop {

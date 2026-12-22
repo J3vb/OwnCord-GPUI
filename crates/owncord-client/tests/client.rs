@@ -3388,6 +3388,27 @@ async fn audio_settings_reach_the_engine_as_they_change() {
     client.handle().shutdown().await;
 }
 
+/// Saved devices that load before the client's tasks first run reach the
+/// engine before it watches the microphone, so it opens on the saved one.
+#[tokio::test(start_paused = true)]
+async fn a_saved_microphone_is_told_before_it_is_watched() {
+    let (client, engine) = start(ClientTimings::default());
+    let mic = DeviceSelection {
+        input: Some(DeviceId(Arc::from("mic-1"))),
+        ..DeviceSelection::default()
+    };
+    client.handle().settings().set_voice(&mic).unwrap();
+    let _watch = client.handle().watch_microphone();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::WatchMicrophone(true)]
+            if *d == mic),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
 /// The microphone is watched from the first watcher to the last, and the
 /// engine learns it once even when it was full.
 #[tokio::test(start_paused = true)]
