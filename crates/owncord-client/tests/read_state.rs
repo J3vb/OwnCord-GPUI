@@ -177,6 +177,50 @@ async fn a_channel_is_marked_read_from_its_menu() {
     h.shutdown().await;
 }
 
+/// Mark as Read while offline: the badge stays away when the new `ready`
+/// still counts the messages, and the mark goes out after it.
+#[tokio::test(start_paused = true)]
+async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let dm = server.add_dm(9, 5);
+    let id = server.post_dm(dm, 9, "hi");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    view_until(&h, &mut view, "badge", |v| {
+        v.unread.get(&cid(dm)).is_some_and(|u| u.unread == 5)
+    })
+    .await;
+
+    server.script(|s| s.force_full = true);
+    server.cut_all();
+    let st = h.connection_state(sid).unwrap();
+    until("offline", || {
+        !matches!(*st.borrow(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.mark_read(sid, vec![cid(dm)]).unwrap();
+    view_until(&h, &mut view, "cleared", |v| v.unread[&cid(dm)].unread == 0).await;
+    assert!(server.client_frames("mark_read").is_empty());
+
+    until("mark_read", || {
+        !server.client_frames("mark_read").is_empty()
+    })
+    .await;
+    assert_eq!(server.auth_count(), 2);
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        view.apply_all(h.deltas().take_all().iter());
+        assert_eq!(view.unread[&cid(dm)].unread, 0);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        server.client_frames("mark_read"),
+        vec![json!({"type": "mark_read", "payload": {"channel_id": dm, "message_id": id}})]
+    );
+    h.shutdown().await;
+}
+
 /// Edge case 2: a `read_state` from another device replaces a channel's
 /// counters, and the channel being read ignores a `mention_count`.
 #[tokio::test(start_paused = true)]

@@ -1309,6 +1309,9 @@ struct Task {
     warm_saved: Option<crate::warm::WarmStart>,
     /// When the next save may run; `None` until the first `ready`.
     warm_next: Option<Instant>,
+    /// `mark_read`s wait: this attempt has no `auth_ok` yet, or its `ready`
+    /// is still to come (its counters are read less the marks still queued).
+    marks_held: bool,
     /// The channel the main pane of this session showed last.
     last_main: Option<ChannelId>,
     /// A save failed: the next one runs even without a change.
@@ -1378,6 +1381,7 @@ impl Task {
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
+            marks_held: true,
             last_main: None,
             warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
@@ -1795,6 +1799,7 @@ impl Task {
             last_tick_wall: self.clock.now_ms(),
             expect_ready: false,
         };
+        self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
             reader,
@@ -1861,7 +1866,7 @@ impl Task {
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
-            let mark_at = self.domain.next_mark_at();
+            let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let presence_at = self.presence.due_at(Instant::now());
             let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
@@ -2277,6 +2282,7 @@ impl Task {
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        self.marks_held = ctx.expect_ready;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
             // A new seq epoch: watermark 0, duplicate filter cleared. Only a
@@ -2389,6 +2395,7 @@ impl Task {
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.start_request_read();
+                self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -3085,6 +3092,9 @@ impl Task {
 
     /// Sends the `mark_read`s that are due.
     fn send_marks(&mut self, live: &Live) {
+        if self.marks_held {
+            return;
+        }
         for (channel_id, id) in self.domain.take_marks(Instant::now()) {
             let sent = write(
                 live,
