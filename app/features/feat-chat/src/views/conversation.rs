@@ -20,7 +20,7 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit, clock, time_label};
 
-use super::messages::time_text;
+use super::messages::{Names, time_text};
 use crate::ChatActions;
 
 /// How long the reader's place in unread messages gathers before the client
@@ -53,6 +53,7 @@ pub(crate) struct ConversationParts {
     pub(crate) list: Entity<MessageList>,
     pub(crate) line: NewLine,
     pub(crate) places: Places,
+    pub(crate) names: Names,
     pub(crate) today: Rc<Cell<Date>>,
 }
 
@@ -117,6 +118,13 @@ impl Conversation {
     /// The unread bar's text now.
     pub(crate) fn bar_text(&self) -> Option<SharedString> {
         self.visit.bar().map(|b| self.bar_label(b))
+    }
+
+    /// Whether a message that arrived below the reader mentions them.
+    fn mentioned_below(&self, cx: &App) -> bool {
+        let names = self.parts.names.borrow();
+        let rows = self.parts.list.read(cx).window().read(cx);
+        (self.visit).any_below(rows, names.viewer(), |r| names.mentions_viewer(&r.mentions))
     }
 
     /// The message under the NEW line.
@@ -350,6 +358,12 @@ impl Conversation {
         let t = *Theme::of(cx);
         let c = t.colors;
         let below = self.visit.below();
+        // Red when one of them mentions the viewer.
+        let (fill, text, name) = if self.mentioned_below(cx) {
+            (c.danger_fill, c.on_fill, "to-newest-mentions")
+        } else {
+            (c.accent, c.on_accent, "to-newest-count")
+        };
         div()
             .id("to-newest")
             .debug_selector(|| "to-newest".into())
@@ -376,7 +390,7 @@ impl Conversation {
             .when(below > 0, |d| {
                 d.child(
                     div()
-                        .debug_selector(|| "to-newest-count".into())
+                        .debug_selector(move || name.into())
                         .absolute()
                         .top(px(-6.))
                         .right(px(-6.))
@@ -384,8 +398,8 @@ impl Conversation {
                         .h(px(18.))
                         .px(px(5.))
                         .rounded_full()
-                        .bg(c.accent)
-                        .text_color(c.on_accent)
+                        .bg(fill)
+                        .text_color(text)
                         .text_size(t.text.xxs)
                         .flex()
                         .items_center()

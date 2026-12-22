@@ -34,6 +34,10 @@ use super::shell::ServerShell;
 /// How far the text of a message that was not sent fades (UI-50).
 const FAILED_OPACITY: f32 = 0.55;
 
+/// The size of a message of nothing but emoji (the current client's
+/// `.msg-text-jumbo`).
+const LARGE_EMOJI: gpui::Pixels = px(48.);
+
 fn delivery(state: &RowState) -> Delivery {
     match state {
         RowState::Delivered => Delivery::Delivered,
@@ -257,7 +261,7 @@ fn row(
             &r.row.mentions,
             &resolve,
         );
-        if r.row.edited_at.is_some() {
+        if r.row.edited_at.is_some() && !r.only_emoji {
             view.edited(Text::new(Key::MessageEdited).resolve())
         } else {
             view
@@ -326,6 +330,21 @@ fn row(
         .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
     let body = match editing {
         Some(field) => field,
+        None if r.only_emoji => div()
+            .debug_selector(|| "large-emoji".into())
+            .text_size(LARGE_EMOJI)
+            .line_height(gpui::relative(1.15))
+            .child(body)
+            .when(r.row.edited_at.is_some(), |d| {
+                let t = Theme::of(cx);
+                d.child(
+                    div()
+                        .text_size(t.text.xxs)
+                        .text_color(t.colors.text_muted)
+                        .child(Text::new(Key::MessageEdited).resolve()),
+                )
+            })
+            .into_any_element(),
         None => body.into_any_element(),
     };
     let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
@@ -369,6 +388,7 @@ fn row(
             .day(day)
             .new_line(new_line)
             .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
+            .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
                     .map(|q| ReplyLine::new(q).into_any_element()),

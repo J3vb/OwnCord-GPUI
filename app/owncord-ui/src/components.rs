@@ -426,6 +426,7 @@ pub struct MessageRowView {
     day: Option<SharedString>,
     new_line: bool,
     tag: Option<AuthorTag>,
+    highlight: bool,
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -450,6 +451,7 @@ impl MessageRowView {
             day: None,
             new_line: false,
             tag: None,
+            highlight: false,
             detail: None,
             reply: None,
             footer: None,
@@ -493,6 +495,12 @@ impl MessageRowView {
     /// The label beside the author's name.
     pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// The row mentions the reader: it is tinted, with a bar at its left.
+    pub fn highlight(mut self, on: bool) -> Self {
+        self.highlight = on;
         self
     }
 
@@ -672,7 +680,23 @@ impl RenderOnce for MessageRowView {
             .pl(l.message_content_left)
             .pr(l.message_content_right)
             .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover))
+            .map(|row| {
+                if !self.highlight {
+                    return row.hover(move |s| s.bg(c.modifier_hover));
+                }
+                row.bg(c.yellow.opacity(0.08))
+                    .hover(move |s| s.bg(c.yellow.opacity(0.12)))
+                    .child(
+                        div()
+                            .debug_selector(|| "mention-row".into())
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(c.yellow),
+                    )
+            })
             .when_some(self.toolbar, |row, bar| {
                 row.child(
                     div()

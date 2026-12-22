@@ -718,6 +718,7 @@ impl ServerShell {
                 list: list.clone(),
                 line,
                 places: Rc::clone(&self.places),
+                names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
             };
             cx.new(|cx| Conversation::new(parts, cx))

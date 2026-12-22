@@ -9,7 +9,7 @@
 //! only then knows what is unread.
 
 use jiff::civil::DateTime;
-use owncord_client::types::{HistoryEdge, MessageId, MessageKey, UnreadRow, UserId};
+use owncord_client::types::{HistoryEdge, MessageId, MessageKey, MessageRow, UnreadRow, UserId};
 
 use crate::message_window::MessageWindow;
 
@@ -175,6 +175,19 @@ impl Visit {
     #[must_use]
     pub fn below(&self) -> u32 {
         self.below
+    }
+
+    /// Whether one of the messages [`Self::below`] counts is `wanted`.
+    pub fn any_below(
+        &self,
+        w: &MessageWindow,
+        me: Option<UserId>,
+        wanted: impl Fn(&MessageRow) -> bool,
+    ) -> bool {
+        self.below > 0
+            && (w.rows().iter().rev())
+                .take_while(|r| r.row.server_id().is_none_or(|id| Some(id) > self.newest))
+                .any(|r| Some(r.row.author) != me && wanted(&r.row))
     }
 
     /// The unread bar, while the visit has unread messages the reader has

@@ -188,6 +188,7 @@ impl DirectDock {
                 list: list.clone(),
                 line,
                 places: Rc::clone(&self.places),
+                names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
             };
             cx.new(|cx| Conversation::new(parts, cx))

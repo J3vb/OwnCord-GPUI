@@ -1,4 +1,5 @@
-//! Rows that stand out: authors who are no members.
+//! Rows that stand out: a mention of the viewer, emoji on their own, and
+//! authors who are no members.
 
 use std::sync::Arc;
 
@@ -42,6 +43,27 @@ fn height(vcx: &mut VisualTestContext, row: &'static str) -> gpui::Pixels {
     bounds(vcx, row).size.height
 }
 
+/// Only what the server says mentions the viewer is tinted.
+#[gpui::test]
+fn a_message_that_mentions_the_viewer_stands_out(cx: &mut TestAppContext) {
+    let mut vcx = show(cx, &["hey <@2>", "hey <@1>"], |ix, row| {
+        let user = if ix == 0 { 2 } else { 1 };
+        row.mentions.users = Arc::from([UserId::new(user).unwrap()]);
+    });
+    let (tint, row) = (
+        bounds(&mut vcx, "mention-row"),
+        bounds(&mut vcx, "message-row-1"),
+    );
+    assert!(row.contains(&tint.center()), "{tint:?} {row:?}");
+}
+
+/// `@everyone` counts only when the server let it through.
+#[gpui::test]
+fn everyone_stands_out_only_when_honoured(cx: &mut TestAppContext) {
+    let mut vcx = show(cx, &["@everyone hi"], |_, _| {});
+    assert!(vcx.debug_bounds("mention-row").is_none());
+}
+
 /// A webhook post and an imported message carry a label, and two webhook
 /// names on one account never share a head.
 #[gpui::test]
@@ -57,4 +79,17 @@ fn authors_who_are_no_members_are_labelled_and_kept_apart(cx: &mut TestAppContex
 
     let mut plain = show(cx, &["one"], |_, _| {});
     assert!(plain.debug_bounds("author-tag").is_none());
+}
+
+/// Emoji on their own are drawn large; with a word beside them they are not.
+#[gpui::test]
+fn emoji_on_their_own_are_large(cx: &mut TestAppContext) {
+    let mut vcx = show(
+        cx,
+        &["one", "\u{1f600} \u{1f44d}", "\u{1f600} hi"],
+        |_, _| {},
+    );
+    let large = height(&mut vcx, "large-emoji");
+    assert!(large > px(50.), "{large}");
+    assert!(height(&mut vcx, "message-row-2") < large);
 }

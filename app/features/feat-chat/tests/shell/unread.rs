@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::{ScrollDelta, ScrollEvent, point};
-use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev, UnreadRow};
+use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev, UnreadRow, UserId};
 
 use super::*;
 
@@ -216,6 +216,22 @@ fn a_channel_opens_where_the_reader_left_it(cx: &mut TestAppContext) {
         .update(|_, cx| r.models.update(cx, |m, cx| m.apply_group(group, cx)));
     r.vcx.simulate_keystrokes("alt-up");
     assert_eq!(r.line(), Some(id(81)));
+}
+
+/// The count turns red when one of the messages below mentions the viewer.
+#[gpui::test]
+fn the_count_says_that_a_message_below_mentions_the_viewer(cx: &mut TestAppContext) {
+    let mut r = open(cx, 80, 0);
+    r.wheel(900.);
+    let mut row =
+        owncord_client::types::MessageRow::clone(&fixtures::messages(fixtures::GENERAL, 81)[80]);
+    row.author = UserId::new(2).unwrap();
+    row.mentions.users = std::sync::Arc::from([UserId::new(1).unwrap()]);
+    r.apply(vec![DeltaKind::MessagesAppended {
+        window: WindowKey(ch(1)),
+        rows: vec![std::sync::Arc::new(row)],
+    }]);
+    assert!(r.shows("to-newest-mentions") && !r.shows("to-newest-count"));
 }
 
 /// What arrives below a reader counts on the button; pressing it goes to

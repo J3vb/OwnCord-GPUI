@@ -7,7 +7,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{App, Hsla, SharedString};
-use owncord_client::types::{ChannelId, RoleId, UserId};
+use owncord_client::types::{ChannelId, Mentions, RoleId, UserId};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Resolve, Text, TimestampStyle};
 use owncord_viewmodel::{RelUnit, TimeZone, ViewModels, local_time, relative};
@@ -51,6 +51,15 @@ impl NameIndex {
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// Whether the server says `m` mentions the viewer: them, a role they
+    /// hold, or everyone.
+    pub(crate) fn mentions_viewer(&self, m: &Mentions) -> bool {
+        m.everyone
+            || m.here
+            || self.me.is_some_and(|me| m.users.contains(&me))
+            || m.roles.iter().any(|r| self.my_roles.contains(r))
     }
 
     /// The viewer.

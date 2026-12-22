@@ -24,6 +24,8 @@ use owncord_client::types::{
     UserId, WindowKey,
 };
 
+use crate::emoji_catalog::only_emoji;
+
 /// Rows closer than this (and by the same author) form one group.
 pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
 
@@ -66,6 +68,8 @@ pub struct WindowRow {
     pub row: Arc<MessageRow>,
     /// When it was sent, in local time (`None`: no or unreadable time).
     pub local_time: Option<DateTime>,
+    /// The message is nothing but a few emoji: they are drawn large.
+    pub only_emoji: bool,
     /// The row starts an author group (shows name, avatar and time).
     pub starts_group: bool,
     /// The row is the first of its local day in the window: a day divider
@@ -255,6 +259,7 @@ impl MessageWindow {
             .and_then(|m| Timestamp::from_millisecond(m).ok())
             .map(|t| self.tz.to_datetime(t));
         WindowRow {
+            only_emoji: only_emoji(&row.content),
             row,
             local_time,
             starts_group: true,

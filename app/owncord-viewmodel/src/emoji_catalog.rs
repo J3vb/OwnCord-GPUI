@@ -10,6 +10,37 @@ use std::sync::{Arc, OnceLock};
 
 use crate::autocomplete::{CatalogEmoji, unicode_rank};
 
+/// The most emoji a message may hold and still be drawn large (the current
+/// client's `MAX_JUMBO_EMOJI`).
+const MAX_LARGE: usize = 27;
+/// Bytes of the longest emoji (a family with skin tones), rounded up.
+const MAX_EMOJI_BYTES: usize = 48;
+
+/// Whether `text` is nothing but a few emoji, which are then drawn large.
+#[must_use]
+pub fn only_emoji(text: &str) -> bool {
+    let mut rest = text.trim();
+    let mut count = 0;
+    while !rest.is_empty() {
+        if count == MAX_LARGE {
+            return false;
+        }
+        // The longest one first: a family begins with a person.
+        let Some(len) = rest
+            .char_indices()
+            .map(|(at, c)| at + c.len_utf8())
+            .take_while(|end| *end <= MAX_EMOJI_BYTES)
+            .filter(|end| rest.get(..*end).is_some_and(|e| emojis::get(e).is_some()))
+            .last()
+        else {
+            return false;
+        };
+        count += 1;
+        rest = rest.get(len..).unwrap_or_default().trim_start();
+    }
+    count > 0
+}
+
 /// The newest Unicode version whose emoji are offered.
 pub const MAX_UNICODE: (u32, u32) = (15, 1);
 
@@ -229,6 +260,26 @@ impl RecentEmoji {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_few_emoji_and_nothing_else_are_drawn_large() {
+        for yes in [
+            "\u{1f600}",
+            " \u{1f44d}\u{1f3fd} \u{1f602}\n",
+            "\u{2764}\u{fe0f}",
+            "\u{2764}",
+            "\u{1f1e7}\u{1f1ea}",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "1\u{fe0f}\u{20e3}",
+        ] {
+            assert!(only_emoji(yes), "{yes:?}");
+        }
+        for no in ["", "  ", "hi \u{1f600}", "\u{1f600}!", "1", "#", ":smile:"] {
+            assert!(!only_emoji(no), "{no:?}");
+        }
+        assert!(only_emoji(&"\u{1f600}".repeat(MAX_LARGE)));
+        assert!(!only_emoji(&"\u{1f600}".repeat(MAX_LARGE + 1)));
+    }
 
     #[test]
     fn the_catalog_has_every_group_in_order_and_stops_at_its_unicode_version() {
