@@ -66,6 +66,7 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
+    fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
     fn message_action(
         &self,
         _: SessionId,

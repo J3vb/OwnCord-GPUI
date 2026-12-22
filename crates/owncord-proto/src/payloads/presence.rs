@@ -208,6 +208,18 @@ impl ServerPayload for Typing {
     const TYPE: ServerMsgType = ServerMsgType::Typing;
 }
 
+/// `typing_start` (client to server): the viewer types in a channel. The
+/// server answers nothing, and drops all but one per channel every 3 s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TypingStart {
+    /// The channel, DM or thread.
+    pub channel_id: ChannelId,
+}
+
+impl ClientPayload for TypingStart {
+    const TYPE: ClientMsgType = ClientMsgType::TypingStart;
+}
+
 /// `presence_update` (client to server): the viewer's own status and,
 /// when `custom_status` is set, its custom status line (`""` clears it;
 /// left out, the stored text stays). The server allows one a user every

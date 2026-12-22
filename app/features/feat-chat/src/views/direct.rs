@@ -33,6 +33,7 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    pub(super) own_typing: super::own_typing::OwnTyping,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     pub(super) popup: Option<PopupWindow>,
@@ -101,10 +102,9 @@ impl DirectDock {
         );
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == owncord_ui::ComposerEvent::Submit {
-                    this.send(window, cx);
-                }
+            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
+                owncord_ui::ComposerEvent::Submit => this.send(window, cx),
+                owncord_ui::ComposerEvent::Changed => this.tell_typing(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);
@@ -133,6 +133,7 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            own_typing: super::own_typing::OwnTyping::default(),
             typing,
             popup: None,
             popup_focus: cx.focus_handle(),
