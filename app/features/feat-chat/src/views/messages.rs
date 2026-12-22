@@ -261,6 +261,11 @@ fn row(
         .revealed(revealed)
         .text_color(color)
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
+    let flash = r
+        .row
+        .server_id()
+        .is_some_and(|id| ctx.window.read(cx).highlight() == Some(id));
+    let yellow = Theme::of(cx).colors.yellow;
     let gates = ctx
         .shell
         .upgrade()
@@ -316,10 +321,23 @@ fn row(
             ParentElement::child,
         );
     // No per-row spacing that depends on the row's place: the list caches
-    // each row's height, so the list itself carries the bottom padding.
+    // each row's height, so the list itself carries the bottom padding. The
+    // jump flash draws over the row and never changes its size.
     let el = div()
         .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
+        .when(flash, |d| {
+            d.relative().bg(yellow.opacity(0.12)).child(
+                div()
+                    .debug_selector(|| "jump-flash".into())
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.))
+                    .bg(yellow),
+            )
+        })
         .child(
             MessageRowView::new(
                 UserText::new(r.row.author_name.to_string()),

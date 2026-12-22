@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::{MessagePage, ReactionUsers, ThreadInfo, ThreadPage};
+use owncord_proto::payloads::{AroundPage, MessagePage, ReactionUsers, ThreadInfo, ThreadPage};
 use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -20,6 +20,10 @@ const HISTORY_BODY_CAP: u64 = 4 * 1024 * 1024;
 
 /// Cap for a pin or unpin reply body.
 const PIN_BODY_CAP: u64 = 64 * 1024;
+
+/// Size of a window read around one message (half before it, the rest
+/// after; the server's largest).
+pub const AROUND_LIMIT: u32 = 100;
 
 /// Which page to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +67,13 @@ pub trait HistorySource: Send + Sync + 'static {
         let _ = channel;
         Box::pin(async { Err(ApiError::BadReply) })
     }
+
+    /// The history of `channel` centred on `message` (jump to a message).
+    fn around(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> BoxFuture<'static, Result<AroundPage, ApiError>>;
 
     /// Who reacted to `message` with `emoji`, oldest first, at most 100
     /// (`GET /api/v1/channels/{id}/messages/{messageId}/reactions/{emoji}/users`).
@@ -228,6 +239,25 @@ impl HistorySource for RestHistory {
                 .await?;
             let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
             owncord_proto::decode_json::<MessagePage>("pins", text).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn around(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> BoxFuture<'static, Result<AroundPage, ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path =
+            format!("/api/v1/channels/{channel}/messages/around/{message}?limit={AROUND_LIMIT}");
+        Box::pin(async move {
+            let body = transport
+                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
+                .await?;
+            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
+            owncord_proto::decode_json::<AroundPage>("around page", text)
+                .map_err(|_| ApiError::BadReply)
         })
     }
 
