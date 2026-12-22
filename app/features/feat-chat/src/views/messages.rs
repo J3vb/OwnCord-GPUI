@@ -109,11 +109,6 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
     })
 }
 
-/// The code of a `:shortcode:` reaction.
-fn shortcode(emoji: &str) -> Option<&str> {
-    emoji.strip_prefix(':')?.strip_suffix(':')
-}
-
 /// The reaction chips under `row`; a click toggles the viewer's reaction,
 /// and the + chip (when the viewer may react) opens the picker.
 fn reactions(
@@ -132,8 +127,7 @@ fn reactions(
         .reactions
         .iter()
         .map(|r| Chip {
-            picture: shortcode(&r.emoji)
-                .and_then(|code| names.emoji_picture(code, physical(EMOJI_DECODE, scale), cx)),
+            picture: names.picture_of(&r.emoji, EMOJI_DECODE, scale, cx),
             emoji: r.emoji.to_string().into(),
             count: r.count,
             mine: r.me,
@@ -310,11 +304,22 @@ fn row(
         .unwrap_or_default();
     let toolbar = {
         let (row, ctx) = (Arc::clone(&r.row), Rc::clone(ctx));
+        let scale = window.scale_factor();
         move |cx: &mut App| {
+            let names = Rc::clone(&ctx.names.borrow());
             let recent = &ctx.models.read(cx).recent_emoji;
             let quick = recent
                 .read(cx)
-                .quick(super::message_actions::QUICK_REACTIONS);
+                .quick(super::message_actions::QUICK_REACTIONS, |e| {
+                    names.has_emoji(e)
+                });
+            let quick: Vec<_> = quick
+                .into_iter()
+                .map(|e| {
+                    let picture = names.picture_of(&e, EMOJI_DECODE, scale, cx);
+                    (e, picture)
+                })
+                .collect();
             super::message_actions::hover_bar(&row, ix, gates, &ctx.shell, &quick)
         }
     };
@@ -635,7 +640,7 @@ pub(crate) fn start_view(
 /// The main pane card.
 pub fn main_pane(
     shell: &ServerShell,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ServerShell>,
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
@@ -722,7 +727,11 @@ pub fn main_pane(
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
                 .child(shell.composer.render("composer".into()))
-                .children(super::autocomplete::autocomplete_list(shell, cx)),
+                .children(super::autocomplete::autocomplete_list(
+                    shell,
+                    window.scale_factor(),
+                    cx,
+                )),
         )
 }
 

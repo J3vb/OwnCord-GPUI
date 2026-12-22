@@ -555,7 +555,7 @@ pub(crate) fn hover_bar(
     ix: usize,
     gates: Affordances,
     shell: &WeakEntity<ServerShell>,
-    quick: &[Arc<str>],
+    quick: &[(Arc<str>, Option<owncord_ui::EmojiPicture>)],
 ) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
@@ -563,7 +563,7 @@ pub(crate) fn hover_bar(
     let mut buttons = Vec::new();
     if gates.react {
         let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
-        for (n, emoji) in quick.iter().enumerate() {
+        for (n, (emoji, picture)) in quick.iter().enumerate() {
             let on = row.reactions.iter().find(|r| r.emoji == *emoji);
             // A new emoji on a message at the cap is left out.
             if full && on.is_none() {
@@ -574,6 +574,7 @@ pub(crate) fn hover_bar(
             buttons.push(HoverButton::emoji(
                 id(&format!("quick-{n}")),
                 SharedString::from(Arc::clone(&emoji)),
+                picture.clone(),
                 Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
                 move |_, cx| {
                     drop(shell.update(cx, |s, cx| {

@@ -4,24 +4,28 @@
 //! React button and the menu's Add Reaction, where the pointer was. A pick
 //! reacts (or takes the viewer's reaction back) and closes the picker;
 //! Shift keeps it open. Enter picks the first emoji shown, Escape closes.
-//! Contents as the current client's `EmojiPicker.ts`; the server's own
-//! emoji join once they are drawn anywhere.
+//! Contents as the current client's `EmojiPicker.ts`: the server's own emoji
+//! follow Recent.
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, anchored, deferred, div,
+    Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Point, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use owncord_client::types::{ChannelId, MessageId, WindowKey};
+use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 use owncord_viewmodel::{EmojiCatalog, EmojiGroup, ViewModels};
 
+use super::messages::{EMOJI_DECODE, Names};
+use super::rich::NameIndex;
 use super::shell::ServerShell;
 
 /// Emoji per grid row.
@@ -35,6 +39,7 @@ const WIDTH: f32 = CELL * COLUMNS as f32 + 16.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     Recent,
+    Server,
     Group(EmojiGroup),
 }
 
@@ -42,6 +47,7 @@ impl Section {
     fn key(self) -> Key {
         match self {
             Self::Recent => Key::EmojiRecent,
+            Self::Server => Key::EmojiServer,
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => Key::EmojiSmileys,
                 EmojiGroup::People => Key::EmojiPeople,
@@ -59,6 +65,7 @@ impl Section {
     fn icon(self) -> IconName {
         match self {
             Self::Recent => IconName::Clock,
+            Self::Server => IconName::Server,
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => IconName::FaceSlightlySmiling,
                 EmojiGroup::People => IconName::Hand,
@@ -76,6 +83,7 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Self::Recent => "recent",
+            Self::Server => "server",
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => "smileys",
                 EmojiGroup::People => "people",
@@ -106,15 +114,19 @@ struct Grid {
 }
 
 impl Grid {
-    /// The sections with headings, or the hits of `query` without any.
-    fn build(query: &str, recent: &[std::sync::Arc<str>]) -> Self {
+    /// The sections with headings, or the hits of `query` without any. The
+    /// server's emoji are `:shortcode:` cells.
+    fn build(query: &str, recent: &[Arc<str>], server: &[Arc<str>]) -> Self {
         let catalog = EmojiCatalog::get();
         let mut g = Self::default();
+        let server = server
+            .iter()
+            .map(|code| SharedString::from(format!(":{code}:")));
         if !query.trim().is_empty() {
-            let hits: Vec<SharedString> = catalog
-                .search(query)
-                .into_iter()
-                .map(|e| SharedString::new_static(e.ch))
+            let q = query.trim().to_lowercase();
+            let hits: Vec<SharedString> = server
+                .filter(|cell| cell.contains(&q))
+                .chain((catalog.search(query).into_iter()).map(|e| SharedString::new_static(e.ch)))
                 .collect();
             g.push(None, hits);
             return g;
@@ -126,6 +138,7 @@ impl Grid {
                 .collect();
             g.push(Some(Section::Recent), list);
         }
+        g.push(Some(Section::Server), server.collect());
         for (group, list) in catalog.groups() {
             let cells = list
                 .iter()
@@ -165,6 +178,7 @@ impl Grid {
 pub struct ReactionPicker {
     shell: WeakEntity<ServerShell>,
     models: Entity<ViewModels>,
+    names: Names,
     channel: ChannelId,
     message: MessageId,
     at: Point<Pixels>,
@@ -172,7 +186,7 @@ pub struct ReactionPicker {
     grid: Rc<Grid>,
     hovered: Option<SharedString>,
     scroll: UniformListScrollHandle,
-    _typing: Subscription,
+    _subs: Vec<Subscription>,
 }
 
 /// The open picker as the shell keeps it: the view, its search field and
@@ -186,9 +200,11 @@ pub(crate) struct OpenPicker {
 impl ReactionPicker {
     /// Opens a picker for `message` at the window point `at`, its search
     /// field focused.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         shell: WeakEntity<ServerShell>,
         models: Entity<ViewModels>,
+        names: Names,
         channel: ChannelId,
         message: MessageId,
         at: Point<Pixels>,
@@ -205,9 +221,14 @@ impl ReactionPicker {
                     }
                 }
             });
+            let mut subs = vec![typing];
+            if let Some(tick) = crate::Pictures::tick(cx) {
+                subs.push(cx.observe(&tick, |_, _, cx| cx.notify()));
+            }
             let mut p = Self {
                 shell,
                 models,
+                names,
                 channel,
                 message,
                 at,
@@ -215,7 +236,7 @@ impl ReactionPicker {
                 grid: Rc::default(),
                 hovered: None,
                 scroll: UniformListScrollHandle::new(),
-                _typing: typing,
+                _subs: subs,
             };
             p.rebuild(true, cx);
             p
@@ -246,12 +267,22 @@ impl ReactionPicker {
             .collect()
     }
 
+    /// The recent emoji this server has.
+    fn recent(&self, names: &NameIndex, cx: &App) -> Vec<Arc<str>> {
+        let models = self.models.read(cx);
+        (models.recent_emoji.read(cx).list().iter())
+            .filter(|e| names.has_emoji(e))
+            .cloned()
+            .collect()
+    }
+
     /// Builds the grid again (a new search, or a new Recent row); `to_top`
     /// scrolls back to the start, else the grid stays where it is.
     fn rebuild(&mut self, to_top: bool, cx: &mut Context<Self>) {
         let query = self.search.value(cx);
-        let recent = self.models.read(cx).recent_emoji.read(cx).list().to_vec();
-        self.grid = Rc::new(Grid::build(&query, &recent));
+        let names = Rc::clone(&self.names.borrow());
+        let recent = self.recent(&names, cx);
+        self.grid = Rc::new(Grid::build(&query, &recent, names.server_emoji()));
         if to_top {
             self.hovered = None;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -325,15 +356,34 @@ impl ReactionPicker {
     }
 }
 
+/// An emoji of the grid: a Unicode emoji as text, a server emoji as its
+/// picture in a box of `side`, or its shortcode when that did not load.
+fn cell(emoji: &SharedString, side: Pixels, names: &NameIndex, scale: f32, cx: &App) -> AnyElement {
+    let picture = names.picture_of(emoji, EMOJI_DECODE, scale, cx);
+    if picture.is_none() && emoji.len() > 2 && emoji.starts_with(':') {
+        return div()
+            .max_w(side)
+            .truncate()
+            .text_size(Theme::of(cx).text.xxs)
+            .child(emoji.clone())
+            .into_any_element();
+    }
+    emoji_or_text(picture, emoji.clone(), side)
+}
+
 impl Render for ReactionPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let me = cx.entity().downgrade();
-        let has_recent = !self.models.read(cx).recent_emoji.read(cx).list().is_empty();
+        let names = Rc::clone(&self.names.borrow());
+        let scale = window.scale_factor();
+        let has_recent = !self.recent(&names, cx).is_empty();
+        let has_server = !names.server_emoji().is_empty();
         let sections = has_recent
             .then_some(Section::Recent)
             .into_iter()
+            .chain(has_server.then_some(Section::Server))
             .chain(EmojiCatalog::get().groups().map(|(g, _)| Section::Group(g)));
         let bar = div()
             .flex()
@@ -375,6 +425,7 @@ impl Render for ReactionPicker {
                 .into_any_element()
         } else {
             let me = me.clone();
+            let names = Rc::clone(&names);
             uniform_list("emoji-grid", rows, move |range, _window, cx| {
                 let t = *Theme::of(cx);
                 let c = t.colors;
@@ -420,7 +471,8 @@ impl Render for ReactionPicker {
                                             p.pick(e_c.clone(), keep, window, cx);
                                         }));
                                     })
-                                    .child(emoji)
+                                    .overflow_hidden()
+                                    .child(cell(&emoji, px(28.), &names, scale, cx))
                             }))
                             .into_any_element(),
                     })
@@ -433,10 +485,11 @@ impl Render for ReactionPicker {
         };
 
         let preview = hovered.or_else(|| self.grid.cells.first().cloned());
-        let preview_name = preview
-            .as_ref()
-            .and_then(|e| EmojiCatalog::get().find(e))
-            .map(|e| SharedString::from(format!(":{}:", e.name())));
+        let preview_name = preview.as_ref().map(|e| match EmojiCatalog::get().find(e) {
+            Some(entry) => SharedString::from(format!(":{}:", entry.name())),
+            None => e.clone(),
+        });
+        let preview = preview.map(|e| cell(&e, px(24.), &names, scale, cx));
         let footer = div()
             .debug_selector(|| "emoji-preview".into())
             .h(px(40.))
@@ -508,6 +561,7 @@ impl ServerShell {
         let view = ReactionPicker::open(
             cx.entity().downgrade(),
             self.models.clone(),
+            Rc::clone(&self.names),
             channel,
             message,
             at,

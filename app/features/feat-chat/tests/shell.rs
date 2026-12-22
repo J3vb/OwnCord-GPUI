@@ -3153,13 +3153,42 @@ impl owncord_client::images::MediaFetch for EmojiServer {
     }
 }
 
+/// The server's own emoji become `codes`.
+fn set_emoji(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    codes: &[(i64, &str)],
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, EmojiRow, Rev};
+    let emoji = codes
+        .iter()
+        .map(|(id, code)| {
+            Arc::new(EmojiRow {
+                id: *id,
+                shortcode: Arc::from(*code),
+                url: Arc::from(""),
+            })
+        })
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(session(), Rev(rev), vec![DeltaKind::EmojiChanged { emoji }]),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
 /// `:shortcode:` in a message and in a reaction draws the server emoji's
 /// picture; one whose picture does not arrive, and every one once the
 /// server removes it, reads as its text again.
 #[gpui::test]
 fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppContext) {
     use owncord_bridge::{RuntimeSlot, Tokio};
-    use owncord_client::types::{DeltaGroup, DeltaKind, EmojiRow, Reaction, Rev};
+    use owncord_client::types::Reaction;
 
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -3167,27 +3196,6 @@ fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppCon
         feat_chat::init_pictures(Arc::new(EmojiServer), cx);
     });
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let set = |vcx: &mut VisualTestContext, rev: u64, codes: &[(i64, &str)]| {
-        let emoji = codes
-            .iter()
-            .map(|(id, code)| {
-                Arc::new(EmojiRow {
-                    id: *id,
-                    shortcode: Arc::from(*code),
-                    url: Arc::from(""),
-                })
-            })
-            .collect();
-        vcx.update(|_, cx| {
-            models.update(cx, |m, cx| {
-                m.apply_group(
-                    DeltaGroup::new(session(), Rev(rev), vec![DeltaKind::EmojiChanged { emoji }]),
-                    cx,
-                );
-            });
-        });
-        vcx.run_until_parked();
-    };
     let mut row = (*fixtures::messages_with(fixtures::GENERAL, &["x"; 13])[12]).clone();
     row.reactions = Arc::from(vec![Reaction {
         emoji: Arc::from(":wave:"),
@@ -3202,14 +3210,74 @@ fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppCon
     assert!(vcx.debug_bounds("emoji-layer").is_none(), "no emoji yet");
     assert!(vcx.debug_bounds("emoji-picture").is_none());
 
-    set(&mut vcx, 3, &[(3, "wave"), (4, "lost")]);
+    set_emoji(&models, &mut vcx, 3, &[(3, "wave"), (4, "lost")]);
     assert!(drawn_soon(&mut vcx, "emoji-layer"), "in the message");
     assert!(drawn_soon(&mut vcx, "emoji-picture"), "in the reaction");
 
-    set(&mut vcx, 4, &[(4, "lost")]);
+    set_emoji(&models, &mut vcx, 4, &[(4, "lost")]);
     assert!(vcx.debug_bounds("emoji-layer").is_none(), "text again");
     assert!(vcx.debug_bounds("emoji-picture").is_none());
     vcx.update(|_, cx| Tokio::shutdown(cx, std::time::Duration::from_secs(1)));
+}
+
+/// The picker lists the server's emoji under "Server" and finds them by
+/// shortcode; a pick reacts with `:shortcode:` and leads the quick
+/// reactions, but only while the server has that emoji.
+#[gpui::test]
+fn the_picker_offers_server_emoji_and_forgets_removed_ones(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Add;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    set_emoji(&models, &mut vcx, 2, &[(3, "blob"), (4, "wave")]);
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.headings())[0], "server");
+    let shown = vcx.read_entity(&picker, |p, _| p.shown());
+    assert_eq!((&*shown[0], &*shown[1]), (":blob:", ":wave:"));
+    vcx.simulate_input("wav");
+    vcx.run_until_parked();
+    assert_eq!(&*vcx.read_entity(&picker, |p, _| p.shown())[0], ":wave:");
+    click(&mut vcx, "emoji-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(9), react(":wave:", Add))]
+    );
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-quick-0-7");
+    assert_eq!(sent.7.borrow()[1].2, react(":wave:", Add));
+
+    set_emoji(&models, &mut vcx, 3, &[(3, "blob")]);
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-quick-0-7");
+    assert_eq!(sent.7.borrow()[2].2, react("\u{1F44D}", Add), "the default");
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.headings())[0],
+        "server",
+        "no Recent row for an emoji the server dropped"
+    );
+}
+
+/// `:` lists the server's emoji before the Unicode ones; a pick puts its
+/// shortcode in.
+#[gpui::test]
+fn the_colon_list_puts_server_emoji_first(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    set_emoji(&models, &mut vcx, 2, &[(4, "wavey")]);
+    vcx.simulate_input(":wave");
+    vcx.run_until_parked();
+    let list = rows(&shell, &mut vcx).unwrap();
+    assert_eq!(list[0], ":wavey:");
+    assert!(list.len() > 1, "then the Unicode ones");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), ":wavey: ");
 }
 
 fn msg(n: i64) -> MessageId {

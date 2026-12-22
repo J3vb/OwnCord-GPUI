@@ -1098,21 +1098,23 @@ pub struct HoverButton {
 }
 
 enum HoverLook {
-    Emoji(SharedString, Text),
+    Emoji(SharedString, Option<crate::EmojiPicture>, Text),
     Icon(IconName, Text),
 }
 
 impl HoverButton {
-    /// A quick reaction with `emoji`, named `label` in its tooltip.
+    /// A quick reaction with `emoji` (`picture` when it is a server emoji),
+    /// named `label` in its tooltip.
     pub fn emoji(
         id: impl Into<ElementId>,
         emoji: SharedString,
+        picture: Option<crate::EmojiPicture>,
         label: Text,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
-            look: HoverLook::Emoji(emoji, label),
+            look: HoverLook::Emoji(emoji, picture, label),
             on_click: std::rc::Rc::new(on_click),
         }
     }
@@ -1182,7 +1184,7 @@ impl RenderOnce for HoverBar {
                 let f = b.on_click;
                 let selector = format!("hover-{}", b.id);
                 match b.look {
-                    HoverLook::Emoji(emoji, label) => div()
+                    HoverLook::Emoji(emoji, picture, label) => div()
                         .debug_selector(move || selector.clone())
                         .id(b.id)
                         .size(px(28.))
@@ -1195,7 +1197,7 @@ impl RenderOnce for HoverBar {
                         .hover(move |s| s.bg(c.modifier_hover))
                         .tooltip(crate::kit::tooltip(label.resolve()))
                         .on_click(move |_, window, cx| f(window, cx))
-                        .child(emoji)
+                        .child(emoji_or_text(picture, emoji, px(20.)))
                         .into_any_element(),
                     HoverLook::Icon(icon, label) => div()
                         .debug_selector(move || selector.clone())

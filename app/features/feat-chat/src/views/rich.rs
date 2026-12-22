@@ -30,6 +30,7 @@ pub(crate) struct NameIndex {
     session: Option<SessionId>,
     /// The server's own emoji, by shortcode.
     emoji: HashMap<Arc<str>, i64>,
+    shortcodes: Vec<Arc<str>>,
 }
 
 impl NameIndex {
@@ -79,6 +80,29 @@ impl NameIndex {
         }
     }
 
+    /// The shortcodes of the server's own emoji, in the server's order.
+    pub(crate) fn server_emoji(&self) -> &[Arc<str>] {
+        &self.shortcodes
+    }
+
+    /// Whether `emoji` (as sent) can be used here: a Unicode emoji, or a
+    /// `:shortcode:` this server has.
+    pub(crate) fn has_emoji(&self, emoji: &str) -> bool {
+        shortcode(emoji).is_none_or(|code| self.emoji.contains_key(code))
+    }
+
+    /// The picture of `emoji` as sent, when it is a `:shortcode:` of this
+    /// server, decoded for `points` at `scale`.
+    pub(crate) fn picture_of(
+        &self,
+        emoji: &str,
+        points: f32,
+        scale: f32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        self.emoji_picture(shortcode(emoji)?, physical(points, scale), cx)
+    }
+
     /// The viewer.
     pub(crate) fn viewer(&self) -> Option<UserId> {
         self.me
@@ -106,16 +130,15 @@ impl NameIndex {
         let me = me(m, cx);
         let members = m.members.read(cx);
         let session = m.tree.read(cx).session();
+        let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
             me,
             session,
-            emoji: session
-                .map(|s| m.emoji(s))
-                .unwrap_or_default()
-                .iter()
+            emoji: (emoji.iter())
                 .map(|e| (Arc::clone(&e.shortcode), e.id))
                 .collect(),
+            shortcodes: emoji.iter().map(|e| Arc::clone(&e.shortcode)).collect(),
             ..Self::default()
         };
         for member in members.members() {
@@ -161,6 +184,11 @@ pub(crate) struct ChatResolve<'a> {
     /// Where server emoji pictures come from and the side they are decoded
     /// for, in physical pixels; without it shortcodes show as text.
     pub(crate) emoji: Option<(&'a App, u32)>,
+}
+
+/// The code of `emoji` when it is a `:shortcode:`.
+fn shortcode(emoji: &str) -> Option<&str> {
+    emoji.strip_prefix(':')?.strip_suffix(':')
 }
 
 /// `points` as physical pixels at `scale`.

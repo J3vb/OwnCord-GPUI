@@ -5,6 +5,7 @@
 //! A picked member or role is sent as its id token while its `@name` stays
 //! whole in the draft.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -13,7 +14,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{Avatar, emoji_or_text};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, parse_hex};
 use owncord_viewmodel::EmojiCatalog;
@@ -22,6 +23,7 @@ use owncord_viewmodel::autocomplete::{
     channel_suggestions, emoji_suggestions, mention_suggestions,
 };
 
+use super::messages::EMOJI_DECODE;
 use super::shell::ServerShell;
 
 /// Most loaded messages whose authors rank first in the mention list.
@@ -213,7 +215,8 @@ impl ServerShell {
             }
             Trigger::Emoji => {
                 let catalog = EmojiCatalog::get().ranked();
-                emoji_suggestions(&token.query, &[], &catalog)
+                let names = Rc::clone(&self.names.borrow());
+                emoji_suggestions(&token.query, names.server_emoji(), &catalog)
                     .into_iter()
                     .map(Item::Emoji)
                     .collect()
@@ -314,9 +317,11 @@ fn kind_label(kind: ChannelKind) -> (IconName, Key) {
 /// The list above the main composer, `None` while closed.
 pub(crate) fn autocomplete_list(
     shell: &ServerShell,
+    scale: f32,
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.autocomplete.list.as_ref()?;
+    let names = Rc::clone(&shell.names.borrow());
     let t = Theme::of(cx);
     let c = t.colors;
     let members = shell.models.read(cx).members.read(cx);
@@ -426,7 +431,15 @@ pub(crate) fn autocomplete_list(
                     None,
                 ),
                 Item::Emoji(EmojiSuggestion::Custom(code)) => (
-                    div().w(px(24.)).into_any_element(),
+                    div()
+                        .w(px(24.))
+                        .when_some(
+                            names.picture_of(&format!(":{code}:"), EMOJI_DECODE, scale, cx),
+                            |d, p| {
+                                d.child(emoji_or_text(Some(p), SharedString::default(), px(22.)))
+                            },
+                        )
+                        .into_any_element(),
                     format!(":{code}:").into(),
                     c.text_normal,
                     None,

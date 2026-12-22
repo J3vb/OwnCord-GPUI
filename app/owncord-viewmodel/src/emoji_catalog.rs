@@ -209,11 +209,16 @@ impl RecentEmoji {
         self.list.truncate(MAX_RECENT);
     }
 
-    /// The `n` quick reactions: the newest picks, padded with
-    /// [`DEFAULT_QUICK`], never one twice.
+    /// The `n` quick reactions: the newest picks `usable` here (a server
+    /// emoji is not on another server), padded with [`DEFAULT_QUICK`],
+    /// never one twice.
     #[must_use]
-    pub fn quick(&self, n: usize) -> Vec<Arc<str>> {
-        let mut out: Vec<Arc<str>> = self.list.iter().take(n).cloned().collect();
+    pub fn quick(&self, n: usize, usable: impl Fn(&str) -> bool) -> Vec<Arc<str>> {
+        let mut out: Vec<Arc<str>> = (self.list.iter())
+            .filter(|e| usable(e))
+            .take(n)
+            .cloned()
+            .collect();
         for d in DEFAULT_QUICK {
             if out.len() >= n {
                 break;
@@ -273,14 +278,20 @@ mod tests {
     fn recent_emoji_lead_the_quick_reactions() {
         let mut r = RecentEmoji::new();
         assert_eq!(
-            r.quick(3).iter().map(|e| &**e).collect::<Vec<_>>(),
+            r.quick(3, |_| true)
+                .iter()
+                .map(|e| &**e)
+                .collect::<Vec<_>>(),
             DEFAULT_QUICK
         );
         r.used("\u{1F440}");
         r.used("\u{1F44D}");
         r.used("\u{1F440}");
         assert_eq!(
-            r.quick(3).iter().map(|e| &**e).collect::<Vec<_>>(),
+            r.quick(3, |_| true)
+                .iter()
+                .map(|e| &**e)
+                .collect::<Vec<_>>(),
             ["\u{1F440}", "\u{1F44D}", "\u{2764}\u{FE0F}"],
             "newest first, padded, no repeats"
         );
