@@ -21,7 +21,8 @@ use crate::error::{PersistError, file_name};
 pub const WRITER_QUEUE_CAPACITY: usize = 64;
 
 /// Files whose failed bytes are kept for retry; past this, a failure is
-/// reported once and its bytes dropped.
+/// reported once and its bytes dropped, and [`WriterHandle::unsaved`] no
+/// longer counts it. The app saves far fewer files than this.
 const MAX_RETRY_FILES: usize = 256;
 
 /// First retry delay after a failed write; doubles up to [`RETRY_MAX`].
