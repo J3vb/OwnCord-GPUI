@@ -69,6 +69,22 @@ const LIST_WAIT: Duration = Duration::from_secs(3);
 pub struct SystemCameras {
     known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
     asking: Arc<AtomicBool>,
+    /// The listing now asked for was already waited for in vain.
+    slow: AtomicBool,
+}
+
+/// Ends the listing, also one that panics.
+struct Asked {
+    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
+    asking: Arc<AtomicBool>,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let _held = lock(&self.known.0);
+        self.asking.store(false, Ordering::Release);
+        self.known.1.notify_all();
+    }
 }
 
 impl fmt::Debug for SystemCameras {
@@ -80,17 +96,17 @@ impl fmt::Debug for SystemCameras {
 impl Cameras for SystemCameras {
     fn list(&self) -> Vec<DeviceInfo> {
         if !self.asking.swap(true, Ordering::AcqRel) {
-            let (known, asking) = (self.known.clone(), self.asking.clone());
+            self.slow.store(false, Ordering::Release);
+            let listing = Asked {
+                known: self.known.clone(),
+                asking: self.asking.clone(),
+            };
             let asked = std::thread::Builder::new()
                 .name("oc-cameras".into())
                 .spawn(move || {
-                    let found = owncord_platform::camera::cameras();
-                    let mut held = lock(&known.0);
-                    if let Ok(found) = found {
-                        *held = infos(found);
+                    if let Ok(found) = owncord_platform::camera::cameras() {
+                        *lock(&listing.known.0) = infos(found);
                     }
-                    asking.store(false, Ordering::Release);
-                    known.1.notify_all();
                 });
             if asked.is_err() {
                 self.asking.store(false, Ordering::Release);
@@ -100,9 +116,13 @@ impl Cameras for SystemCameras {
             .known
             .1
             .wait_timeout_while(lock(&self.known.0), LIST_WAIT, |_| {
-                self.asking.load(Ordering::Acquire)
+                self.asking.load(Ordering::Acquire) && !self.slow.load(Ordering::Acquire)
             });
-        waited.unwrap_or_else(PoisonError::into_inner).0.clone()
+        let (held, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            self.slow.store(true, Ordering::Release);
+        }
+        held.clone()
     }
 
     fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
