@@ -52,6 +52,9 @@ fn channel(
         position: n,
         topic: topic.map(Arc::from),
         can_send: None,
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
         can_delete_others: None,
         can_pin: None,
         can_react: None,
@@ -235,6 +238,7 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
                 session,
                 &ConnectionState::Connected {
                     attempt: AttemptId(1),
+                    restart_at: None,
                 },
             );
         });

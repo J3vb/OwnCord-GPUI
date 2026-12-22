@@ -24,6 +24,7 @@ on:
         required: false
         default: ""
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/interop.yml"
       - "tests/interop/**"
@@ -50,6 +51,8 @@ env:
 jobs:
   plan:
     name: Plan
+    # Drafts wait: runners are shared by every open PR.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

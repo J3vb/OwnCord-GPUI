@@ -377,8 +377,12 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
-                    let before = self.policies.insert(session, Arc::clone(policies));
-                    let level = before.map(|p| p.notification_default).unwrap_or_default();
+                    // Whether a channel takes messages follows these two.
+                    let held = self.policies(session);
+                    out.tree |= held.voice_text_chat != policies.voice_text_chat
+                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
+                    let level = held.notification_default;
+                    self.policies.insert(session, Arc::clone(policies));
                     if level != policies.notification_default {
                         self.notify_levels.update(cx, |_, cx| cx.notify());
                     }

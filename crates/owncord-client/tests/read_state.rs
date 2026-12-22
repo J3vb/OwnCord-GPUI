@@ -137,10 +137,9 @@ async fn reading_a_hinted_channel_clears_it_and_marks_it_read() {
         !server.client_frames("mark_read").is_empty()
     })
     .await;
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": 2, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": 2, "message_id": id})]);
     assert_eq!(view.unread[&cid(2)].last_read, MessageId::new(id));
     h.shutdown().await;
 }
@@ -170,10 +169,9 @@ async fn a_channel_is_marked_read_from_its_menu() {
         !server.client_frames("mark_read").is_empty()
     })
     .await;
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": 2, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": 2, "message_id": id})]);
     h.shutdown().await;
 }
 
@@ -214,10 +212,9 @@ async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
         assert_eq!(view.unread[&cid(dm)].unread, 0);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(
-        server.client_frames("mark_read"),
-        vec![json!({"type": "mark_read", "payload": {"channel_id": dm, "message_id": id}})]
-    );
+    let marks = server.client_frames("mark_read");
+    let marks: Vec<_> = marks.iter().map(|f| &f["payload"]).collect();
+    assert_eq!(marks, [&json!({"channel_id": dm, "message_id": id})]);
     h.shutdown().await;
 }
 

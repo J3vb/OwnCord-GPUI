@@ -28,6 +28,7 @@ use owncord_viewmodel::{Date, Draft, DraftKey, ViewModels, now_unix, parse_rfc33
 
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
+use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -51,6 +52,7 @@ pub struct ThreadPanel {
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
     own_typing: OwnTyping,
+    posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -92,8 +94,14 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
         Self {
             models,
@@ -101,6 +109,7 @@ impl ThreadPanel {
             shell,
             composer,
             own_typing: OwnTyping::default(),
+            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -279,6 +288,19 @@ impl ThreadPanel {
 
     /// "Message <thread>".
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.open.as_ref().map(|o| (o.session, o.thread));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
         let Some(row) = self.row(cx) else {
             return;
         };
@@ -298,6 +320,9 @@ impl ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return;
         };
+        if self.posting.locked() {
+            return;
+        }
         let (session, thread) = (open.session, open.thread);
         let text = self.composer.value(cx).to_string();
         if text.trim().is_empty() || message_too_long(&text) {
@@ -487,6 +512,7 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
+                    .children(self.posting.line(&self.composer, cx))
                     .child(self.composer.render("thread-composer".into())),
             )
             .into_any_element()

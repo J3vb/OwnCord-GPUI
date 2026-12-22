@@ -192,6 +192,12 @@ impl ChannelTree {
         self.channels.iter().find(|c| c.id == id)
     }
 
+    /// Whether the server lets the viewer post in some channel: then no
+    /// timeout and no new-member wait holds them.
+    pub fn may_post_somewhere(&self) -> bool {
+        self.channels.iter().any(|c| c.can_send == Some(true))
+    }
+
     /// Text-like channels in sidebar order (keyboard navigation and the
     /// channel opened after sign-in).
     pub fn text_channels(&self) -> Vec<ChannelId> {
@@ -341,6 +347,9 @@ mod tests {
             position: pos,
             topic: None,
             can_send: None,
+            can_bypass_slow_mode: None,
+            slow_mode: 0,
+            text_chat: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,

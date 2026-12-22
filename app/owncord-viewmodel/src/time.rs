@@ -108,6 +108,11 @@ pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// The current Unix time in milliseconds.
+pub fn now_unix_ms() -> i64 {
+    Timestamp::now().as_millisecond()
+}
+
 /// The label of `local` seen on `today`.
 pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     let clock = clock(local);

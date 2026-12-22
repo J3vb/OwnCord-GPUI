@@ -101,12 +101,13 @@ lock.
   offline, or queued to the previous writer and never written), then focus
   (`channel_focus`, `thread_focus`), then the voice step (`Resumed`) for a
   buffer replay, then outbox re-sends (same `client_message_id`, once per
-  socket). With a full resync the voice step follows `ready` (the roster
+  socket, paced: what does not go out at once follows from the session
+  loop's own timer). With a full resync the voice step follows `ready` (the roster
   comes with it), so it comes after the outbox re-sends; then stale windows
   are revalidated: after a replay every window but DMs plus DMs never
   fetched, after a full resync every window.
 - **`full_state`.** Owed after an unreadable sequenced frame or a `cseq`
-  gap; cleared only by an `auth_ok` with `replay_source: none`.
+  gap; cleared only by a `ready` that was read.
 - **Voice.** Signals reach the orchestrator in core's order. A
   `voice_token` is accepted only for the outstanding join of the current
   `JoinAttempt`; every leave or move bumps the attempt, so a late event for
