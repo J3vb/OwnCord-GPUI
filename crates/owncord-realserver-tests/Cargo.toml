@@ -14,9 +14,11 @@ repository.workspace = true
 owncord-client.workspace = true
 owncord-core.workspace = true
 owncord-proto.workspace = true
+owncord-testserver.workspace = true
 owncord-transport = { workspace = true, features = ["test-support"] }
 owncord-voice-api = { workspace = true, features = ["test-support"] }
 data-encoding.workspace = true
+jiff.workspace = true
 hmac.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true

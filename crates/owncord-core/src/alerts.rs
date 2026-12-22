@@ -237,7 +237,7 @@ mod tests {
         ActivityEntry {
             channel_id: ChannelId::new(c).unwrap(),
             message_id: MessageId::new(m).unwrap(),
-            author_id: UserId::new(2).unwrap(),
+            author_id: Some(UserId::new(2).unwrap()),
             mentions_you: false,
             mentions_everyone: false,
         }

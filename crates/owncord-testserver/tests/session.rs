@@ -628,6 +628,133 @@ async fn an_unreadable_sequenced_frame_asks_for_full_state() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_unreadable_ready_is_said_and_the_full_state_asked_again() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    server.script(|s| s.ready_patches = vec![json!({"channels": 5}); 2].into());
+    let mut h = Harness::mem(server);
+    for dial in 1..=2 {
+        h.until("unreadable", Duration::from_secs(60), |h| {
+            matches!(h.state(), ConnectionState::Unreadable { .. }) && h.auths().len() == dial
+        })
+        .await;
+    }
+    // The third one is read, and the window fills.
+    h.connected().await;
+    h.window(1, &[a]).await;
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    assert_eq!(h.auths()[2]["payload"]["full_state"], true);
+    // Settled: a later drop resumes.
+    h.server.cut_all();
+    h.until("resume", Duration::from_secs(60), |h| h.auths().len() == 4)
+        .await;
+    assert_eq!(h.auths()[3]["payload"].get("full_state"), None);
+    h.finish().await;
+}
+
+/// The server takes `last_seq: 0` for a client that starts afresh and ends
+/// its call: a redial whose last `ready` was not read carries the old one.
+/// The state stays "unreadable or trying" until a `ready` was read.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_ready_on_a_resync_keeps_the_last_seq() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    h.server.script(|s| {
+        s.ready_patches = vec![json!({"channels": 5}); 2].into();
+    });
+    h.server.restart_process(0);
+    let mut seen = Vec::new();
+    h.until("a readable ready", Duration::from_secs(120), |h| {
+        let state = h.state();
+        if h.auths().len() > 2 {
+            seen.push(state.clone());
+        }
+        h.auths().len() == 4 && matches!(state, ConnectionState::Connected { .. })
+    })
+    .await;
+    let connected = |s: &ConnectionState| matches!(s, ConnectionState::Connected { .. });
+    assert_eq!(seen.iter().filter(|s| connected(s)).count(), 1, "{seen:?}");
+    let last: Vec<_> = h
+        .auths()
+        .iter()
+        .map(|a| a["payload"]["last_seq"].clone())
+        .collect();
+    assert_eq!(last, [0, 1, 1, 1]);
+    let b = h.server.post(1, 2, "b");
+    h.until("the new row", Duration::from_secs(10), |h| {
+        h.ids(1).last() == Some(&b)
+    })
+    .await;
+    h.finish().await;
+}
+
+/// A server that stays unreadable is not hammered, and Retry now still
+/// works.
+#[tokio::test(start_paused = true)]
+async fn waits_after_an_unreadable_ready_grow_and_can_be_cut_short() {
+    let server = server();
+    server.script(|s| s.ready_patches = vec![json!({"channels": 5}); 5].into());
+    let mut h = Harness::mem(server);
+    let mut retry_at = None;
+    h.until("a long wait", Duration::from_secs(300), |h| {
+        if let ConnectionState::Unreadable { retry_at: at } = h.state()
+            && h.auths().len() == 5
+        {
+            retry_at = Some(at);
+        }
+        retry_at.is_some()
+    })
+    .await;
+    let left = retry_at.unwrap() - Instant::now().into_std();
+    assert!(left > Duration::from_secs(1), "{left:?}");
+    h.handle.command(SessionCommand::NetworkUp).unwrap();
+    h.until("redial", Duration::from_millis(50), |h| {
+        h.auths().len() == 6
+    })
+    .await;
+    h.connected().await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bad_entry_in_ready_costs_only_itself() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    server.script(|s| {
+        s.ready_patches = vec![json!({
+            "dm_channels": [{"channel_id": "?"}],
+            "roles": [{"id": 4, "name": "member"}, {"id": "?"}],
+        })]
+        .into();
+    });
+    let mut h = Harness::mem(server);
+    h.connected().await;
+    h.window(1, &[a]).await;
+    assert_eq!(h.view.channels.len(), 3);
+    assert_eq!(h.view.roles.len(), 1);
+    assert_eq!(h.auths().len(), 1, "no redial");
+    let failures = &h.handle.counters().decode_failures;
+    assert_eq!(failures.load(Ordering::SeqCst), 2);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unknown_replay_source_still_connects() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    server.script(|s| s.auth_ok_patch = Some(json!({"replay_source": "archive"})));
+    let mut h = Harness::mem(server);
+    h.connected().await;
+    h.window(1, &[a]).await;
+    let b = h.server.post(1, 2, "b");
+    h.window(1, &[a, b]).await;
+    assert_eq!(h.auths().len(), 1);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn focus_changed_while_offline_is_sent_after_auth_ok() {
     let mut h = Harness::mem(server());
     h.connected().await;

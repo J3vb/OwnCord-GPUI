@@ -1,7 +1,7 @@
 //! Threads in the domain state: the set (`crate::threads`) and the link
 //! from a starter message's row to its thread.
 
-use owncord_proto::payloads::{ThreadDeleted, ThreadFollowUpdate, ThreadInfo};
+use owncord_proto::payloads::{ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo};
 use owncord_proto::{ChannelId, MessageId};
 
 use super::DomainState;
@@ -53,8 +53,9 @@ impl DomainState {
     }
 
     /// `ready.threads` (a full `ready` only).
-    pub fn apply_ready_threads(&mut self, followed: Option<&[ThreadInfo]>) -> Vec<DeltaKind> {
-        self.threads.apply_ready(followed)
+    pub fn apply_ready_threads(&mut self, followed: Option<&[ReadyThread]>) -> Vec<DeltaKind> {
+        self.threads
+            .apply_ready(followed.map(|l| l.iter().map(|t| &t.thread)))
     }
 
     /// `thread_follow_update`.

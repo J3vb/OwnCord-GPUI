@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, frame};
+use super::{FakeServer, State, frame, rows};
 
 impl State {
     fn thread_of_starter(&self, mid: i64) -> Option<(i64, &Value)> {
@@ -46,13 +46,11 @@ impl State {
         }
         let tid = self.next_thread;
         self.next_thread += 1;
-        let info = json!({
-            "id": tid, "parent_id": channel, "name": p["name"], "owner_id": user,
-            "starter_message_id": mid, "archived": false, "locked": false,
-            "auto_archive_minutes": p["auto_archive_minutes"].as_u64().unwrap_or(1440),
-            "message_count": 0, "last_message_at": null,
-            "created_at": "2026-12-19T00:00:00Z"
-        });
+        let name = p["name"].as_str().unwrap_or_default();
+        let mut info = rows::thread(tid, channel, mid, user, name);
+        if let Some(m) = p["auto_archive_minutes"].as_u64() {
+            info["auto_archive_minutes"] = json!(m);
+        }
         self.store_thread(info.clone());
         self.follows.insert((user, tid));
         self.push(
@@ -145,7 +143,7 @@ impl State {
         self.follows
             .iter()
             .filter(|(u, _)| *u == user)
-            .filter_map(|(_, t)| self.threads.get(t).cloned())
+            .filter_map(|(_, t)| self.threads.get(t).map(rows::followed))
             .collect()
     }
 }
@@ -161,12 +159,7 @@ impl FakeServer {
         let parent = st.find(message).map_or(0, |(c, _)| c);
         let tid = st.next_thread;
         st.next_thread += 1;
-        st.store_thread(json!({
-            "id": tid, "parent_id": parent, "name": name, "owner_id": owner,
-            "starter_message_id": message, "archived": false, "locked": false,
-            "auto_archive_minutes": 1440, "message_count": 0,
-            "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
-        }));
+        st.store_thread(rows::thread(tid, parent, message, owner, name));
         tid
     }
 
