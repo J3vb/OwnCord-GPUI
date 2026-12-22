@@ -797,6 +797,8 @@ pub enum Key {
     SendFailRejected,
     /// Not sent, as far as known: the server never answered.
     SendFailUnconfirmed,
+    /// Not sent before the app closed.
+    SendFailRecovered,
     /// Not sent, and too old to send again.
     SendFailExpired,
     /// Sends the message again.
@@ -1613,6 +1615,7 @@ fn english(key: Key) -> &'static str {
         Key::SendFailMentions => "Too many mentions: wait a moment",
         Key::SendFailRejected => "The server rejected this message",
         Key::SendFailUnconfirmed => "Connection problem: delivery not confirmed",
+        Key::SendFailRecovered => "Kept from last time: retry when you're ready",
         Key::SendFailExpired => "Too old to send again: copy the text to a new message",
         Key::SendRetry => "Retry",
         Key::TagWebhook => "BOT",

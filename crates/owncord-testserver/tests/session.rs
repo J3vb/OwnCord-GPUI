@@ -119,6 +119,7 @@ impl Harness {
             profile_source: server.profile(),
             privacy_source: server.privacy(),
             warm: None,
+            unsent: None,
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),
             alerts: None,

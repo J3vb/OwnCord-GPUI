@@ -16,6 +16,7 @@ use super::shell::ServerShell;
 fn why(reason: FailReason) -> Key {
     match reason {
         FailReason::Timeout => Key::SendFailUnconfirmed,
+        FailReason::Recovered => Key::SendFailRecovered,
         FailReason::Expired => Key::SendFailExpired,
         FailReason::Refused(code) => match code {
             Some(WsErrorCode::SlowMode) => Key::SendFailSlowMode,

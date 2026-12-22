@@ -465,7 +465,7 @@ time, so the current client is also the reference for any state not drawn.
   (accent) and Delete (muted).
 - Reasons: slow mode, sending too fast, no permission to post, timed out,
   the wait for new members, too many mentions, rejected, delivery not
-  confirmed.
+  confirmed, kept from the last run of the app.
 - Retry sends the same message again; the row turns to the pending look at
   once, also while offline. Delete takes the row away without asking: the
   message was never sent.
