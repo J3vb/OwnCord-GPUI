@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_proto::{ChannelId, UserId};
-use owncord_text::deep_link::{DeepLink, LinkHost};
+use owncord_text::deep_link::{DeepLink, LinkHost, NOTICE_PARAM};
 use owncord_text::{PlainTextLimits, RichText, RunKind, sanitize_plain};
 
 pub use owncord_platform::notify::NotifyOptions;
@@ -391,6 +391,11 @@ pub fn escape_xml(value: &str) -> String {
 /// `owncord-platform`; a click is reported as a `PlatformEvent`. Calls never
 /// block: an adapter queues the work on its own task.
 pub trait Notifier: Send + Sync {
+    /// The target of the live notice whose link carried `token`.
+    fn clicked(&self, _token: &str) -> Option<NoticeTarget> {
+        None
+    }
+
     /// Shows `notice`, replacing the previous notice with the same tag.
     fn show(&self, notice: Notice);
     /// Removes the notice with `tag`, where the OS allows it.
@@ -406,6 +411,12 @@ impl Notifier for NoNotifier {
     fn withdraw(&self, _tag: &NoticeTag) {}
 }
 
+/// The link a toast launches: `link`, which names its server, with the
+/// notice's `token`.
+fn notice_link(link: &DeepLink, token: &str) -> String {
+    format!("{}&{NOTICE_PARAM}={token}", link.format())
+}
+
 /// How many notice targets a click can still reach, newest kept.
 pub const REMEMBERED_TARGETS: usize = owncord_platform::notify::REMEMBERED_NOTICES;
 
@@ -416,15 +427,24 @@ fn tag_key(tag: &NoticeTag) -> Arc<str> {
     format!("{}\u{1f}{}{about}", tag.server, tag.channel.get()).into()
 }
 
+/// One live notice: its tag's key, the token in its link and where a click
+/// leads.
+#[derive(Debug)]
+struct Live {
+    key: Arc<str>,
+    token: String,
+    target: NoticeTarget,
+}
+
 /// Where a click on each live notice leads, newest last.
 #[derive(Debug, Default)]
-struct Targets(Mutex<Vec<(Arc<str>, NoticeTarget)>>);
+struct Targets(Mutex<Vec<Live>>);
 
 impl Targets {
-    fn remember(&self, key: Arc<str>, target: NoticeTarget) {
+    fn remember(&self, key: Arc<str>, token: String, target: NoticeTarget) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|(k, _)| *k != key);
-        all.push((key, target));
+        all.retain(|n| n.key != key);
+        all.push(Live { key, token, target });
         if all.len() > REMEMBERED_TARGETS {
             all.remove(0);
         }
@@ -432,14 +452,21 @@ impl Targets {
 
     fn forget(&self, key: &str) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|(k, _)| &**k != key);
+        all.retain(|n| &*n.key != key);
     }
 
     fn get(&self, key: &str) -> Option<NoticeTarget> {
         let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.iter()
-            .find(|(k, _)| &**k == key)
-            .map(|(_, t)| t.clone())
+            .find(|n| &*n.key == key)
+            .map(|n| n.target.clone())
+    }
+
+    fn clicked(&self, token: &str) -> Option<NoticeTarget> {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter()
+            .find(|n| n.token == token)
+            .map(|n| n.target.clone())
     }
 }
 
@@ -497,10 +524,16 @@ impl SystemNotifier {
 }
 
 impl Notifier for SystemNotifier {
+    fn clicked(&self, token: &str) -> Option<NoticeTarget> {
+        self.targets.clicked(token)
+    }
+
     fn show(&self, notice: Notice) {
         let key = tag_key(&notice.tag);
-        let launch = notice.target.link().map(|l| l.format());
-        self.targets.remember(Arc::clone(&key), notice.target);
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let launch = notice.target.link().map(|l| notice_link(&l, &token));
+        self.targets
+            .remember(Arc::clone(&key), token, notice.target);
         #[cfg(any(target_os = "linux", windows))]
         if !self.os.show(OsNotice {
             tag: key,
@@ -703,6 +736,17 @@ mod tests {
     }
 
     #[test]
+    fn a_toast_link_keeps_its_route_and_carries_the_token() {
+        let link = target().link().unwrap();
+        let launch = notice_link(&link, "abc123");
+        assert_eq!(
+            owncord_text::deep_link::notice_token(&launch),
+            Some("abc123")
+        );
+        assert_eq!(owncord_text::deep_link::parse(&launch).unwrap(), link);
+    }
+
+    #[test]
     fn a_tag_key_names_server_and_channel_and_targets_keep_the_newest() {
         let t = target();
         let tag = NoticeTag {
@@ -719,15 +763,17 @@ mod tests {
             "a message leaves the call's notice"
         );
         let targets = Targets::default();
-        targets.remember(Arc::clone(&key), t.clone());
+        targets.remember(Arc::clone(&key), "first".into(), t.clone());
         let newer = NoticeTarget {
             message: MessageId::new(99),
             ..t.clone()
         };
-        targets.remember(Arc::clone(&key), newer.clone());
-        assert_eq!(targets.get(&key), Some(newer));
+        targets.remember(Arc::clone(&key), "second".into(), newer.clone());
+        assert_eq!(targets.get(&key), Some(newer.clone()));
+        assert_eq!(targets.clicked("second"), Some(newer));
+        assert_eq!(targets.clicked("first"), None, "a replaced notice is gone");
         for n in 0..REMEMBERED_TARGETS {
-            targets.remember(format!("other {n}").into(), t.clone());
+            targets.remember(format!("other {n}").into(), format!("t{n}"), t.clone());
         }
         assert_eq!(
             targets.get(&key),

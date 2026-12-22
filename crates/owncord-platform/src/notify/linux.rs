@@ -84,7 +84,7 @@ impl BusNotifier {
     ///
     /// # Errors
     ///
-    /// When there is no session bus or no notification server on it.
+    /// When there is no session bus.
     pub async fn connect(
         options: NotifyOptions,
         on_click: ClickHandler,
@@ -98,18 +98,16 @@ impl BusNotifier {
     ///
     /// # Errors
     ///
-    /// When the server does not answer.
+    /// When the bus refuses the signal subscriptions. A notification server
+    /// that is not up yet is asked again at the first notice.
     pub async fn with_connection(
         connection: &zbus::Connection,
         options: NotifyOptions,
         on_click: ClickHandler,
     ) -> Result<Self, NotifyError> {
         let proxy = NotificationsProxy::new(connection).await?;
-        let capabilities = proxy.get_capabilities().await?;
-        let has = |name: &str| capabilities.iter().any(|c| c == name);
         let worker = Worker {
-            markup: has("body-markup"),
-            actions: has("actions"),
+            capabilities: capabilities(&proxy).await,
             invoked: proxy.receive_action_invoked().await?,
             tokens: proxy.receive_activation_token().await?,
             token: None,
@@ -143,12 +141,31 @@ impl Drop for BusNotifier {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Capabilities {
+    markup: bool,
+    actions: bool,
+}
+
+/// What the notification server can do, or `None` when none answers.
+async fn capabilities(proxy: &NotificationsProxy<'_>) -> Option<Capabilities> {
+    let names = tokio::time::timeout(CALL_TIMEOUT, proxy.get_capabilities())
+        .await
+        .ok()?
+        .ok()?;
+    let has = |name: &str| names.iter().any(|c| c == name);
+    Some(Capabilities {
+        markup: has("body-markup"),
+        actions: has("actions"),
+    })
+}
+
 struct Worker {
     proxy: NotificationsProxy<'static>,
     options: NotifyOptions,
     on_click: ClickHandler,
-    markup: bool,
-    actions: bool,
+    /// `None` until a notification server answered.
+    capabilities: Option<Capabilities>,
     invoked: ActionInvokedStream,
     tokens: ActivationTokenStream,
     /// The newest activation token and the notice it came for.
@@ -201,18 +218,25 @@ impl Worker {
     }
 
     async fn show(&mut self, notice: OsNotice) {
+        if self.capabilities.is_none() {
+            self.capabilities = capabilities(&self.proxy).await;
+        }
+        let Some(can) = self.capabilities else {
+            tracing::debug!("a notice was not shown: no notification server");
+            return;
+        };
         let replaces = self
             .shown
             .iter()
             .find(|(t, _)| *t == notice.tag)
             .map_or(0, |(_, id)| *id);
-        let body = if self.markup {
+        let body = if can.markup {
             super::escape_body_markup(&notice.body)
         } else {
             notice.body
         };
         let open = self.options.open_label.as_str();
-        let actions: &[&str] = if self.actions {
+        let actions: &[&str] = if can.actions {
             &[DEFAULT_ACTION, open]
         } else {
             &[]
@@ -296,6 +320,8 @@ mod tests {
     }
 
     struct Stub {
+        /// Capability calls that fail first, as with no server yet.
+        refusals: u32,
         capabilities: Vec<String>,
         next: u32,
         log: Arc<Mutex<Log>>,
@@ -336,8 +362,12 @@ mod tests {
             self.log.lock().unwrap().closed.push(id);
         }
 
-        fn get_capabilities(&self) -> Vec<String> {
-            self.capabilities.clone()
+        fn get_capabilities(&mut self) -> zbus::fdo::Result<Vec<String>> {
+            if self.refusals > 0 {
+                self.refusals -= 1;
+                return Err(zbus::fdo::Error::ServiceUnknown("not up".into()));
+            }
+            Ok(self.capabilities.clone())
         }
 
         #[zbus(signal)]
@@ -374,9 +404,14 @@ mod tests {
     }
 
     async fn fixture(capabilities: &[&str]) -> Fixture {
+        late_fixture(capabilities, 0).await
+    }
+
+    async fn late_fixture(capabilities: &[&str], refusals: u32) -> Fixture {
         let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
         let log = Arc::new(Mutex::new(Log::default()));
         let stub = Stub {
+            refusals,
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             next: 0,
             log: Arc::clone(&log),
@@ -450,6 +485,15 @@ mod tests {
         assert_eq!(log.shown[0].replaces, 0);
         assert_eq!(log.shown[1].replaces, 1, "the same tag replaces its notice");
         assert_eq!(log.shown[2].replaces, 0, "another tag is a new notice");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_comes_up_later_gets_the_next_notice() {
+        let f = late_fixture(&["body"], 2).await;
+        assert!(f.notifier.show(notice("s/1", "lost")));
+        assert!(f.notifier.show(notice("s/1", "shown")));
+        until(|| f.log.lock().unwrap().shown.len() == 1).await;
+        assert_eq!(f.log.lock().unwrap().shown[0].body, "shown");
     }
 
     #[tokio::test]

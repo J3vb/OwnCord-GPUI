@@ -5,8 +5,8 @@
 //! and only that Idle becomes Online again).
 //!
 //! Talking in a call counts as activity too, with hands off the keyboard.
-//! Mouse input in our windows is seen through the OS idle time (within one
-//! poll); keystrokes and a sent message bring the user back at once.
+//! Keys, mouse input in the main window and a sent message bring the user
+//! back at once.
 
 use std::time::Instant;
 
@@ -16,10 +16,21 @@ use owncord_client::ClientHandle;
 use owncord_client::platform::{AwayWatch, IDLE_POLL, system_idle};
 use owncord_client::voice::CallStatus;
 
-/// The app's away state.
-pub struct Away(pub AwayWatch);
+/// The app's away state, and the client it is reported to.
+pub struct Away(pub AwayWatch, ClientHandle);
 
 impl Global for Away {}
+
+/// Input in one of our windows (a key, the mouse, the wheel).
+pub fn input(cx: &mut App) {
+    if !cx.has_global::<Away>() {
+        return;
+    }
+    let away = cx.global_mut::<Away>();
+    if let Some(back) = away.0.input(Instant::now()) {
+        away.1.set_away(back);
+    }
+}
 
 /// Activity the OS cannot see (a sent message): keeps the user present and
 /// brings them back from away at once.
@@ -40,15 +51,8 @@ fn speaking(status: &CallStatus) -> bool {
 /// Starts the poll, the keystroke watch and the watch of the user's own
 /// voice. Keep them for the app's life.
 pub fn start(client: ClientHandle, cx: &mut App) -> ([Task<()>; 2], Subscription) {
-    cx.set_global(Away(AwayWatch::new(Instant::now())));
-    let keys = {
-        let client = client.clone();
-        cx.observe_keystrokes(move |_, _, cx| {
-            if let Some(back) = cx.global_mut::<Away>().0.input(Instant::now()) {
-                client.set_away(back);
-            }
-        })
-    };
+    cx.set_global(Away(AwayWatch::new(Instant::now()), client.clone()));
+    let keys = cx.observe_keystrokes(|_, _, cx| input(cx));
     let voice = {
         let client = client.clone();
         let mut call = client.call_status();

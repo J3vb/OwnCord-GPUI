@@ -12,15 +12,19 @@
 
 use std::rc::Rc;
 
+use std::sync::Arc;
+
 use feat_settings::KeptSecret;
 use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
+use owncord_app::alerts;
 use owncord_app::platform::{
-    MainWindow, ReopenMain, apply, follow_settings, set_tray_present, tray_live, tray_tooltip,
-    unread_badge, watch_pending_links, watch_unread, window_closed,
+    JumpTo, MainWindow, ReopenMain, apply, follow_settings, note_focus_lost, set_tray_present,
+    tray_live, tray_tooltip, unread_badge, watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
-    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayCommand, TrayText, deep_link,
+    DeepLink, LinkHost, Notice, NoticeTag, NoticeTarget, Notifier, PlatformEvent, TrayCommand,
+    TrayText, deep_link,
 };
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::{OnConnect, Route, ServerList, TimeZone, ViewModels, fixtures};
@@ -471,4 +475,168 @@ fn the_level_for_every_server_counts_again(cx: &mut TestAppContext) {
     assert_eq!(mentions("all"), 2);
     assert_eq!(mentions("nothing"), 0);
     assert_eq!(mentions("mentions"), 2);
+}
+
+fn click(session: SessionId, channel: i64, message: Option<i64>) -> PlatformEvent {
+    PlatformEvent::NotificationActivated(NoticeTarget {
+        session,
+        server: "chat.example:8443".into(),
+        channel: ChannelId::new(channel).unwrap(),
+        message: message.and_then(MessageId::new),
+    })
+}
+
+type Jumps = Rc<std::cell::RefCell<Vec<(SessionId, ChannelId, MessageId)>>>;
+
+fn record_jumps(cx: &mut TestAppContext) -> Jumps {
+    let jumps = Jumps::default();
+    let out = Rc::clone(&jumps);
+    cx.update(|cx| {
+        cx.set_global(JumpTo(Rc::new(move |s, c, m, _| {
+            out.borrow_mut().push((s, c, m));
+        })));
+    });
+    jumps
+}
+
+/// A click on a notice shows its server, conversation and message, unlike a
+/// link: another server is switched to, and a direct message opens.
+#[gpui::test]
+fn a_notification_click_opens_its_server_and_message(cx: &mut TestAppContext) {
+    const DM: i64 = 60;
+    let (models, first) = loaded(cx);
+    let other = SessionId::new(2).unwrap();
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |s, _| {
+                s.signed_in("other.example", "Other", other);
+            });
+        });
+        fixtures::set_dms(&models, other, vec![fixtures::dm(DM, "fox", 2, "")], cx);
+        fixtures::set_dms(&models, first, vec![fixtures::dm(DM, "fox", 2, "")], cx);
+    });
+    cx.run_until_parked();
+    let jumps = record_jumps(cx);
+    let navigator = cx.update(|cx| models.read(cx).navigator.clone());
+
+    cx.update(|cx| apply(click(first, fixtures::GENERAL, Some(3)), &models, cx));
+    assert_eq!(main_channel(&models, cx), Some(general()));
+    cx.update(|cx| apply(click(other, DM, Some(7)), &models, cx));
+    cx.run_until_parked();
+    navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(other)));
+    assert_eq!(main_channel(&models, cx), ChannelId::new(DM));
+    cx.update(|cx| apply(click(first, fixtures::GENERAL, None), &models, cx));
+    cx.run_until_parked();
+    navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(first)));
+    let at = |s, c: i64, m: i64| (s, ChannelId::new(c).unwrap(), MessageId::new(m).unwrap());
+    assert_eq!(
+        *jumps.borrow(),
+        [at(first, fixtures::GENERAL, 3), at(other, DM, 7)]
+    );
+}
+
+/// The channel already open still jumps to the message, and Settings over it
+/// is asked to close.
+#[gpui::test]
+fn a_notification_click_for_the_open_channel_uncovers_it(cx: &mut TestAppContext) {
+    let (models, session) = loaded(cx);
+    let jumps = record_jumps(cx);
+    let navigator = cx.update(|cx| models.read(cx).navigator.clone());
+    cx.update(|cx| {
+        apply(click(session, fixtures::GENERAL, None), &models, cx);
+        navigator.update(cx, |n, _| {
+            n.open_settings(owncord_viewmodel::SettingsTab::Account);
+        });
+    });
+    let window = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| {
+        MainWindow::opened(Some(window.into()), cx);
+        apply(click(session, fixtures::GENERAL, Some(4)), &models, cx);
+    });
+    assert!(navigator.update(cx, |n, _| n.take_close_request()));
+    assert_eq!(jumps.borrow().len(), 1);
+    // An id the session does not show is not opened.
+    cx.update(|cx| apply(click(session, 999, Some(1)), &models, cx));
+    assert_eq!(jumps.borrow().len(), 1);
+}
+
+/// A Windows toast launches its link: the token of a live notice makes it a
+/// click on that notice, any other link stays a link.
+#[gpui::test]
+fn a_toast_link_with_a_live_token_counts_as_the_click(cx: &mut TestAppContext) {
+    let (models, session) = loaded(cx);
+    let jumps = record_jumps(cx);
+    let toast = |token: &str| PlatformEvent::NoticeLink {
+        token: token.into(),
+        link: deep_link::parse("owncord-next://message/1/3?host=other.example").unwrap(),
+    };
+    let live = NoticeTarget {
+        session,
+        server: "chat.example:8443".into(),
+        channel: general(),
+        message: MessageId::new(3),
+    };
+    cx.update(|cx| alerts::install(Arc::new(Live(live)), cx));
+    cx.update(|cx| apply(toast("stale"), &models, cx));
+    assert_eq!(main_channel(&models, cx), None, "a link to another server");
+    cx.update(|cx| apply(toast("live"), &models, cx));
+    assert_eq!(main_channel(&models, cx), Some(general()));
+    assert_eq!(jumps.borrow().len(), 1);
+}
+
+struct Live(NoticeTarget);
+
+impl Notifier for Live {
+    fn clicked(&self, token: &str) -> Option<NoticeTarget> {
+        (token == "live").then(|| self.0.clone())
+    }
+    fn show(&self, _: Notice) {}
+    fn withdraw(&self, _: &NoticeTag) {}
+}
+
+/// Closing the window with a new recovery secret not yet saved brings it
+/// forward instead of quitting.
+#[gpui::test]
+fn closing_the_window_shows_a_kept_secret_first(cx: &mut TestAppContext) {
+    let reopened = count_reopens(cx);
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let id = window.window_id();
+    cx.update(|cx| {
+        let _shelf = KeptSecret::install(cx);
+        MainWindow::opened(Some(window.into()), cx);
+        keep(SecretKind::Kit, "nora".into(), "kit".into(), cx);
+    });
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| window_closed(cx, id));
+    cx.run_until_parked();
+    assert_eq!(reopened.get(), 1, "the window comes back with the secret");
+}
+
+/// Clicking the tray takes the focus first, so a window that lost it a
+/// moment ago still hides, and one left long ago comes forward.
+#[gpui::test]
+fn show_hide_from_the_tray_counts_a_window_just_left(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
+    let window = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| {
+        follow_settings(store, cx);
+        set_tray_present(cx);
+        MainWindow::opened(Some(window.into()), cx);
+        note_focus_lost(cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.update(|cx| apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx));
+    cx.run_until_parked();
+    assert!(window.update(cx, |_, _, _| {}).is_ok(), "brought forward");
+    cx.update(note_focus_lost);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.update(|cx| apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx));
+    cx.run_until_parked();
+    assert!(window.update(cx, |_, _, _| {}).is_err(), "hidden");
 }
