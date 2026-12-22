@@ -6,14 +6,16 @@
 //! written behind by one flusher task through the persist writer.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_crypto::IdentityKey;
 use owncord_persist::{
-    Access, DocFile, IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
-    MAX_IDENTITY_PIN_VALUE_BYTES, WriterError, WriterHandle,
+    Access, DocFile, IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES,
+    MAX_IDENTITY_PIN_ENTRIES_PER_SERVER, MAX_IDENTITY_PIN_KEY_BYTES, MAX_IDENTITY_PIN_VALUE_BYTES,
+    WriterError, WriterHandle,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::UserId;
@@ -307,7 +309,7 @@ impl PeerPinStore {
                 out.skipped += 1;
             } else if pins.peers.contains_key(key) {
                 out.kept += 1;
-            } else if pins.peers.len() >= MAX_IDENTITY_PIN_ENTRIES {
+            } else if no_room(&pins.peers, key) {
                 out.skipped += 1;
             } else {
                 pins.peers.insert(key.clone(), Arc::from(value.as_str()));
@@ -324,6 +326,25 @@ impl PeerPinStore {
     fn lock(&self) -> std::sync::MutexGuard<'_, Pins> {
         self.pins.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Whether `key` would be a new entry that the store, or its server's share
+/// of it, has no place for.
+fn no_room<V>(peers: &BTreeMap<String, V>, key: &str) -> bool {
+    fn server(key: &str) -> &str {
+        key.rsplit_once(':').map_or(key, |(server, _)| server)
+    }
+    if peers.contains_key(key) {
+        return false;
+    }
+    let prefix = format!("{}:", server(key));
+    peers.len() >= MAX_IDENTITY_PIN_ENTRIES
+        || peers
+            .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .filter(|(k, _)| server(k) == server(key))
+            .count()
+            >= MAX_IDENTITY_PIN_ENTRIES_PER_SERVER
 }
 
 /// Writes the pin file after each change, newest content only, and waits
@@ -364,7 +385,7 @@ impl PinBook for HostPins {
     fn write(&self, user: UserId, expected: Option<Arc<str>>, new: Arc<str>) -> PinWrite {
         let key = self.key(user);
         let mut pins = self.store.lock();
-        let full = !pins.peers.contains_key(&key) && pins.peers.len() >= MAX_IDENTITY_PIN_ENTRIES;
+        let full = no_room(&pins.peers, &key);
         if pins.unreadable || pins.read_only || full || new.len() > MAX_IDENTITY_PIN_VALUE_BYTES {
             drop(pins);
             self.store.counters.refused.fetch_add(1, Ordering::Relaxed);
@@ -400,6 +421,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn each_server_has_its_own_share_of_the_pins() {
+        let dir = scratch("share");
+        let (writer, task) = PersistWriter::spawn();
+        let store = PeerPinStore::open(dir.join("identity_pins.json"), writer);
+        let found = (1..=MAX_IDENTITY_PIN_ENTRIES_PER_SERVER + 1)
+            .map(|i| (format!("big.example.com:{i}"), "QUJD".to_owned()))
+            .collect();
+        let imported = store.import(&found).unwrap();
+        assert_eq!(imported.added, MAX_IDENTITY_PIN_ENTRIES_PER_SERVER);
+        assert_eq!(imported.skipped, 1);
+
+        let full = store.book("big.example.com");
+        assert!(matches!(
+            full.write(uid(9_000), None, Arc::from("QUJD")),
+            PinWrite::Refused
+        ));
+        let PinRead::Pinned(known) = full.read(uid(1)) else {
+            panic!("kept")
+        };
+        assert!(matches!(
+            full.write(uid(1), Some(known), Arc::from("REVG")),
+            PinWrite::Stored
+        ));
+        for host in ["other.example.com", "big.example.com:8443"] {
+            assert!(matches!(
+                store.book(host).write(uid(9_000), None, Arc::from("QUJD")),
+                PinWrite::Stored
+            ));
+        }
+        drop((full, store));
+        task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

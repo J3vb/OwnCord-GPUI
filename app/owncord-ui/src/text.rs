@@ -1585,6 +1585,10 @@ pub enum Key {
     VoiceJoinForbidden,
     /// A refused join, for any other reason.
     VoiceJoinRefused,
+    /// A join refused because the keyring did not give the identity key.
+    VoiceIdentityUnavailable,
+    /// A join refused because the saved identity key does not parse.
+    VoiceIdentityDamaged,
     /// The server ended the call.
     VoiceKicked,
     /// The call goes on on another device of the account.
@@ -4288,7 +4292,7 @@ fn english(key: Key) -> &'static str {
             "Blocked: this participant's key is missing or its signature is invalid"
         }
         Key::ShieldUnknown => {
-            "Could not check this participant's identity: the saved keys can't be read, so they are blocked until that works again"
+            "Could not check this participant's identity: the saved keys can't be read or added to, so they are blocked until that works again"
         }
         Key::TrustedKeysTitle => "Keys you trust for {name}",
         Key::TrustedKeysHelp => {
@@ -4312,7 +4316,7 @@ fn english(key: Key) -> &'static str {
             "This participant is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it."
         }
         Key::IdentityNote => {
-            "Trusting adds this key and forgets the oldest one. You can forget other keys from their shield."
+            "Trusting adds this key and forgets an old one, an unconfirmed one first. You can forget other keys from their shield."
         }
         Key::IdentityPerson => "Participant",
         Key::IdentityNewKey => "New key",
@@ -4351,6 +4355,12 @@ fn english(key: Key) -> &'static str {
         Key::VoiceChannelFull => "That voice channel is full",
         Key::VoiceJoinForbidden => "You don't have permission to join that voice channel",
         Key::VoiceJoinRefused => "Could not join voice. Try again.",
+        Key::VoiceIdentityUnavailable => {
+            "Couldn't get your voice key from the system keyring. Unlock it, then join again."
+        }
+        Key::VoiceIdentityDamaged => {
+            "Your saved voice key is damaged. Remove this server and add it again to get a new one."
+        }
         Key::VoiceKicked => "You were disconnected from voice",
         Key::VoiceElsewhere => "Your call goes on on another device",
         Key::VoiceMovedAfk => "Moved to {channel} because you were idle",

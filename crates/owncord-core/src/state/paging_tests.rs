@@ -448,3 +448,109 @@ fn a_first_read_that_failed_is_said_and_read_again() {
     assert_eq!(s.fail_fetch(t, true), None);
     assert_eq!(edges(&s).0, HistoryEdge::End);
 }
+
+/// Two drops before a revalidation lands: the second one still fills the gap
+/// from where the window was complete, not from the live row that came in
+/// between.
+#[test]
+fn a_lost_revalidation_keeps_where_the_gap_starts() {
+    let mut s = opened(600, 100);
+    s.connection_lost();
+    s.apply_chat_message(&wire(800), Rev(2));
+    let first = s.begin_fetch(w()).unwrap();
+    assert_eq!(first.gap_from.map(MessageId::get), Some(600));
+    s.connection_lost();
+    s.apply_chat_message(&wire(801), Rev(3));
+    let second = s.begin_fetch(w()).unwrap();
+    assert_eq!(second.gap_from.map(MessageId::get), Some(600));
+    assert_eq!(second.recheck_from, None, "a resume replays changes");
+}
+
+#[test]
+fn rows_the_revalidation_did_not_read_go_when_changes_were_missed() {
+    let mut s = opened(600, 100);
+    s.frames_lost();
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(t.recheck_from.map(MessageId::get), Some(501));
+    // The newest page only: the older rows were not read again.
+    s.finish_fetch(t, &[page((551..=650).rev(), true)], true, true, Rev(2));
+    assert_eq!(ids(&s), (551..=650).collect::<Vec<_>>());
+    assert_eq!(edges(&s).0, HistoryEdge::More);
+}
+
+#[test]
+fn a_newest_message_deleted_while_away_does_not_stay() {
+    let mut s = opened(100, 100);
+    s.mark_stale(w(), &[]);
+    let t = s.begin_fetch(w()).unwrap();
+    s.apply_chat_message(&wire(101), Rev(2));
+    s.finish_fetch(t, &[page((1..=99).rev(), false)], true, true, Rev(3));
+    assert_eq!(
+        ids(&s),
+        (1..=99).chain([101]).collect::<Vec<_>>(),
+        "100 was deleted, 101 arrived during the read"
+    );
+}
+
+#[test]
+fn a_hint_newer_than_the_window_asks_for_one_read() {
+    let mut s = opened(100, 100);
+    s.hint_activity(w(), MessageId::new(100).unwrap());
+    assert!(!s.take_behind(w()), "already held");
+    s.hint_activity(w(), MessageId::new(101).unwrap());
+    assert!(s.take_behind(w()));
+    assert!(!s.take_behind(w()));
+    let t = s.begin_fetch(w()).unwrap();
+    s.hint_activity(w(), MessageId::new(101).unwrap());
+    assert!(!s.take_behind(w()), "not while a read runs");
+    s.finish_fetch(t, &[page((1..=100).rev(), false)], true, true, Rev(2));
+    assert!(s.take_behind(w()), "the read did not bring it");
+}
+
+#[test]
+fn an_emptied_conversation_keeps_no_ghost() {
+    let mut s = opened(3, 3);
+    s.mark_stale(w(), &[]);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([], false)], true, true, Rev(2));
+    assert_eq!(ids(&s), Vec::<i64>::new());
+    assert_eq!(edges(&s).0, HistoryEdge::End);
+}
+
+#[test]
+fn history_written_while_away_from_an_empty_channel_can_be_loaded() {
+    let mut s = DomainState::new();
+    s.open_window(w(), false);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([], false)], true, true, Rev(1));
+    s.mark_stale(w(), &[]);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page((51..=150).rev(), true)], true, true, Rev(2));
+    assert_eq!(edges(&s).0, HistoryEdge::More);
+}
+
+#[test]
+fn a_hinted_message_below_a_newer_live_row_is_still_missed() {
+    let mut s = opened(100, 100);
+    s.apply_chat_message(&wire(102), Rev(2));
+    s.hint_activity(w(), MessageId::new(101).unwrap());
+    assert!(s.take_behind(w()));
+    s.connection_lost();
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(t.gap_from.map(MessageId::get), Some(100));
+}
+
+#[test]
+fn a_resume_makes_a_whole_dm_window_whole_again() {
+    let mut s = DomainState::new();
+    s.open_window(w(), true);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page([2, 1], false)], true, true, Rev(1));
+    s.connection_lost();
+    s.dms_replayed();
+    s.apply_chat_message(&wire(3), Rev(2));
+    assert_eq!(
+        s.begin_fetch(w()).unwrap().gap_from.map(MessageId::get),
+        Some(3)
+    );
+}

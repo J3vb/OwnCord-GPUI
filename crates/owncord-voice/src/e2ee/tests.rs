@@ -750,7 +750,7 @@ fn an_offer_below_the_senders_high_water_mark_is_refused_and_equal_is_fine() {
 #[test]
 fn a_peer_that_announced_bound_offers_must_send_v3() {
     let (mut c, own) = joined_member(2, &[1, 2]);
-    let holder = FakePeer::new(1);
+    let mut holder = FakePeer::new(1);
     c.m.handle(t0(), Input::Announce(holder.announce(true, true)));
     let key = RoomKey::generate().unwrap();
     let out = c.m.handle(
@@ -766,7 +766,9 @@ fn a_peer_that_announced_bound_offers_must_send_v3() {
         assert!(set_keys(&out).is_empty(), "{v:?}");
         assert_eq!(refused(&out), vec![E2eeFailure::BadFormat]);
     }
-    // An older holder that did not announce it may send v1.
+    // An older holder that did not announce it may send v1; it joins anew,
+    // with its own key.
+    holder.rekey();
     c.m.handle(t0(), Input::Announce(holder.announce(false, false)));
     let out = c.m.handle(
         t0(),
@@ -979,7 +981,8 @@ fn a_keyed_peer_dropped_for_trust_is_rotated_away_like_a_leave() {
 
     // A pin store that stops working drops 2 the same way.
     c.book.broken.store(true, Ordering::Relaxed);
-    let out = c.m.handle(t0(), Input::PinsChanged(uid(2)));
+    let out =
+        c.m.handle(t0() + KEY_SWITCH_DELAY, Input::PinsChanged(uid(2)));
     assert_eq!(trusts(&out), vec![(uid(2), PeerTrust::StoreFailed, false)]);
     assert_eq!(set_keys(&out).len(), 1);
     assert!(offer_targets(&out).is_empty());
@@ -1198,6 +1201,130 @@ fn an_older_client_joining_on_slot_one_moves_everyone_back_to_slot_zero() {
         modern.open(uid(1), &own, by_target[&uid(2)]).placement,
         Placement::LEGACY
     );
+}
+
+#[test]
+fn leaves_close_together_make_one_rotation_that_serves_the_waiting_first() {
+    let ids: Vec<i64> = (1..=70).collect();
+    let (mut c, _) = joined_holder(1, &ids);
+    let now = t0();
+    for id in 2..=70 {
+        c.m.handle(now, Input::Announce(FakePeer::new(id).announce(true, true)));
+    }
+    let out = c.m.handle(now, Input::PeerLeft(uid(2)));
+    assert_eq!(set_keys(&out).len(), 1, "the first at once");
+    let waiting: Vec<UserId> = join(&c)
+        .queue
+        .iter()
+        .map(|q| q.target)
+        .filter(|u| *u != uid(3) && *u != uid(4))
+        .collect();
+    let epoch = join(&c).epoch;
+    for id in [3, 4] {
+        let out = c.m.handle(now, Input::PeerLeft(uid(id)));
+        assert!(set_keys(&out).is_empty());
+    }
+    assert_eq!(join(&c).epoch, epoch);
+    assert_eq!(join(&c).rotation_due, Some(now + KEY_SWITCH_DELAY));
+    let out = c.m.handle(now + KEY_SWITCH_DELAY, Input::Tick);
+    assert_eq!(set_keys(&out).len(), 1);
+    assert_eq!(join(&c).epoch, epoch.next().unwrap());
+    assert_eq!(offer_targets(&out), waiting[..OFFER_BUDGET]);
+    assert_eq!(
+        waiting[..9],
+        (62..=70).map(uid).collect::<Vec<_>>()[..],
+        "those the last key never reached"
+    );
+    assert_eq!(
+        join(&c).rotation_due,
+        Some(now + KEY_SWITCH_DELAY + ROTATION_INTERVAL)
+    );
+}
+
+#[test]
+fn announced_keys_are_compared_decoded() {
+    let (mut c, _) = joined_member(2, &[1, 2, 3]);
+    let mut peer = FakePeer::new(3);
+    let unpadded = |a: &PeerAnnounce| PeerAnnounce {
+        public_key: Arc::from(a.public_key.trim_end_matches('=')),
+        ..a.clone()
+    };
+    let old = peer.announce(true, true);
+    assert_ne!(unpadded(&old).public_key, old.public_key);
+    c.m.handle(t0(), Input::Announce(old.clone()));
+    c.m.handle(t0(), Input::Announce(unpadded(&old)));
+    assert_eq!(join(&c).peers[&uid(3)].public_key, old.public_key);
+    assert!(join(&c).retired.is_empty(), "not a new key");
+
+    peer.rekey();
+    let new = peer.announce(true, true);
+    c.m.handle(t0(), Input::Announce(new.clone()));
+    let out = c.m.handle(t0(), Input::Announce(unpadded(&old)));
+    assert!(out.is_empty(), "the retired key stays retired");
+    assert_eq!(join(&c).peers[&uid(3)].public_key, new.public_key);
+}
+
+#[test]
+fn offers_are_checked_against_this_joins_keys() {
+    let (mut c, own) = joined_holder(2, &[1, 2, 3]);
+    let third = FakePeer::new(3);
+    let out =
+        c.m.handle(t0(), Input::Announce(third.announce(true, true)));
+    let made = third.open(uid(2), &own, offers(&out)[0]).room_key;
+    let lower = FakePeer::new(1);
+    c.m.handle(t0(), Input::Announce(lower.announce(true, false)));
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+    let out = c.m.handle(
+        t0(),
+        Input::Offer(lower.offer(uid(2), &own, &made, 9, OfferVersion::V2, Placement::LEGACY)),
+    );
+    assert_eq!(refused(&out), vec![E2eeFailure::EpochRollback]);
+    assert!(set_keys(&out).is_empty());
+}
+
+#[test]
+fn bound_offers_is_kept_for_a_key() {
+    let (mut c, _) = joined_member(2, &[1, 2]);
+    let peer = FakePeer::new(1);
+    c.m.handle(t0(), Input::Announce(peer.announce(true, true)));
+    c.m.handle(t0(), Input::Announce(peer.announce(true, false)));
+    assert!(join(&c).peers[&uid(1)].bound_offers);
+}
+
+#[test]
+fn a_member_asks_again_when_a_new_key_does_not_come() {
+    let (mut c, own) = joined_member(2, &[1, 2, 3, 4]);
+    let holder = FakePeer::new(1);
+    let third = FakePeer::new(3);
+    let fourth = FakePeer::new(4);
+    for p in [&holder, &third, &fourth] {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let now = t0();
+    let key = RoomKey::generate().unwrap();
+    let offer = |epoch, key: &RoomKey| {
+        Input::Offer(holder.offer(
+            uid(2),
+            &own,
+            key,
+            epoch,
+            OfferVersion::V3,
+            Placement::LEGACY,
+        ))
+    };
+    c.m.handle(now, offer(1, &key));
+    c.m.handle(now, Input::PeerLeft(uid(3)));
+    c.m.handle(now + RESUME_CONFIRM_WAIT / 2, Input::PeerLeft(uid(4)));
+    let out = c.m.handle(now + RESUME_CONFIRM_WAIT, Input::Tick);
+    assert_eq!(announces(&out).len(), 1, "no key after a leave");
+
+    let out = c.m.handle(now + KEY_STALE_AFTER, Input::Tick);
+    assert_eq!(announces(&out).len(), 1, "no periodic key");
+    assert_eq!(c.m.next_deadline(), Some(now + KEY_STALE_AFTER * 2));
+    let later = now + KEY_STALE_AFTER + RESUME_CONFIRM_WAIT;
+    c.m.handle(later, offer(2, &RoomKey::generate().unwrap()));
+    let out = c.m.handle(now + KEY_STALE_AFTER * 2, Input::Tick);
+    assert!(announces(&out).is_empty(), "the new key restarts the wait");
 }
 
 // ── Key slots (e2eeWorker.test.ts) ──────────────────────────────────────────

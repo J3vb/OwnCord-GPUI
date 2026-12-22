@@ -25,9 +25,10 @@ use std::time::Duration;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
-    ConnectParams, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore, REFRESH_EVERY,
-    REFRESH_GAP, RegisterStep, Registration, SignInApi, SignInError, SignInStep, SignOutApi,
-    TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register, sign_in,
+    ConnectParams, IdentityError, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore,
+    REFRESH_EVERY, REFRESH_GAP, RegisterStep, Registration, SignInApi, SignInError, SignInStep,
+    SignOutApi, TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register,
+    sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{
@@ -2704,6 +2705,57 @@ async fn the_identity_key_is_created_once_and_reused() {
     h.shutdown().await;
 }
 
+/// A keychain that fails its first reads: the next ones reach the store.
+struct LockedAtFirst {
+    failures: AtomicUsize,
+    store: KeyringBackend,
+}
+
+impl SecretBackend for LockedAtFirst {
+    fn get(&self, account: &str) -> Result<Option<SecretString>, PlatformError> {
+        let locked = self
+            .failures
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if locked.is_ok() {
+            return Err(PlatformError::Unavailable("locked"));
+        }
+        self.store.get(account)
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), PlatformError> {
+        self.store.set(account, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), PlatformError> {
+        self.store.delete(account)
+    }
+}
+
+/// A join without a voice key loads it again, and says what the last load
+/// ran into.
+#[tokio::test(start_paused = true)]
+async fn a_join_loads_the_voice_key_again_after_a_locked_keychain() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    h.set_peer_pins(PeerPinStore::in_memory());
+    let keychain = Keychain::new(Arc::new(LockedAtFirst {
+        failures: AtomicUsize::new(1),
+        store: KeyringBackend::in_memory().unwrap(),
+    }));
+    let mut p = params(&server, A);
+    p.account = Some(account(&keychain));
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(matches!(
+        h.join_voice(sid, ch(10)),
+        Err(ClientError::VoiceKey(IdentityError::Keychain))
+    ));
+    until("security set", || h.join_voice(sid, ch(10)).is_ok()).await;
+    h.shutdown().await;
+}
+
 /// A keychain entry that does not parse is never replaced: voice stays off
 /// (joins refused) and the entry is unchanged.
 #[tokio::test(start_paused = true)]
@@ -2725,10 +2777,13 @@ async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(matches!(
-        h.join_voice(sid, ch(10)),
-        Err(ClientError::VoiceNotReady)
-    ));
+    for _ in 0..2 {
+        assert!(matches!(
+            h.join_voice(sid, ch(10)),
+            Err(ClientError::VoiceKey(IdentityError::Unreadable))
+        ));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
     assert_eq!(
         keychain
             .get(&entry(AccountKind::Identity))

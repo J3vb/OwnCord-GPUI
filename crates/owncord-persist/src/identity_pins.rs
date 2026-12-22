@@ -14,6 +14,8 @@ use crate::error::{PersistError, file_name};
 
 /// Most peers kept.
 pub const MAX_IDENTITY_PIN_ENTRIES: usize = 16_384;
+/// Most peers kept for one server, so that each leaves room for the others.
+pub const MAX_IDENTITY_PIN_ENTRIES_PER_SERVER: usize = 2_048;
 /// Longest key (`{server key}:{user id}`) in bytes.
 pub const MAX_IDENTITY_PIN_KEY_BYTES: usize = 330;
 /// Longest value: five base64 P-256 points, their markers and separators.
