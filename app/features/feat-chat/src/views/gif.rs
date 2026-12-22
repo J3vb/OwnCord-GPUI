@@ -69,11 +69,6 @@ pub fn set_animate_gifs(on: bool, cx: &mut App) {
     cx.set_global(AnimateGifs(on));
 }
 
-/// Whether animations play without the pointer on them.
-fn plays_alone(cx: &App) -> bool {
-    !cx.reduce_motion() && cx.try_global::<AnimateGifs>().is_none_or(|a| a.0)
-}
-
 /// One animation on screen.
 pub(super) struct GifPlayer {
     key: ImageKey,
@@ -86,6 +81,8 @@ pub(super) struct GifPlayer {
     seen: Rc<Cell<bool>>,
     active: bool,
     hovered: bool,
+    /// [`Pictures::consent_round`] when the picture was last painted.
+    round: u64,
     task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
@@ -122,9 +119,17 @@ impl GifPlayer {
             seen: Rc::default(),
             active: window.is_window_active(),
             hovered: false,
+            round: Pictures::consent_round(cx),
             task: None,
             _subscriptions: [activation, release],
         }
+    }
+
+    /// Whether it plays without the pointer on it. The reader opened the
+    /// viewer to look at this one, so only reduced motion holds it there.
+    fn plays_alone(&self, cx: &App) -> bool {
+        let on = cx.try_global::<AnimateGifs>().is_none_or(|a| a.0);
+        !cx.reduce_motion() && (on || self.place == Place::Viewer)
     }
 
     /// The frame to draw; `None` while the first one shows.
@@ -143,11 +148,13 @@ impl GifPlayer {
 
     /// The picture was painted on screen.
     fn on_screen(&mut self, cx: &mut Context<Self>) {
+        self.round = Pictures::consent_round(cx);
         match self.state {
-            State::Waiting if self.active && plays_alone(cx) => {
+            State::Waiting if self.active && self.plays_alone(cx) => {
                 self.start(Cause::OnScreen, cx);
             }
-            State::Playing(Cause::OnScreen) if !plays_alone(cx) => self.rest(cx),
+            State::Playing(Cause::OnScreen) if !self.plays_alone(cx) => self.rest(cx),
+            State::Playing(_) if self.task.is_none() => self.run(cx),
             _ => {}
         }
     }
@@ -156,9 +163,9 @@ impl GifPlayer {
         self.hovered = on;
         let playing = matches!(self.state, State::Playing(_));
         let again = self.place == Place::Sticker && self.state == State::Stopped;
-        if on && !playing && (!plays_alone(cx) || again) {
+        if on && !playing && (!self.plays_alone(cx) || again) {
             self.start(Cause::Hover, cx);
-        } else if !on && !plays_alone(cx) && self.state != State::Playing(Cause::Button) {
+        } else if !on && !self.plays_alone(cx) && self.state != State::Playing(Cause::Button) {
             self.rest(cx);
         }
         cx.notify();
@@ -197,7 +204,14 @@ impl GifPlayer {
         cx.notify();
     }
 
+    /// Decodes from the first frame on while the window is active. A player
+    /// not painted since the consent for other sites was taken back fetches
+    /// nothing more from them.
     fn run(&mut self, cx: &mut Context<Self>) {
+        let stale = self.key.source.is_external() && self.round != Pictures::consent_round(cx);
+        if !self.active || stale {
+            return;
+        }
         let Some(mut animation) = Pictures::play(&self.key, cx) else {
             return;
         };
@@ -212,6 +226,9 @@ impl GifPlayer {
                 if this.update(cx, next).is_err() {
                     return;
                 }
+                let Ok(shown) = this.read_with(cx, |p, _| p.shows_for(shown)) else {
+                    return;
+                };
                 due = (due + shown).max(clock.now());
                 clock.timer(due - clock.now()).await;
                 let mut looks = 0;
@@ -233,6 +250,16 @@ impl GifPlayer {
             })
             .ok();
         }));
+    }
+
+    /// How long a frame of `shown` stays: no longer than there is left to
+    /// play, so a slow animation does not keep its place from another.
+    fn shows_for(&self, shown: Duration) -> Duration {
+        if self.place == Place::Viewer {
+            shown
+        } else {
+            shown.min(PLAYS_FOR.saturating_sub(self.played))
+        }
     }
 
     /// Counts a frame that showed for `shown`; `false` once the time is up.
@@ -275,7 +302,7 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
         .size_full()
         .into_any_element(),
     ];
-    if p.place == Place::Viewer {
+    if p.place == Place::Viewer && matches!(p.state, State::Playing(_)) {
         return out;
     }
     if p.place == Place::Message {
@@ -305,7 +332,7 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
         State::Waiting | State::Stopped => false,
     };
     // Drawn before it is on screen and about to play: no button flashes up.
-    if p.state == State::Waiting && plays_alone(cx) {
+    if p.state == State::Waiting && p.plays_alone(cx) {
         return out;
     }
     let (side, glyph, label) = if playing {
@@ -353,4 +380,70 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
             .into_any_element(),
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::images::{
+        BoxFuture, ExternalFailure, Fit, ImageSource, MediaFetch, MediaReply, TransportError,
+    };
+    use owncord_client::types::SessionId;
+
+    struct Silent;
+
+    impl MediaFetch for Silent {
+        fn fetch(
+            &self,
+            _: SessionId,
+            _: String,
+            _: u64,
+        ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn external(
+            &self,
+            _: SessionId,
+            _: Arc<str>,
+        ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Edge case: the consent for other sites is taken back while the window
+    /// is not active. The window active again asks for nothing more until the
+    /// picture is painted once more, which takes a new consent.
+    #[gpui::test]
+    fn a_gif_from_another_site_asks_for_nothing_once_the_consent_is_gone(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            Tokio::init(cx, RuntimeSlot::build().unwrap());
+            crate::init_pictures(Arc::new(Silent), cx);
+        });
+        let key = ImageKey {
+            session: SessionId::new(1).unwrap(),
+            source: ImageSource::External("https://i.example.net/cat.gif".into()),
+            fit: Fit {
+                width: 64,
+                height: 48,
+            },
+        };
+        let vcx = cx.add_empty_window();
+        let player =
+            vcx.update(|window, cx| cx.new(|cx| GifPlayer::new(key, Place::Message, window, cx)));
+        player.update(vcx, |p, cx| {
+            p.set_active(true, cx);
+            p.on_screen(cx);
+            assert!(p.task.is_some());
+            p.set_active(false, cx);
+            Pictures::forget_external(cx);
+            p.set_active(true, cx);
+            assert!(p.task.is_none());
+            p.on_screen(cx);
+            assert!(p.task.is_some());
+        });
+    }
 }

@@ -774,7 +774,8 @@ pub struct Animation<P> {
 
 impl<P> Animation<P> {
     /// The next frame and how long it shows; `None` when the animation cannot
-    /// go on (its bytes did not come or are damaged, the session ended).
+    /// go on (its bytes did not come or are damaged, the session ended; the
+    /// frames decoded ahead still come).
     pub async fn next(&mut self) -> Option<(P, Duration)> {
         self.frames.recv().await
     }

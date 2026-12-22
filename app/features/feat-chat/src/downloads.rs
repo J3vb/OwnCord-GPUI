@@ -149,6 +149,13 @@ impl Downloads {
             return;
         }
         let (url, name) = (Arc::clone(url), name.to_owned());
+        // A second click during the fetch does nothing.
+        d.jobs.update(cx, |j, cx| {
+            let (done, size) = (Arc::new(AtomicU64::new(0)), 0);
+            let fetching = Download::Running { done, size };
+            j.jobs.insert((session, Arc::clone(&url)), fetching);
+            cx.notify();
+        });
         let bytes = {
             let url = Arc::clone(&url);
             handle.spawn(async move { fetch.external(session, url).await })
@@ -163,6 +170,10 @@ impl Downloads {
                 cx.update(|cx| tell(SaveError::Network(None), cx));
                 return;
             };
+            d.jobs.update(cx, |j, cx| {
+                j.jobs.remove(&(session, Arc::clone(&url)));
+                cx.notify();
+            });
             let name = image_file_name(&name, &bytes);
             let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads_dir(), Some(&name)));
             if let Ok(Ok(Some(dest))) = chosen.await {

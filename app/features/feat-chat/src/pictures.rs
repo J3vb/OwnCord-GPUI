@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use owncord_bridge::Tokio;
@@ -24,6 +25,8 @@ pub struct Pictures {
     store: ImageStore<Picture>,
     previews: SitePreviews,
     tick: Entity<PictureTick>,
+    /// Counts how often the consent for other sites was taken back.
+    round: Arc<AtomicU64>,
 }
 
 impl Global for Pictures {}
@@ -72,6 +75,7 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
         store,
         previews,
         tick,
+        round: Arc::default(),
     });
 }
 
@@ -246,6 +250,12 @@ impl Pictures {
         }
     }
 
+    /// How often the consent for other sites was taken back.
+    pub(crate) fn consent_round(cx: &App) -> u64 {
+        cx.try_global::<Self>()
+            .map_or(0, |p| p.round.load(Ordering::Relaxed))
+    }
+
     /// Drops everything fetched from other sites and stops those fetches,
     /// once the user takes the consent back. The broker goes first, so
     /// nothing the stores drop can come back from it.
@@ -253,6 +263,7 @@ impl Pictures {
         if let Some(p) = cx.try_global::<Self>() {
             p.fetch.forget_external();
             p.store.forget_external();
+            p.round.fetch_add(1, Ordering::Relaxed);
             p.previews.forget_all();
         }
     }

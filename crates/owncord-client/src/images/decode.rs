@@ -262,13 +262,16 @@ pub fn animate(
     .unwrap_or(Err(DecodeFailure::Corrupt))
 }
 
+/// The longest a frame shows: a file may ask for hours.
+const MAX_FRAME_TIME: Duration = Duration::from_secs(60);
+
 /// How long a frame shows: browsers draw a delay of 10 ms or less as 100 ms,
 /// and files are made with that in mind.
 fn shown_for(delay: Duration) -> Duration {
     if delay <= Duration::from_millis(10) {
         Duration::from_millis(100)
     } else {
-        delay
+        delay.min(MAX_FRAME_TIME)
     }
 }
 
