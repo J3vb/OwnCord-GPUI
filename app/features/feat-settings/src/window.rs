@@ -35,7 +35,7 @@ use crate::keybinds;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
-use crate::{accessibility, appearance};
+use crate::{accessibility, appearance, text_images};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -102,6 +102,8 @@ pub struct SettingsWindow {
     pub(crate) accent_focus: Vec<FocusHandle>,
     /// The accent as text.
     pub(crate) accent_hex: TextField,
+    /// The consent for other sites was taken back since the window opened.
+    pub(crate) consent_reset: bool,
     /// The slider of each number a page sets with one.
     sliders: HashMap<&'static str, SliderField>,
     /// Privacy & safety, for one session.
@@ -237,6 +239,7 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             accent_hex,
+            consent_reset: false,
             sliders,
             theme_focus: pages::THEME_TILES
                 .iter()
@@ -266,6 +269,7 @@ impl SettingsWindow {
         self.overlay.update(cx, |o, cx| o.clear(cx));
         window.focus(&self.focus, cx);
         self.search.set_value("", window, cx);
+        self.consent_reset = false;
         self.reload_devices(cx);
         self.read_import_offer(cx);
         self.sync_profile(window, cx);
@@ -1918,6 +1922,7 @@ impl SettingsWindow {
                 vec![section(Key::SettingsNotificationsHeading, rows, cx)]
             }
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
+            SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],

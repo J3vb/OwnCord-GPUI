@@ -2030,6 +2030,18 @@ impl crate::images::MediaFetch for SessionMedia {
         })
     }
 
+    fn forget_external(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            // Under the registry's lock, so a session that ends meanwhile
+            // stays ended.
+            let reg = lock(&inner.registry);
+            for &id in reg.sessions.keys() {
+                inner.broker.end_partition(&partition(id));
+                inner.broker.open_partition(&partition(id));
+            }
+        }
+    }
+
     /// The page's preview again (from the broker's cache, as a rule), for a
     /// handle that is current in the partition, then its picture (D-211).
     fn preview_image(
@@ -2270,11 +2282,23 @@ mod tests {
             Err(Failure::BlockedDestination),
             "previews go through the same partition"
         );
+        fetch.forget_external();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::BlockedDestination),
+            "open again after everything was forgotten"
+        );
         h.teardown(sid, TeardownKind::SwitchServer).await;
         assert_eq!(
             fetch.external(sid, Arc::clone(&url)).await,
             Err(Failure::Unavailable),
             "an ended session's partition is gone"
+        );
+        fetch.forget_external();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::Unavailable),
+            "forgetting never brings an ended session back"
         );
         assert_eq!(
             fetch.preview(sid, Arc::clone(&url)).await,

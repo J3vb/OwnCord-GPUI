@@ -1758,3 +1758,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: the fake serves a 64 x 48 picture and the test waits until the box is 64 px wide before it clicks (`width_soon`).
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-chat/tests/shell.rs`.
+
+### G-582 Every secondary button was drawn white on dark themes
+- Symptom: Cancel, Reset and other neutral buttons showed as a white block with dark text in Gunmetal.
+- Cause: `ButtonKind::Secondary` is the kit's default button, which takes its fill from the theme's `button`, `button_hover`, `button_active` and `button_foreground`. `map_theme` set only the `button_secondary` family, so the default button kept the kit's own light colours.
+- Fix: map the `button` family to the same tokens. Look at a screenshot of the real app when a kit widget is used for the first time: a test does not see a colour the theme never set.
+- Date: 2026-12-22; Status: resolved (2026-12-22); re-check per gpui-kit bump.
+- Refs: `app/owncord-ui/src/kit.rs` (`map_theme`).

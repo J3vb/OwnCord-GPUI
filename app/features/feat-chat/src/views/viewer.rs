@@ -217,7 +217,13 @@ fn items(
         return out;
     };
     let small = super::external::decode_box(scale);
-    for embed in plan(&row.rich, &row.link_cards.cards, m.link_cards(session)) {
+    let kinds = crate::external::shown_embeds(cx);
+    for embed in plan(
+        &row.rich,
+        &row.link_cards.cards,
+        m.link_cards(session),
+        kinds,
+    ) {
         if let Embed::ExternalImage { url, .. } = embed
             && !ExternalContent::concealed(&server, &url, cx)
         {

@@ -359,6 +359,28 @@ pub enum Key {
     AccessColours,
     /// Accessibility settings.
     AccessChat,
+    /// Text & images settings.
+    ImagesMedia,
+    /// Text & images settings.
+    ImagesLinkPreview,
+    /// Text & images settings.
+    ImagesLinkPreviewDesc,
+    /// Text & images settings.
+    ImagesEmbeds,
+    /// Text & images settings.
+    ImagesEmbedsDesc,
+    /// Text & images settings.
+    ImagesInline,
+    /// Text & images settings.
+    ImagesInlineDesc,
+    /// Text & images settings.
+    ImagesReset,
+    /// Text & images settings.
+    ImagesResetDesc,
+    /// Text & images settings.
+    ImagesResetButton,
+    /// Text & images settings.
+    ImagesResetDone,
     /// Accessibility settings.
     AccessReduceMotion,
     /// Accessibility settings.
@@ -1437,6 +1459,21 @@ fn english(key: Key) -> &'static str {
         Key::AccessReadability => "Readability",
         Key::AccessColours => "Colours",
         Key::AccessChat => "Chat",
+        Key::ImagesMedia => "Links & media",
+        Key::ImagesLinkPreview => "Link preview",
+        Key::ImagesLinkPreviewDesc => {
+            "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site"
+        }
+        Key::ImagesEmbeds => "Show embeds",
+        Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
+        Key::ImagesInline => "Inline attachment preview",
+        Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesReset => "Reset external content consent",
+        Key::ImagesResetDesc => {
+            "Asks again before your computer loads link previews and pictures from other sites"
+        }
+        Key::ImagesResetButton => "Reset",
+        Key::ImagesResetDone => "Done. Content from other sites asks again.",
         Key::AccessReduceMotion => "Reduce motion",
         Key::AccessReduceMotionDesc => "Turns animations and transitions off",
         Key::AccessSyncMotion => "Sync with the system",

@@ -37,6 +37,7 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Appearance,
     SettingsTab::Accessibility,
     SettingsTab::VoiceVideo,
+    SettingsTab::TextImages,
     SettingsTab::Notifications,
     SettingsTab::Keybinds,
     SettingsTab::Advanced,
@@ -70,6 +71,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             ("", Key::ProfileBannerColour),
         ],
         SettingsTab::Accessibility => crate::accessibility::SETTINGS,
+        SettingsTab::TextImages => crate::text_images::SETTINGS,
         SettingsTab::Notifications => NOTIFICATION_SWITCHES,
         SettingsTab::PrivacySafety => &[
             ("", Key::PrivacyDmHeading),

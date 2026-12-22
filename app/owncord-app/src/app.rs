@@ -153,6 +153,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         );
         let models = build_models(&handle, cx);
         feat_chat::follow_reconnects(&models, cx);
+        crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -239,7 +240,7 @@ fn destinations(
     feat_settings::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientSettings(client.clone(), connect)),
+        Rc::new(ClientSettings(client.clone(), connect, models.downgrade())),
         cx,
     );
     registry

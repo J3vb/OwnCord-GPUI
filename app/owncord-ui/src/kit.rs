@@ -161,6 +161,11 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;
     k.secondary_foreground = c.text_normal;
+    // Our secondary button is the kit's default one, not its "secondary".
+    k.button = c.bg_input;
+    k.button_hover = c.bg_active;
+    k.button_active = c.bg_active;
+    k.button_foreground = c.text_normal;
     k.button_secondary = c.bg_input;
     k.button_secondary_hover = c.bg_active;
     k.button_secondary_active = c.bg_active;

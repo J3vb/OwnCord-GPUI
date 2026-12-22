@@ -20,6 +20,7 @@ pub struct PictureTick;
 /// The app's pictures.
 #[derive(Clone)]
 pub struct Pictures {
+    fetch: Arc<dyn MediaFetch>,
     store: ImageStore<Arc<RenderImage>>,
     previews: SitePreviews,
     tick: Entity<PictureTick>,
@@ -37,7 +38,12 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
         return;
     };
     let previews = SitePreviews::new(Arc::clone(&fetch), handle.clone());
-    let store = ImageStore::new(fetch, prepare, ImageStoreConfig::default(), handle);
+    let store = ImageStore::new(
+        Arc::clone(&fetch),
+        prepare,
+        ImageStoreConfig::default(),
+        handle,
+    );
     let tick = cx.new(|_| PictureTick);
     for mut ready in [store.subscribe(), previews.subscribe()] {
         let weak = tick.downgrade();
@@ -51,6 +57,7 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
         .detach();
     }
     cx.set_global(Pictures {
+        fetch,
         store,
         previews,
         tick,
@@ -175,6 +182,17 @@ impl Pictures {
     pub fn retry(session: SessionId, id: &str, width: u32, height: u32, cx: &App) {
         if let (Some(p), Some(k)) = (cx.try_global::<Self>(), key(session, id, width, height)) {
             p.store.retry(&k);
+        }
+    }
+
+    /// Drops everything fetched from other sites and stops those fetches,
+    /// once the user takes the consent back. The broker goes first, so
+    /// nothing the stores drop can come back from it.
+    pub fn forget_external(cx: &App) {
+        if let Some(p) = cx.try_global::<Self>() {
+            p.fetch.forget_external();
+            p.store.forget_external();
+            p.previews.forget_all();
         }
     }
 

@@ -493,6 +493,9 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
                 .map(|n| int(n.round())),
         ),
         ("appearance.role_colors", flag("roleColors")),
+        ("text_images.link_previews", flag("showLinkPreviews")),
+        ("text_images.embeds", flag("showEmbeds")),
+        ("text_images.inline_media", flag("inlineMedia")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -1086,6 +1089,8 @@ mod tests {
             ("owncord:settings:inputVolume", "250"),
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
+            ("owncord:settings:showEmbeds", "false"),
+            ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
         ]
         .into_iter()
@@ -1097,6 +1102,7 @@ mod tests {
                 ("appearance.font_size", SettingValue::Int(17)),
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
                 ("appearance.large_font", SettingValue::Bool(true)),
+                ("text_images.embeds", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
             ]
         );

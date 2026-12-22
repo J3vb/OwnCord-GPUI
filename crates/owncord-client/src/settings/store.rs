@@ -191,7 +191,9 @@ impl SettingsStore {
             match g {
                 SettingGroup::Voice => publish(&self.voice, voice_view(&values)),
                 SettingGroup::Network => publish(&self.network, network_view(&values)),
-                SettingGroup::Appearance | SettingGroup::Notifications => {}
+                SettingGroup::Appearance
+                | SettingGroup::TextImages
+                | SettingGroup::Notifications => {}
             }
             publish(&self.groups[g.index()], values);
         }

@@ -26,7 +26,7 @@ use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
-pub use external::{ExternalContent, init_external_content};
+pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 

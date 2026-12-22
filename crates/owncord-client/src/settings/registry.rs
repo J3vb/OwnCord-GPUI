@@ -100,6 +100,8 @@ pub enum SettingGroup {
     Appearance,
     /// Devices and levels.
     Voice,
+    /// What messages show under their text.
+    TextImages,
     /// Desktop notifications, sounds, badge.
     Notifications,
     /// Developer network options.
@@ -108,9 +110,10 @@ pub enum SettingGroup {
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Appearance,
         Self::Voice,
+        Self::TextImages,
         Self::Notifications,
         Self::Network,
     ];
@@ -121,8 +124,9 @@ impl SettingGroup {
         match self {
             Self::Appearance => 0,
             Self::Voice => 1,
-            Self::Notifications => 2,
-            Self::Network => 3,
+            Self::TextImages => 2,
+            Self::Notifications => 3,
+            Self::Network => 4,
         }
     }
 }
@@ -235,6 +239,12 @@ pub const CAMERA_DEVICE: &str = "voice.camera_device";
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
 pub const OUTPUT_VOLUME: &str = "voice.output_volume";
+/// `text_images.link_previews`: cards of linked pages.
+pub const LINK_PREVIEWS: &str = "text_images.link_previews";
+/// `text_images.embeds`: video cards.
+pub const EMBEDS: &str = "text_images.embeds";
+/// `text_images.inline_media`: linked images drawn in the chat.
+pub const INLINE_MEDIA: &str = "text_images.inline_media";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.sounds`.
@@ -273,7 +283,7 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Network, Notifications, Voice};
+    use SettingGroup::{Appearance, Network, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Device, Int};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -423,6 +433,30 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "loudness"],
             ),
             def(
+                LINK_PREVIEWS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.link_previews",
+                &["website", "url", "card"],
+            ),
+            def(
+                EMBEDS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.embeds",
+                &["video", "youtube"],
+            ),
+            def(
+                INLINE_MEDIA,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.inline_media",
+                &["pictures", "photos", "gif"],
+            ),
+            def(
                 DESKTOP_NOTIFICATIONS,
                 Notifications,
                 Bool,
@@ -484,6 +518,7 @@ mod tests {
             let prefix = match d.group {
                 SettingGroup::Appearance => "appearance.",
                 SettingGroup::Voice => "voice.",
+                SettingGroup::TextImages => "text_images.",
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
             };

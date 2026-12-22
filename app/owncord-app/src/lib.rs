@@ -21,6 +21,7 @@ pub mod notifications;
 pub mod platform;
 pub mod settings;
 pub mod shell;
+pub mod text_images;
 pub mod voice;
 
 pub use app::{RunConfig, StartError, Started, run};

@@ -13,6 +13,7 @@ pub mod keybinds;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
+pub mod text_images;
 pub mod window;
 
 use std::rc::Rc;
@@ -34,6 +35,10 @@ pub trait SettingsActions: 'static {
 
     /// The audio devices the OS offers now (asked off the UI thread).
     fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>>;
+
+    /// Forgets what the user let load from other sites, on every server, so
+    /// each asks again.
+    fn reset_external_content(&self, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);

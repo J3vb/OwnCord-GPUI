@@ -30,6 +30,7 @@ use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 struct Fake {
     store: Arc<SettingsStore>,
     log_outs: RefCell<Vec<SessionId>>,
+    resets: std::cell::Cell<usize>,
     profile_saves: RefCell<Vec<ProfileChanges>>,
     profile_fails: RefCell<Option<ProfileEditError>>,
     profile_hold: std::cell::Cell<bool>,
@@ -60,6 +61,9 @@ impl SettingsActions for Actions {
             device("mic-1", "Desk mic", DeviceKind::AudioInput),
             device("out-1", "Headset", DeviceKind::AudioOutput),
         ])
+    }
+    fn reset_external_content(&self, _: &mut App) {
+        self.0.resets.set(self.0.resets.get() + 1);
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.log_outs.borrow_mut().push(session);
@@ -161,6 +165,7 @@ fn open(
     let fake = Rc::new(Fake {
         store: Arc::new(SettingsStore::new()),
         log_outs: RefCell::default(),
+        resets: std::cell::Cell::default(),
         profile_saves: RefCell::default(),
         profile_fails: RefCell::default(),
         profile_hold: std::cell::Cell::new(false),
@@ -419,6 +424,26 @@ fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
     );
 }
 
+/// The Text & images switches save at once, and Reset asks the app to
+/// forget the consent for other sites and says so.
+#[gpui::test]
+fn the_text_and_images_page_works(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::TextImages);
+    for (name, key) in [
+        ("settings-link_previews-off", registry::LINK_PREVIEWS),
+        ("settings-embeds-off", registry::EMBEDS),
+        ("settings-inline_media-off", registry::INLINE_MEDIA),
+    ] {
+        assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
+        click(&mut vcx, name);
+        assert_eq!(fake.store.get(key), Some(SettingValue::Bool(false)));
+    }
+    assert_eq!(fake.resets.get(), 0, "the app resets on its own there");
+    click(&mut vcx, "settings-reset-consent");
+    assert_eq!(fake.resets.get(), 1);
+}
+
 /// Tab reaches the theme tiles, arrows move the pick and Enter picks.
 #[gpui::test]
 fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
@@ -426,7 +451,7 @@ fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
     open_tab(&mut vcx, &models, SettingsTab::Appearance);
     let choice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).theme_choice());
     // Tab past the search field and the nav tabs to the first tile.
-    for _ in 0..20 {
+    for _ in 0..=feat_settings::pages::BUILT.len() + 4 {
         vcx.simulate_keystrokes("tab");
         if vcx
             .update(|w, cx| view.read(cx).theme_tile_focused(w))

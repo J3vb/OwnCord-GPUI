@@ -427,6 +427,20 @@ impl ProfileStore {
         })
     }
 
+    /// Takes back every server's choice for content from other sites.
+    ///
+    /// # Errors
+    ///
+    /// None in practice: nothing in the list can refuse it.
+    pub fn reset_external_content(&self) -> Result<(), ProfileError> {
+        self.update(|list| {
+            for entry in list.iter_mut() {
+                entry.external_content = None;
+            }
+            Ok(())
+        })
+    }
+
     /// The first server set to sign in at launch, if any.
     #[must_use]
     pub fn auto_login(&self) -> Option<SavedServer> {

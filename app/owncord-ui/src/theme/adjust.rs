@@ -362,6 +362,21 @@ mod tests {
         }
     }
 
+    /// The kit draws our secondary button from its `button` colours (G-582).
+    #[gpui::test]
+    fn the_kits_buttons_use_our_colours(cx: &mut gpui::TestAppContext) {
+        crate::testing::init(cx);
+        cx.update(|cx| {
+            for name in NAMES {
+                let t = ThemeTokens::by_name(name).unwrap();
+                Theme::install(t, cx);
+                let k = gpui_kit::component::Theme::global(cx);
+                assert_eq!(k.button, t.colors.bg_input, "{name}");
+                assert_eq!(k.button_foreground, t.colors.text_normal, "{name}");
+            }
+        });
+    }
+
     #[gpui::test]
     fn name_colours_follow_the_switch_and_the_theme(cx: &mut gpui::TestAppContext) {
         crate::testing::init(cx);
