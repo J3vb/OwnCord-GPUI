@@ -1135,16 +1135,13 @@ impl State {
         if let Some(c) = &cmid
             && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
         {
-            self.push(
-                conn,
-                frame(
-                    "chat_send_ok",
-                    json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true}),
-                    None,
-                    None,
-                    id,
-                ),
-            );
+            let mut ok = json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true});
+            // The answer to a retry names the files left out as well.
+            let skipped = self.replay_skipped(mid, &p["attachments"]);
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
+            }
+            self.push(conn, frame("chat_send_ok", ok, None, None, id));
             return;
         }
         let (files, skipped) = self.attach(&p["attachments"]);

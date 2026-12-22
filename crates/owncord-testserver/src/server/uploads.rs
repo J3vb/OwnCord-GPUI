@@ -114,8 +114,13 @@ impl FakeServer {
 
     /// The attachments of the stored message `id`.
     pub fn attachment_ids(&self, id: i64) -> Vec<String> {
-        let st = self.lock();
-        let list = st.find(id).map(|(_, m)| m["attachments"].clone());
+        self.lock().attached(id)
+    }
+}
+
+impl State {
+    fn attached(&self, message: i64) -> Vec<String> {
+        let list = self.find(message).map(|(_, m)| m["attachments"].clone());
         list.as_ref()
             .and_then(Value::as_array)
             .into_iter()
@@ -123,9 +128,18 @@ impl FakeServer {
             .filter_map(|a| a["id"].as_str().map(str::to_owned))
             .collect()
     }
-}
 
-impl State {
+    /// Of the ids a repeated send names, those its stored `message` does not
+    /// carry.
+    pub(super) fn replay_skipped(&self, message: i64, ids: &Value) -> Vec<String> {
+        let attached = self.attached(message);
+        let ids = ids.as_array().into_iter().flatten();
+        ids.filter_map(Value::as_str)
+            .filter(|id| !attached.iter().any(|a| a == id))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Takes the staged files `ids` names into a message: what it carries,
     /// and the ids that are not there.
     pub(super) fn attach(&mut self, ids: &Value) -> (Vec<Value>, Vec<String>) {

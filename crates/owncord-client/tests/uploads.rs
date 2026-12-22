@@ -788,6 +788,30 @@ async fn a_file_that_was_not_attached_returns_to_the_draft() {
     assert!(r.row(m).is_none());
 }
 
+/// The same when the connection drops before the server could name the file:
+/// the answer to the second send, or the message itself, tells.
+#[tokio::test(start_paused = true)]
+async fn a_file_left_out_returns_after_a_lost_acknowledgement() {
+    for full in [false, true] {
+        let r = Rig::new().await;
+        r.add("a.png");
+        let b = r.add("b.png");
+        r.uploaded().await;
+        r.server.sweep_upload("upload-2");
+        r.server.script(|s| {
+            s.cut_before_ack = true;
+            s.force_full = full;
+        });
+        let _ = r.send("hi").await;
+        until("b is back", || r.draft().len() == 1).await;
+        assert_eq!(r.draft()[0].id, b, "full: {full}");
+        assert_eq!(
+            r.states(),
+            [UploadState::Failed(UploadFailure::NotAttached)]
+        );
+    }
+}
+
 /// A message the outbox does not take leaves its files in the draft.
 #[tokio::test(start_paused = true)]
 async fn a_message_that_is_not_taken_keeps_its_files() {
