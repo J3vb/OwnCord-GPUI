@@ -18,7 +18,7 @@ use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
     SettingsStore, platform,
@@ -62,6 +62,12 @@ impl SettingsActions for ClientSettings {
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
+        if let Err(e) = self.0.set_presence(session, Some(status), None) {
+            tracing::warn!(error = %e, "status change not queued");
+        }
     }
 
     fn update_profile(

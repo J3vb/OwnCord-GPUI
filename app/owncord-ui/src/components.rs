@@ -35,6 +35,17 @@ pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
     }
 }
 
+/// The name of a status.
+pub const fn status_label(status: UserStatus) -> Key {
+    match status {
+        UserStatus::Online => Key::Online,
+        UserStatus::Idle => Key::StatusIdle,
+        UserStatus::Dnd => Key::StatusDnd,
+        UserStatus::Invisible => Key::StatusInvisible,
+        UserStatus::Offline => Key::Offline,
+    }
+}
+
 /// The icon of a kind of file (UI-19).
 pub fn file_icon(kind: FileKind) -> IconName {
     match kind {

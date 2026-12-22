@@ -19,14 +19,14 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, UserStatus};
 use owncord_ui::color_field::ColorField;
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{Avatar, status_label};
 use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
-    TextField, Theme, ThemeTokens, UserText,
+    TextField, Theme, ThemeTokens, UserText, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -217,6 +217,10 @@ impl SettingsWindow {
                 }),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
+                if this.shown_tab(cx) == Some(SettingsTab::Account) {
+                    // The status can change while the page shows it.
+                    cx.notify();
+                }
             }),
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
@@ -1200,6 +1204,73 @@ impl SettingsWindow {
                             .resolve(),
                     ),
             )
+    }
+
+    /// The statuses to pick from, as in the user bar's menu.
+    const STATUSES: [UserStatus; 4] = [
+        UserStatus::Online,
+        UserStatus::Idle,
+        UserStatus::Dnd,
+        UserStatus::Invisible,
+    ];
+
+    /// Shows the user as `status` on the server on screen.
+    pub fn pick_status(&mut self, status: UserStatus, cx: &mut Context<Self>) {
+        if let Some(session) = self.active_session_id(cx) {
+            self.actions.set_status(session, status, cx);
+        }
+    }
+
+    /// The status the page shows.
+    #[must_use]
+    pub fn status_shown(&self, cx: &App) -> UserStatus {
+        let me = self.models.read(cx).own_member(cx);
+        me.map(|m| m.status())
+            .filter(|s| *s != UserStatus::Offline)
+            .unwrap_or(UserStatus::Online)
+    }
+
+    /// "Show me as"; `None` while signed in nowhere.
+    fn status_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.active_session_id(cx)?;
+        let shown = self.status_shown(cx);
+        let me = cx.entity().downgrade();
+        let items = Self::STATUSES.map(|status| {
+            let me = me.clone();
+            MenuItem::new(Text::new(status_label(status)), move |_, cx| {
+                me.update(cx, |s, cx| s.pick_status(status, cx)).ok();
+            })
+        });
+        let id = "settings-status";
+        let picker = div().debug_selector(move || id.into()).child(
+            Button::new(id, ButtonKind::Secondary, Text::new(status_label(shown)))
+                .caret()
+                .with_menu(items.into()),
+        );
+        let note = Text::new(Key::StatusShowMeAsNote).resolve();
+        let row = row(Key::StatusShowMeAs, Some(note), picker, cx);
+        Some(section(Key::StatusHeading, [row], cx))
+    }
+
+    /// How long the server on screen keeps messages; `None` until it said
+    /// so.
+    fn retention_section(&self, cx: &App) -> Option<AnyElement> {
+        let days = self
+            .models
+            .read(cx)
+            .servers
+            .read(cx)
+            .active()?
+            .retention_days?;
+        let t = *Theme::of(cx);
+        let note = div()
+            .debug_selector(|| "settings-retention".into())
+            .py(px(10.))
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_muted)
+            .child(marked(retention_text(days).resolve(), cx))
+            .into_any_element();
+        Some(section(Key::RetentionHeading, [note], cx))
     }
 
     fn device_picker(&self, kind: DeviceKind, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2217,7 +2288,15 @@ impl SettingsWindow {
             SettingsTab::Logs => self.diagnostics_page(window, cx),
             SettingsTab::Account => {
                 let mut page = vec![self.profile_page(window, cx)];
-                page.extend(self.account.update(cx, |a, cx| a.sections(cx)));
+                let mut account = self.account.update(cx, |a, cx| a.sections(cx));
+                // Deleting the account stays last.
+                let end = account.len().saturating_sub(1);
+                let extra = self
+                    .status_section(cx)
+                    .into_iter()
+                    .chain(self.retention_section(cx));
+                account.splice(end..end, extra);
+                page.extend(account);
                 page
             }
             SettingsTab::Appearance => appearance::page(self, window, cx),
@@ -2327,7 +2406,8 @@ impl Render for SettingsWindow {
         let mut page = self.page(tab, window, cx);
         // The sample chat stays in sight while the page scrolls, where there
         // is room for both.
-        let mut pinned = (tab == SettingsTab::Appearance).then(|| appearance::preview(window, cx));
+        let mut pinned = (tab == SettingsTab::Appearance)
+            .then(|| appearance::preview(self.models.read(cx), window, cx));
         if h < PIN_PREVIEW_MIN {
             page.splice(0..0, pinned.take());
         }

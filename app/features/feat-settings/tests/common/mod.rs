@@ -30,7 +30,9 @@ use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId};
+use owncord_client::types::{
+    DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId, UserStatus,
+};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 use owncord_viewmodel::{NotifyLevels, SettingsTab, TimeZone, ViewModels, fixtures};
@@ -41,6 +43,7 @@ pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
 pub struct Fake {
     pub store: Arc<SettingsStore>,
     pub log_outs: RefCell<Vec<SessionId>>,
+    pub statuses: RefCell<Vec<(SessionId, UserStatus)>>,
     pub resets: std::cell::Cell<usize>,
     pub profile_saves: RefCell<Vec<ProfileChanges>>,
     pub profile_fails: RefCell<Option<ProfileEditError>>,
@@ -104,6 +107,9 @@ impl SettingsActions for Actions {
     }
     fn reset_external_content(&self, _: &mut App) {
         self.0.resets.set(self.0.resets.get() + 1);
+    }
+    fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
+        self.0.statuses.borrow_mut().push((session, status));
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.log_outs.borrow_mut().push(session);
@@ -244,6 +250,7 @@ pub fn fake() -> Fake {
     Fake {
         store: Arc::new(SettingsStore::new()),
         log_outs: RefCell::default(),
+        statuses: RefCell::default(),
         resets: std::cell::Cell::default(),
         profile_saves: RefCell::default(),
         profile_fails: RefCell::default(),
@@ -287,6 +294,10 @@ pub fn open(
     let models = cx.update(|cx| {
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         fixtures::load(&m, session(), 12, cx);
+        m.read(cx).servers.clone().update(cx, |list, _| {
+            let key = list.active().map(|e| e.key.clone()).unwrap();
+            list.set_retention(&key, Some(30));
+        });
         m.update(cx, |m, cx| {
             m.servers
                 .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));

@@ -48,7 +48,7 @@ pub use rich_text::{
     LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
-pub use text::{Key, Text, UserText, device_text, time_text};
+pub use text::{Key, Text, UserText, device_text, retention_text, time_text};
 pub use theme::{Theme, ThemeTokens, parse_hex};
 pub use toast::{Toast, ToastKind};
 
