@@ -14,7 +14,7 @@ use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, Platfo
 use owncord_client::types::{CallStatus, ConnectionState, SessionId};
 use owncord_client::{ClientHandle, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, NotifyLevels, TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -164,7 +164,31 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         };
         let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
+        let levels = models.read(cx).notify_levels.clone();
+        let (choices, settings) = (Arc::clone(&persistence.notify_choices), handle.settings());
+        levels.update(cx, |l, cx| {
+            *l = NotifyLevels::new(choices, settings);
+            cx.notify();
+        });
+        let (file, sink) = persistence.layout.clone();
+        let layout = models.read(cx).layout.clone();
+        layout.update(cx, |l, cx| {
+            *l = Layout::new(file, sink);
+            cx.notify();
+        });
+        watchers.push(crate::notifications::end_mutes(&levels, cx));
+        watchers.push(ViewModels::follow_levels(&models, cx));
         watch_call(&handle, &models, cx);
+        watchers.push(crate::sounds::install(
+            Arc::new(crate::voice::SoundDevice::default()),
+            handle.settings(),
+            {
+                let handle = handle.clone();
+                Rc::new(move |session| handle.has_session(session))
+            },
+            &models,
+            cx,
+        ));
         let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
         install_quit(
             handle.clone(),
@@ -180,7 +204,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -549,10 +573,10 @@ fn tray_text() -> os::TrayText {
         open: Text::new(Key::TrayShowHide).resolve().to_string(),
         quit: Text::new(Key::TrayQuit).resolve().to_string(),
         tooltip: Text::new(Key::TrayTooltip).resolve().to_string(),
-        tooltip_unread: Arc::new(|count, more| match (count, more) {
-            (1, false) => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
-            (n, more) => Text::new(Key::TrayTooltipUnread)
-                .arg("count", format!("{n}{}", if more { "+" } else { "" }))
+        tooltip_unread: Arc::new(|count| match count {
+            1 => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
+            n => Text::new(Key::TrayTooltipUnread)
+                .arg("count", n.to_string())
                 .resolve()
                 .to_string(),
         }),

@@ -1,0 +1,295 @@
+//! The right-click menus of the sidebar's channel and category rows (UI-36):
+//! read, mute, notification level, link and folding. Built at each opening,
+//! so they show the state of that moment.
+//!
+//! What a menu offers is ported from J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/features/channels/sidebar/contextMenu.ts`, `categoryMenu.ts`
+//! and `muteMenu.ts`.
+
+use std::rc::Rc;
+
+use gpui::{App, ClipboardItem, Entity, SharedString};
+use owncord_client::notify::Level;
+use owncord_client::notify_choices::MUTE_LENGTHS;
+use owncord_client::platform::{DeepLink, LinkHost};
+use owncord_client::types::{ChannelId, ChannelKind, SessionId};
+use owncord_ui::kit::{IconName, MenuItem};
+use owncord_ui::{Key, Text, UserText};
+use owncord_viewmodel::{ChannelTree, GroupKey, NotifyLevels, ViewModels, time_and_day};
+
+use super::shell::ServerShell;
+use crate::ChatActions;
+
+/// Where a sidebar menu acts.
+#[derive(Clone)]
+pub(super) struct MenuSource {
+    pub models: Entity<ViewModels>,
+    pub chat: Rc<dyn ChatActions>,
+    pub session: SessionId,
+}
+
+fn level_label(level: Level) -> Key {
+    match level {
+        Level::All => Key::NotifyLevelAll,
+        Level::Mentions => Key::NotifyLevelMentions,
+        Level::Nothing => Key::NotifyLevelNothing,
+    }
+}
+
+/// "For 15 Minutes", "For 1 Hour", "For 3 Hours".
+fn length_label(minutes: u64) -> Text {
+    match (minutes / 60, minutes) {
+        (0, m) => Text::new(Key::MenuMuteMinutes).arg("count", m.to_string()),
+        (1, _) => Text::new(Key::MenuMuteHour),
+        (h, _) => Text::new(Key::MenuMuteHours).arg("count", h.to_string()),
+    }
+}
+
+/// "Until 15:30", with the date when that is not today.
+fn until(models: &ViewModels, end: i64) -> Option<SharedString> {
+    let (time, date) = time_and_day(end, models.tz())?;
+    Some(match date {
+        None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
+        Some(date) => Text::new(Key::NotifyMutedUntilDate)
+            .arg("date", date)
+            .arg("time", time)
+            .resolve(),
+    })
+}
+
+/// Whether `channel`'s row shows a badge: a voice row draws only mentions.
+fn has_badge(models: &ViewModels, session: SessionId, channel: ChannelId, cx: &App) -> bool {
+    let (unread, mentions) = models.activity.read(cx).unread(session, channel);
+    let voice = models
+        .channel(session, channel)
+        .is_some_and(|c| c.kind == ChannelKind::Voice);
+    mentions > 0 || (unread > 0 && !voice)
+}
+
+impl MenuSource {
+    /// An entry that changes the user's choices for this server.
+    fn choice(
+        &self,
+        label: Text,
+        change: impl Fn(&mut NotifyLevels, &str, &mut gpui::Context<NotifyLevels>) + 'static,
+    ) -> MenuItem {
+        let (models, session) = (self.models.clone(), self.session);
+        MenuItem::new(label, move |_, cx| {
+            let m = models.read(cx);
+            // The session ended while the menu was open: nothing to change.
+            let Some(key) = m.server_key(session, cx).cloned() else {
+                return;
+            };
+            let levels = m.notify_levels.clone();
+            levels.update(cx, |l, cx| change(l, &key, cx));
+        })
+    }
+
+    fn mark_read(&self, label: Key, channels: Vec<ChannelId>) -> MenuItem {
+        let (chat, session) = (Rc::clone(&self.chat), self.session);
+        let none = channels.is_empty();
+        MenuItem::new(Text::new(label), move |_, cx| {
+            chat.mark_read(session, channels.clone(), cx);
+        })
+        .icon(IconName::CheckCheck)
+        .disabled(none)
+    }
+
+    /// Mute with its lengths, or Unmute; `words` are the two labels.
+    fn mute(&self, channel: ChannelId, words: (Key, Key), cx: &App) -> MenuItem {
+        let m = self.models.read(cx);
+        if let Some(mute) = m.muted(self.session, channel, cx) {
+            return self
+                .choice(Text::new(words.1), move |l, key, cx| {
+                    l.unmute(key, channel, cx);
+                })
+                .icon(IconName::Bell)
+                .detail(mute.until.and_then(|end| until(m, end)));
+        }
+        let timed = MUTE_LENGTHS.into_iter().map(|length| {
+            self.choice(length_label(length.as_secs() / 60), move |l, key, cx| {
+                l.mute(key, channel, Some(length), cx);
+            })
+            .icon(IconName::Clock)
+        });
+        let forever = self
+            .choice(Text::new(Key::MenuMuteForever), move |l, key, cx| {
+                l.mute(key, channel, None, cx);
+            })
+            .icon(IconName::BellOff);
+        MenuItem::submenu(Text::new(words.0), timed.chain([forever]).collect())
+            .icon(IconName::BellOff)
+    }
+
+    fn levels(&self, channel: ChannelId, cx: &App) -> MenuItem {
+        let m = self.models.read(cx);
+        let own = m.server_key(self.session, cx).and_then(|key| {
+            m.notify_levels
+                .read(cx)
+                .choices()
+                .channel_level(key, channel)
+        });
+        let inherited = m.inherited_level(self.session, channel, cx);
+        let follow = Text::new(Key::MenuNotifyDefault).arg(
+            "level",
+            Text::new(level_label(inherited)).resolve().to_string(),
+        );
+        let options = [
+            None,
+            Some(Level::All),
+            Some(Level::Mentions),
+            Some(Level::Nothing),
+        ];
+        let items = options
+            .into_iter()
+            .map(|level| {
+                let label = level.map_or_else(|| follow.clone(), |l| Text::new(level_label(l)));
+                self.choice(label, move |l, key, cx| {
+                    l.set_channel_level(key, channel, level, cx);
+                })
+                .picked(own == level)
+            })
+            .collect();
+        MenuItem::submenu(Text::new(Key::MenuNotifySettings), items).icon(IconName::Bell)
+    }
+
+    fn copy_link(&self, channel: ChannelId, cx: &App) -> MenuItem {
+        let host = self
+            .models
+            .read(cx)
+            .server_key(self.session, cx)
+            .and_then(|key| LinkHost::new(key));
+        let link = DeepLink::Channel { channel, host }.format_shared();
+        MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+        })
+        .icon(IconName::Link)
+    }
+
+    /// The menu of `channel`'s row; empty when there is nothing to offer (a
+    /// voice channel nobody mentioned the user in).
+    pub(super) fn channel(&self, channel: ChannelId, cx: &App) -> Vec<MenuItem> {
+        let m = self.models.read(cx);
+        let Some(row) = m.channel(self.session, channel) else {
+            return Vec::new();
+        };
+        let badge = has_badge(m, self.session, channel, cx);
+        let voice = row.kind == ChannelKind::Voice;
+        if voice && !badge {
+            return Vec::new();
+        }
+        let name = if voice {
+            row.name.to_string()
+        } else {
+            format!("#{}", row.name)
+        };
+        let unread = if badge { vec![channel] } else { Vec::new() };
+        let mut items = vec![
+            MenuItem::header(Text::new(Key::MenuChannel), UserText::new(name)),
+            self.mark_read(Key::MenuMarkRead, unread),
+        ];
+        if !voice {
+            items.extend([
+                self.mute(channel, (Key::MenuMute, Key::MenuUnmute), cx),
+                self.levels(channel, cx),
+                self.copy_link(channel, cx),
+            ]);
+        }
+        items
+    }
+
+    /// What a DM's menu offers before its own entries: Mark As Read while it
+    /// is unread, and the mute.
+    pub(super) fn dm(&self, dm: ChannelId, cx: &App) -> Vec<MenuItem> {
+        let unread = has_badge(self.models.read(cx), self.session, dm, cx);
+        let read = unread.then(|| self.mark_read(Key::DmMarkRead, vec![dm]));
+        let mute = self.mute(dm, (Key::DmMute, Key::DmUnmute), cx);
+        read.into_iter().chain([mute]).collect()
+    }
+
+    /// The menu of the category header `key`.
+    pub(super) fn category(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
+        let m = self.models.read(cx);
+        let tree = m.tree.read(cx);
+        let Some(server) = m.server_key(self.session, cx) else {
+            return Vec::new();
+        };
+        let unread = group_channels(tree, key)
+            .filter(|c| has_badge(m, self.session, *c, cx))
+            .collect();
+        let folded = m.layout.read(cx).folded(server, key);
+        let fold = |label, keys: Vec<GroupKey>, folded, icon| {
+            let source = self.clone();
+            MenuItem::new(Text::new(label), move |_, cx| {
+                source.set_folded(&keys, folded, cx);
+            })
+            .icon(icon)
+        };
+        let all = tree.groups().iter().map(|g| g.key.clone()).collect();
+        vec![
+            self.mark_read(Key::MenuMarkCategoryRead, unread),
+            if folded {
+                fold(
+                    Key::MenuExpandCategory,
+                    vec![key.clone()],
+                    false,
+                    IconName::ChevronDown,
+                )
+            } else {
+                fold(
+                    Key::MenuCollapseCategory,
+                    vec![key.clone()],
+                    true,
+                    IconName::ChevronUp,
+                )
+            },
+            fold(Key::MenuCollapseAll, all, true, IconName::ChevronsDownUp),
+        ]
+    }
+
+    /// Folds or unfolds groups of the server, and remembers it.
+    pub(super) fn set_folded(&self, keys: &[GroupKey], folded: bool, cx: &mut App) {
+        let m = self.models.read(cx);
+        let Some(server) = m.server_key(self.session, cx).cloned() else {
+            return;
+        };
+        let layout = m.layout.clone();
+        layout.update(cx, |l, cx| {
+            if l.set_folded(&server, keys, folded) {
+                cx.notify();
+            }
+        });
+    }
+}
+
+fn group_channels<'a>(
+    tree: &'a ChannelTree,
+    key: &'a GroupKey,
+) -> impl Iterator<Item = ChannelId> + 'a {
+    tree.groups()
+        .iter()
+        .filter(move |g| g.key == *key)
+        .flat_map(|g| g.channels.iter().map(|c| c.id))
+}
+
+impl ServerShell {
+    pub(super) fn menu_source(&self, session: SessionId) -> MenuSource {
+        MenuSource {
+            models: self.models.clone(),
+            chat: Rc::clone(&self.chat),
+            session,
+        }
+    }
+
+    /// The menu of `channel`'s sidebar row (tests).
+    pub fn channel_menu(&self, channel: ChannelId, cx: &App) -> Vec<MenuItem> {
+        let session = self.models.read(cx).navigator.read(cx).session();
+        session.map_or_else(Vec::new, |s| self.menu_source(s).channel(channel, cx))
+    }
+
+    /// The menu of the category header `key` (tests).
+    pub fn category_menu(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
+        let session = self.models.read(cx).navigator.read(cx).session();
+        session.map_or_else(Vec::new, |s| self.menu_source(s).category(key, cx))
+    }
+}

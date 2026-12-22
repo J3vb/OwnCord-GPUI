@@ -688,7 +688,7 @@ impl ConnectBackend for ClientConnect {
         self.import.as_ref().is_none_or(ImportTarget::answered)
     }
 
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
         let target = self.import.as_ref()?;
         let found = self
             .found
@@ -697,6 +697,7 @@ impl ConnectBackend for ClientConnect {
             .clone()?;
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
+        crate::notifications::levels_changed(cx);
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
         done.settings = report.settings;

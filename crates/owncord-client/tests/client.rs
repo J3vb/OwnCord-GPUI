@@ -889,16 +889,28 @@ async fn a_server_move_rejoins_the_new_channel_once() {
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let sid = held(&server, &h).await;
+    server.script(|s| s.hold_voice_tokens = true);
     server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
     server.inject(
         &json!({"type": "voice_moved", "payload": {"to_channel_id": 12, "by_user_id": 3}})
             .to_string(),
     );
+    let moving = CallStatus::Joining {
+        session: sid,
+        channel: ch(12),
+        moved: true,
+    };
+    until("joining 12", || *h.call_status().borrow() == moving).await;
+    server.release_voice_tokens();
     until(
         "held in 12",
         || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
     )
     .await;
+    assert!(matches!(
+        *h.call_status().borrow(),
+        CallStatus::Held { moved: true, .. }
+    ));
     let joins = server.client_frames_of(A, "voice_join");
     assert_eq!(joins.len(), 2);
     assert_eq!(joins[1]["payload"]["channel_id"], 12);
@@ -3349,7 +3361,8 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         *status.borrow(),
         CallStatus::Joining {
             session: sid,
-            channel: ch(10)
+            channel: ch(10),
+            moved: false,
         },
         "from the click"
     );
@@ -3362,7 +3375,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         matches!(&*status.borrow(), CallStatus::Held { .. })
     })
     .await;
-    let CallStatus::Held { owner, media } = status.borrow().clone() else {
+    let CallStatus::Held { owner, media, .. } = status.borrow().clone() else {
         panic!("held")
     };
     assert_eq!(media, CallMedia::default(), "nothing reported yet");

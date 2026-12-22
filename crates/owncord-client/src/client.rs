@@ -730,6 +730,12 @@ impl ClientHandle {
         self.inner.voice.subscribe_call()
     }
 
+    /// Whether `session` still runs. `false` from the first step of its
+    /// teardown on, before its call ends and long before `SessionEnded`.
+    pub fn has_session(&self, session: SessionId) -> bool {
+        lock(&self.inner.registry).sessions.contains_key(&session)
+    }
+
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
         lock(&self.inner.registry)
             .sessions
@@ -991,6 +997,22 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .command(SessionCommand::Typing { channel })?)
+    }
+
+    /// Marks `channels` as read without opening them (channels, DMs or
+    /// threads); asked for while offline, the marks go out once connected.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_read(
+        &self,
+        session: SessionId,
+        channels: Vec<ChannelId>,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::MarkRead { channels })?)
     }
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. The

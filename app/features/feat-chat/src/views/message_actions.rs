@@ -17,7 +17,8 @@ use owncord_client::types::{
 use owncord_ui::components::{HoverBar, HoverButton};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme,
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme, Toast,
+    ToastKind,
 };
 use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
 
@@ -698,6 +699,7 @@ pub(crate) fn menu_items(
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
         })
         .icon(IconName::Copy)
     });
@@ -729,7 +731,7 @@ pub(crate) fn menu_items(
         });
     let link = row.server_id().map(|message| {
         let link = message_link(row.channel, message);
-        MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
+        MenuItem::new(Text::new(Key::MenuCopyMessageLink), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
         })
         .icon(IconName::Link)

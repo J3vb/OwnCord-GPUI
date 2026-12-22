@@ -1,6 +1,7 @@
 //! The shell's views; no business logic.
 
 pub(crate) mod autocomplete;
+mod channel_menu;
 pub mod chrome;
 pub(crate) mod create_thread;
 pub mod direct;
@@ -32,6 +33,7 @@ pub(crate) mod rename_thread;
 pub(crate) mod rich;
 pub mod search;
 pub mod search_panel;
+pub mod search_suggest;
 pub mod shell;
 pub mod status_menu;
 pub mod tabs;

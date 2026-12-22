@@ -23,6 +23,7 @@ pub mod rich_text;
 pub mod testing;
 pub mod text;
 pub mod theme;
+pub mod toast;
 
 pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
@@ -42,11 +43,13 @@ pub use rich_text::{
 };
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens, parse_hex};
+pub use toast::{Toast, ToastKind};
 
 /// Initialises the kit, the theme and the shared key bindings.
 pub fn init(cx: &mut gpui::App) {
     kit::init(cx);
     overlay::bind_keys(cx);
+    toast::init(cx);
 }
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

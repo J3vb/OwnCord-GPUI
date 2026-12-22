@@ -10,6 +10,7 @@ use owncord_client::types::{
     SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -71,6 +72,13 @@ impl ChatActions for ClientChat {
     fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.typing(session, channel) {
             tracing::debug!(error = %e, "typing not sent");
+        }
+    }
+
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.mark_read(session, channels) {
+            tracing::warn!(error = %e, "channels not marked as read");
         }
     }
 
@@ -261,6 +269,19 @@ impl ChatActions for ClientChat {
                 Ok(Ok(channel)) => channel,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
                     return;
                 }
                 Err(_) => return,

@@ -22,9 +22,11 @@ use owncord_client::types::{
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    Text, TextField, Theme,
+    Text, TextField, Theme, Toast, ToastKind,
 };
-use owncord_viewmodel::{ConnectionBadge, Date, TimeZone, ViewModels, today, until_tomorrow};
+use owncord_viewmodel::{
+    ConnectionBadge, Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow,
+};
 
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
@@ -90,6 +92,8 @@ pub struct ServerShell {
     pub(crate) search_mode: super::search_panel::SearchMode,
     /// The message search results, in the right panel while open (UI-32).
     pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
+    /// The filter list under the field in message-search mode.
+    pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     pub(crate) names: Names,
@@ -106,8 +110,7 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
-    /// The group DM screens' state: the dialog that is open, the refusal
-    /// line (D-133).
+    /// The group DM screens' state: the dialog that is open (D-133).
     pub(crate) group: super::group_dm::GroupState,
     /// The main message box's list and reply (UI-26, UI-30).
     pub(crate) message_box: Entity<MessageBox>,
@@ -195,6 +198,7 @@ impl ServerShell {
         );
         let pins = m.pins.clone();
         let threads = m.threads.clone();
+        let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
@@ -209,6 +213,7 @@ impl ServerShell {
                 },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
+                    this.refresh_search_suggest(window, cx);
                     cx.notify();
                 }
             }),
@@ -225,6 +230,9 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
+            // The sidebar's folds, and its muted channels.
+            cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
                 this.open_pending_thread(cx);
@@ -239,6 +247,14 @@ impl ServerShell {
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             if k.modifiers.modified() {
+                return;
+            }
+            // The filter list under the search field takes its keys first.
+            let took = me
+                .update(cx, |s, cx| s.search_suggest_key(&k.key, window, cx))
+                .unwrap_or(false);
+            if took {
+                cx.stop_propagation();
                 return;
             }
             match k.key.as_str() {
@@ -380,6 +396,7 @@ impl ServerShell {
             names,
             search_mode: SearchMode::Jump,
             search_panel: None,
+            search_suggest: None,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
@@ -481,6 +498,15 @@ impl ServerShell {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
+            // The view moves on by itself; say why.
+            let why = match gone {
+                GonePlace::Channel => Key::ChatChannelGone,
+                GonePlace::Dm => Key::DmClosedElsewhere,
+                GonePlace::Group => Key::DmGroupLeft,
+            };
+            Toast::new(ToastKind::Info, Text::new(why)).show(cx);
+        }
         let nav = navigator.read(cx);
         let (session, mut channel) = (nav.session(), nav.main_channel());
         if let (Some(session), None) = (session, channel) {
@@ -783,12 +809,17 @@ impl ServerShell {
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let navigator = m.navigator.clone();
         let Some(session) = navigator.read(cx).session() else {
             return;
         };
         let from = navigator.read(cx).main_channel();
-        if let Some(next) = tree.read(cx).step_text_channel(from, step) {
+        let layout = m.layout.read(cx);
+        let folded = |key: &owncord_viewmodel::GroupKey| {
+            m.server_key(session, cx)
+                .is_some_and(|server| layout.folded(server, key))
+        };
+        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, folded) {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1124,7 +1155,6 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
-            .children(super::group_dm::notice(self, cx))
             .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }
@@ -1186,6 +1216,7 @@ mod tests {
             gpui::Task::ready(None)
         }
         fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
         fn message_action(
             &self,
             _: SessionId,

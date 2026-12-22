@@ -1038,6 +1038,7 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
             rev,
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from([row(muted)]),
+                resyncs: 0,
             }],
         ));
     }
@@ -1047,7 +1048,7 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
         .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
         .collect();
     assert_eq!(rosters.len(), 1, "{rosters:?}");
-    let DeltaKind::VoiceRosterChanged { roster } = rosters[0] else {
+    let DeltaKind::VoiceRosterChanged { roster, .. } = rosters[0] else {
         panic!()
     };
     assert!(roster[0].muted, "the later");

@@ -197,7 +197,7 @@ mod tests {
 
     use owncord_core::ChannelRow;
     use owncord_proto::ChannelId;
-    use owncord_proto::payloads::ChannelKind;
+    use owncord_proto::payloads::{ChannelKind, NotificationLevel};
 
     use super::*;
 
@@ -238,6 +238,7 @@ mod tests {
                 nsfw: false,
                 private: false,
                 nsfw_acknowledged: false,
+                notification_default: NotificationLevel::Unset,
             }],
             unread: Vec::new(),
             last_channel: ChannelId::new(5),
