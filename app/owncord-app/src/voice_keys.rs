@@ -1046,6 +1046,7 @@ mod tests {
             CallStatus::Joining {
                 session: SessionId::new(1).unwrap(),
                 channel: ChannelId::new(2).unwrap(),
+                moved: false,
             },
             cx,
         );

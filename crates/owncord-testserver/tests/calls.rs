@@ -118,6 +118,7 @@ impl Harness {
             panes: panes_rx,
             first_sign_in: false,
             leave_owed: false,
+            unsent: None,
             rng_seed: Some(42),
             parent: CancellationToken::new(),
         });

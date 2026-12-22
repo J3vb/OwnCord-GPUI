@@ -105,7 +105,7 @@ impl ClientHandle {
         loop {
             let now = status.borrow_and_update().clone();
             match now {
-                CallStatus::Held { owner, media } if owner.request_id == join => {
+                CallStatus::Held { owner, media, .. } if owner.request_id == join => {
                     held = true;
                     if media.error.is_some() {
                         return false;
