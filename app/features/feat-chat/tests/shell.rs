@@ -6697,6 +6697,10 @@ fn a_sticker_gone_from_the_server_keeps_the_rows_height(cx: &mut TestAppContext)
 /// file itself in the viewer; edge case: a server that makes no previews is
 /// asked for the file in both.
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
 fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaKind, ServerPolicies};
     let (_, mut vcx, models, pics, _) = with_pictures(cx, "trip", &["p0"], 0);
@@ -6718,7 +6722,14 @@ fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppConte
         },
     );
     vcx.update(|w, _| w.refresh());
-    vcx.run_until_parked();
+    // The fetch runs on the real runtime, outside the test clock.
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if paths(&pics).len() > 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(paths(&pics)[2..], ["/api/v1/files/p0"]);
 }
 
