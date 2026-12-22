@@ -459,6 +459,14 @@ pub enum Key {
     VoiceUnknownMember,
     /// "Close".
     Close,
+    /// "Dismiss notification" (a toast's close button).
+    ToastDismiss,
+    /// "Copied" (a message's text).
+    ToastCopied,
+    /// "User ID copied".
+    ToastUserIdCopied,
+    /// "Failed to create DM".
+    DmCreateFailed,
     /// "Show/Hide" (tray menu).
     TrayShowHide,
     /// "Quit" (tray menu).
@@ -1328,6 +1336,10 @@ fn english(key: Key) -> &'static str {
         Key::VoiceNotAvailable => "Not available yet",
         Key::VoiceUnknownMember => "Unknown member",
         Key::Close => "Close",
+        Key::ToastDismiss => "Dismiss notification",
+        Key::ToastCopied => "Copied",
+        Key::ToastUserIdCopied => "User ID copied",
+        Key::DmCreateFailed => "Failed to create DM",
         Key::TrayShowHide => "Show/Hide",
         Key::TrayQuit => "Quit",
         Key::TrayTooltip => "OwnCord",

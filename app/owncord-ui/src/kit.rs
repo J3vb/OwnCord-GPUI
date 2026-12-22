@@ -534,6 +534,15 @@ impl Button {
         Self::styled(KitButton::new(id).label(label.0), kind)
     }
 
+    /// A button whose label was resolved already (a toast's).
+    pub(crate) fn resolved(
+        id: impl Into<ElementId>,
+        kind: ButtonKind,
+        label: SharedString,
+    ) -> Self {
+        Self::styled(KitButton::new(id).label(label), kind)
+    }
+
     /// An icon-only button; `label` names it for tooltips.
     pub fn icon(id: impl Into<ElementId>, icon: IconName, label: Text) -> Self {
         Self::styled(

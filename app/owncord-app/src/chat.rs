@@ -10,6 +10,7 @@ use owncord_client::types::{
     WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -220,6 +221,18 @@ impl ChatActions for ClientChat {
                 Ok(Ok(channel)) => channel,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
                     return;
                 }
                 Err(_) => return,

@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_color;
-use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
 
@@ -272,6 +272,7 @@ impl ServerShell {
     fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
             cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
         }
         self.status_menu = false;
         cx.notify();

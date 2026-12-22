@@ -94,8 +94,7 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
-    /// The group DM screens' state: the dialog that is open, the refusal
-    /// line (D-133).
+    /// The group DM screens' state: the dialog that is open (D-133).
     pub(crate) group: super::group_dm::GroupState,
     /// The reply being written (UI-26).
     pub(crate) replying: Option<super::message_actions::Replying>,
@@ -999,7 +998,6 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
-            .children(super::group_dm::notice(self, cx))
             .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }

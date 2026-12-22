@@ -101,9 +101,13 @@ impl Rig {
             .read_with(&self.vcx, |s, cx| s.group_panel_members(cx))
     }
 
-    fn notice(&mut self) -> Option<String> {
-        self.shell
-            .read_with(&self.vcx, |s, _| s.group_notice().map(str::to_owned))
+    /// What the toasts say, oldest first.
+    fn toasts(&mut self) -> Vec<String> {
+        self.vcx
+            .update(|_, cx| owncord_ui::toast::shown(cx))
+            .into_iter()
+            .map(|t| t.message)
+            .collect()
     }
 
     fn rename(&mut self) -> Option<(String, Option<String>)> {
@@ -345,13 +349,7 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     );
     // The server says no: its words show where the owner is looking.
     r.answer(Err(DmError::Refused));
-    assert_eq!(
-        r.notice().as_deref(),
-        Some("Only the group owner can do that")
-    );
-    assert!(r.drawn("group-notice"));
-    r.click("group-notice-close");
-    assert!(r.notice().is_none() && !r.drawn("group-notice"));
+    assert_eq!(r.toasts(), ["Only the group owner can do that"]);
 
     let menu = r.member_menu(3);
     r.pick(&menu, "Make Group Owner");
@@ -366,8 +364,11 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     );
     r.answer(Err(DmError::NotFound));
     assert_eq!(
-        r.notice().as_deref(),
-        Some("That person isn't in this group anymore")
+        r.toasts(),
+        [
+            "Only the group owner can do that",
+            "That person isn't in this group anymore"
+        ]
     );
 }
 
@@ -385,10 +386,14 @@ fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
     r.pick(&one, "Close DM");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
     r.answer(Err(DmError::Failed));
-    assert_eq!(
-        r.notice().as_deref(),
-        Some("Could not leave that conversation")
-    );
+    assert_eq!(r.toasts(), ["Could not leave that conversation"]);
+
+    // A refusal that arrives after the server left the screen says nothing.
+    r.pick(&one, "Close DM");
+    r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+    r.nav(|n| n.session_ended(session()));
+    r.answer(Err(DmError::Failed));
+    assert!(r.toasts().is_empty());
 }
 
 /// Leave Group asks, Cancel keeps the group, Leave closes it.
@@ -408,7 +413,7 @@ fn leave_asks_then_closes_the_dm(cx: &mut TestAppContext) {
     r.click("dm-leave-confirm");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(GROUP) }]);
     r.answer(Ok(()));
-    assert!(r.notice().is_none());
+    assert!(r.toasts().is_empty());
 }
 
 /// Rename Group: a one-line dialog with the name in it; Save (and Enter)

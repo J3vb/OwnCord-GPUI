@@ -11,6 +11,7 @@ use gpui::{
 };
 use owncord_ui::DestinationRegistry;
 use owncord_ui::chrome::window_frame;
+use owncord_ui::toast::{self, Toasts};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 use crate::metrics;
@@ -20,6 +21,8 @@ pub struct AppShell {
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
     views: HashMap<RouteKind, AnyView>,
+    /// The route's kind as last seen.
+    shown: RouteKind,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -40,7 +43,16 @@ impl AppShell {
             }
         });
         let subs = vec![
-            cx.observe(&navigator, |_, _, cx| cx.notify()),
+            cx.observe(&navigator, |this, navigator, cx| {
+                let kind = navigator.read(cx).main().kind();
+                if std::mem::replace(&mut this.shown, kind) == RouteKind::Server
+                    && kind != RouteKind::Server
+                {
+                    // Left the server's screen: what the toasts said was about it.
+                    toast::clear(cx);
+                }
+                cx.notify();
+            }),
             // Closed (to the tray, D-42): nothing is being read, whatever
             // the last activation callback said.
             cx.on_release(|this: &mut Self, cx| {
@@ -64,9 +76,11 @@ impl AppShell {
                 });
             }),
         ];
+        let shown = navigator.read(cx).main().kind();
         Self {
             models,
             registry,
+            shown,
             views: HashMap::new(),
             _subscriptions: subs,
         }
@@ -107,7 +121,9 @@ impl Render for AppShell {
                 .relative()
                 .size_full()
                 .children(content)
-                .children(settings.map(|v| div().absolute().inset_0().child(v))),
+                .children(settings.map(|v| div().absolute().inset_0().child(v)))
+                // Last: the toasts lie over the route, settings and dialogs.
+                .children(Toasts::global(cx)),
         )
     }
 }

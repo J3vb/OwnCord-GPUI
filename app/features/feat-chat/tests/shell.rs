@@ -2794,6 +2794,19 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     assert!(!has(&menu, "Create Thread"), "one thread per message");
 }
 
+/// Copy Text puts the message on the clipboard and says so.
+#[gpui::test]
+fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Copy Text");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert!(copied.is_some_and(|text| !text.is_empty()));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message, "Copied");
+}
+
 /// A refused create keeps the dialog, the name and says why; an empty name
 /// is never sent; a thread someone else started first opens instead.
 #[gpui::test]

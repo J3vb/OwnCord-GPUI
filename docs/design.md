@@ -240,6 +240,7 @@ time, so the current client is also the reference for any state not drawn.
 | UI-32 | Search results | Right panel, grouped by channel |
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
+| UI-35 | Short messages (toasts) | Cards with an icon in the bottom right corner |
 
 ## UI-15 Settings window
 
@@ -454,3 +455,18 @@ time, so the current client is also the reference for any state not drawn.
 - Done: "N servers imported, M already here", each row marked, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
+
+## UI-35 Short messages (toasts)
+
+![UI-35](design/35B-toasts-corner.png)
+
+- Cards 340 px wide in the bottom right corner, 16 px above the bottom bar,
+  the newest lowest. The icon gives the kind: info (accent), it worked
+  (green), watch out (yellow), it failed (red).
+- With the DM popup open the cards sit left of it, so its message box stays
+  free.
+- A toast leaves after 5 seconds. An error stays until its x is clicked. The
+  pointer over a toast, or the keyboard in it, holds it.
+- The same toast again adds to a count. At most five show: the oldest that
+  would leave by itself gives way first.
+- Optional: a second, quieter line and one button.
