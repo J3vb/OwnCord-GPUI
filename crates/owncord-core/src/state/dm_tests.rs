@@ -2,7 +2,7 @@
 //! `dm_channel_open`, `dm_channel_close`, live messages and `GET /dms`.
 
 use super::*;
-use owncord_proto::payloads::DmSummary;
+use owncord_proto::payloads::{ChatDeleted, DmSummary};
 
 fn c(n: i64) -> ChannelId {
     ChannelId::new(n).unwrap()
@@ -184,4 +184,41 @@ fn a_group_route_reply_does_not_undo_a_newer_open_frame() {
     s.apply_dm_open(&named(40, "theirs"));
     s.apply_dm_reply(&named(40, "ours"), marks);
     assert_eq!(name_of(&s, 40).as_deref(), Some("theirs"));
+}
+
+/// A deleted last line is blanked at once, a list read before the delete
+/// does not bring it back, and the message before it is accepted.
+#[test]
+fn a_deleted_message_leaves_the_dm_row() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    let preview = |s: &DomainState| {
+        let row = s.dm_list()[0].clone();
+        (row.last_message, row.preview.text().to_owned())
+    };
+    let gone = ChatDeleted {
+        message_id: MessageId::new(9).unwrap(),
+        channel_id: c(40),
+    };
+    s.apply_chat_deleted(&gone);
+    assert!(s.take_dm_list_stale());
+    assert_eq!(preview(&s), (MessageId::new(9), String::new()));
+    s.apply_dm_list(&[summary(40, 0, 9)], s.dm_closes());
+    assert_eq!(preview(&s), (MessageId::new(9), String::new()));
+    s.apply_dm_list(&[summary(40, 0, 7)], s.dm_closes());
+    assert_eq!(preview(&s), (MessageId::new(7), "x".to_owned()));
+}
+
+#[test]
+fn a_new_name_reaches_the_dm_row() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    let update = serde_json::from_value(serde_json::json!({
+        "user_id": 140, "username": "peer", "display_name": "Nick"
+    }))
+    .unwrap();
+    let d = s.apply_user_update(&update);
+    assert!(d.iter().any(|k| matches!(k, DeltaKind::DmsChanged { .. })));
+    assert_eq!(&*s.dm_list()[0].peers[0].display_name, "Nick");
+    assert!(s.apply_user_update(&update).is_empty());
 }

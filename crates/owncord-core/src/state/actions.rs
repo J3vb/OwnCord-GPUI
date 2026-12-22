@@ -481,7 +481,7 @@ mod tests {
 
     fn page(msgs: Vec<ChatMessage>, has_more: bool) -> MessagePage {
         MessagePage {
-            messages: msgs,
+            messages: msgs.into(),
             has_more,
         }
     }

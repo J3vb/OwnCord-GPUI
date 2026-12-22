@@ -554,3 +554,26 @@ fn a_resume_makes_a_whole_dm_window_whole_again() {
         Some(3)
     );
 }
+
+/// A message this build cannot read is still on the server: a re-read keeps
+/// the row held for it, and the older edge starts below it.
+#[test]
+fn an_unreadable_message_in_a_page_is_not_taken_as_deleted() {
+    let mut s = opened(3, 3);
+    let readable = |id: i64| {
+        serde_json::json!({
+            "id": id, "channel_id": CH,
+            "user": {"id": 2, "username": "u2"},
+            "content": "m", "timestamp": "2026-12-16T00:00:00Z"
+        })
+    };
+    let p: MessagePage = serde_json::from_value(serde_json::json!({
+        "messages": [readable(3), {"id": 2}, readable(1)],
+        "has_more": false
+    }))
+    .unwrap();
+    assert_eq!(p.ids().count(), 3);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[p], true, true, Rev(2));
+    assert_eq!(ids(&s), [1, 2, 3]);
+}

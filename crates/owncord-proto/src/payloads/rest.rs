@@ -5,7 +5,7 @@
 
 use super::expose_secret;
 use crate::RestErrorCode;
-use crate::ids::UserId;
+use crate::ids::{MessageId, UserId};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -560,19 +560,32 @@ impl From<UploadReply> for super::Attachment {
 /// messages are oldest first; with `before`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct MessagePage {
-    /// The page.
-    pub messages: Vec<super::ChatMessage>,
+    /// The page. A message this build cannot read is left out.
+    pub messages: super::Entries<super::ChatMessage>,
     /// More messages exist in the requested direction.
     #[serde(default)]
     pub has_more: bool,
+}
+
+impl MessagePage {
+    /// The id of every message the server listed, the unreadable ones
+    /// included.
+    pub fn ids(&self) -> impl Iterator<Item = MessageId> + '_ {
+        let skipped = self.messages.skipped_ids().iter();
+        self.messages
+            .iter()
+            .map(|m| m.id)
+            .chain(skipped.filter_map(|id| MessageId::new(*id)))
+    }
 }
 
 /// `GET /api/v1/channels/{id}/messages/around/{messageId}` reply (api.md):
 /// the window of history centred on one message, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AroundPage {
-    /// The window, oldest first.
-    pub messages: Vec<super::ChatMessage>,
+    /// The window, oldest first. A message this build cannot read is left
+    /// out.
+    pub messages: super::Entries<super::ChatMessage>,
     /// Older history exists before the window.
     #[serde(default)]
     pub has_more_before: bool,

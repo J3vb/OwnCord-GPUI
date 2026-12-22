@@ -22,8 +22,8 @@ pub const TYPING_TTL: Duration = Duration::from_secs(5);
 const MAX_TYPERS_PER_CHANNEL: usize = 32;
 
 /// The least time between two `typing_start` frames for one channel: the
-/// server drops one that comes sooner.
-pub const TYPING_SEND_INTERVAL: Duration = Duration::from_secs(3);
+/// server drops one that comes within 3 s of the last, so a little more.
+pub const TYPING_SEND_INTERVAL: Duration = Duration::from_millis(3200);
 
 /// When the viewer's own `typing_start` last went out, per channel.
 #[derive(Debug, Default)]

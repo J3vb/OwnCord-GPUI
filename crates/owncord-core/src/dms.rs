@@ -3,13 +3,16 @@
 //! summary, `dm_channel_close` removes one, and live messages move a DM's
 //! last line. Unread counters live in the read tracker like a channel's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use owncord_proto::ChannelId;
-use owncord_proto::payloads::{ChatEdited, ChatMessage, DmSummary};
+use owncord_proto::payloads::{ChatEdited, ChatMessage, DmSummary, UserUpdate};
+use owncord_proto::{ChannelId, MessageId};
 
-use crate::rows::{DmRow, UnreadRow};
+use crate::rows::{DmPeer, DmRow, UnreadRow};
+
+/// The most deleted message ids held per DM.
+const MAX_DELETED: usize = 128;
 
 /// A summary's unread counters.
 pub fn unread_of(s: &DmSummary) -> UnreadRow {
@@ -46,12 +49,15 @@ pub struct DmState {
     /// `dm_channel_open` frames so far, and the count at each DM's latest.
     opens: u64,
     opened_at: BTreeMap<ChannelId, u64>,
+    /// Messages deleted since the latest whole list: a summary read before
+    /// the delete must not show one again.
+    deleted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
 }
 
 /// Most recent first: newest message id, then newest channel. A DM with no
 /// message yet sorts below every DM with one.
 fn order(a: &DmRow, b: &DmRow) -> std::cmp::Ordering {
-    let key = |r: &DmRow| r.last_message.map_or(0, owncord_proto::MessageId::get);
+    let key = |r: &DmRow| r.last_message.map_or(0, MessageId::get);
     key(b).cmp(&key(a)).then_with(|| b.id.cmp(&a.id))
 }
 
@@ -83,6 +89,7 @@ impl DmState {
     pub fn replace(&mut self, list: &[DmSummary]) -> DmDiff {
         self.closes += 1;
         self.replaced_at = self.closes;
+        self.deleted.clear();
         let mut next = BTreeMap::new();
         for s in list {
             let row = DmRow::from_wire(s);
@@ -118,12 +125,16 @@ impl DmState {
 
     /// `dm_channel_open`: replaces or adds one summary. Returns `(changed,
     /// added)`. A summary older than a live message already applied keeps
-    /// that message as the last line.
+    /// that message as the last line, unless it was deleted since.
     pub fn open(&mut self, s: &DmSummary) -> (bool, bool) {
         let mut row = DmRow::from_wire(s);
+        if self.is_deleted(s.channel_id, row.last_message) {
+            row = row.without_preview();
+        }
         let old = self.rows.get(&s.channel_id);
         if let Some(old) = old
             && old.last_message > row.last_message
+            && !self.is_deleted(s.channel_id, old.last_message)
         {
             row.last_message = old.last_message;
             row.preview = Arc::clone(&old.preview);
@@ -172,8 +183,68 @@ impl DmState {
         self.opened_at.get(&channel).is_some_and(|at| *at > before)
     }
 
+    fn is_deleted(&self, channel: ChannelId, message: Option<MessageId>) -> bool {
+        message.is_some_and(|m| {
+            self.deleted
+                .get(&channel)
+                .is_some_and(|gone| gone.contains(&m))
+        })
+    }
+
+    /// A message was deleted: blanks the last line when it was this one and
+    /// returns whether it did.
+    pub fn deleted(&mut self, channel: ChannelId, message: MessageId) -> bool {
+        let Some(row) = self.rows.get_mut(&channel) else {
+            return false;
+        };
+        let gone = self.deleted.entry(channel).or_default();
+        gone.insert(message);
+        if gone.len() > MAX_DELETED {
+            gone.pop_first();
+        }
+        if row.last_message != Some(message) {
+            return false;
+        }
+        *row = Arc::new(row.without_preview());
+        true
+    }
+
+    /// A changed name or picture reaches every DM the user is in.
+    pub fn user_update(&mut self, u: &UserUpdate) -> bool {
+        let mut changed = false;
+        for row in self.rows.values_mut() {
+            let peers: Vec<DmPeer> = row
+                .peers
+                .iter()
+                .map(|p| {
+                    let mut p = p.clone();
+                    if p.id == u.user_id {
+                        p.username = Arc::from(u.username.as_str());
+                        if let Some(name) = &u.display_name {
+                            p.display_name = Arc::from(name.as_deref().unwrap_or_default());
+                        }
+                        if let Some(avatar) = &u.avatar {
+                            p.avatar = Arc::from(avatar.as_deref().unwrap_or_default());
+                        }
+                    }
+                    p
+                })
+                .collect();
+            if *peers != *row.peers {
+                let mut next = (**row).clone();
+                next.peers = peers.into();
+                *row = Arc::new(next);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// A live message: a newer one becomes the DM's last line.
     pub fn message(&mut self, m: &ChatMessage) -> bool {
+        if self.is_deleted(m.channel_id, Some(m.id)) {
+            return false;
+        }
         let Some(row) = self.rows.get_mut(&m.channel_id) else {
             return false;
         };
@@ -205,6 +276,7 @@ impl DmState {
         self.rows.clear();
         self.closed_at.clear();
         self.opened_at.clear();
+        self.deleted.clear();
     }
 }
 
