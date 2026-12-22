@@ -5,7 +5,9 @@
 //! composer); right member list; bottom bar (user bar, DM tabs, Direct).
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -15,6 +17,9 @@ use gpui::{
 use owncord_client::types::{
     ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
 };
+
+/// How long a jumped-to message stays highlighted.
+const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
@@ -125,6 +130,9 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
+    /// Counts jump flashes per channel: only the newest one's timer ends
+    /// a channel's flash.
+    flash_seq: HashMap<ChannelId, u64>,
     /// The DM tabs, the Direct button and the DM popup, their own view:
     /// typing in a DM redraws them and not the shell.
     pub(crate) dock: Entity<super::direct::DirectDock>,
@@ -386,6 +394,7 @@ impl ServerShell {
             confirm_session: None,
             typing,
             offline,
+            flash_seq: HashMap::new(),
             dock,
             thread_panel,
             pending_thread: None,
@@ -610,9 +619,19 @@ impl ServerShell {
     /// Turns the list's paging asks into client commands, and keeps the
     /// navigator's read-state flag.
     fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
-        if let MessageListEvent::AtBottom(at) = ev {
-            self.set_main_at_bottom(at, cx);
-            return;
+        match ev {
+            MessageListEvent::AtBottom(at) => {
+                self.set_main_at_bottom(at, cx);
+                return;
+            }
+            MessageListEvent::Jumped { message, found } => {
+                // A message the list does not show is not marked, so it
+                // is not marked later when it loads.
+                let delay = if found { JUMP_FLASH } else { Duration::ZERO };
+                self.end_flash(channel, message, delay, cx);
+                return;
+            }
+            _ => {}
         }
         let Some(session) = self.session(cx) else {
             return;
@@ -622,8 +641,46 @@ impl ServerShell {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            MessageListEvent::AtBottom(_) => {}
+            MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
         }
+    }
+
+    /// Ends the flash on a jumped-to message after `delay` ([`JUMP_FLASH`],
+    /// as the current client does). Only the newest jump's timer clears it,
+    /// so a second jump to the same message flashes for the full time.
+    fn end_flash(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        delay: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let seq = self.flash_seq.entry(channel).or_default();
+        *seq = seq.wrapping_add(1);
+        let seq = *seq;
+        let models = self.models.clone();
+        cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            cx.update(|cx| {
+                if this
+                    .read_with(cx, |s, _| s.flash_seq.get(&channel) != Some(&seq))
+                    .unwrap_or(true)
+                {
+                    return;
+                }
+                let Some(window) = models.read(cx).open_window(WindowKey(channel)).cloned() else {
+                    return;
+                };
+                window.update(cx, |w, cx| {
+                    if w.clear_highlight(message) {
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     fn set_main_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
