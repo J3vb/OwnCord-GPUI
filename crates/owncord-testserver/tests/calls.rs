@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_core::actions::ActionOutcome;
+use owncord_core::presence::PresenceChange;
 use owncord_core::{
     AlertSink, CallAction, CallEvent, CallsView, ConnectionState, DeltaView, LiveAlert, RingPhase,
     ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
@@ -464,6 +465,25 @@ async fn a_decline_here_tells_the_caller_and_one_elsewhere_stops_the_ring() {
         tokio::time::sleep(Duration::from_secs(4)).await;
     }
     assert_eq!(h.alerts.calls(), vec![(true, dm); rang], "none missed");
+    h.finish().await;
+}
+
+/// Edge case: another server is on screen, so only the call state tells
+/// that a call makes no sound here.
+#[tokio::test(start_paused = true)]
+async fn the_call_state_says_do_not_disturb() {
+    let server = FakeServer::new();
+    let mut h = Harness::connected(&server).await;
+    assert!(!h.calls().dnd);
+    for (status, dnd) in [(UserStatus::Dnd, true), (UserStatus::Online, false)] {
+        h.handle
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status: Some(status),
+                custom_status: None,
+            }))
+            .unwrap();
+        h.until("told", |h| h.calls().dnd == dnd).await;
+    }
     h.finish().await;
 }
 

@@ -132,20 +132,57 @@ impl CallCard {
         Some((session, ring.clone()))
     }
 
-    /// Picks up. While the socket is down the call goes on ringing, for a
-    /// next try.
+    /// Picks up the newest call. While the socket is down the call goes on
+    /// ringing, for a next try.
     pub fn accept(&self, cx: &mut App) {
-        if let Some((session, ring)) = self.ringing(cx)
-            && may_join(self.models.read(cx), session, ring.channel, cx)
-        {
-            self.chat.answer_call(session, ring.channel, cx);
+        if let Some((session, ring)) = self.ringing(cx) {
+            self.answer((session, ring.channel), true, cx);
         }
     }
 
-    /// Does not pick up, and says so.
+    /// Does not pick up the newest call, and says so.
     pub fn decline(&self, cx: &mut App) {
         if let Some((session, ring)) = self.ringing(cx) {
-            self.chat.decline_call(session, ring.channel, cx);
+            self.answer((session, ring.channel), false, cx);
+        }
+    }
+
+    /// Picks up `call` or declines it, if it still rings.
+    fn answer(&self, call: (SessionId, ChannelId), pick_up: bool, cx: &mut App) {
+        let (session, channel) = call;
+        let m = self.models.read(cx);
+        let rings = (m.calls.read(cx).rings().iter()).any(|(s, r)| (*s, r.channel) == call);
+        if !rings {
+            return;
+        }
+        if !pick_up {
+            self.chat.decline_call(session, channel, cx);
+        } else if may_join(m, session, channel, cx) {
+            self.chat.answer_call(session, channel, cx);
+        }
+    }
+
+    /// The call the card shows: the newest one that no panel on screen does.
+    fn unseen(&self, window: &Window, cx: &App) -> Option<(SessionId, IncomingCall)> {
+        let m = self.models.read(cx);
+        let rings = m.calls.read(cx).rings();
+        rings
+            .into_iter()
+            .find(|(s, r)| !panel_shows(m, *s, r.channel, window, cx))
+            .map(|(s, r)| (s, r.clone()))
+    }
+
+    /// Answers `call`, whatever rings by the time of the click.
+    fn on_answer(
+        call: (SessionId, ChannelId),
+        pick_up: bool,
+        cx: &Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let card = cx.entity().downgrade();
+        move |_, cx| {
+            if let Some(card) = card.upgrade() {
+                card.update(cx, |card, cx| card.answer(call, pick_up, cx));
+            }
         }
     }
 
@@ -214,15 +251,11 @@ fn caller(m: &ViewModels, session: SessionId, ring: &IncomingCall, left: u64, cx
 impl Render for CallCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds = Rc::clone(&cx.default_global::<Corner>().card);
-        let Some((session, ring)) = self.ringing(cx) else {
-            bounds.set(Bounds::default());
-            return div();
-        };
         // One place to answer: the DM's own panel, where it is on screen.
-        if panel_shows(self.models.read(cx), session, ring.channel, window, cx) {
+        let Some((session, ring)) = self.unseen(window, cx) else {
             bounds.set(Bounds::default());
-            return div();
-        }
+            return div().into_any_element();
+        };
         let t = *Theme::of(cx);
         let c = t.colors;
         let m = self.models.read(cx);
@@ -234,8 +267,14 @@ impl Render for CallCard {
         if let Some(status) = who.status {
             avatar = avatar.status(status, c.bg_secondary);
         }
-        let (accept, decline) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let call = (session, ring.channel);
         div()
+            // Another call's card is another element: a press that began on
+            // this one is no click there.
+            .id(SharedString::from(format!(
+                "call-card-{session:?}-{}",
+                ring.channel
+            )))
             .debug_selector(|| "call-card".into())
             .occlude()
             .absolute()
@@ -299,11 +338,7 @@ impl Render for CallCard {
                                 .leading_icon(IconName::Phone)
                                 .full_width()
                                 .disabled(!ready)
-                                .on_click(move |_, cx| {
-                                    if let Some(card) = accept.upgrade() {
-                                        card.update(cx, |card, cx| card.accept(cx));
-                                    }
-                                }),
+                                .on_click(Self::on_answer(call, true, cx)),
                             ),
                     )
                     .child(
@@ -318,11 +353,7 @@ impl Render for CallCard {
                                 )
                                 .leading_icon(IconName::PhoneOff)
                                 .full_width()
-                                .on_click(move |_, cx| {
-                                    if let Some(card) = decline.upgrade() {
-                                        card.update(cx, |card, cx| card.decline(cx));
-                                    }
-                                }),
+                                .on_click(Self::on_answer(call, false, cx)),
                             ),
                     ),
             )
@@ -335,5 +366,6 @@ impl Render for CallCard {
                         .when(part > 0., |d| d.bg(c.green)),
                 ),
             )
+            .into_any_element()
     }
 }

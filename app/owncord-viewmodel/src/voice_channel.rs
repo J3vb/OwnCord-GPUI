@@ -25,7 +25,7 @@ pub fn session_timer(started_at_ms: i64, now_ms: i64) -> String {
 }
 
 /// The extras of a voice channel's row.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct VoiceChannelInfo {
     /// Since when somebody has been in it (Unix ms).
     pub started_at_ms: Option<i64>,
@@ -39,6 +39,18 @@ pub struct VoiceChannelInfo {
     pub afk: bool,
     /// The user may write the status line: they are in the channel.
     pub can_set_status: bool,
+}
+
+impl std::fmt::Debug for VoiceChannelInfo {
+    /// Without the status line, which somebody wrote.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceChannelInfo")
+            .field("started_at_ms", &self.started_at_ms)
+            .field("people", &self.people)
+            .field("afk", &self.afk)
+            .field("can_set_status", &self.can_set_status)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `row`'s extras. `in_it` says that this device's call is there, `live`

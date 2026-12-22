@@ -199,6 +199,37 @@ fn the_newest_of_two_calls_shows_first(cx: &mut TestAppContext) {
     assert_eq!(r.answers(), [(1, DM + 1, false), (2, 500, false)]);
 }
 
+/// Edge case: a newer call takes the card between the press and the release
+/// of Accept: neither call is answered.
+#[gpui::test]
+fn a_click_answers_only_the_call_it_began_on(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.ring(2, 500, 10);
+    let at = r.vcx.debug_bounds("call-card-accept").unwrap().center();
+    r.vcx
+        .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    r.ring(1, DM, 30);
+    r.vcx
+        .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(r.answers(), []);
+    r.click("call-card-accept");
+    assert_eq!(r.answers(), [(1, DM, true)]);
+}
+
+/// Edge case: the newest call shows in its DM's panel; the older one of
+/// another server still has a card.
+#[gpui::test]
+fn the_card_shows_the_call_that_no_panel_does(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.show(DM);
+    r.ring(2, 500, 10);
+    r.ring(1, DM, 30);
+    assert!(r.shown("call-panel") && r.shown("call-card"));
+    r.click("call-card-decline");
+    r.click("call-accept");
+    assert_eq!(r.answers(), [(2, 500, false), (1, DM, true)]);
+}
+
 /// Edge case: the socket is down. Nothing is sent and the call goes on
 /// ringing, so it can be picked up once the server is back.
 #[gpui::test]
@@ -366,6 +397,25 @@ fn an_unanswered_call_can_ring_again(cx: &mut TestAppContext) {
     assert_eq!(*r.chat.rings.borrow(), [(DM, false)]);
     r.click("call-leave");
     assert_eq!(r.chat.left.get(), 1);
+}
+
+#[gpui::test]
+fn a_call_that_never_went_out_can_ring_again(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.show(DM);
+    r.in_call(DM, &[]);
+    assert!(!r.shown("call-caption"));
+    r.with(|m, cx| {
+        let calls = m.read(cx).calls.clone();
+        calls.update(cx, |c, cx| {
+            let attempt = c.try_ring(sid(1), ChannelId::new(DM).unwrap());
+            assert!(c.not_rung(attempt));
+            cx.notify();
+        });
+    });
+    assert!(r.shown("call-caption"));
+    r.click("call-ring-again");
+    assert_eq!(*r.chat.rings.borrow(), [(DM, false)]);
 }
 
 #[gpui::test]

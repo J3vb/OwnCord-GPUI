@@ -23,7 +23,8 @@ use owncord_client::notify::{
 use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey, rich_of,
+    CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
+    rich_of,
 };
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{ViewModels, title_of};
@@ -125,6 +126,10 @@ pub fn drain_at(queue: &AlertQueue, models: &Entity<ViewModels>, now: Instant, c
             .calls
             .withdraw_ended(alerts.notifier.as_ref(), models.read(cx), cx);
         for (session, alert) in batch {
+            alerts.handle(session, &alert, models, now, cx);
+        }
+        for (session, call) in alerts.calls.arrived(models.read(cx), now, cx) {
+            let alert = LiveAlert::Call(CallEvent::Ringing(call));
             alerts.handle(session, &alert, models, now, cx);
         }
         alerts.rearm(models, cx);
@@ -399,7 +404,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dnd(&self) -> bool {
-        crate::sounds::own_dnd(self.models, self.cx)
+        crate::sounds::dnd_at(self.models, self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {

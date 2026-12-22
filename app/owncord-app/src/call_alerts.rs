@@ -9,7 +9,7 @@
 //! Not Disturb silences both and shows no notice, but the taskbar flashes.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Task};
 use owncord_client::notify::AlertView as _;
@@ -20,7 +20,7 @@ use owncord_client::types::{
 };
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{ViewModels, title_of};
+use owncord_viewmodel::{DmCallView, Unanswered, ViewModels, call_channel, title_of};
 
 use crate::alerts::ModelView;
 use crate::sounds;
@@ -108,13 +108,11 @@ pub fn install(
 /// What should ring now. A ring that is not heard leaves the ringback on.
 fn wanted(models: &ViewModels, cx: &App) -> Option<Ring> {
     let calls = models.calls.read(cx);
-    let incoming = calls.incoming().is_some();
+    let loud = |session| !sounds::dnd_at(models, session, cx);
+    let incoming = calls.rings().into_iter().any(|(s, _)| loud(s));
     let outgoing = calls
         .outgoing()
-        .any(|(_, o)| matches!(o.phase, RingPhase::Ringing { .. }));
-    if !(incoming || outgoing) || sounds::own_dnd(models, cx) {
-        return None;
-    }
+        .any(|(s, o)| matches!(o.phase, RingPhase::Ringing { .. }) && loud(s));
     [(incoming, Ring::Incoming), (outgoing, Ring::Outgoing)]
         .into_iter()
         .find(|(rings, r)| *rings && sounds::switched_on(r.switch(), cx))
@@ -197,7 +195,7 @@ fn outcomes(models: &Entity<ViewModels>, cx: &mut App) {
         .map(|(s, o)| (*s, o.clone()))
         .collect();
     for (session, call) in over {
-        end_tone(models, cx);
+        end_tone(models, session, cx);
         // The call panel says it where it is on screen.
         if !on_screen(models.read(cx), session, call.channel, cx)
             && let Some(text) = outcome_text(models.read(cx), session, &call, cx)
@@ -210,10 +208,10 @@ fn outcomes(models: &Entity<ViewModels>, cx: &mut App) {
 }
 
 /// The tone after the ringback, unless a call rings over it.
-fn end_tone(models: &Entity<ViewModels>, cx: &mut App) {
+fn end_tone(models: &Entity<ViewModels>, session: SessionId, cx: &mut App) {
     let m = models.read(cx);
     if cx.global::<Rings>().now.is_some()
-        || sounds::own_dnd(m, cx)
+        || sounds::dnd_at(m, session, cx)
         || sounds::deafened(m, cx)
         || !sounds::switched_on(SoundSwitch::Ringback, cx)
     {
@@ -276,9 +274,39 @@ pub fn needs_acceptance(
     .show(cx);
 }
 
+/// The ring of `attempt` in `dm` did not go out. Says so with `say`, unless
+/// the call's panel does or the user is no longer in that call.
+pub fn not_rung(
+    models: &Entity<ViewModels>,
+    (session, dm): (SessionId, ChannelId),
+    attempt: u64,
+    say: bool,
+    cx: &mut App,
+) {
+    let calls = models.read(cx).calls.clone();
+    let news = calls.update(cx, |c, cx| {
+        let news = c.not_rung(attempt);
+        if news {
+            cx.notify();
+        }
+        news
+    });
+    let m = models.read(cx);
+    let there = call_channel(m.voice.read(cx).status()) == Some((session, dm));
+    let panel = on_screen(m, session, dm, cx)
+        && m.dm_call(session, dm, cx) == DmCallView::Unanswered(Unanswered::NotRung);
+    if say && news && there && !panel {
+        Toast::new(ToastKind::Error, Text::new(Key::CallNotRung)).show(cx);
+    }
+}
+
 /// The notices of calls that ring, one per session.
 #[derive(Debug, Default)]
-pub(crate) struct CallNotices(HashMap<SessionId, NoticeTag>);
+pub(crate) struct CallNotices {
+    shown: HashMap<SessionId, NoticeTag>,
+    /// Calls whose event came before the state that shows them.
+    early: HashMap<SessionId, IncomingCall>,
+}
 
 impl CallNotices {
     /// Takes the notices down of calls that no longer ring, however they
@@ -290,7 +318,7 @@ impl CallNotices {
         cx: &App,
     ) {
         let calls = models.calls.read(cx);
-        self.0.retain(|session, tag| {
+        self.shown.retain(|session, tag| {
             let rings = calls
                 .of(*session)
                 .and_then(|c| c.incoming.as_ref())
@@ -300,6 +328,23 @@ impl CallNotices {
             }
             rings
         });
+    }
+
+    /// The early calls that ring by now, to tell of them. Forgets those
+    /// that would be over.
+    pub(crate) fn arrived(
+        &mut self,
+        models: &ViewModels,
+        now: Instant,
+        cx: &App,
+    ) -> Vec<(SessionId, IncomingCall)> {
+        let calls = models.calls.read(cx);
+        let rings = |session: &SessionId, call: &mut IncomingCall| {
+            (calls.of(*session).and_then(|c| c.incoming.as_ref()))
+                .is_some_and(|c| c.channel == call.channel)
+        };
+        self.early.retain(|_, call| call.until > now);
+        self.early.extract_if(rings).collect()
     }
 
     /// Tells the user of `event`, as far as the call's card does not.
@@ -312,15 +357,21 @@ impl CallNotices {
     ) -> Told {
         let away = !view.window_focused();
         let popup = away && !view.dnd() && view.prefs().desktop_notifications;
+        let session = view.session();
+        // A newer call takes the place of an early one, and an end ends it.
+        let (CallEvent::Ringing(c) | CallEvent::Missed(c) | CallEvent::Replaced(c)) = event;
+        let ringing = matches!(event, CallEvent::Ringing(_));
+        (self.early).retain(|s, e| *s != session || !ringing && e.channel != c.channel);
         match event {
             CallEvent::Ringing(call) => {
-                // It can be over already, within the same turn.
+                // Over already, or the state that shows it still comes.
                 if !view.rings(call.channel) {
+                    self.early.insert(session, call.clone());
                     return Told::default();
                 }
                 if popup {
                     let notice = notice(call, false, view, words);
-                    self.0.insert(view.session(), notice.tag.clone());
+                    self.shown.insert(session, notice.tag.clone());
                     notifier.show(notice);
                 }
                 // Also under Do Not Disturb: it is all the user would see.

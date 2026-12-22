@@ -59,6 +59,8 @@ pub trait VoiceKeysApi: 'static {
     fn capture(&self, cx: &mut App) -> Option<Task<Option<KeyCode>>>;
 
     /// Portal: asks the desktop to bind `keys`; answers with what it holds.
+    /// Saves the push-to-talk key once the desktop holds it, also when the
+    /// returned task was dropped: the desktop's dialog can outlive the page.
     fn bind(&self, keys: Watched, cx: &mut App) -> Task<Result<KeysStatus, BindError>>;
 
     /// Portal: opens the desktop's own shortcut settings.
@@ -363,7 +365,7 @@ impl VoiceKeys {
     }
 
     /// Asks the desktop for the three keys, push-to-talk with `talk` (or
-    /// the one it has), which is saved once the desktop bound it.
+    /// the one it has).
     fn bind(&mut self, talk: Option<KeyCode>, cx: &mut Context<Self>) {
         let keys = Watched {
             push_to_talk: talk.or_else(|| self.key(Slot::Talk)),
@@ -376,19 +378,12 @@ impl VoiceKeys {
         let wait = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
-                match answer {
-                    Ok(status) => {
-                        if let Some(key) = talk.filter(|_| status.push_to_talk_works()) {
-                            this.set(registry::PUSH_TO_TALK_KEY, i64::from(key.vk()));
-                        }
-                    }
-                    Err(e) => {
-                        let why = match e {
-                            BindError::Cancelled => Key::VoiceKeysCancelled,
-                            BindError::Failed | BindError::Unsupported => Key::VoiceKeysFailed,
-                        };
-                        this.problem = Some(Text::new(why).resolve());
-                    }
+                if let Err(e) = answer {
+                    let why = match e {
+                        BindError::Cancelled => Key::VoiceKeysCancelled,
+                        BindError::Failed | BindError::Unsupported => Key::VoiceKeysFailed,
+                    };
+                    this.problem = Some(Text::new(why).resolve());
                 }
                 this.stop(cx);
                 cx.notify();

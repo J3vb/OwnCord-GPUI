@@ -167,14 +167,15 @@ fn picking_ends_by_itself_by_escape_and_with_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_portal_binds_through_the_desktop(cx: &mut TestAppContext) {
-    let (keys, store, mut vcx) = page(cx);
+    let (keys, _, mut vcx) = page(cx);
     status(&keys, portal(Triggers::default()), &mut vcx);
     *keys.answer.borrow_mut() = Some(Err(BindError::Cancelled));
     click(&mut vcx, "voice-keys-set-up");
     assert_eq!(keys.binds.borrow().len(), 1);
     assert!(vcx.debug_bounds("voice-keys-problem").is_some());
 
-    // Push-to-talk: a function key, saved once the desktop bound it.
+    // Push-to-talk: a function key; the app saves it once the desktop
+    // bound it.
     click(&mut vcx, "voice-key-talk-change");
     vcx.simulate_keystrokes("space");
     assert_eq!(keys.binds.borrow().len(), 1, "not a function key");
@@ -188,7 +189,6 @@ fn a_portal_binds_through_the_desktop(cx: &mut TestAppContext) {
     status(&keys, bound, &mut vcx);
     let asked = keys.binds.borrow().last().copied().unwrap();
     assert_eq!(asked.push_to_talk, KeyCode::push_to_talk(0x7C));
-    assert_eq!(code(&store, registry::PUSH_TO_TALK_KEY), 0x7C);
     assert!(!keys.picking.get());
 
     // The desktop holds them now: they are changed there.

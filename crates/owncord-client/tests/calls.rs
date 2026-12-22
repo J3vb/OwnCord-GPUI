@@ -217,6 +217,32 @@ async fn a_ring_that_needs_acceptance_leaves_the_call_only_when_alone() {
     h.handle.shutdown().await;
 }
 
+/// Edge case: "Ring again" in a call the user is alone in, refused.
+#[tokio::test(start_paused = true)]
+async fn ringing_again_that_needs_acceptance_leaves_the_empty_call() {
+    let h = Harness::connected().await;
+    let dm = ch(h.dm);
+    let ring = || h.handle.ring_dm_call(h.session, dm);
+    assert_eq!(ring().await.unwrap(), DmCallOutcome::NotRung);
+    let call = h.call();
+    h.held().await;
+    h.media_connects().await;
+    assert_eq!(call.await.unwrap(), DmCallOutcome::Rang);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(ring().await.unwrap(), DmCallOutcome::Rang);
+    assert_eq!(h.rings(), 2);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    h.server
+        .script(|s| s.refuse_rings = vec![(h.dm, "CALL_REQUIRES_ACCEPTANCE")]);
+    let refused = DmCallOutcome::Refused {
+        code: Some(WsErrorCode::CallRequiresAcceptance),
+        left: true,
+    };
+    assert_eq!(ring().await.unwrap(), refused);
+    until("left", || h.server.call_of_token(TOKEN).is_none()).await;
+    h.handle.shutdown().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn answering_joins_the_call_and_stops_the_ring() {
     let mut h = Harness::connected().await;

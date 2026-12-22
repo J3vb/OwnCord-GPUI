@@ -26,6 +26,8 @@ pub enum Unanswered {
     NoAnswer,
     /// The other person of a 1:1 shows as offline.
     Offline,
+    /// The ring never went out.
+    NotRung,
 }
 
 /// What a DM shows of its call.
@@ -116,6 +118,9 @@ pub fn call_minutes(call: &CallLog) -> Option<i64> {
 #[derive(Debug, Default)]
 pub struct DmCalls {
     sessions: HashMap<SessionId, Arc<CallsView>>,
+    /// The user's last try to ring, and whether it is known to have failed.
+    tried: Option<(SessionId, ChannelId, bool)>,
+    tries: u64,
 }
 
 impl DmCalls {
@@ -128,6 +133,7 @@ impl DmCalls {
     pub fn apply(&mut self, delta: &Delta) -> bool {
         match &delta.kind {
             DeltaKind::CallsChanged { calls } => {
+                self.settle(delta.session_id, calls);
                 let before = self
                     .sessions
                     .insert(delta.session_id, Arc::clone(calls))
@@ -142,6 +148,21 @@ impl DmCalls {
         }
     }
 
+    /// A ring that is out, or an answered call, ends what is known of a try
+    /// that failed before it.
+    fn settle(&mut self, session: SessionId, calls: &CallsView) {
+        if let Some((s, channel, true)) = self.tried
+            && s == session
+            && (calls
+                .outgoing
+                .as_ref()
+                .is_some_and(|o| o.channel == channel)
+                || (calls.answered).is_some_and(|a| a.channel == channel && !a.alone))
+        {
+            self.tried = None;
+        }
+    }
+
     /// `session`'s state.
     pub fn of(&self, session: SessionId) -> Option<&CallsView> {
         self.sessions.get(&session).map(|c| &**c)
@@ -149,10 +170,40 @@ impl DmCalls {
 
     /// The call that rings here: the newest one when several servers ring.
     pub fn incoming(&self) -> Option<(SessionId, &IncomingCall)> {
-        self.sessions
-            .iter()
+        self.rings().into_iter().next()
+    }
+
+    /// The calls that ring here, one per server at most, the newest first.
+    pub fn rings(&self) -> Vec<(SessionId, &IncomingCall)> {
+        let mut rings: Vec<_> = (self.sessions.iter())
             .filter_map(|(s, c)| Some((*s, c.incoming.as_ref()?)))
-            .max_by_key(|(s, c)| (c.until, *s))
+            .collect();
+        rings.sort_unstable_by_key(|(s, c)| std::cmp::Reverse((c.until, *s)));
+        rings
+    }
+
+    /// The user rings in `channel` now. Hand what this returns to
+    /// [`Self::not_rung`] if that fails.
+    pub fn try_ring(&mut self, session: SessionId, channel: ChannelId) -> u64 {
+        self.tries += 1;
+        self.tried = Some((session, channel, false));
+        self.tries
+    }
+
+    /// `attempt` was none: the one before it still goes on.
+    pub fn take_back(&mut self, attempt: u64) {
+        if attempt == self.tries {
+            self.tries -= 1;
+        }
+    }
+
+    /// The ring of `attempt` did not go out. Returns whether that is news: a
+    /// newer try speaks for itself.
+    pub fn not_rung(&mut self, attempt: u64) -> bool {
+        match &mut self.tried {
+            Some((.., failed)) if attempt == self.tries => !std::mem::replace(failed, true),
+            _ => false,
+        }
     }
 
     /// The user's own ring in each session that has one.
@@ -218,6 +269,9 @@ impl DmCalls {
                 RingPhase::NoAnswer => DmCallView::Unanswered(Unanswered::NoAnswer),
                 RingPhase::Offline => DmCallView::Unanswered(Unanswered::Offline),
             };
+        }
+        if others.is_empty() && self.tried == Some((session, dm.id, true)) {
+            return DmCallView::Unanswered(Unanswered::NotRung);
         }
         let peer_left = !dm.is_group
             && others.is_empty()
@@ -395,6 +449,55 @@ mod tests {
             ),
             DmCallView::None
         );
+    }
+
+    /// Edge case: two tries follow each other, and the first one's failure
+    /// comes last.
+    #[test]
+    fn a_ring_that_never_went_out_can_be_tried_again() {
+        let mut c = DmCalls::new();
+        let view = |c: &DmCalls, users: &[i64]| {
+            let r = roster(users);
+            c.view(sid(1), &dm(&[2]), Some(uid(1)), Some(&r), &here(1, DM))
+        };
+        let failed = DmCallView::Unanswered(Unanswered::NotRung);
+        let first = c.try_ring(sid(1), ch(DM));
+        let second = c.try_ring(sid(1), ch(DM));
+        assert!(!c.not_rung(first));
+        assert_ne!(view(&c, &[1]), failed);
+        assert!(c.not_rung(second) && !c.not_rung(second));
+        assert_eq!(view(&c, &[1]), failed);
+        assert_ne!(view(&c, &[1, 2]), failed, "they came by themselves");
+        let third = c.try_ring(sid(1), ch(DM));
+        assert_ne!(view(&c, &[1]), failed);
+        // A click while the third still starts.
+        let click = c.try_ring(sid(1), ch(DM));
+        c.take_back(click);
+        assert!(c.not_rung(third));
+        assert_eq!(view(&c, &[1]), failed);
+    }
+
+    /// Edge case: servers ring at the same time.
+    #[test]
+    fn every_server_that_rings_is_listed_the_newest_first() {
+        let mut c = DmCalls::new();
+        let start = Instant::now();
+        for (server, after) in [(1, 5), (2, 9), (3, 0)] {
+            let ring = IncomingCall {
+                channel: ch(DM),
+                from: uid(2),
+                username: "ann".into(),
+                until: start + std::time::Duration::from_secs(after),
+            };
+            let calls = Arc::new(CallsView {
+                incoming: Some(ring),
+                ..CallsView::default()
+            });
+            c.sessions.insert(sid(server), calls);
+        }
+        let order: Vec<_> = c.rings().iter().map(|(s, _)| *s).collect();
+        assert_eq!(order, [sid(2), sid(1), sid(3)]);
+        assert_eq!(c.incoming().map(|(s, _)| s), Some(sid(2)));
     }
 
     /// Edge case: the other person joins before the end of the ring reached

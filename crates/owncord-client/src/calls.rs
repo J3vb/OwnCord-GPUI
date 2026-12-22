@@ -81,6 +81,39 @@ impl ClientHandle {
         if !self.media_connected(join).await {
             return Ok(DmCallOutcome::NotJoined);
         }
+        self.ring_from(session, channel, join).await
+    }
+
+    /// Rings the others of the DM call the user is in once more.
+    /// [`DmCallOutcome::NotRung`] when they are not in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::call_action`].
+    pub async fn ring_dm_call(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<DmCallOutcome, ClientError> {
+        let join = match &*self.call_status().borrow() {
+            CallStatus::Held { owner, .. }
+                if (owner.session_id, owner.channel) == (session, channel) =>
+            {
+                owner.request_id
+            }
+            _ => return Ok(DmCallOutcome::NotRung),
+        };
+        self.ring_from(session, channel, join).await
+    }
+
+    /// Rings in the call that `join` asked for, and leaves it when the
+    /// other person cannot be called yet.
+    async fn ring_from(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        join: RequestId,
+    ) -> Result<DmCallOutcome, ClientError> {
         let ring = self.call_action(session, CallAction::Ring { channel })?;
         Ok(match ring.await {
             Ok(ActionOutcome::Done | ActionOutcome::Unconfirmed) => DmCallOutcome::Rang,

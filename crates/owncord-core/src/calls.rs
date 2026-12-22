@@ -110,6 +110,9 @@ pub struct CallsView {
     /// 1:1 DMs whose other person has not accepted the user's message
     /// request, as far as the server told (a refused ring); by id.
     pub waiting: Arc<[ChannelId]>,
+    /// The user is on Do Not Disturb here: a call makes no sound. The views
+    /// hold the members of one session only.
+    pub dnd: bool,
 }
 
 /// Something about DM calls to tell the user once.
@@ -142,12 +145,14 @@ pub struct Calls {
 
 impl Calls {
     /// The state now.
+    /// Without [`CallsView::dnd`], which the session knows.
     pub fn view(&self) -> CallsView {
         CallsView {
             incoming: self.incoming.clone(),
             outgoing: self.outgoing.clone(),
             answered: self.answered,
             waiting: self.waiting.iter().copied().collect(),
+            dnd: false,
         }
     }
 

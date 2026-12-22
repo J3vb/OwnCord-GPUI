@@ -3096,6 +3096,7 @@ impl Task {
             let d = self.domain.members_mut().set_presence(me, row);
             self.emit(d);
         }
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     fn set_connected(&mut self, live: &Live) {

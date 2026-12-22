@@ -12,7 +12,7 @@ use owncord_client::types::{
 };
 use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl};
+use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
 use crate::connect_backend::ClientConnect;
 
@@ -60,6 +60,73 @@ fn ring_refused(
         }
     } else if let Some(key) = action_error(Some(ActionOutcome::Refused(code))) {
         failed(key, cx);
+    }
+}
+
+/// Counts a try to ring in `channel`.
+fn try_ring(
+    models: &WeakEntity<ViewModels>,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &mut App,
+) -> u64 {
+    let Some(models) = models.upgrade() else {
+        return 0;
+    };
+    let calls = models.read(cx).calls.clone();
+    calls.update(cx, |c, cx| {
+        cx.notify();
+        c.try_ring(session, channel)
+    })
+}
+
+/// Says what became of the ring of `attempt`, unless it went out.
+fn rang(
+    models: &WeakEntity<ViewModels>,
+    (session, dm): (SessionId, ChannelId),
+    attempt: u64,
+    outcome: DmCallOutcome,
+    cx: &mut App,
+) {
+    tracing::debug!(?outcome, "DM call rung");
+    let Some(entity) = models.upgrade() else {
+        return;
+    };
+    match outcome {
+        DmCallOutcome::Rang | DmCallOutcome::NotJoined => {}
+        DmCallOutcome::AlreadyCalling => {
+            let calls = entity.read(cx).calls.clone();
+            calls.update(cx, |c, _| c.take_back(attempt));
+        }
+        DmCallOutcome::NotRung => {
+            crate::call_alerts::not_rung(&entity, (session, dm), attempt, true, cx);
+        }
+        DmCallOutcome::Refused { code, .. } => {
+            crate::call_alerts::not_rung(&entity, (session, dm), attempt, false, cx);
+            ring_refused(models, session, dm, code, cx);
+        }
+    }
+}
+
+/// Where the user is: the server on screen and their call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    session: Option<SessionId>,
+    call: Option<(SessionId, ChannelId)>,
+}
+
+impl Place {
+    fn now(models: &ViewModels, cx: &App) -> Self {
+        Self {
+            session: models.navigator.read(cx).session(),
+            call: call_channel(models.voice.read(cx).status()),
+        }
+    }
+
+    /// Whether what the user asked for here still holds at `now`: they
+    /// neither went to another server nor joined another call.
+    fn holds(self, now: Self) -> bool {
+        now.session == self.session && (now.call.is_none() || now.call == self.call)
     }
 }
 
@@ -386,12 +453,10 @@ impl ChatActions for ClientChat {
             async move { client.start_dm_call(session, channel).await },
         );
         let models = self.2.clone();
+        let attempt = try_ring(&models, session, channel, cx);
         cx.spawn(async move |cx| match call.await {
             Ok(Ok(outcome)) => {
-                tracing::debug!(?outcome, "DM call started");
-                if let DmCallOutcome::Refused { code, .. } = outcome {
-                    cx.update(|cx| ring_refused(&models, session, channel, code, cx));
-                }
+                cx.update(|cx| rang(&models, (session, channel), attempt, outcome, cx));
             }
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "DM call not started");
@@ -403,19 +468,24 @@ impl ChatActions for ClientChat {
     }
 
     fn ring_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
-        let answer = match (self.0).call_action(session, CallAction::Ring { channel }) {
-            Ok(answer) => answer,
-            Err(e) => {
-                tracing::warn!(error = %e, "ring not sent");
-                return;
-            }
-        };
+        let client = self.0.clone();
+        let ring = spawn_tokio(
+            cx,
+            async move { client.ring_dm_call(session, channel).await },
+        );
         let models = self.2.clone();
+        let attempt = try_ring(&models, session, channel, cx);
         // Waiting also keeps a ring that is held back for the server's limit.
         cx.spawn(async move |cx| {
-            if let Ok(ActionOutcome::Refused(code)) = answer.await {
-                cx.update(|cx| ring_refused(&models, session, channel, code, cx));
-            }
+            let outcome = match ring.await {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "ring not sent");
+                    DmCallOutcome::NotRung
+                }
+                Err(_) => return,
+            };
+            cx.update(|cx| rang(&models, (session, channel), attempt, outcome, cx));
         })
         .detach();
     }
@@ -503,10 +573,16 @@ impl ChatActions for ClientChat {
     }
 
     fn call_person(&self, session: SessionId, user: UserId, cx: &mut App) {
+        let asked_at = (self.2.upgrade()).map(|m| Place::now(m.read(cx), cx));
         let call = move |chat: &Self, channel, cx: &mut App| {
             let Some(models) = chat.2.upgrade() else {
                 return;
             };
+            // Opening the DM took a while: no call out of the blue.
+            let now = Place::now(models.read(cx), cx);
+            if !asked_at.is_some_and(|p| p.session == Some(session) && p.holds(now)) {
+                return;
+            }
             match models.read(cx).dm_call(session, channel, cx) {
                 DmCallView::None => chat.start_call(session, channel, cx),
                 DmCallView::Incoming(_) | DmCallView::Live { .. } => {
@@ -634,5 +710,29 @@ impl ChatActions for ClientChat {
             cx.update(|cx| done(result, cx));
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Edge case: while the DM of "Call" opens, the user goes to another
+    /// server or joins another call.
+    #[test]
+    fn a_call_asked_for_elsewhere_is_not_started() {
+        let session = |n| SessionId::new(n);
+        let call = |s, c| session(s).zip(ChannelId::new(c));
+        let at = |s, call| Place {
+            session: session(s),
+            call,
+        };
+        let asked = at(1, call(1, 7));
+        assert!(asked.holds(asked));
+        assert!(asked.holds(at(1, None)), "that call ended");
+        assert!(!asked.holds(at(2, call(1, 7))));
+        assert!(!asked.holds(at(1, call(1, 8))));
+        assert!(!asked.holds(at(1, call(2, 7))));
+        assert!(!at(1, None).holds(asked));
     }
 }

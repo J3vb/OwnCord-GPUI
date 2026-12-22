@@ -22,7 +22,7 @@ pub enum StreamKind {
 }
 
 /// The block's content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RoomInfo {
     /// The channel's name.
     pub name: Arc<str>,
@@ -47,6 +47,23 @@ pub struct RoomInfo {
     /// Who shows what: every screen, then every camera, by name. No name is
     /// the user.
     pub streams: Vec<(StreamKind, Option<Arc<str>>)>,
+}
+
+impl std::fmt::Debug for RoomInfo {
+    /// Without the channel's name and those of the people.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomInfo")
+            .field("people", &self.people)
+            .field("limit", &self.limit)
+            .field("sound", &self.sound)
+            .field("phase", &self.phase)
+            .field("blocked", &self.blocked)
+            .field("new_keys", &self.new_keys)
+            .field("ping_ms", &self.ping_ms)
+            .field("loss_percent", &self.loss_percent)
+            .field("streams", &self.streams.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The room of `voice`'s call when it is a voice channel of `tree`'s server;

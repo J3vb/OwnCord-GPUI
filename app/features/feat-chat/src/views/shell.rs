@@ -1157,10 +1157,11 @@ impl ServerShell {
             return;
         }
         let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
+        let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
         if self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
-            || self.voice_panel.update(cx, |p, cx| p.close_card(cx))
+            || (self.voice_panel.update(cx, |p, cx| p.close_card(cx)) && sidebar)
         {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay

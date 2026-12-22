@@ -67,7 +67,7 @@ enum Presence {
 }
 
 /// Somebody the panel draws.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Person {
     id: UserId,
     /// `None` for the user.
@@ -87,7 +87,7 @@ impl Person {
 }
 
 /// All a panel draws apart from the timer, to redraw only on a change.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Shown {
     session: SessionId,
     dm: ChannelId,
@@ -375,6 +375,7 @@ fn status(s: &Shown, cx: &App) -> Option<(SharedString, Hsla)> {
                 Unanswered::Declined => named(Key::CallDeclinedShort),
                 Unanswered::NoAnswer => Text::new(Key::CallNoAnswerShort).resolve(),
                 Unanswered::Offline => named(Key::CallPeerOffline),
+                Unanswered::NotRung => Text::new(Key::CallNotRung).resolve(),
             },
             c.text_danger,
         ),
@@ -405,6 +406,7 @@ fn caption(s: &Shown) -> Option<[SharedString; 2]> {
                 Unanswered::Declined => Key::CallDeclined,
                 Unanswered::NoAnswer => Key::CallNoAnswer,
                 Unanswered::Offline => Key::CallPeerOffline,
+                Unanswered::NotRung => Key::CallNotRung,
             }),
             named(Key::CallStillIn),
         ]),
@@ -981,7 +983,7 @@ impl Render for CallPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(s) = self.shown.clone() else {
             self.tick = None;
-            return div();
+            return div().into_any_element();
         };
         let t = *Theme::of(cx);
         let c = t.colors;
@@ -998,6 +1000,11 @@ impl Render for CallPanel {
             DmCallView::Outgoing { .. } | DmCallView::Connected { .. }
         );
         let frame = div()
+            // The buttons of another DM's panel are others.
+            .id(SharedString::from(format!(
+                "call-panel-{:?}-{}",
+                s.session, s.dm
+            )))
             .debug_selector(|| "call-panel".into())
             .relative()
             .flex_none()
@@ -1015,7 +1022,9 @@ impl Render for CallPanel {
         if row {
             let unfolds = self.place == CallPlace::Main && folds && room >= least;
             let row = self.row(&s, timer, cx);
-            return frame.child(row.when(unfolds, |d| d.child(self.fold_button(cx))));
+            return frame
+                .child(row.when(unfolds, |d| d.child(self.fold_button(cx))))
+                .into_any_element();
         }
         let height = self.height.unwrap_or(DEFAULT_H).max(least).min(room);
         let buttons = match &s.view {
@@ -1073,5 +1082,6 @@ impl Render for CallPanel {
                     .children(buttons),
             )
             .children(self.resizer(height, window, cx))
+            .into_any_element()
     }
 }

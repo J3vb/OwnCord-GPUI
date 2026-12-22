@@ -126,7 +126,8 @@ impl DirectDock {
             .flex_none()
             .child(
                 Button::icon(
-                    ("dm-person-call", i),
+                    // By person: the rows move while somebody comes or goes.
+                    SharedString::from(format!("dm-person-call-{user}")),
                     IconName::Phone,
                     Text::new(Key::DmPeopleCall).arg("name", name),
                 )
@@ -229,7 +230,7 @@ impl DirectDock {
                             .child({
                                 let dock = cx.entity().downgrade();
                                 Button::new(
-                                    ("dm-person-message", i),
+                                    SharedString::from(format!("dm-person-message-{user}")),
                                     ButtonKind::Secondary,
                                     Text::new(Key::DmMessage),
                                 )

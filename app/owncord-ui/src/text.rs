@@ -235,6 +235,8 @@ pub enum Key {
     CallNoAnswerShort,
     /// "{name} is offline".
     CallPeerOffline,
+    /// The user's own ring never went out.
+    CallNotRung,
     /// "You're still in the call, so {name} can join later".
     CallStillIn,
     /// "Ring again".
@@ -2593,6 +2595,7 @@ fn english(key: Key) -> &'static str {
         Key::CallNoAnswer => "{name} didn't answer",
         Key::CallNoAnswerShort => "No answer",
         Key::CallPeerOffline => "{name} is offline",
+        Key::CallNotRung => "Your call did not go out",
         Key::CallStillIn => "You're still in the call, so {name} can join later.",
         Key::CallRingAgain => "Ring again",
         Key::CallNotIn => "Not in call",

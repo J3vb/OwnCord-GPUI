@@ -288,6 +288,75 @@ fn a_call_that_is_over_at_once_shows_no_ringing_notice(cx: &mut TestAppContext) 
     assert!(rig.heard().is_empty());
 }
 
+/// Edge case: the event comes a turn before the state that shows the call.
+#[gpui::test]
+fn a_call_told_early_is_noticed_once_it_rings(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let early = || vec![CallEvent::Ringing(incoming(DM))];
+    rig.turn(CallsView::default(), early(), cx);
+    assert!(rig.titles().is_empty());
+    rig.turn(rings(DM), vec![], cx);
+    assert_eq!(rig.titles(), ["ann is calling you"]);
+    rig.turn(rings(DM), vec![], cx);
+    assert!(rig.titles().is_empty(), "once");
+
+    // One that ended before it showed stays quiet.
+    rig.turn(CallsView::default(), early(), cx);
+    let missed = vec![CallEvent::Missed(incoming(DM))];
+    rig.turn(CallsView::default(), missed, cx);
+    rig.titles();
+    rig.turn(rings(DM), vec![], cx);
+    assert!(rig.titles().is_empty());
+}
+
+/// Edge case: the user is on Do Not Disturb at another server than the one
+/// on screen.
+#[gpui::test]
+fn do_not_disturb_counts_where_the_call_is(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let there = |calls, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            fixtures::set_calls(&rig.models, SessionId::new(2).unwrap(), calls, cx);
+        });
+        cx.run_until_parked();
+    };
+    let dnd = |dnd| CallsView { dnd, ..rings(DM) };
+    there(dnd(true), cx);
+    assert!(rig.heard().is_empty());
+    there(dnd(false), cx);
+    assert_eq!(rig.heard(), [AppSound::Ring]);
+    // The one here silences only the calls here.
+    rig.status(UserStatus::Dnd, cx);
+    assert!(rig.cut().is_empty());
+    rig.ring(DM, cx);
+    there(CallsView::default(), cx);
+    assert_eq!(rig.cut(), [AppSound::Ring]);
+}
+
+/// Edge case: the ring fails after the user left the call.
+#[gpui::test]
+fn a_ring_that_never_went_out_is_said_away_from_its_panel(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let fail = |dm, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let calls = rig.models.read(cx).calls.clone();
+            let attempt = calls.update(cx, |c, _| c.try_ring(session(), channel(dm)));
+            let call = (session(), channel(dm));
+            call_alerts::not_rung(&rig.models, call, attempt, true, cx);
+            call_alerts::not_rung(&rig.models, call, attempt, true, cx);
+        });
+        said(cx)
+    };
+    assert!(fail(DM, cx).is_empty(), "not in that call");
+    cx.update(|cx| {
+        fixtures::set_voice(&rig.models, session(), DM, &[1], cx);
+        fixtures::call_in(&rig.models, session(), DM, Duration::ZERO, cx);
+    });
+    assert_eq!(fail(DM, cx), ["Your call did not go out"], "once");
+    rig.look(true, Some(DM), cx);
+    assert!(fail(DM, cx).is_empty(), "the panel says it");
+}
+
 #[gpui::test]
 fn focus_do_not_disturb_and_the_switches_are_heeded(cx: &mut TestAppContext) {
     let rig = rig(cx);

@@ -527,6 +527,14 @@ fn bind_again(cx: &mut App) {
     AppVoiceKeys::bind_now(wanted, cx).detach();
 }
 
+/// Saves the push-to-talk key of `asked` once the desktop holds it.
+fn keep_talk_key(settings: &SettingsStore, asked: Watched, now: &KeysStatus) {
+    if let Some(key) = asked.push_to_talk.filter(|_| now.push_to_talk_works()) {
+        let code = SettingValue::Int(i64::from(key.vk()));
+        settings.set(registry::PUSH_TO_TALK_KEY, code).ok();
+    }
+}
+
 /// [`VoiceKeysApi`] over the app's keys.
 pub(crate) struct AppVoiceKeys(Entity<KeysNow>);
 
@@ -595,11 +603,16 @@ impl VoiceKeysApi for AppVoiceKeys {
 
     fn bind(&self, keys: Watched, cx: &mut App) -> Task<Result<KeysStatus, BindError>> {
         // The desktop's dialog outlives the page, and so does its outcome.
+        let settings = (cx.try_global::<VoiceKeys>()).map(|k| Arc::clone(&k.settings));
         let bound = Self::bind_now(keys, cx);
         let (tx, rx) = tokio::sync::oneshot::channel();
         cx.background_executor()
             .spawn(async move {
-                let _ = tx.send(bound.await);
+                let bound = bound.await;
+                if let (Some(settings), Ok(now)) = (settings, &bound) {
+                    keep_talk_key(&settings, keys, now);
+                }
+                let _ = tx.send(bound);
             })
             .detach();
         cx.background_executor()
@@ -880,6 +893,27 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(talk(cx), KeyCode::push_to_talk(5));
+    }
+
+    /// Edge case: the desktop bound the other keys only.
+    #[test]
+    fn a_push_to_talk_key_is_saved_once_the_desktop_holds_it() {
+        let store = SettingsStore::new();
+        let saved = || store.get(registry::PUSH_TO_TALK_KEY);
+        let before = saved();
+        let asked = Watched {
+            push_to_talk: KeyCode::push_to_talk(0x7C),
+            ..Watched::default()
+        };
+        let mut now = KeysStatus {
+            backend: Backend::Portal,
+            ..KeysStatus::default()
+        };
+        keep_talk_key(&store, asked, &now);
+        assert_eq!(saved(), before);
+        now.triggers.push_to_talk = Some("F13".into());
+        keep_talk_key(&store, asked, &now);
+        assert_eq!(saved(), Some(SettingValue::Int(0x7C)));
     }
 
     #[gpui::test]
