@@ -55,6 +55,8 @@ the root fires even if the shutdown future is dropped.
 | Settings groups | `watch` per group | `SettingsStore` | consumers | latest wins |
 | Send result | `oneshot` | session task | `SendTicket` | single value |
 | Reducer -> UI | `SharedAccumulator` (merge table) | session task | `EventPump` | never blocks; per-window overflow becomes a `WindowSnapshot` |
+| Fate of a message with files (`Delivery`) | 2 | session task | the message's task in `Uploads` | `try_send`, never full: after a `Lapsed` the next one needs a new release or is the end; dropped with the session |
+| `Uploads` changes | `watch` | upload and message tasks | UI, message tasks | latest wins: a counter that says "look again" |
 | Media-rate signals | `Mailbox` slot | engine side | foreground | overwrite |
 
 ## Locks
@@ -66,14 +68,15 @@ the root fires even if the shutdown future is dropped.
 | `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session, sets the barrier and counts itself in `Inner::teardowns` in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
+| `Uploads::sessions` | `std::sync::Mutex` | per session: the files of drafts and of messages on their way | one change, including the `try_send` that tells the session about it, so a message is released once |
 | `Watchdog` | `sync_channel(1)` | disarm signal | n/a |
 
 No lock is held across `.await` (`clippy::await_holding_lock` is denied),
 and no lock is taken while another is held, with one exception: `connect`
-registers the session with the orchestrator inside the registry section
-(order: registry, then orchestrator state; nothing takes them the other way
-round). The orchestrator calls `SessionHandle::command`, which takes no
-lock.
+registers the session with the orchestrator and with `Uploads` inside the
+registry section (order: registry, then either of the two; nothing takes them
+the other way round). The orchestrator calls `SessionHandle::command`, which takes no
+lock, and so does `Uploads`.
 
 ## Ordering guarantees
 

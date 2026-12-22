@@ -5,15 +5,16 @@
 //! A picked member or role is sent as its id token while its `@name` stays
 //! whole in the draft.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, relative,
+    ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{Avatar, emoji_or_text};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, parse_hex};
 use owncord_viewmodel::EmojiCatalog;
@@ -22,7 +23,8 @@ use owncord_viewmodel::autocomplete::{
     channel_suggestions, emoji_suggestions, mention_suggestions,
 };
 
-use super::shell::ServerShell;
+use super::message_box::MessageBox;
+use super::messages::EMOJI_DECODE;
 
 /// Most loaded messages whose authors rank first in the mention list.
 const RECENT_AUTHORS: usize = 50;
@@ -66,17 +68,17 @@ pub(crate) struct OpenList {
     scroll: ScrollHandle,
 }
 
-/// The list's state on the shell.
+/// The list's state in a message box.
 #[derive(Default)]
-pub(crate) struct Autocomplete {
+pub(super) struct Autocomplete {
     list: Option<OpenList>,
     /// The start of the token Escape closed the list over.
     dismissed: Option<usize>,
     /// The mentions picked in the composer's text.
-    pub(crate) picks: Vec<PickedMention>,
+    pub(super) picks: Vec<PickedMention>,
 }
 
-impl ServerShell {
+impl MessageBox {
     /// The rows of the open list (tests): what each row inserts.
     pub fn autocomplete_rows(&self) -> Option<Vec<String>> {
         let list = self.autocomplete.list.as_ref()?;
@@ -145,7 +147,7 @@ impl ServerShell {
     /// The token before the caret and its rows; `None` when there is no
     /// token or nothing matches.
     fn find_token(&self, window: &mut Window, cx: &mut App) -> Option<(Token, Vec<Item>)> {
-        let open = self.open.as_ref()?;
+        let (session, channel) = self.place()?;
         let before = self.composer.text_before_caret(window, cx)?;
         let m = self.models.read(cx);
         let members = m.members.read(cx);
@@ -154,13 +156,13 @@ impl ServerShell {
             .iter()
             .map(|x| Arc::clone(&x.row))
             .collect();
-        let me = m.servers.read(cx).user(open.session);
+        let me = m.servers.read(cx).user(session);
         let my_roles = me
             .and_then(|me| members.members().iter().find(|x| x.user == me))
             .map(|x| x.row.role_ids.to_vec())
             .unwrap_or_default();
         let recent: Vec<UserId> = m
-            .open_window(WindowKey(open.channel))
+            .open_window(WindowKey(channel))
             .map(|w| {
                 w.read(cx)
                     .rows()
@@ -213,9 +215,11 @@ impl ServerShell {
             }
             Trigger::Emoji => {
                 let catalog = EmojiCatalog::get().ranked();
-                emoji_suggestions(&token.query, &[], &catalog)
+                let names = Rc::clone(&self.names.borrow());
+                let tone = m.recent_emoji.read(cx).tone();
+                emoji_suggestions(&token.query, names.server_emoji(), &catalog)
                     .into_iter()
-                    .map(Item::Emoji)
+                    .map(|e| Item::Emoji(e.toned(tone)))
                     .collect()
             }
         };
@@ -311,15 +315,19 @@ pub(crate) fn kind_label(kind: ChannelKind) -> (IconName, Key) {
     }
 }
 
-/// The list above the main composer, `None` while closed.
-pub(crate) fn autocomplete_list(
-    shell: &ServerShell,
-    cx: &mut Context<ServerShell>,
+/// The list above the composer, `None` while closed. `rows` is the most
+/// height its rows take.
+pub(super) fn autocomplete_list(
+    of: &MessageBox,
+    rows: Pixels,
+    scale: f32,
+    cx: &mut Context<MessageBox>,
 ) -> Option<AnyElement> {
-    let list = shell.autocomplete.list.as_ref()?;
+    let list = of.autocomplete.list.as_ref()?;
+    let names = Rc::clone(&of.names.borrow());
     let t = Theme::of(cx);
     let c = t.colors;
-    let members = shell.models.read(cx).members.read(cx);
+    let members = of.models.read(cx).members.read(cx);
     let first = match list.token.trigger {
         Trigger::Mention if list.items.first().is_some_and(|i| !i.is_role_section()) => {
             if list.token.query.is_empty() {
@@ -426,7 +434,15 @@ pub(crate) fn autocomplete_list(
                     None,
                 ),
                 Item::Emoji(EmojiSuggestion::Custom(code)) => (
-                    div().w(px(24.)).into_any_element(),
+                    div()
+                        .w(px(24.))
+                        .when_some(
+                            names.picture_of(&format!(":{code}:"), EMOJI_DECODE, scale, cx),
+                            |d, p| {
+                                d.child(emoji_or_text(Some(p), SharedString::default(), px(22.)))
+                            },
+                        )
+                        .into_any_element(),
                     format!(":{code}:").into(),
                     c.text_normal,
                     None,
@@ -468,8 +484,9 @@ pub(crate) fn autocomplete_list(
         div()
             .debug_selector(|| "autocomplete".into())
             .absolute()
-            .left(t.space.s4)
-            .right(t.space.s4)
+            .occlude()
+            .left_0()
+            .right_0()
             .bottom(relative(1.))
             .mb(t.space.s1)
             .flex()
@@ -483,7 +500,7 @@ pub(crate) fn autocomplete_list(
             .child(
                 div()
                     .id("autocomplete-rows")
-                    .max_h(px(320.))
+                    .max_h(rows)
                     .overflow_y_scroll()
                     .track_scroll(&list.scroll)
                     .children(children),

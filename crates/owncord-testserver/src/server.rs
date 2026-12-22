@@ -31,10 +31,14 @@ use crate::shape::Shapes;
 
 mod actions;
 mod groups;
+mod pins;
 mod populate;
 mod requests;
 mod rows;
 mod threads;
+mod uploads;
+
+pub use uploads::UploadFault;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -89,6 +93,9 @@ pub struct Script {
     pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
+    /// Store the next `chat_send` and cut its connection before anything
+    /// about it goes out.
+    pub cut_before_ack: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
     /// Replay voice changes last, under their own `seq`, as the server does
@@ -195,6 +202,8 @@ struct State {
     next_request: i64,
     /// Inbox reads still to park on the hold.
     request_hold: u32,
+    /// How many of the next inbox reads fail.
+    request_fail: u32,
     /// Inbox reads parked on the hold now.
     request_parked: u32,
     /// Inbox reads so far.
@@ -229,6 +238,8 @@ struct State {
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
     follows: threads::Follows,
+    /// Sidebar pins per user.
+    pins: pins::Pins,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
@@ -237,6 +248,7 @@ struct State {
     population: populate::Population,
     /// Emoji list reads so far.
     emoji_reads: u32,
+    uploads: uploads::Uploads,
 }
 
 #[derive(Debug)]
@@ -248,6 +260,8 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// Counts the releases of held uploads.
+    upload_gate: tokio::sync::watch::Sender<u64>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -330,6 +344,7 @@ impl FakeServer {
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
                     request_hold: 0,
+                    request_fail: 0,
                     request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),
@@ -350,15 +365,18 @@ impl FakeServer {
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
+                    pins: pins::Pins::default(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     population: populate::Population::default(),
                     emoji_reads: 0,
+                    uploads: uploads::Uploads::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
     }
@@ -1029,6 +1047,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
@@ -1036,6 +1055,7 @@ impl State {
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
+            "sidebar_pin" => self.sidebar_pin(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),
@@ -1226,9 +1246,15 @@ impl State {
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }
+            self.resumed_pins(conn);
         } else {
             let patch = self.script.ready_patches.pop_front();
-            let ready = patched(self.ready(self.author(conn)), patch);
+            let viewer = self.author(conn);
+            let mut ready = self.ready(viewer);
+            if let Some(user) = viewer {
+                self.ready_pins(user, &mut ready);
+            }
+            let ready = patched(ready, patch);
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
@@ -1271,11 +1297,22 @@ impl State {
         if let Some(c) = &cmid
             && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
         {
+            let mut ok = json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true});
+            // The answer to a retry names the files left out as well.
+            let skipped = self.replay_skipped(mid, &p["attachments"]);
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
+            }
+            self.push(conn, frame("chat_send_ok", ok, None, None, id));
+            return;
+        }
+        let (files, skipped) = self.attach(&p["attachments"]);
+        if files.is_empty() && !skipped.is_empty() && p["content"] == "" {
             self.push(
                 conn,
                 frame(
-                    "chat_send_ok",
-                    json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true}),
+                    "error",
+                    json!({"code": "ATTACHMENTS_UNAVAILABLE", "message": "no file is available"}),
                     None,
                     None,
                     id,
@@ -1303,6 +1340,7 @@ impl State {
         let ts = rows::WRITTEN.to_owned();
         let text = p["content"].as_str().unwrap_or_default();
         let mut msg = rows::message(mid, channel, account.id, &account.name, text);
+        msg["attachments"] = json!(files);
         if let Some(parent) = p["reply_to"].as_i64() {
             msg["reply_to"] = json!(parent);
             if let Some((_, m)) = self.find(parent) {
@@ -1327,10 +1365,18 @@ impl State {
                 .insert((account.id, c.clone()), (mid, ts.clone()));
             msg["client_message_id"] = json!(c);
         }
+        if std::mem::take(&mut self.script.cut_before_ack)
+            && let Some(c) = self.conns.remove(&conn)
+        {
+            let _ = c.tx.try_send(Out::Cut);
+        }
         if !self.script.drop_send_ok {
             let mut ok = json!({"message_id": mid, "timestamp": ts});
             if let Some(c) = &cmid {
                 ok["client_message_id"] = json!(c);
+            }
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
             }
             self.push(conn, frame("chat_send_ok", ok, None, None, id));
         }

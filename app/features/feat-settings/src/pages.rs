@@ -125,6 +125,9 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
     let texts: &[Key] = match tab {
         SettingsTab::Account => &[
             Key::AccountSecurityHeading,
+            Key::StatusHeading,
+            Key::StatusShowMeAsNote,
+            Key::RetentionHeading,
             Key::AccountDeleteHeading,
             Key::AccountDeleteAbout,
         ],
@@ -140,6 +143,9 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::AppearanceTextSize,
             Key::AppearanceZoomDesc,
             Key::AppearanceDensityDesc,
+            Key::AppearanceTime,
+            Key::AppearanceClockDesc,
+            Key::AppearanceDateDesc,
         ],
         SettingsTab::Accessibility => &[
             Key::AccessMotion,
@@ -169,6 +175,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::ImagesLinkPreviewDesc,
             Key::ImagesEmbedsDesc,
             Key::ImagesInlineDesc,
+            Key::ImagesAnimateDesc,
             Key::ImagesResetDesc,
         ],
         SettingsTab::Keybinds => {

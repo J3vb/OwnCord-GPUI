@@ -7,7 +7,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use feat_chat::{
@@ -45,12 +45,21 @@ struct Sent(
     RefCell<Vec<RequestAccepted>>,
     /// The answers of the other decisions, still to be given (oldest first).
     RefCell<Vec<DmDone>>,
+    /// The sidebar pins asked for, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// The voice channels asked to join.
+    RefCell<Vec<ChannelId>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// How often the message requests were asked for again.
+    Cell<u32>,
     /// Draft texts handed over to keep, in order.
     RefCell<Vec<(ChannelId, String)>>,
     /// Marks as read, in order.
     RefCell<Vec<Vec<ChannelId>>>,
+    /// The messages replied to, in order.
+    RefCell<Vec<(ChannelId, MessageId)>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -65,7 +74,6 @@ impl ChatActions for Chat {
     {
         gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
     }
-    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn send_message(
         &self,
         session: SessionId,
@@ -76,23 +84,34 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
+    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.12.borrow_mut().push(channel);
+    }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
     fn send_reply(
         &self,
         session: SessionId,
         channel: ChannelId,
         text: String,
-        _: ReplyTo,
+        to: ReplyTo,
         _: &mut App,
     ) -> Result<(), SendRejected> {
+        self.0.17.borrow_mut().push((channel, to.id));
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
@@ -103,6 +122,16 @@ impl ChatActions for Chat {
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         gpui::Task::ready(None)
+    }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.10.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
@@ -143,13 +172,16 @@ impl ChatActions for Chat {
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
-        self.0.11.borrow_mut().push((channel, draft.text));
+        self.0.15.borrow_mut().push((channel, draft.text));
     }
     fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
-        self.0.12.borrow_mut().push(channels);
+        self.0.16.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
-        self.0.10.borrow_mut().push(channel);
+        self.0.13.borrow_mut().push(channel);
+    }
+    fn read_requests(&self, _: SessionId, _: &mut App) {
+        self.0.14.set(self.0.14.get() + 1);
     }
     fn message_action(
         &self,
@@ -158,8 +190,9 @@ impl ChatActions for Chat {
         message: MessageId,
         action: MessageAction,
         _: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.1.borrow_mut().push((channel, message, action));
+        gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
     }
     fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
         self.0.2.borrow_mut().push((session, user));
@@ -375,7 +408,7 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
     // The popup's composer has the focus and sends to its DM.
     r.vcx.simulate_input("hi there");
-    let typed = r.sent.10.borrow().clone();
+    let typed = r.sent.13.borrow().clone();
     assert!(typed.len() == 8 && typed.iter().all(|c| *c == ch(DM)));
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(
@@ -451,23 +484,11 @@ fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
         });
     });
     r.vcx.run_until_parked();
-    // The hover bar acts in the DM too, and offers no Reply: replies are
-    // written in the main composer.
+    // The hover bar acts in the DM too.
     let chip = r.bounds("reaction-chip-0");
     r.vcx
         .simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
     r.vcx.run_until_parked();
-    let (dm_row, general_row) = (
-        fixtures::messages(DM, 1)[0].clone(),
-        fixtures::messages(fixtures::GENERAL, 1)[0].clone(),
-    );
-    let (in_dm, in_main) = r.shell.read_with(&r.vcx, |s, cx| {
-        (
-            s.affordances_for(&dm_row, cx).reply,
-            s.affordances_for(&general_row, cx).reply,
-        )
-    });
-    assert!(!in_dm && in_main, "Reply only in the main pane's channel");
     r.click("hover-pin-0");
     r.click("reaction-chip-0");
     assert_eq!(
@@ -484,6 +505,118 @@ fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
             ),
         ]
     );
+}
+
+/// Reply, the lists and edit in place work in the popup's own message box:
+/// Escape ends the reply or the edit before it minimises the popup, and
+/// minimising drops them.
+#[gpui::test]
+fn the_popup_replies_completes_and_edits_in_place(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageKey, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let me = r
+        .vcx
+        .read_entity(&r.models, |m, cx| m.servers.read(cx).user(session()))
+        .unwrap();
+    let id = |n: i64| MessageId::new(n).unwrap();
+    let row = |n: i64, author: UserId| {
+        let mut row = (*fixtures::messages(DM, 1)[0]).clone();
+        (row.key, row.author) = (MessageKey::Server(id(n)), author);
+        Arc::new(row)
+    };
+    let other = UserId::new(2).unwrap();
+    assert_ne!(me, other);
+    let (theirs, mine) = (row(901, other), row(902, me));
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: vec![Arc::clone(&theirs), Arc::clone(&mine)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+    let shell = r.shell.clone();
+    let reply = |r: &mut Rig| {
+        r.vcx
+            .update(|window, cx| shell.update(cx, |s, cx| s.start_reply(&theirs, window, cx)));
+        r.vcx.run_until_parked();
+    };
+    let gates = |r: &mut Rig| {
+        r.vcx.read_entity(&shell, |s, cx| {
+            let g = s.affordances_for(&theirs, cx);
+            (g.reply, s.affordances_for(&mine, cx).edit)
+        })
+    };
+    assert_eq!(gates(&mut r), (true, true));
+
+    reply(&mut r);
+    let (bar, popup) = (r.bounds("reply-bar"), r.bounds("dm-popup"));
+    assert!(popup.contains(&bar.center()), "{bar:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("reply-bar"));
+    assert!(r.drawn("dm-popup"), "Escape ends the reply first");
+
+    reply(&mut r);
+    r.vcx.simulate_input(":thumbsu");
+    r.vcx.run_until_parked();
+    let list = r.bounds("autocomplete-0");
+    assert!(popup.contains(&list.center()), "{list:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("autocomplete-0") && r.drawn("reply-bar"));
+    r.vcx.simulate_input("p");
+    r.vcx.simulate_keystrokes("backspace");
+    r.vcx.simulate_input(" :tad");
+    r.vcx.run_until_parked();
+    r.vcx.simulate_keystrokes("tab");
+    r.vcx.run_until_parked();
+    r.vcx.simulate_keystrokes("enter");
+    r.vcx.run_until_parked();
+    assert_eq!(
+        r.sent.17.borrow().as_slice(),
+        [(ch(DM), id(901))],
+        "sent as a reply in the DM"
+    );
+    let text = r.sent.0.borrow().last().unwrap().2.clone();
+    assert!(text.trim_end().ends_with('\u{1F389}'), "{text}");
+    assert!(!r.drawn("reply-bar"));
+
+    // Up edits the newest own message here, not the main pane's.
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.run_until_parked();
+    let field = r.bounds("edit-field");
+    assert!(popup.contains(&field.center()), "{field:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("edit-field") && r.drawn("dm-popup"));
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.simulate_input("!");
+    r.vcx.simulate_keystrokes("enter");
+    r.vcx.run_until_parked();
+    let content = format!("{}!", mine.content);
+    assert_eq!(
+        r.sent.1.borrow().last().cloned(),
+        Some((ch(DM), id(902), MessageAction::Edit { content }))
+    );
+
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.run_until_parked();
+    assert!(r.drawn("edit-field"));
+    r.click("dm-popup-minimise");
+    let editing = r.vcx.read_entity(&shell, |s, _| s.editing());
+    assert_eq!(editing, None, "minimising drops the edit");
+    assert_eq!(gates(&mut r), (false, false), "no box shows the DM");
 }
 
 /// A dialog opened from the popup covers the window: a press on it outside
@@ -527,6 +660,33 @@ fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
 
     r.click_at(gpui::point(px(640.), px(200.)));
     assert!(!r.drawn("dm-popup"), "a click away still minimises");
+}
+
+/// Edge case: the emoji picker of the popup's box lies over and beside the
+/// popup, so neither a pick, nor a press that closes the picker, nor its
+/// Escape is a click away from the popup.
+#[gpui::test]
+fn the_popups_emoji_picker_does_not_minimise_it(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.click("dm-emoji-button");
+    assert!(r.drawn("emoji-picker"));
+    r.click("emoji-1");
+    assert!(!r.drawn("emoji-picker"), "picked");
+    assert!(r.drawn("dm-popup"));
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.sent.0.borrow().len(), 1, "the pick went to the DM's box");
+    assert_eq!(r.sent.0.borrow()[0].1, ch(DM));
+
+    r.click("dm-emoji-button");
+    r.click_at(gpui::point(px(5.), px(100.)));
+    assert!(!r.drawn("emoji-picker"));
+    assert!(r.drawn("dm-popup"), "the press closed the picker only");
+    r.click("dm-emoji-button");
+    r.vcx.simulate_keystrokes("escape");
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("emoji-picker"));
+    assert!(r.drawn("dm-popup"));
 }
 
 /// A timeout holds the viewer in a DM too: the popup's box takes nothing.
@@ -600,12 +760,12 @@ fn the_popup_keeps_its_draft_until_the_send(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.open_tab(0);
     r.vcx.simulate_input("yo");
-    let last = |r: &Rig| r.sent.11.borrow().last().cloned();
+    let last = |r: &Rig| r.sent.15.borrow().last().cloned();
     assert_eq!(last(&r), Some((ch(DM), "yo".to_owned())));
-    let handed = r.sent.11.borrow().len();
+    let handed = r.sent.15.borrow().len();
     r.click("dm-popup-minimise");
     r.click("dm-tab-0");
-    assert_eq!(r.sent.11.borrow().len(), handed, "a restore is no edit");
+    assert_eq!(r.sent.15.borrow().len(), handed, "a restore is no edit");
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(last(&r), Some((ch(DM), String::new())));
 }
@@ -668,6 +828,49 @@ fn a_tabs_x_closes_it_without_touching_the_shown_popup(cx: &mut TestAppContext) 
     r.click("dm-tab-close-0");
     assert!(r.tabs().is_empty());
     assert_eq!(r.open_dm(), None, "closing the shown tab closes its popup");
+}
+
+/// A middle click closes a tab without opening it. From the keyboard the row
+/// is one stop: arrows move, Enter opens, Delete and Backspace close, and
+/// the next tab takes the closed one's place.
+#[gpui::test]
+fn tabs_close_with_a_middle_click_and_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 4);
+    for n in 0..4 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    let (a, b, c, d) = (ch(DM + 3), ch(DM + 2), ch(DM + 1), ch(DM));
+    let mut tabs = r.tabs();
+    tabs.sort();
+    assert_eq!(tabs, [d, c, b, a]);
+    let tabs = r.tabs();
+
+    let on_second = r.bounds("dm-tab-1").center();
+    let none = gpui::Modifiers::none();
+    r.vcx
+        .simulate_mouse_down(on_second, gpui::MouseButton::Middle, none);
+    r.vcx
+        .simulate_mouse_up(on_second, gpui::MouseButton::Middle, none);
+    r.vcx.run_until_parked();
+    assert_eq!(r.tabs(), [tabs[0], tabs[2], tabs[3]]);
+    assert_eq!(r.open_dm(), None, "closing is not opening");
+
+    let key = |r: &mut Rig, k: &str| {
+        r.vcx.simulate_keystrokes(k);
+        r.vcx.run_until_parked();
+    };
+    let dock = r.shell.read_with(&r.vcx, |s, _| s.dock().clone());
+    r.vcx
+        .update(|w, cx| dock.update(cx, |d, cx| d.focus_tabs(w, cx)));
+    key(&mut r, "right");
+    key(&mut r, "delete");
+    assert_eq!(r.tabs(), [tabs[0], tabs[3]], "the second one");
+    key(&mut r, "backspace");
+    assert_eq!(r.tabs(), [tabs[0]], "the one that took its place");
+    key(&mut r, "right");
+    key(&mut r, "enter");
+    assert_eq!(r.open_dm(), Some(tabs[0]), "round the end to the only one");
 }
 
 /// Tabs that do not fit go behind "+N" with a menu: a pick makes the chat
@@ -735,7 +938,7 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(320.), px(420.)));
+    assert_eq!((panel.size.width, panel.size.height), (px(380.), px(420.)));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).
@@ -870,9 +1073,12 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/chats.rs"]
+mod chats;
 #[path = "direct/groups.rs"]
 mod groups;
-
+#[path = "direct/heading.rs"]
+mod heading;
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]

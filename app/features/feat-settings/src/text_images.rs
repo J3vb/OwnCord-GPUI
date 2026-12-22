@@ -17,13 +17,15 @@ pub const SETTINGS: &[(&str, Key)] = &[
     (registry::LINK_PREVIEWS, Key::ImagesLinkPreview),
     (registry::EMBEDS, Key::ImagesEmbeds),
     (registry::INLINE_MEDIA, Key::ImagesInline),
+    (registry::ANIMATE_GIFS, Key::ImagesAnimate),
     ("", Key::ImagesReset),
 ];
 
-const NOTES: [Key; 3] = [
+const NOTES: [Key; 4] = [
     Key::ImagesLinkPreviewDesc,
     Key::ImagesEmbedsDesc,
     Key::ImagesInlineDesc,
+    Key::ImagesAnimateDesc,
 ];
 
 pub(crate) fn page(

@@ -138,13 +138,14 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 sha2 = { version = "0.11.3", default-features = false }
 aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 webpki-roots = "1.0.4"
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+# `multipart` and `stream` carry file uploads (D-213).
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "multipart", "stream"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 # Image decoding (D-18, IMG-1), only in owncord-client: the format-specific
 # decoders behind `image::codecs` (png, zune-jpeg, gif, image-webp), the
 # version gpui already resolves, so `image::Frame` is the type RenderImage
 # takes.
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
@@ -161,6 +162,11 @@ libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
 # The 1.x line gpui-component already brings in.
 jiff = "1.1.1"
+# Dates and times as the user's region writes them (D-238), with ICU's data
+# built in; only owncord-viewmodel. The line GPUI's icu crates are on.
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "2.4.0", default-features = false }
+icu_locale_core = { version = "2.4.0", default-features = false }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"

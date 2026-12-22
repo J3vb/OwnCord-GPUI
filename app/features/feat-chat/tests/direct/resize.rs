@@ -258,3 +258,41 @@ fn escape_during_a_drag_drops_the_drag(cx: &mut TestAppContext) {
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
     assert_eq!(r.nav(|n| n.dm_popup_size()), None);
 }
+
+/// A double click on a handle goes back to the default size, as Home does;
+/// it leaves no drag behind.
+#[gpui::test]
+fn a_double_click_on_a_handle_resets_the_size(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let corner = r.bounds("dm-resize-corner").center();
+    drag(&mut r, corner, corner + gpui::point(px(-100.), px(-60.)));
+    assert_eq!(size_of(&mut r, "dm-popup"), (480., 530.));
+
+    let corner = r.bounds("dm-resize-corner").center();
+    for click_count in 1..=2 {
+        r.vcx.simulate_event(gpui::MouseDownEvent {
+            position: corner,
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        r.vcx.simulate_event(gpui::MouseUpEvent {
+            position: corner,
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+        });
+    }
+    r.vcx.run_until_parked();
+    assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
+    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+    r.vcx.simulate_mouse_move(
+        corner + gpui::point(px(-50.), px(-50.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    r.vcx.run_until_parked();
+    assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
+}

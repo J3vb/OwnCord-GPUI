@@ -274,6 +274,14 @@ impl ChannelTree {
             .collect()
     }
 
+    /// The voice channel each person in voice is in.
+    pub fn voice_places(&self) -> HashMap<UserId, ChannelId> {
+        self.voice
+            .iter()
+            .flat_map(|(channel, v)| v.iter().map(|p| (p.user, *channel)))
+            .collect()
+    }
+
     /// Sets the participants of a voice channel. Returns whether anything
     /// changed. The voice lane feeds this from roster deltas.
     pub fn set_voice_participants(
@@ -374,6 +382,7 @@ mod tests {
             position: pos,
             topic: None,
             can_send: None,
+            can_attach: None,
             can_bypass_slow_mode: None,
             slow_mode: 0,
             text_chat: None,

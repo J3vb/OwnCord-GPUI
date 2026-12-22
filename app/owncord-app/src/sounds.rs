@@ -183,16 +183,7 @@ pub fn stop(id: u64, cx: &App) {
 
 /// The user is on Do Not Disturb, by the member list on screen.
 pub fn own_dnd(models: &ViewModels, cx: &App) -> bool {
-    let members = models.members.read(cx);
-    let me = models
-        .servers
-        .read(cx)
-        .entries()
-        .iter()
-        .find(|e| e.session.is_some() && e.session == members.session())
-        .and_then(|e| e.user);
-    members
-        .members()
-        .iter()
-        .any(|m| Some(m.user) == me && m.status() == UserStatus::Dnd)
+    models
+        .own_member(cx)
+        .is_some_and(|m| m.status() == UserStatus::Dnd)
 }

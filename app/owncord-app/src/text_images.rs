@@ -1,5 +1,6 @@
 //! The Text & images settings in effect (D-222): which embeds messages show
-//! follows `text_images.*` in the settings store.
+//! follows `text_images.*` in the settings store, and so does whether GIFs
+//! play by themselves (D-218).
 
 use std::sync::Arc;
 
@@ -9,19 +10,25 @@ use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::embeds::EmbedKinds;
 
-/// Shows the embeds the switches ask for, now and on every change.
+/// Does what the switches ask for, now and on every change.
 pub fn follow(store: Arc<SettingsStore>, models: WeakEntity<ViewModels>, cx: &mut App) {
     let mut rx = store.subscribe(SettingGroup::TextImages);
-    feat_chat::set_shown_embeds(kinds(&store), cx);
+    apply(&store, cx);
     cx.spawn(async move |cx| {
         while rx.changed().await.is_ok() {
             cx.update(|cx| {
-                feat_chat::set_shown_embeds(kinds(&store), cx);
+                apply(&store, cx);
                 redraw(&models, cx);
             });
         }
     })
     .detach();
+}
+
+fn apply(store: &SettingsStore, cx: &mut App) {
+    feat_chat::set_shown_embeds(kinds(store), cx);
+    let on = store.group(SettingGroup::TextImages);
+    feat_chat::set_animate_gifs(on.bool(registry::ANIMATE_GIFS), cx);
 }
 
 /// Forgets what the user let load from other sites, on every server.

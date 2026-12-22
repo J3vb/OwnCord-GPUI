@@ -22,8 +22,8 @@ use owncord_client::notify::Level;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel, Rev,
-    ServerPolicies, UserId,
+    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel,
+    PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
@@ -225,6 +225,20 @@ fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
         "left of the first is the last"
     );
 
+    for (name, key, picked) in [
+        ("settings-time_format-12h", registry::TIME_FORMAT, "12h"),
+        ("settings-time_format-24h", registry::TIME_FORMAT, "24h"),
+        ("settings-time_format-auto", registry::TIME_FORMAT, "auto"),
+        ("settings-date_order-mdy", registry::DATE_ORDER, "mdy"),
+        ("settings-date_order-dmy", registry::DATE_ORDER, "dmy"),
+        ("settings-date_order-ymd", registry::DATE_ORDER, "ymd"),
+    ] {
+        click(&mut vcx, name);
+        assert_eq!(text(key), picked);
+    }
+    vcx.simulate_keystrokes("right");
+    assert_eq!(text(registry::DATE_ORDER), "auto", "round again");
+
     let b = bounds(&mut vcx, "settings-font_size-slider");
     vcx.simulate_click(
         gpui::point(b.right() - px(1.), b.center().y),
@@ -269,6 +283,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-link_previews-off", registry::LINK_PREVIEWS),
         ("settings-embeds-off", registry::EMBEDS),
         ("settings-inline_media-off", registry::INLINE_MEDIA),
+        ("settings-animate_gifs-off", registry::ANIMATE_GIFS),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);
@@ -534,6 +549,32 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
 }
 
 #[gpui::test]
+fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    assert!(
+        vcx.debug_bounds("settings-permission").is_none(),
+        "a system without the switch has no row"
+    );
+
+    // Blocked in the system's settings while the window stood behind them.
+    fake.allowed.set(Some(false));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    click(&mut vcx, "settings-permission-allow");
+    assert_eq!(fake.system_settings.get(), 1);
+
+    fake.allowed.set(Some(true));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
+}
+
+#[gpui::test]
 fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Notifications);
@@ -678,6 +719,27 @@ fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
     assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
 }
 
+/// A blocked person's username stands beside a nickname, and only then; the
+/// one who left the server has neither.
+#[gpui::test]
+fn a_blocked_user_shows_the_username_behind_a_nickname(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    let member = |id: i64, name: &str| MemberRow::new(UserId::new(id).unwrap(), name);
+    own_row_changes(
+        &mut vcx,
+        &models,
+        member(2, "red_fox").with_display_name(Some("Red")),
+    );
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    let names = vcx.update(|_, cx| view.read(cx).blocked_names(cx));
+    assert_eq!(names[0], ("Red".into(), Some("@red_fox".into())));
+    assert_eq!(names[1].1, None, "nobody with this id on the server");
+
+    own_row_changes(&mut vcx, &models, member(2, "red_fox"));
+    let names = vcx.update(|_, cx| view.read(cx).blocked_names(cx));
+    assert_eq!(names[0], ("red_fox".into(), None));
+}
+
 #[gpui::test]
 fn a_reply_from_an_earlier_visit_is_dropped(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
@@ -758,6 +820,54 @@ fn accessibility_settings_save_at_once(cx: &mut TestAppContext) {
         fake.store.get(registry::SATURATION),
         Some(SettingValue::Int(100))
     );
+}
+
+/// The row sends a pick for the server on screen and shows what the member
+/// list says, also when another device changes it while the page is open.
+#[gpui::test]
+fn show_me_as_picks_a_status_and_follows_the_member_list(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).status_shown(cx))
+    };
+    click(&mut vcx, "settings-status");
+    vcx.simulate_keystrokes("down down down enter");
+    vcx.run_until_parked();
+    assert_eq!(*fake.statuses.borrow(), [(session(), UserStatus::Dnd)]);
+
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let kind = DeltaKind::PresenceChanged {
+                user: UserId::new(1).unwrap(),
+                presence: Arc::new(PresenceRow::new(UserStatus::Invisible)),
+            };
+            m.apply_group(DeltaGroup::new(session(), Rev(60), vec![kind]), cx);
+        });
+    });
+    assert_eq!(shown(&mut vcx), UserStatus::Invisible);
+}
+
+/// The page says how long the server on screen keeps messages, and nothing
+/// for a server that did not say.
+#[gpui::test]
+fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    bounds(&mut vcx, "settings-retention");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |list, cx| {
+            let key = list.active().unwrap().key.clone();
+            assert!(list.set_retention(&key, None));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-retention").is_none());
 }
 
 /// The call volumes save while the thumb moves, up to 200 %.

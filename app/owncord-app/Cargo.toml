@@ -38,6 +38,11 @@ tracing-appender.workspace = true
 log.workspace = true
 tracing-log.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Hands the desktop's activation token to the window (our patch, D-235). The
+# version and features GPUI's platform crate already brings in.
+gpui_platform_linux = { version = "=0.3.0", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 # The main window's HWND for the taskbar badge (same version as GPUI's).
 raw-window-handle = "=0.6.2"

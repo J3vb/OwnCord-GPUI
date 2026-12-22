@@ -65,6 +65,18 @@ impl State {
         );
     }
 
+    pub(super) fn mark_unread(&mut self, conn: u64, p: &Value, id: Option<&str>) {
+        let channel = p["channel_id"].as_i64().unwrap_or(0);
+        let mid = p["message_id"].as_i64().unwrap_or(0);
+        let Some(list) = self.messages.get(&channel).filter(|m| m.contains_key(&mid)) else {
+            return self.refuse(conn, id, "NOT_FOUND");
+        };
+        let before = list.range(..mid).next_back().map_or(0, |(k, _)| *k);
+        let state = json!({"channel_id": channel, "last_read_message_id": before,
+            "unread_count": list.range(mid..).count(), "mention_count": 0});
+        self.push(conn, frame("read_state", state, None, None, None));
+    }
+
     pub(super) fn chat_delete(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         let Some(user) = self.author(conn) else {
             return;

@@ -36,6 +36,9 @@ pub use frame::{
     FrameError, InstanceRequest, Launch, MAX_FRAME, MAX_TOKEN, Reply, launch_from_args,
 };
 
+#[cfg(target_os = "linux")]
+pub(crate) use frame::valid_token;
+
 /// The instance name: the app id (section 13).
 pub const INSTANCE_NAME: &str = "com.owncord.native";
 

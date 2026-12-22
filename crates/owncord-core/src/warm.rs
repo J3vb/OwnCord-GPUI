@@ -99,6 +99,7 @@ impl WarmStart {
         ChannelRow {
             topic: None,
             can_send: None,
+            can_attach: None,
             can_bypass_slow_mode: None,
             slow_mode: 0,
             text_chat: None,
@@ -137,6 +138,7 @@ impl WarmStart {
                 position: c.position,
                 topic: None,
                 can_send: None,
+                can_attach: None,
                 can_bypass_slow_mode: None,
                 slow_mode: 0,
                 text_chat: None,
@@ -236,6 +238,7 @@ mod tests {
             position,
             topic: None,
             can_send: None,
+            can_attach: None,
             can_bypass_slow_mode: None,
             slow_mode: 0,
             text_chat: None,
