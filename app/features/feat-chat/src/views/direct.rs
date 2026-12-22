@@ -267,11 +267,6 @@ impl DirectDock {
         (self.popup_focus.is_focused(window) && writes).then(|| self.composer.clone())
     }
 
-    /// Whether the popup itself has the focus.
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.popup_focus.is_focused(window)
-    }
-
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
         &self.composer

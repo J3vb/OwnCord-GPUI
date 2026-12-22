@@ -2914,6 +2914,9 @@ impl Task {
                         .ok()
                         .map(|now| t.saturating_sub(now))
                 });
+                if let Some(offset) = offset {
+                    self.replay.server_offset(offset);
+                }
                 let fills = self.domain.voice_identity_fills();
                 let d = self.domain.apply_ready_all(
                     &r.channels,

@@ -33,10 +33,11 @@ impl ServerShell {
             _ => return false,
         };
         let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
-        let on_pane = self.focus.is_focused(window)
-            || self.thread_panel.read(cx).is_focused(window)
-            || self.dock.read(cx).is_focused(window);
-        if !(in_composer || on_pane) || self.overlay.read(cx).depth() > 0 {
+        // The thread scrolls the main list too, as the message box does; the
+        // DM popup covers it, so it is left alone there.
+        let on_main =
+            self.focus.is_focused(window) || self.thread_panel.read(cx).is_focused(window);
+        if !(in_composer || on_main) || self.overlay.read(cx).depth() > 0 {
             return false;
         }
         let Some(open) = &self.open else {
