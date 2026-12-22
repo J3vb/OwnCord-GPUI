@@ -267,7 +267,7 @@ the engine's, as it needs state.
   thread reads the wanted state on every turn: every 250 ms while a call
   runs or a stream is open, and on each wake. Between calls it sleeps
   until woken; a device list request is a flag it answers on its next
-  turn. If the thread is found gone, the call gets `Error(Device)` once for
+  turn. If the thread is found gone, the call gets `Device(Failed)` once for
   playout and once for capture.
   Formats: any PCM sample format the device offers, converted to f32 at
   the callback edge into a buffer allocated when the stream is built (the
@@ -288,7 +288,7 @@ the engine's, as it needs state.
   not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
   10 s, given up when the room goes). A publication the media server took
   unencrypted is withdrawn and counts as a failed publish. A failed
-  publish (no publish grant, timeout) is reported once as `Error(Device)`
+  publish (no publish grant, timeout) is reported once as `Error(Microphone)`
   and tried again after 1, 2 and 4 s while the microphone is unmuted (a
   muted or deafened call waits for the unmute, which tries at once); after
   the fourth failure in a row the call stays listen-only until the next
@@ -359,9 +359,12 @@ the engine's, as it needs state.
   a Bluetooth profile switch, a busy device) comes back on its own. Every 2 s during a call the
   thread lists again, follows a moved default while none is chosen and
   returns to a chosen device that came back. When no device of a kind can
-  be used, the call gets `Error(Device)` once; a stream that then runs for
-  a minute clears that. Warnings are logged at most once a minute per
-  direction.
+  be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
+  listed, `Failed` when some are but none can be used. A stream that then
+  runs for 3 s is reported `Working`. A device that went away or kept
+  stopping while another one took over is reported `Switched`; following a
+  moved default, or going back to the chosen device, is not reported.
+  Warnings are logged at most once a minute per direction.
   PulseAudio monitor sources are not listed as microphones.
 - Speaking: the voice gate's verdict (from the `CaptureStage`) reaches the
   engine as an `AudioEvent::Ring`; the engine reports the ring to the call
@@ -369,8 +372,27 @@ the engine's, as it needs state.
   again every second while lit, silence never repeated, a call that heard
   nothing is told only once the ring lights; a mute darkens it). With no
   gate there is no verdict and nothing is sent, as in the current client:
-  listeners use the media server's speaker detection. The voice API has no
-  output yet for who is speaking in the room or for a changed device list.
+  listeners use the media server's speaker detection; a gate that stops
+  deciding while the ring was reported sends `Speak(None)` once, so they go
+  back to it.
+- Who speaks (D-250, `engine/speakers.rs`, the rules of the current client's
+  `roomSpeakers.ts`): the media server's detection with a 200 ms hold,
+  replaced for a member by its own `voice_speaking` report for 3 s (a lit
+  ring is repeated every second). A muted member, by themselves or a
+  moderator, is never lit, and one who left is dark at once. The user's own
+  ring is the gate's verdict where one runs, else the detection. The whole
+  lit set goes out as `VoiceOutputKind::Speaking` when it changes, only
+  while in the room; it starts from nobody after a join, a rejoin and a
+  reconnect, as the client clears its copy when the call is not connected.
+  The room reads the set from every participant, not from the SDK's event
+  (G-610). A `voice_speaking` frame is dropped, never parked and never
+  rebuilt, when core's voice queue or the engine has no room.
+- Statistics (D-251, `room/stats.rs`, the rules of `connectionStats.ts`):
+  read every 2 s in the live room with a 2 s bound; round trip (the
+  smallest any candidate pair measured, `None` until one did), audio loss
+  over the most recent stretch of at least 200 packets (the worse of both
+  directions) and the audio bitrate sent. A reading never blocks the engine
+  and ends with its room.
 - Not ported yet: the current client's capture-start timeout and stuck
   stream count (a start that hangs holds the device thread, never the
   engine), its per-backend host pool and rebuild after a sound-server
@@ -404,13 +426,14 @@ the engine's, as it needs state.
   hand it to the engine through a one-line `SessionServers` wrapper
   (`EngineServers`): `owncord-voice` cannot name a client type.
 - The user's mute, deafen and per-peer volumes live in the orchestrator
-  (mute and deafen per process, volumes per session, since user ids are
-  per server; at most 64 kept per session, the least recently set evicted
-  first, and a volume back at 100 % is forgotten, so a call's controls
-  take at most 66 directives of the engine's queue of 256). Right after
+  (mute and deafen per process, volumes per server, since user ids are
+  per server). Volumes are saved on this device in
+  `<config>/peer_volumes.json` (D-252): at most 1,024 per server, the least
+  recently set evicted first, and a volume back at 100 % is forgotten. A
+  file that cannot be read is left as it is and everyone plays at 100 %. Right after
   each `Connect`, a first join or any rejoin, the orchestrator submits
-  `SetMuted`, `SetDeafened` and one `SetPeerVolume` per kept volume for
-  that call, under the same lock, so they reach the engine in order behind
+  `SetMuted`, `SetDeafened` and one `SetPeerVolumes` with every saved volume
+  for that call, under the same lock, so they reach the engine in order behind
   the `Connect`; until the engine has them the call stays muted and
   deafened (see "Audio"); a
   change while a call is held goes to it at once. Kept (refused) controls
@@ -458,10 +481,19 @@ the engine's, as it needs state.
   (`ClientHandle::call_status`): `Idle`, `Joining` (the outstanding join of
   the current attempt) or `Held` with the call's `CallMedia` (the latest
   engine state, the last connect or key error, whether the call was ever
-  connected, the round-trip time once the engine reports stats, and whether
-  the user is speaking, from the engine's `Speak` frames). It is published
+  connected, the round-trip time once the engine reports stats, and who
+  speaks, this user included). It is published
   after the state lock is released, only when it changed. A call that moves
   to another device or ends goes back to `Idle`.
+- Notices (D-253): what the user has to be told once goes out as a
+  `VoiceNotice` on a queue of 16 the app takes once
+  (`ClientHandle::take_voice_notices`): a refused join with the server's
+  code (`None` when its answer was lost), a call the server ended (kick,
+  removed channel, moved to another device, gone after a reconnect), a move
+  by a moderator or for being idle, a device that is missing, failed or was
+  replaced, and a microphone that could not be sent. The words are the UI's.
+  A `voice_disconnected` about another channel than the held call's is late
+  and ignored, as in the current client.
 - Nothing in the wiring starts media: the engine's task waits for
   directives, `SystemAudio` starts its device thread on the first device
   list or call, and libwebrtc starts with the first `Room::connect`.
@@ -483,8 +515,8 @@ the engine's, as it needs state.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation
   comes from the call's own session.
-- Speaking ring: the user's own, lit while their call is connected and the
-  engine reports them speaking.
+- Speaking rings: everyone the engine reports speaking in the held call, the
+  user included, while it is connected.
 - Panel (UI-11, `feat-chat` `views/voice.rs`, view model `VoiceCall`):
   shown above the user bar while a call is joining or held. Row 1 is the
   phase (Connecting…, Securing…, Voice connected with the wifi icon,
