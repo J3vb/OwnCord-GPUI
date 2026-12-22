@@ -14,7 +14,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, MessageAction, MessageId, MessageRow, SessionId};
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, full_date_time, local_time, now_unix, parse_rfc3339};
@@ -511,10 +511,17 @@ fn card(
                         .flex_col()
                         .child(
                             div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.header_primary)
-                                .child(UserText::new(row.author_name.to_string()).0),
+                                .flex()
+                                .items_center()
+                                .gap(t.space.s1)
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(c.header_primary)
+                                        .child(UserText::new(row.author_name.to_string()).0),
+                                )
+                                .children(AuthorTag::of(&row.byline, ("pin-author-tag", ix))),
                         )
                         .child(
                             div()

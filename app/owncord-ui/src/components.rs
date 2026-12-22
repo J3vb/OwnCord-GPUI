@@ -859,6 +859,8 @@ pub enum ReplyQuote {
     Live {
         /// The original's author.
         author: UserText,
+        /// Whose name that is: anyone but a member gets a label.
+        byline: Byline,
         /// Its first line.
         text: Option<UserText>,
     },
@@ -922,7 +924,11 @@ impl RenderOnce for ReplyLine {
             .text_color(c.text_muted)
             .child(connector);
         let line = match self.quote {
-            ReplyQuote::Live { author, text } => {
+            ReplyQuote::Live {
+                author,
+                byline,
+                text,
+            } => {
                 let text = match text {
                     Some(text) => div().truncate().child(text.0),
                     None => div()
@@ -937,6 +943,7 @@ impl RenderOnce for ReplyLine {
                             .text_color(c.text_normal)
                             .child(author.0),
                     )
+                    .children(AuthorTag::of(&byline, "reply-author-tag"))
                     .child(text.min_w_0())
             }
             ReplyQuote::Deleted => {

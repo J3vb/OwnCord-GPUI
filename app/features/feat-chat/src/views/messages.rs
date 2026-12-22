@@ -13,7 +13,8 @@ use gpui::{
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
+    UserId,
 };
 use owncord_ui::components::{
     AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote,
@@ -143,11 +144,12 @@ pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
     named_mentions(&line, |token| names.token_name(token)).0
 }
 
-fn live_quote(author: &str, text: &str, names: &NameIndex) -> ReplyQuote {
+fn live_quote(author: &str, byline: &Byline, text: &str, names: &NameIndex) -> ReplyQuote {
     let line = plain_text(text, names);
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
+        byline: byline.clone(),
         text: (!line.is_empty()).then(|| UserText::new(line.to_string())),
     }
 }
@@ -162,15 +164,16 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow, names: &NameIndex) -> O
         Some(ReplySnippet::Live {
             author,
             author_name,
+            byline,
             text,
             ..
         }) => match author.and_then(|id| names.member_name(id)) {
-            Some(name) => live_quote(&name, text, names),
-            None => live_quote(author_name, text, names),
+            Some(name) => live_quote(&name, byline, text, names),
+            None => live_quote(author_name, byline, text, names),
         },
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
-            live_quote(&p.row.author_name, &p.row.content, names)
+            live_quote(&p.row.author_name, &p.row.byline, &p.row.content, names)
         }),
     })
 }
@@ -1020,12 +1023,13 @@ mod tests {
                 snippet: Some(ReplySnippet::Live {
                     author,
                     author_name: Arc::from("ada"),
+                    byline: owncord_client::types::Byline::Member,
                     text: Arc::from(text),
                     has_attachments: false,
                 }),
             }));
             match super::reply_quote(&reply, &w, &names) {
-                Some(ReplyQuote::Live { author, text }) => {
+                Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }
                 _ => panic!("the original is live"),

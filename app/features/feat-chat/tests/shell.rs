@@ -595,8 +595,9 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
     reply.reply = Some(Arc::new(ReplyRef {
         id: parent,
         snippet: Some(ReplySnippet::Live {
-            author: Some(rows[11].author),
-            author_name: Arc::clone(&rows[11].author_name),
+            author: None,
+            author_name: Arc::from("CI"),
+            byline: owncord_client::types::Byline::Webhook { avatar_id: None },
             text: Arc::clone(&rows[11].content),
             has_attachments: false,
         }),
@@ -623,7 +624,11 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
         });
     });
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("reply-line").is_some());
+    let (line, tag) = (
+        bounds(&mut vcx, "reply-line"),
+        bounds(&mut vcx, "author-tag"),
+    );
+    assert!(line.contains(&tag.center()), "BOT beside the quoted name");
     click(&mut vcx, "reply-line");
     assert_eq!(jumps(&sent), [(ch(fixtures::GENERAL), parent)]);
     click(&mut vcx, "reaction-chip-0");
