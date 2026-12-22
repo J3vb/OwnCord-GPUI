@@ -426,3 +426,94 @@ async fn marking_the_server_as_read_clears_every_channel() {
     );
     h.shutdown().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_message_deleted_before_it_was_read_leaves_no_badge() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    view_until(&h, &mut view, "ready counters", |v| {
+        v.unread.contains_key(&cid(2))
+    })
+    .await;
+    let id = server.post(2, 9, "gone soon");
+    server.broadcast(
+        "channel_activity",
+        json!({"channels": [{"channel_id": 2, "message_id": id, "author_id": 9,
+                             "mentions_you": false, "mentions_everyone": false}]}),
+    );
+    view_until(&h, &mut view, "badge", |v| v.unread[&cid(2)].unread == 1).await;
+    server.delete(2, id);
+
+    h.navigate(VisiblePanes {
+        session_id: Some(sid),
+        main_channel: Some(cid(2)),
+        window_focused: true,
+        main_at_bottom: true,
+        ..VisiblePanes::default()
+    });
+    view_until(&h, &mut view, "cleared", |v| v.unread[&cid(2)].unread == 0).await;
+    h.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let dm = server.add_dm(9, 0);
+    let connector = Arc::new(MemConnector::new(server.clone()));
+    let (tx, rx) = output_channel();
+    let engine = Arc::new(FakeVoiceEngine::new(tx));
+    let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+    let h = client.handle();
+    let mut with = params(&server);
+    with.connector = connector.clone();
+    let sid = h.connect(with).await.unwrap();
+    let st = h.connection_state(sid).unwrap();
+    until("connected", || {
+        matches!(*st.borrow(), ConnectionState::Connected { .. })
+    })
+    .await;
+    let mut view = DeltaView::default();
+    let popup = VisiblePanes {
+        session_id: Some(sid),
+        open_dm: Some(cid(dm)),
+        window_focused: true,
+        dm_at_bottom: true,
+        ..VisiblePanes::default()
+    };
+    let closed = VisiblePanes {
+        open_dm: None,
+        ..popup
+    };
+    let fresh = |v: &DeltaView| v.stale.get(&WindowKey(cid(dm))) == Some(&false);
+    h.navigate(popup);
+    view_until(&h, &mut view, "loaded", fresh).await;
+    // A sequenced frame, so that the server resumes by replay.
+    server.post_dm(dm, 9, "hi");
+    view_until(&h, &mut view, "first", |v| {
+        v.windows[&WindowKey(cid(dm))].len() == 1
+    })
+    .await;
+    h.navigate(closed);
+    view_until(&h, &mut view, "stale", |v| !fresh(v)).await;
+
+    connector.fail_next_dials(3);
+    server.cut_all();
+    until("offline", || {
+        !matches!(*st.borrow(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.navigate(popup);
+    let id = server.post_dm(dm, 9, "are you there");
+    until("resumed", || server.auth_count() == 2).await;
+    view_until(&h, &mut view, "read", |v| {
+        fresh(v)
+            && v.unread
+                .get(&cid(dm))
+                .is_some_and(|u| u.unread == 0 && u.last_read == MessageId::new(id))
+    })
+    .await;
+    h.shutdown().await;
+}

@@ -2874,6 +2874,9 @@ impl Task {
                 || !self.domain.is_dm(w)
                 || self.domain.needs_fetch(w)
                 || self.domain.has_anchor(w)
+                // Opened or read while the connection was away: nothing
+                // else would take the stale mark off it.
+                || (self.subs.is_live(w) && self.domain.is_stale(w))
             {
                 self.start_fetch(w);
             }
@@ -2990,7 +2993,11 @@ impl Task {
                     _ => Vec::new(),
                 };
                 skipped.retain(|id| m.attachments.iter().all(|a| a.id != *id));
-                let mut d = self.domain.apply_chat_message(&m, next);
+                let mut d = if replay {
+                    self.domain.apply_replayed_message(&m, next)
+                } else {
+                    self.domain.apply_chat_message(&m, next)
+                };
                 d.extend(self.domain.accepted_send(!replay, Instant::now()));
                 self.emit(d);
                 self.settle_file_sends(&skipped);
