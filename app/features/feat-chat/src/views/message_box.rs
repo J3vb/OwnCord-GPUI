@@ -6,19 +6,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
-use owncord_client::types::{
-    Byline, ChannelId, MessageRow, ReplyTo, SessionId, WindowKey, message_too_long,
-};
+use owncord_client::types::{Byline, ChannelId, MessageRow, ReplyTo, SessionId, WindowKey};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
 use super::autocomplete::{Autocomplete, autocomplete_list};
+use super::composer_ring::ComposerRing;
 use super::message_actions::Replying;
 use super::messages::Names;
 use super::upload_tray::{FileSend, UploadTray};
@@ -34,6 +33,8 @@ pub struct MessageBox {
     at: Option<(SessionId, ChannelId)>,
     pub(super) autocomplete: Autocomplete,
     replying: Option<Replying>,
+    /// The ring at the box's end (UI-52), and why a text did not go.
+    ring: Entity<ComposerRing>,
     /// The most height the list's rows take.
     list_rows: Pixels,
     _composer: Subscription,
@@ -55,6 +56,7 @@ impl MessageBox {
         let typed = composer.subscribe(window, cx, |this, ev, window, cx| {
             if matches!(ev, ComposerEvent::Changed) {
                 this.refresh_autocomplete(window, cx);
+                this.measure(cx);
             }
         });
         // Fields bind these keys to their own actions, which run before any
@@ -71,8 +73,10 @@ impl MessageBox {
                 cx.stop_propagation();
             }
         });
+        let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
         Self {
             models,
+            ring,
             names,
             composer,
             chat,
@@ -83,6 +87,30 @@ impl MessageBox {
             _composer: typed,
             _keys: keys,
             _window: None,
+        }
+    }
+
+    /// The ring at the box's end.
+    pub(crate) fn ring(&self) -> &Entity<ComposerRing> {
+        &self.ring
+    }
+
+    /// The composer's text as it goes out: typed shortcodes as their emoji,
+    /// picked mentions as id tokens.
+    fn outgoing(&self, session: SessionId, cx: &App) -> String {
+        let typed = self.composer.value(cx);
+        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
+        apply_picked_mentions(&typed, &self.autocomplete.picks)
+    }
+
+    /// Tells the ring what the box holds.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let text = match self.at {
+            Some((session, _)) => self.outgoing(session, cx),
+            None => String::new(),
+        };
+        if self.ring.update(cx, |r, cx| r.typed(&text, cx)) {
+            cx.notify();
         }
     }
 
@@ -157,6 +185,10 @@ impl MessageBox {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
+        self.ring.update(cx, |r, cx| {
+            r.cleared(cx);
+            r.set_channel(None, cx);
+        });
         cx.notify();
     }
 
@@ -169,6 +201,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) -> String {
         self.at = Some((session, channel));
+        self.ring.update(cx, |r, cx| r.set_channel(self.at, cx));
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
@@ -201,6 +234,7 @@ impl MessageBox {
                 mentionable: row.is_none_or(|w| self.mentionable(session, &w.row, cx)),
             })
         });
+        self.measure(cx);
         draft.text
     }
 
@@ -277,10 +311,15 @@ impl MessageBox {
         let Some((session, channel)) = self.at else {
             return false;
         };
-        let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
-        let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
-        if message_too_long(&text) {
+        let text = self.outgoing(session, cx);
+        let nothing = text.trim().is_empty();
+        if nothing && !tray.read(cx).has_files(cx) {
+            return false;
+        }
+        // Too long, or too soon in slow mode: the text stays and the ring
+        // says why.
+        if !self.ring.update(cx, |r, cx| r.may_send(&text, cx)) {
+            cx.notify();
             return false;
         }
         let reply = self.replying.as_ref().map(|r| ReplyTo {
@@ -289,18 +328,19 @@ impl MessageBox {
         });
         let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
         let sent = match (files, reply) {
-            (FileSend::Sent, _) => true,
-            (FileSend::Kept, _) => false,
-            (FileSend::NoFiles, _) if text.trim().is_empty() => false,
-            (FileSend::NoFiles, Some(to)) => {
-                (self.chat.send_reply(session, channel, text, to, cx)).is_ok()
-            }
-            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx).is_ok(),
+            (FileSend::Sent, _) => Ok(()),
+            (FileSend::Kept, _) => return false,
+            (FileSend::NoFiles, _) if nothing => return false,
+            (FileSend::NoFiles, Some(to)) => self.chat.send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
         };
-        if !sent {
+        if let Err(why) = sent {
+            self.ring.update(cx, |r, cx| r.refuse(why, cx));
+            cx.notify();
             return false;
         }
         self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
         self.autocomplete.picks.clear();
         self.autocomplete_reset();
         self.replying = None;
@@ -316,6 +356,7 @@ impl Render for MessageBox {
             .flex_none()
             .relative()
             .children(reply_bar(self, cx))
+            .children(self.ring.read(cx).bar(&self.ring, cx))
             .children(autocomplete_list(
                 self,
                 self.list_rows,

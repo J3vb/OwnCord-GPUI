@@ -1,0 +1,548 @@
+//! The call view's two bars (UI-68): who is live, Stage or Grid, Chat and
+//! View on top; the call's buttons below.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
+};
+use owncord_client::settings::registry;
+use owncord_ui::chrome::TopBarControl as _;
+use owncord_ui::components::live_badge;
+use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
+use owncord_viewmodel::{CallGrid, CallViewChoices};
+
+use crate::call_view::CallView;
+use crate::popout::movable;
+use crate::preview::{PreviewPlace, camera_arrow};
+use crate::{CallActions, camera_on, set_choice};
+
+/// Who shares a screen, in words.
+pub fn live_line(grid: &CallGrid) -> Option<SharedString> {
+    let (me, others) = grid.sharing();
+    let first = others.first();
+    let name = |n: &str| {
+        if n.is_empty() {
+            Text::new(Key::VoiceUnknownMember).resolve()
+        } else {
+            UserText::new(n.to_owned()).0
+        }
+    };
+    let text = match (first, others.len()) {
+        (None, _) if me => Text::new(Key::CallSharingMe),
+        (None, _) => return None,
+        (Some(p), 1) => Text::new(Key::CallSharingOne).arg("name", name(&p.name)),
+        (Some(p), n) => Text::new(Key::CallSharingMore)
+            .arg("name", name(&p.name))
+            .arg("count", (n - 1).to_string()),
+    };
+    Some(text.resolve())
+}
+
+/// The View menu's rows: each choice, ticked while it is on.
+pub fn view_items(choices: CallViewChoices, actions: &Rc<dyn CallActions>) -> Vec<MenuItem> {
+    [
+        (Key::CallViewPeople, registry::CALL_PEOPLE, choices.people),
+        (
+            Key::CallViewSelf,
+            registry::CALL_SELF_CAMERA,
+            choices.self_camera,
+        ),
+        (Key::CallViewStrip, registry::CALL_STRIP, choices.strip),
+    ]
+    .into_iter()
+    .map(|(label, key, on)| {
+        let actions = Rc::clone(actions);
+        MenuItem::new(Text::new(label), move |_, _| set_choice(&actions, key, !on)).checked(on)
+    })
+    .collect()
+}
+
+/// How a button of the call bar looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    /// The microphone or the sound is off.
+    Off,
+    /// The camera is on.
+    On,
+    /// The people are shown.
+    Shown,
+    Leave,
+}
+
+/// Narrower than this the call's bars show icons only.
+const COMPACT: f32 = 480.;
+
+/// One button of the call bar: its icon and, with room, its name below.
+fn dock_button(
+    id: &'static str,
+    glyph: IconName,
+    label: Key,
+    hint: Key,
+    look: Look,
+    compact: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let (bg, over, fg, edge): (Hsla, Hsla, Hsla, Hsla) = match look {
+        Look::Plain => (c.bg_input, c.bg_active, c.text_normal, c.border),
+        Look::Off => (c.bg_input, c.bg_active, c.text_danger, c.border),
+        Look::Shown => (c.bg_active, c.bg_active, c.header_primary, c.border_strong),
+        Look::On => (c.accent, c.accent_hover, c.on_accent, c.accent),
+        Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill, c.danger_fill),
+    };
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .w(px(if compact { 42. } else { 64. }))
+        .h(px(46.))
+        .rounded(t.radius.sm)
+        .bg(bg)
+        .border_1()
+        .border_color(edge)
+        .text_color(fg)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(3.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(over))
+        .tooltip(tooltip(Text::new(hint).resolve()))
+        .child(icon(glyph).size(px(18.)))
+        .when(!compact, |d| {
+            d.child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(Text::new(label).resolve()),
+            )
+        })
+}
+
+impl CallView {
+    /// Whether the bars have little room.
+    fn compact(&self) -> bool {
+        let width = self.width();
+        width > 0. && width < COMPACT
+    }
+
+    /// Who is live on the left; Stage or Grid, Chat and View on the right.
+    pub(crate) fn top_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let grid = self.grid(cx);
+        let line = live_line(grid);
+        let compact = self.compact();
+        let video = grid.videos().next().is_some();
+        let choices = grid.choices();
+        let chat = grid
+            .place()
+            .is_some_and(|(s, ch)| self.models.read(cx).voice_chat_on(s, ch, cx));
+        let modes = video.then(|| self.modes(cx));
+        let (chat_actions, view_actions) = (Rc::clone(&self.actions), Rc::clone(&self.actions));
+        let models = self.models.clone();
+        let windowed = self.at == PreviewPlace::CallWindow;
+        let chat = chat && !windowed;
+        let bar = div()
+            .id("call-top-bar")
+            .debug_selector(|| "call-top-bar".into())
+            .flex_none()
+            .h(px(44.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .when_some(line, |d, line| {
+                        d.child(live_badge(cx)).child(
+                            div()
+                                .debug_selector(|| "call-live-line".into())
+                                .min_w_0()
+                                .truncate()
+                                .child(line),
+                        )
+                    }),
+            )
+            .children(modes)
+            .when(chat, |d| {
+                d.child(
+                    toggle(
+                        "call-chat",
+                        IconName::MessageSquare,
+                        Key::CallChat,
+                        Key::CallChat,
+                        choices.chat,
+                        compact,
+                        cx,
+                    )
+                    .on_click(move |_, _, _| {
+                        set_choice(&chat_actions, registry::CALL_CHAT, !choices.chat);
+                    }),
+                )
+            })
+            .child(
+                div().debug_selector(|| "call-view-menu".into()).child(
+                    Button::new(
+                        "call-view-menu",
+                        ButtonKind::Secondary,
+                        Text::new(Key::CallView),
+                    )
+                    .small()
+                    .caret()
+                    .with_menu_at(
+                        MenuSide::BelowEnd,
+                        move |cx| {
+                            let choices = models.read(cx).call_grid.read(cx).choices();
+                            view_items(choices, &view_actions)
+                        },
+                        |_, _, _| {},
+                    ),
+                ),
+            )
+            .child(self.out_button(windowed, compact, cx));
+        if windowed {
+            // The window has no title bar: this one moves it.
+            return movable(bar, &self.actions, &self.press)
+                .child(self.close_button(cx))
+                .into_any_element();
+        }
+        bar.into_any_element()
+    }
+
+    /// Moves the call to a window of its own, or back.
+    fn out_button(
+        &self,
+        windowed: bool,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, glyph, label) = if windowed {
+            (
+                "call-bring-back",
+                IconName::PictureInPicture2,
+                Key::CallBringBackAll,
+            )
+        } else {
+            ("call-pop-out", IconName::ExternalLink, Key::CallPopOutAll)
+        };
+        toggle(id, glyph, label, label, true, compact, cx)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let models = this.models.clone();
+                // This view's window may close with it.
+                cx.defer(move |cx| {
+                    models.update(cx, |m, cx| m.pop_out_call(!windowed, cx));
+                });
+            }))
+    }
+
+    /// Closes the call's own window, which brings the call back.
+    fn close_button(&self, _cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .debug_selector(|| "call-window-close".into())
+            .top_bar_control()
+            .child(
+                Button::icon(
+                    "call-window-close",
+                    IconName::X,
+                    Text::new(Key::CallCloseWindow),
+                )
+                .small()
+                .on_click(|window, _| window.remove_window()),
+            )
+    }
+
+    /// Stage or Grid: the one in use is marked.
+    fn modes(&self, cx: &mut Context<Self>) -> AnyElement {
+        let compact = self.compact();
+        let grid = self.grid(cx);
+        let staged = grid.stage().is_some();
+        let candidate = grid.stage_candidate();
+        let blocked = !staged && candidate.is_none();
+        div()
+            .flex_none()
+            .flex()
+            .child(
+                toggle(
+                    "call-stage",
+                    IconName::Maximize,
+                    Key::CallStage,
+                    if blocked {
+                        Key::CallStageHint
+                    } else {
+                        Key::CallStage
+                    },
+                    staged,
+                    compact,
+                    cx,
+                )
+                .when(staged, |d| d.child(in_use(cx)))
+                .when(blocked, |d| d.opacity(0.5).cursor_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !staged && candidate.is_some() {
+                        this.with_grid(cx, |g| g.set_stage(candidate));
+                    }
+                })),
+            )
+            .child(
+                toggle(
+                    "call-grid",
+                    IconName::LayoutGrid,
+                    Key::CallGrid,
+                    Key::CallGrid,
+                    !staged,
+                    compact,
+                    cx,
+                )
+                .when(!staged, |d| d.child(in_use(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.with_grid(cx, |g| g.set_stage(None)))),
+            )
+            .into_any_element()
+    }
+
+    /// The call's buttons.
+    pub(crate) fn dock(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let voice = self.models.read(cx).voice.read(cx);
+        let (controls, moderation, held) = (voice.controls(), voice.moderation(), voice.held());
+        let secured = voice.panel(Instant::now()).is_some_and(|p| p.secured);
+        let channel = voice.channel_name();
+        let people = self.grid(cx).people().len();
+        let strip = self.grid(cx).choices().strip;
+        let strip_works = self.strip_works(cx);
+        let camera = camera_on(&self.models, cx);
+        let compact = self.compact();
+
+        let mic = match (moderation.muted, controls.muted()) {
+            (true, _) => (
+                IconName::MicOff,
+                Key::Unmute,
+                Key::MutedByModerator,
+                Look::Off,
+            ),
+            (_, true) => (IconName::MicOff, Key::Unmute, Key::Unmute, Look::Off),
+            _ => (IconName::Mic, Key::Mute, Key::Mute, Look::Plain),
+        };
+        let ears = match (moderation.deafened, controls.deafened()) {
+            (true, _) => (
+                IconName::HeadphoneOff,
+                Key::Undeafen,
+                Key::DeafenedByModerator,
+                Look::Off,
+            ),
+            (_, true) => (
+                IconName::HeadphoneOff,
+                Key::Undeafen,
+                Key::Undeafen,
+                Look::Off,
+            ),
+            _ => (IconName::Headphones, Key::Deafen, Key::Deafen, Look::Plain),
+        };
+        let line = {
+            let text = Text::new(Key::CallLine)
+                .arg("channel", channel.as_deref().unwrap_or_default().to_owned())
+                .arg("count", people.to_string())
+                .resolve();
+            if secured {
+                SharedString::from(format!(
+                    "{text} \u{00b7} {}",
+                    Text::new(Key::VoiceSecured).resolve()
+                ))
+            } else {
+                text
+            }
+        };
+        div()
+            .debug_selector(|| "call-dock".into())
+            .flex_none()
+            .h(px(62.))
+            .mx(px(10.))
+            .mt(t.space.s2)
+            .mb(px(10.))
+            .px(t.space.s2)
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .rounded(t.radius.sm)
+            .bg(c.bg_tertiary)
+            .border_1()
+            .border_color(c.border)
+            .child(
+                dock_button("call-mute", mic.0, mic.1, mic.2, mic.3, compact, cx)
+                    .when(moderation.muted, |d| d.opacity(0.5).cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.press_mute(cx))),
+            )
+            .child(
+                dock_button("call-deafen", ears.0, ears.1, ears.2, ears.3, compact, cx)
+                    .when(moderation.deafened, |d| d.opacity(0.5).cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.press_deafen(cx))),
+            )
+            .child(div().w(px(1.)).h(px(30.)).bg(c.border))
+            .child(self.camera_button(camera, held, cx))
+            .when(strip_works, |d| {
+                let actions = Rc::clone(&self.actions);
+                d.child(
+                    dock_button(
+                        "call-people",
+                        IconName::Users,
+                        Key::CallPeople,
+                        Key::CallViewStrip,
+                        if strip { Look::Shown } else { Look::Plain },
+                        compact,
+                        cx,
+                    )
+                    .on_click(move |_, _, _| {
+                        set_choice(&actions, registry::CALL_STRIP, !strip);
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .debug_selector(|| "call-line".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .child(line),
+            )
+            .child(
+                dock_button(
+                    "call-leave",
+                    IconName::PhoneOff,
+                    Key::CallLeaveShort,
+                    Key::VoiceLeave,
+                    Look::Leave,
+                    compact,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let place = this.models.read(cx).voice.read(cx).place();
+                    if let Some((session, _)) = place {
+                        this.actions.leave(session, cx);
+                    }
+                })),
+            )
+            .into_any_element()
+    }
+
+    /// The camera button; its arrow lists the cameras.
+    fn camera_button(&self, on: bool, held: bool, cx: &mut Context<Self>) -> AnyElement {
+        let hint = if on {
+            Key::CallCameraOff
+        } else {
+            Key::CallCameraOn
+        };
+        let look = if on { Look::On } else { Look::Plain };
+        div()
+            .flex_none()
+            .relative()
+            .when(!held, |d| d.opacity(0.5))
+            .child(
+                dock_button(
+                    "call-camera",
+                    IconName::Video,
+                    Key::CallCamera,
+                    hint,
+                    look,
+                    self.compact(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let (preview, place) = (this.preview.clone(), this.at);
+                    preview.update(cx, |p, cx| p.press(place, cx));
+                })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(1.))
+                    .right(px(1.))
+                    .child(camera_arrow(&self.preview)),
+            )
+            .into_any_element()
+    }
+
+    fn press_mute(&self, cx: &mut App) {
+        let models = self.models.clone();
+        let controls = models.update(cx, |m, cx| m.toggle_mute(Instant::now(), cx));
+        for control in controls {
+            self.actions.set_voice_control(control, cx);
+        }
+    }
+
+    fn press_deafen(&self, cx: &mut App) {
+        let models = self.models.clone();
+        let controls = models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
+        for control in controls {
+            self.actions.set_voice_control(control, cx);
+        }
+    }
+}
+
+/// The accent line under the mode in use.
+fn in_use(cx: &App) -> impl IntoElement + use<> {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(2.))
+        .bg(Theme::of(cx).colors.accent)
+}
+
+/// A bordered button of the top bar that is on or off.
+fn toggle(
+    id: &'static str,
+    glyph: IconName,
+    label: Key,
+    hint: Key,
+    on: bool,
+    compact: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .relative()
+        .overflow_hidden()
+        .flex_none()
+        .h(px(26.))
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(if on { c.border_strong } else { c.border })
+        .bg(if on { c.bg_active } else { c.bg_input })
+        .text_size(t.text.sm)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(if on { c.header_primary } else { c.text_muted })
+        .cursor_pointer()
+        .hover(move |s| s.bg(c.bg_active))
+        .child(icon(glyph).size(px(14.)))
+        .tooltip(tooltip(Text::new(hint).resolve()))
+        .when(!compact, |d| d.child(Text::new(label).resolve()))
+}

@@ -121,6 +121,11 @@ impl ThreadPanel {
             m.times.clone(),
         );
         let subs = vec![
+            cx.observe_in(&servers, window, |this, _, window, cx| {
+                // The connection came or went.
+                this.read_starter(cx);
+                this.update_placeholder(window, cx);
+            }),
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
                 ComposerEvent::Changed => this.composer_changed(cx),
@@ -143,14 +148,14 @@ impl ThreadPanel {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
             }),
-            cx.observe(&servers, |this, _, cx| this.read_starter(cx)),
             cx.observe_in(&times, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
         let tray = {
-            let (models, composer) = (models.clone(), composer.clone());
+            let ring = message_box.read(cx).ring().clone();
+            let (models, composer) = (models.clone(), (composer.clone(), ring));
             let shell = shell.clone();
             cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
         };
@@ -336,6 +341,8 @@ impl ThreadPanel {
             shell: self.shell.clone(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            line: super::conversation::NewLine::default(),
+            clock: super::rich::RelativeClock::default(),
             session,
             look: Rc::clone(&look),
             window: entity.clone(),
@@ -361,6 +368,7 @@ impl ThreadPanel {
                     drop(done);
                 }
                 MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),
+                _ => {}
             }
         });
         let redraw = list.downgrade();
@@ -436,7 +444,11 @@ impl ThreadPanel {
         let Some(row) = self.row(cx) else {
             return;
         };
-        let text = Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string());
+        let text = if super::offline::is_offline(&self.models, cx) {
+            Text::new(Key::ComposerOffline)
+        } else {
+            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string())
+        };
         self.tray
             .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }

@@ -351,6 +351,7 @@ mod tests {
                 nsfw_acknowledged: false,
                 private: false,
                 notification_default: owncord_client::types::NotificationLevel::Unset,
+                voice: owncord_client::types::VoiceRules::default(),
             })
         };
         let channels = [

@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaView, FailReason, HistorySource, MessageKey, RowState,
-    ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
+    ConnectionState, Connector, DeltaView, FailReason, HistoryEdge, HistorySource, MessageKey,
+    RowState, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
+    SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
+    WindowKey,
 };
 use owncord_proto::payloads::{UserStatus, VoiceSpeak};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
@@ -935,6 +936,45 @@ async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
     h.finish().await;
 }
 
+/// Slow mode holds the viewer back from each message the server takes, and
+/// again from one it refuses for coming too soon.
+#[tokio::test(start_paused = true)]
+async fn slow_mode_counts_from_the_server_s_answer() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.window(1, &[]).await;
+    h.server.inject(
+        &json!({"type": "channel_create", "payload": {"id": 40, "name": "slow", "type": "text",
+            "position": 9, "slow_mode": 30, "can_bypass_slow_mode": false}})
+        .to_string(),
+    );
+    h.until("the slow channel", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.channels.len() == 4
+    })
+    .await;
+    h.window(40, &[]).await;
+    assert!(h.view.slow.is_empty());
+
+    h.handle.send_message(ch(40), "one".to_owned()).unwrap();
+    h.until("taken", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.slow.contains_key(&ch(40))
+    })
+    .await;
+    let first = h.view.slow[&ch(40)];
+
+    tokio::time::advance(Duration::from_secs(5)).await;
+    h.server.script(|s| s.refuse_sends = Some("SLOW_MODE"));
+    h.handle.send_message(ch(40), "two".to_owned()).unwrap();
+    h.until("refused", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.slow[&ch(40)] > first
+    })
+    .await;
+    h.finish().await;
+}
+
 /// What was typed offline goes out inside the server's rate limit and slow
 /// mode, in order and without a refusal; also over a connection that drops
 /// halfway.
@@ -1582,11 +1622,12 @@ async fn a_failed_fetch_is_retried() {
 }
 
 /// A revalidation refused with a 4xx (here a deleted channel) is not tried
-/// again: the window stays stale until the next connection.
+/// again by itself: the window says so, and is read when the reader asks
+/// again or on the next connection.
 #[tokio::test(start_paused = true)]
 async fn a_refused_fetch_is_not_retried() {
     let server = server();
-    server.post(1, 2, "a");
+    let a = server.post(1, 2, "a");
     let conn = MemConnector::new(server.clone());
     let history = HeldHistory::new(server.history());
     history.fail_status.store(404, Ordering::SeqCst);
@@ -1602,6 +1643,14 @@ async fn a_refused_fetch_is_not_retried() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(history.calls.load(Ordering::SeqCst), calls, "no retry");
     assert!(h.ids(1).is_empty());
+    let window = WindowKey(ch(1));
+    assert_eq!(h.view.history[&window].0, HistoryEdge::Failed);
+    // The reader asks again: the newest page is read, not an older one.
+    h.handle
+        .command(SessionCommand::LoadOlder { window })
+        .unwrap();
+    h.window(1, &[a]).await;
+    assert_eq!(h.view.history[&window].0, HistoryEdge::End);
     h.finish().await;
 }
 

@@ -127,6 +127,7 @@ fn channels_skip_unlinkable_and_repeated_names_and_keep_sidebar_order() {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            voice: owncord_client::types::VoiceRules::default(),
             nsfw: false,
             nsfw_acknowledged: false,
             private: false,

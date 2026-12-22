@@ -4,11 +4,13 @@
 //!
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
+//! - [`FakePictures`]: moving pictures in place of the voice engine's.
 
 mod account;
 mod signin;
 
 pub use account::SlowAccount;
+pub use owncord_voice_api::{FakePictures, video_channel};
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
 
 /// The failure of a step whose server could not be reached.

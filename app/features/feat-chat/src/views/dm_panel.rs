@@ -14,6 +14,7 @@ use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
 use super::dm_bar::{count_pill, probe};
+use super::dm_data::Pill;
 use super::dm_data::{PANEL_H, PANEL_W};
 use super::dm_people::Person;
 use super::dm_requests::RequestLine;
@@ -79,7 +80,7 @@ impl DirectDock {
                         .ml(px(-6.))
                         .child(count_pill(
                             u32::try_from(waiting).unwrap_or(u32::MAX),
-                            false,
+                            Pill::Unread,
                             cx,
                         )),
                 )

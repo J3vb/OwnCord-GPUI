@@ -1,6 +1,7 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
-use crate::types::{DeviceInfo, MicLevel, VoiceDirective, VoiceOutput};
+use crate::types::{DeviceInfo, MicLevel, TalkGate, VoiceDirective, VoiceOutput};
+use crate::video::{VideoViews, video_channel};
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::mpsc;
@@ -36,12 +37,25 @@ pub trait VoiceEngine: Send + Sync + 'static {
     /// arrive as later calls returning a different list).
     fn devices(&self) -> Vec<DeviceInfo>;
 
+    /// Where the screen opens views on the call's pictures; always the same
+    /// ones for an engine. An engine without video answers views that stay
+    /// empty.
+    fn video(&self) -> VideoViews {
+        video_channel().0
+    }
+
     /// The microphone's level since the last reading; `None` while it is
     /// not open (see [`VoiceDirective::WatchMicrophone`]). Quick; meant to
     /// be read some twenty times a second.
     fn mic_level(&self) -> Option<MicLevel> {
         None
     }
+
+    /// Opens or closes the microphone for push-to-talk, now and in later
+    /// calls. Takes effect at once and never fails: a release that waited
+    /// in a queue, or was refused, would go on sending. Quick; may be called
+    /// on any thread.
+    fn set_talk(&self, _gate: TalkGate) {}
 
     /// Leaves any room, closes devices, zeroizes key material, and ends and
     /// **joins** every engine task and SDK callback before the returned

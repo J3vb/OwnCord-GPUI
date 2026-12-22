@@ -1,0 +1,236 @@
+//! Windows of their own: one video, or the whole call.
+
+use owncord_client::CallStatus;
+
+use super::*;
+
+impl Call {
+    /// The window that is not the main one.
+    fn out(&mut self) -> Option<VisualTestContext> {
+        self.vcx.run_until_parked();
+        let main = self.vcx.update(|w, _| w.window_handle().window_id());
+        let mut others: Vec<_> = (self.vcx.windows().into_iter())
+            .filter(|w| w.window_id() != main)
+            .collect();
+        assert!(others.len() <= 1, "{} windows more", others.len());
+        others
+            .pop()
+            .map(|w| VisualTestContext::from_window(w, &self.vcx))
+    }
+
+    fn pop_out_fox(&mut self) -> VisualTestContext {
+        let at = self.center("tile-camera-2");
+        self.hover(at);
+        self.click("tile-pop-out");
+        let out = self.out().expect("a window");
+        self.frames(2);
+        out
+    }
+}
+
+fn center(w: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
+    w.run_until_parked();
+    let bounds = w.debug_bounds(name);
+    bounds.unwrap_or_else(|| panic!("no {name}")).center()
+}
+
+fn click(w: &mut VisualTestContext, name: &'static str) {
+    let at = center(w, name);
+    w.simulate_click(at, Modifiers::none());
+    w.run_until_parked();
+}
+
+fn hover(w: &mut VisualTestContext, name: &'static str) {
+    let at = center(w, name);
+    w.simulate_mouse_move(at, None, Modifiers::none());
+    w.run_until_parked();
+}
+
+#[gpui::test]
+fn a_video_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let mut out = c.pop_out_fox();
+    assert!(c.grid(|g| g.popped(camera(2))));
+    assert!(c.shown("tile-popped"));
+    assert_eq!(out.window_title().as_deref(), Some("fox — OwnCord"));
+    // One stream, in the size of the window.
+    let wanted = c.pictures.stage().wanted(session());
+    assert!(wanted[&camera(2)].unwrap().width >= 700);
+
+    // Only the picture, until the pointer moves on it.
+    assert!(out.debug_bounds("pop-out-header").is_none());
+    hover(&mut out, "pop-out");
+    assert!(out.debug_bounds("pop-out-header").is_some());
+    c.pass(CONTROLS_IDLE + Duration::from_millis(50));
+    assert!(out.debug_bounds("pop-out-header").is_none());
+
+    c.click("tile-bring-back");
+    assert!(c.out().is_none());
+    assert!(!c.shown("tile-popped"));
+    c.frames(2);
+    let wanted = c.pictures.stage().wanted(session());
+    assert!(wanted[&camera(2)].is_some(), "the tile plays again");
+
+    // Closing the window brings it back too.
+    let mut out = c.pop_out_fox();
+    hover(&mut out, "pop-out");
+    click(&mut out, "pop-out-close");
+    assert!(c.out().is_none());
+    assert!(!c.grid(|g| g.popped(camera(2))));
+}
+
+#[gpui::test]
+fn a_pop_out_is_moved_by_its_picture_and_stays_above_when_asked(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let mut out = c.pop_out_fox();
+    c.asked();
+    let at = center(&mut out, "pop-out");
+    let near = at + point(px(2.), px(0.));
+    let far = at + point(px(9.), px(0.));
+    out.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    out.simulate_mouse_move(near, Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(c.asked(), [], "a click may tremble");
+    out.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::none());
+    out.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(c.asked(), [Asked::Move], "once");
+    out.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+
+    hover(&mut out, "pop-out");
+    // A press on a button does not move the window.
+    let pin = center(&mut out, "pop-out-above");
+    out.simulate_mouse_down(pin, MouseButton::Left, Modifiers::none());
+    out.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    out.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(c.asked(), []);
+    hover(&mut out, "pop-out");
+    click(&mut out, "pop-out-above");
+    click(&mut out, "pop-out-above");
+    assert_eq!(c.asked(), [Asked::KeepAbove(true), Asked::KeepAbove(false)]);
+
+    out.simulate_keystrokes("f");
+    assert!(out.update(|w, _| w.is_fullscreen()));
+    out.simulate_keystrokes("escape");
+    assert!(!out.update(|w, _| w.is_fullscreen()));
+    out.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        click_count: 2,
+        ..Default::default()
+    });
+    out.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        click_count: 2,
+        ..Default::default()
+    });
+    assert!(out.update(|w, _| w.is_fullscreen()));
+}
+
+#[gpui::test]
+fn a_pop_out_closes_with_its_video_and_with_the_call(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let _out = c.pop_out_fox();
+    // fox turns the camera off.
+    c.vcx
+        .update(|_, cx| fixtures::lounge(&c.models, session(), 5, &[4], &[3], cx));
+    assert!(c.out().is_none());
+
+    c.vcx
+        .update(|_, cx| fixtures::lounge(&c.models, session(), 5, &[2, 4], &[3], cx));
+    c.frames(2);
+    assert!(!c.shown("tile-popped"), "it does not open by itself");
+    let _out = c.pop_out_fox();
+    c.vcx.update(|_, cx| {
+        c.models.update(cx, |m, cx| {
+            m.set_call_status(CallStatus::Idle, std::time::Instant::now(), cx);
+        });
+    });
+    assert!(c.out().is_none());
+}
+
+#[gpui::test]
+fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.pictures.add_preview(HD, 10);
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    assert!(!c.vcx.update(|_, cx| c.models.read(cx).call_open(cx)));
+    c.vcx.update(|_, cx| {
+        c.host.update(cx, |h, cx| {
+            h.away = true;
+            cx.notify();
+        });
+    });
+    c.frames(3);
+    assert!(out.debug_bounds("tile-camera-2").is_some());
+    assert!(c.pictures.stage().wanted(session())[&camera(2)].is_some());
+    // Its top bar moves it; it has no title bar.
+    c.asked();
+    let at = center(&mut out, "call-top-bar");
+    out.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let far = at + point(px(9.), px(0.));
+    out.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::none());
+    out.simulate_mouse_up(far, MouseButton::Left, Modifiers::none());
+    assert_eq!(c.asked(), [Asked::Move]);
+
+    // The camera's preview opens in the window where it was pressed.
+    click(&mut out, "call-camera");
+    assert!(out.debug_bounds("camera-preview").is_some());
+    assert!(!c.shown("camera-preview"));
+    c.frames(2);
+    click(&mut out, "camera-confirm");
+    assert_eq!(c.asked(), [Asked::Camera(true)]);
+
+    click(&mut out, "call-bring-back");
+    assert!(c.out().is_none());
+    assert!(c.vcx.update(|_, cx| c.models.read(cx).call_open(cx)));
+
+    // Closing it brings the call back as well.
+    c.vcx.update(|_, cx| {
+        c.host.update(cx, |h, cx| {
+            h.away = false;
+            cx.notify();
+        });
+    });
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    click(&mut out, "call-window-close");
+    assert!(c.out().is_none());
+    assert!(!c.grid(CallGrid::out));
+}
+
+/// The window goes by its own close button or the system's: the camera must
+/// not stay on behind it.
+#[gpui::test]
+fn the_camera_goes_off_with_the_window_that_shows_it(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.pictures.add_preview(HD, 10);
+    for by_button in [true, false] {
+        c.click("call-pop-out");
+        let mut out = c.out().expect("the call's window");
+        c.frames(2);
+        click(&mut out, "call-camera");
+        c.frames(2);
+        assert!(c.pictures.stage().preview_wanted());
+        if by_button {
+            click(&mut out, "call-window-close");
+        } else {
+            out.update(|w, _| w.remove_window());
+        }
+        c.frames(2);
+        assert!(c.out().is_none());
+        assert!(!c.pictures.stage().preview_wanted());
+        assert!(!c.shown("camera-preview"));
+    }
+    assert_eq!(c.asked(), []);
+}
+
+#[gpui::test]
+fn the_camera_shortcut_shows_the_preview_first(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.vcx.simulate_keystrokes("ctrl-shift-v");
+    assert!(c.shown("camera-preview"));
+    assert_eq!(c.asked(), []);
+    c.vcx.simulate_keystrokes("ctrl-shift-v");
+    assert!(!c.shown("camera-preview"));
+}

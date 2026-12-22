@@ -2,8 +2,10 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
+mod publish;
 mod stats;
 mod url;
+mod video;
 
 use std::fmt;
 use std::future::Future;
@@ -13,14 +15,18 @@ use std::sync::Arc;
 use futures_util::Stream;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::VoiceToken;
+use owncord_voice_api::{VideoSource, VoiceToken};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use crate::video::Encoders;
+
 pub(crate) use self::livekit::LiveKitConnector;
+pub(crate) use self::publish::VideoSpec;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::url::signal_url;
+pub(crate) use self::video::{FrameStream, VideoSignal, WantedVideo};
 
 /// A boxed future the engine can hold in its task set.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -61,11 +67,11 @@ pub(crate) enum RoomSignal {
     /// with a new room. A user who is out of the channel hears that from
     /// the OwnCord server.
     Lost,
-    /// Whether the media server takes a microphone from this user changed.
-    MicPermission(bool),
-    /// The microphone's publication was withdrawn by the room: the SDK
+    /// What the media server takes from this user changed.
+    Rights(Rights),
+    /// A publication of this client was withdrawn by the room: the SDK
     /// published it again after a reconnect and it was not encrypted.
-    MicWithdrawn,
+    Withdrawn,
     /// A remote microphone track to play.
     RemoteAudio(RemoteAudio),
     /// A remote microphone track whose publication is not frame-encrypted
@@ -80,6 +86,8 @@ pub(crate) enum RoomSignal {
         /// The track's id.
         sid: Arc<str>,
     },
+    /// Something about remote cameras and screens.
+    Video(VideoSignal),
     /// Everyone the media server hears speak now (the whole set, this
     /// client's user included).
     Speakers(Vec<UserId>),
@@ -119,7 +127,33 @@ pub(crate) trait LocalMic: Send + Sync + 'static {
     fn withdraw(self: Box<Self>) -> BoxFuture<()>;
 }
 
-/// The microphone was not published (no publish grant, a timeout, or the
+/// This client's published camera track.
+pub(crate) trait LocalVideo: Send + Sync + 'static {
+    /// Where the pictures go: the track's source.
+    fn sink(&self) -> Arc<dyn crate::camera::PictureSink>;
+    /// Whether the room still holds its publication (see
+    /// [`LocalMic::is_published`]).
+    fn is_published(&self) -> bool;
+    /// Ends the publication, whether or not the media server did already.
+    /// Bounded in time.
+    fn withdraw(self: Box<Self>) -> BoxFuture<()>;
+}
+
+/// What the media server takes from this user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rights {
+    pub(crate) microphone: bool,
+    pub(crate) camera: bool,
+}
+
+impl Rights {
+    pub(crate) const ALL: Self = Self {
+        microphone: true,
+        camera: true,
+    };
+}
+
+/// The track was not published (no publish grant, a timeout, or the
 /// media server did not take it encrypted: then it is withdrawn).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PublishFailed;
@@ -143,9 +177,9 @@ pub(crate) struct RoomRequest {
 pub(crate) struct Joined {
     pub(crate) room: Box<dyn MediaRoom>,
     pub(crate) events: mpsc::Receiver<RoomSignal>,
-    /// Whether the media server takes a microphone from this user at the
-    /// join; a change comes as [`RoomSignal::MicPermission`].
-    pub(crate) mic_allowed: bool,
+    /// What the media server takes from this user at the join; a change
+    /// comes as [`RoomSignal::Rights`].
+    pub(crate) rights: Rights,
 }
 
 /// A join that did not complete (the detail stays out: SDK errors can carry
@@ -159,6 +193,12 @@ pub(crate) trait RoomConnector: Send + Sync + 'static {
     /// (`owncord_transport::livekit_clients_ready`). Checked before every
     /// join; a join is refused without them.
     fn clients_ready(&self) -> bool;
+
+    /// The video formats this client can show, for the call to announce.
+    fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>>;
+
+    /// The video formats this client can send.
+    fn encoders(&self) -> BoxFuture<Encoders>;
 
     /// Joins a room with E2EE on. The future is bounded in time and ends
     /// soon after `cancel` fires. A join that ends without returning its
@@ -192,6 +232,18 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
         &self,
         bitrate: Option<u32>,
     ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
+
+    /// Publishes a video track, in the way of [`Self::publish_microphone`].
+    fn publish_video(
+        &self,
+        spec: VideoSpec,
+    ) -> BoxFuture<Result<Box<dyn LocalVideo>, PublishFailed>>;
+
+    /// Receives exactly these cameras and screens from now on, whether they
+    /// are published already or later; what arrives comes as
+    /// [`RoomSignal::Video`]. The answer lists those that are refused
+    /// because they are not encrypted with the call's scheme.
+    fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource>;
 
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.

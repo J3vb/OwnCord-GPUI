@@ -14,8 +14,21 @@
 //!   once and the first one shown again at the end (B3; 1 to 20).
 //! - `MEASURE_CALL=1`: in fixture mode, the sample user is in a secured call
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
+//! - `MEASURE_ROOMS=1`: in fixture mode, voice channels with people, timers
+//!   and status lines.
+//! - `MEASURE_RING=1`: in fixture mode, a DM call rings; `call` shows the DM
+//!   with the call running, `out` with it ringing at the other person, and
+//!   `popup` the ring in the DM popup.
+//! - `MEASURE_VIDEO=1`: with `MEASURE_CALL`, five people are in that call,
+//!   three with a camera and one with a shared screen, in the call view
+//!   with moving test pictures; `MEASURE_VIDEO=grid|stage` also plays the
+//!   shared screen, on the stage or not; `off` has the own camera off and
+//!   `none` all of them. The camera preview shows pictures
+//!   too.
+//!   With the `bench` feature it prints `VIDEO frames=.. draw p50=.. p99=..`.
 //! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
 //!   tab (the names of `SettingsTab`; screenshots).
+//! - `MEASURE_KEYS=1`: global keys as in a real run (X11 and Windows only).
 //! - `MEASURE_PREFS=key=value,..`: settings to change first, by registry key,
 //!   such as `appearance.large_font=true` (screenshots).
 //! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
@@ -32,7 +45,11 @@ use gpui::{App, AsyncApp, px, size};
 use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
-use owncord_client::types::{ChannelId, SecretString, SessionId};
+use owncord_client::test_support::FakePictures;
+use owncord_client::types::{
+    AnsweredCall, CallsView, CameraState, ChannelId, OutgoingCall, PeerTrust, PictureSize,
+    RingPhase, SecretString, SessionId, UserId, VideoKind, VideoSource,
+};
 use owncord_client::{ClientHandle, ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
 use owncord_viewmodel::{ConnectionBadge, SettingsTab, fixtures};
@@ -113,6 +130,96 @@ fn fake_session(started: Started, cx: &mut App) {
         // Keep the fake server alive for the run.
         std::future::pending::<()>().await;
         drop(server);
+    })
+    .detach();
+}
+
+/// The sample call with video, and test pictures at 30 a second.
+fn video_call(started: &Started, session: SessionId, kind: &str, cx: &mut App) {
+    let models = started.models.clone();
+    let own = if kind == "off" || kind == "none" {
+        CameraState::Off
+    } else {
+        CameraState::On
+    };
+    let (cameras, screens): (&[i64], &[i64]) = if kind == "none" {
+        (&[], &[])
+    } else {
+        (&[1, 2, 4], &[3])
+    };
+    fixtures::lounge(&models, session, 5, cameras, screens, cx);
+    fixtures::call_with_camera(&models, session, Duration::from_secs(12 * 60 + 41), own, cx);
+    models.update(cx, |m, cx| m.open_call(cx));
+    let source = |user, kind| UserId::new(user).map(|user| VideoSource { user, kind });
+    let mut pictures = FakePictures::new(&started.client.video());
+    let (hd, wide) = (
+        PictureSize {
+            width: 1280,
+            height: 720,
+        },
+        PictureSize {
+            width: 1920,
+            height: 1080,
+        },
+    );
+    for (user, hue) in [(1, 20), (2, 120), (4, 230)] {
+        if let Some(source) = source(user, VideoKind::Camera) {
+            pictures.add(session, source, hd, hue);
+        }
+    }
+    pictures.add_preview(hd, 60);
+    if let Some(screen) = source(3, VideoKind::Screen) {
+        pictures.add(session, screen, wide, 180);
+        let grid = models.read(cx).call_grid.clone();
+        grid.update(cx, |g, cx| {
+            if kind == "grid" || kind == "stage" {
+                g.play(screen, true);
+            }
+            if kind == "stage" {
+                g.set_stage(Some(screen));
+            }
+            cx.notify();
+        });
+    }
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            loop {
+                pictures.step();
+                executor.timer(Duration::from_millis(33)).await;
+            }
+        })
+        .detach();
+    #[cfg(feature = "bench")]
+    report_draws(cx);
+}
+
+/// The time to draw a frame while the pictures move, over ten seconds.
+#[cfg(feature = "bench")]
+fn report_draws(cx: &mut App) {
+    let executor = cx.background_executor().clone();
+    cx.spawn(async move |_: &mut AsyncApp| {
+        executor.timer(Duration::from_secs(5)).await;
+        gpui::set_trace_enabled(true);
+        let mut collector = gpui::FrameTimingCollector::new();
+        let mut draws = Vec::new();
+        for _ in 0..100 {
+            executor.timer(Duration::from_millis(100)).await;
+            for e in collector.collect_unseen() {
+                if let gpui::FrameEvent::Draw(t) = e {
+                    draws.push(t.draw_end.saturating_duration_since(t.draw_start));
+                }
+            }
+        }
+        gpui::set_trace_enabled(false);
+        draws.sort_unstable();
+        let at = |share: usize| draws.get(draws.len() * share / 100).copied();
+        println!(
+            "VIDEO frames={} draw p50={:?} p99={:?}",
+            draws.len(),
+            at(50).unwrap_or_default(),
+            at(99).unwrap_or_default()
+        );
     })
     .detach();
 }
@@ -238,6 +345,69 @@ async fn join(
     }
 }
 
+/// The DM call `MEASURE_RING` asks for.
+fn ring(models: &gpui::Entity<owncord_viewmodel::ViewModels>, cx: &mut gpui::App) {
+    let Some(session) = owncord_client::types::SessionId::new(1) else {
+        return;
+    };
+    let dms = vec![fixtures::dm(
+        100,
+        "Mira Okonkwo",
+        2,
+        "want to talk about tonight?",
+    )];
+    fixtures::set_dms(models, session, dms, cx);
+    let now = cx.background_executor().now();
+    let until = now + Duration::from_secs(30);
+    let (Some(dm), Some(peer)) = (ChannelId::new(100), UserId::new(2)) else {
+        return;
+    };
+    let elapsed = Duration::from_secs(12 * 60 + 41);
+    let (calls, people): (CallsView, &[i64]) = match std::env::var("MEASURE_RING").as_deref() {
+        Ok("call") => (
+            CallsView {
+                answered: Some(AnsweredCall {
+                    channel: dm,
+                    since: now.checked_sub(elapsed).unwrap_or(now),
+                    alone: false,
+                }),
+                ..CallsView::default()
+            },
+            &[2, 1],
+        ),
+        Ok("out") => (
+            CallsView {
+                outgoing: Some(OutgoingCall {
+                    channel: dm,
+                    phase: RingPhase::Ringing { until },
+                    pending: [peer].into(),
+                }),
+                ..CallsView::default()
+            },
+            &[1],
+        ),
+        shown => {
+            fixtures::set_ring(models, session, Some((100, 2, until)), cx);
+            if shown == Ok("popup") {
+                let navigator = models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    n.open_dm_popup(dm);
+                    cx.notify();
+                });
+            }
+            return;
+        }
+    };
+    fixtures::set_voice(models, session, 100, people, cx);
+    fixtures::call_in(models, session, 100, elapsed, cx);
+    fixtures::set_calls(models, session, calls, cx);
+    let navigator = models.read(cx).navigator.clone();
+    navigator.update(cx, |n, cx| {
+        n.open_channel(session, dm);
+        cx.notify();
+    });
+}
+
 /// Opens the Settings tab that `MEASURE_SETTINGS` names.
 fn open_settings(started: &Started, cx: &mut App) {
     let Ok(name) = std::env::var("MEASURE_SETTINGS") else {
@@ -305,18 +475,48 @@ fn main() {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
             set_prefs(&started.client.settings());
+            if std::env::var("MEASURE_KEYS").is_ok() {
+                owncord_app::voice_keys::start_global(cx).detach();
+            }
             match mode.as_str() {
                 "fixture" => {
                     if let Some(session) = SessionId::new(1) {
                         fixtures::load(&started.models, session, 40, cx);
-                        if std::env::var("MEASURE_CALL").is_ok() {
+                        if std::env::var("MEASURE_ROOMS").is_ok() {
+                            fixtures::set_rooms(&started.models, session, 12 * 60 + 41, cx);
+                        }
+                        let call = std::env::var("MEASURE_CALL").is_ok();
+                        if let Some(kind) = std::env::var("MEASURE_VIDEO").ok().filter(|_| call) {
+                            video_call(&started, session, &kind, cx);
+                        } else if call {
                             fixtures::call(
                                 &started.models,
                                 session,
                                 Duration::from_secs(12 * 60 + 41),
                                 cx,
                             );
+                            // Two minutes with one spike.
+                            let pings: Vec<u32> = (0..60)
+                                .map(|n| match n {
+                                    26..=30 => 24 + (5 - 28_u32.abs_diff(n)) * 5,
+                                    n => 22 + n * 7 % 5,
+                                })
+                                .collect();
+                            fixtures::measure(&started.models, &pings, cx);
+                            let new = "5C10 E8F7 2B9D 6630 91AC 04BE D7F2 8A15";
+                            let peers = [
+                                (
+                                    2,
+                                    PeerTrust::Verified,
+                                    Some("A3F2 91BC 07DE 44A1 66D0 3C8B 19F4 E052"),
+                                ),
+                                (3, PeerTrust::NewDevice, Some(new)),
+                            ];
+                            fixtures::identities(&started.models, &peers, cx);
                         }
+                    }
+                    if std::env::var("MEASURE_RING").is_ok() {
+                        ring(&started.models, cx);
                     }
                     open_settings(&started, cx);
                 }

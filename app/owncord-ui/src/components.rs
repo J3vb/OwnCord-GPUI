@@ -22,7 +22,7 @@ use owncord_viewmodel::files::FileKind;
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -262,6 +262,8 @@ pub enum ChannelGlyph {
     Text,
     /// A speaker.
     Voice,
+    /// A moon: the server moves idle people here.
+    Afk,
     /// Two speech bubbles: a followed thread, drawn smaller and indented
     /// under its channel.
     Thread,
@@ -277,6 +279,9 @@ pub struct ChannelRowView {
     unread: bool,
     mentions: u32,
     muted: bool,
+    in_call: bool,
+    trailing: Vec<AnyElement>,
+    hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -291,6 +296,9 @@ impl ChannelRowView {
             unread: false,
             mentions: 0,
             muted: false,
+            in_call: false,
+            trailing: Vec::new(),
+            hint: None,
             on_click: None,
         }
     }
@@ -308,6 +316,27 @@ impl ChannelRowView {
     pub fn unread(mut self, unread: bool, mentions: u32) -> Self {
         self.unread = unread || mentions > 0;
         self.mentions = mentions;
+        self
+    }
+
+    /// Marks the voice channel of the user's call (UI-65).
+    #[must_use]
+    pub fn in_call(mut self, in_call: bool) -> Self {
+        self.in_call = in_call;
+        self
+    }
+
+    /// Adds something small at the right end, after what is there.
+    #[must_use]
+    pub fn trailing(mut self, e: AnyElement) -> Self {
+        self.trailing.push(e);
+        self
+    }
+
+    /// What the row says on hover.
+    #[must_use]
+    pub fn hint(mut self, text: SharedString) -> Self {
+        self.hint = Some(text);
         self
     }
 
@@ -333,13 +362,15 @@ impl RenderOnce for ChannelRowView {
         let glyph: AnyElement = match self.glyph {
             ChannelGlyph::Text => div().child("#").into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
+            ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
             ChannelGlyph::Thread => icon(IconName::MessagesSquare)
                 .size(px(14.))
                 .into_any_element(),
         };
         let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
-        let bright = self.unread && !self.active;
+        let lit = self.active || self.in_call;
+        let bright = self.unread && !lit;
         let quiet = if self.muted {
             c.text_faint
         } else {
@@ -361,7 +392,7 @@ impl RenderOnce for ChannelRowView {
             .when(thread, |d| d.ml(px(32.)).py(px(3.)).text_size(t.text.sm))
             .cursor_pointer()
             .map(|d| {
-                if self.active {
+                if lit {
                     d.bg(c.bg_active).text_color(c.header_primary)
                 } else if bright {
                     d.text_color(c.header_primary)
@@ -398,10 +429,25 @@ impl RenderOnce for ChannelRowView {
                     .text_color(c.channel_icon)
                     .child(glyph),
             )
+            .when(self.in_call, |d| {
+                d.font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .debug_selector(|| "channel-in-call".into())
+                        .absolute()
+                        .left_0()
+                        .top(px(3.))
+                        .bottom(px(3.))
+                        .w(px(3.))
+                        .rounded_r(px(3.))
+                        .bg(c.accent),
+                )
+            })
             .child(div().flex_1().truncate().child(self.name))
+            .children(self.trailing)
             .when(self.mentions > 0, |d| {
                 d.child(mention_pill(self.mentions, cx))
             })
+            .when_some(self.hint, |d, text| d.tooltip(crate::kit::tooltip(text)))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
 }
@@ -448,7 +494,11 @@ pub struct VoiceParticipantRow {
     name: SharedString,
     speaking: bool,
     marks: Vec<ParticipantMark>,
+    end: Option<AnyElement>,
     menu: Option<OpenMenu>,
+    camera: bool,
+    live: bool,
+    on_click: Option<ClickHandler>,
 }
 
 /// Opens a menu at a window point.
@@ -462,7 +512,11 @@ impl VoiceParticipantRow {
             name: name.0,
             speaking,
             marks: Vec::new(),
+            end: None,
             menu: None,
+            camera: false,
+            live: false,
+            on_click: None,
         }
     }
 
@@ -473,12 +527,48 @@ impl VoiceParticipantRow {
         self
     }
 
+    /// What stands at the far right, after the icons.
+    #[must_use]
+    pub fn end(mut self, end: AnyElement) -> Self {
+        self.end = Some(end);
+        self
+    }
+
     /// A right click opens a menu where the pointer is.
     #[must_use]
     pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
         self.menu = Some(Box::new(f));
         self
     }
+
+    /// The handler for a click (their video opens).
+    #[must_use]
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// Their camera is on, and they share their screen (UI-74).
+    #[must_use]
+    pub fn video(mut self, camera: bool, live: bool) -> Self {
+        (self.camera, self.live) = (camera, live);
+        self
+    }
+}
+
+/// The red "LIVE" of someone who shares their screen.
+pub fn live_badge(cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "live-badge".into())
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(t.colors.danger_fill)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(Text::new(Key::Live).resolve())
 }
 
 impl RenderOnce for VoiceParticipantRow {
@@ -500,14 +590,15 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
-            .when_some(self.menu, |d, open| {
+            .when(self.menu.is_some() || self.on_click.is_some(), |d| {
                 let hover = t.colors.bg_hover;
-                d.rounded(t.radius.sm)
-                    .hover(move |s| s.bg(hover))
-                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
-                        cx.stop_propagation();
-                        open(ev.position, window, cx);
-                    })
+                d.rounded(t.radius.sm).hover(move |s| s.bg(hover))
+            })
+            .when_some(self.menu, |d, open| {
+                d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    open(ev.position, window, cx);
+                })
             })
             .child(avatar)
             .child(div().flex_1().min_w_0().truncate().child(self.name))
@@ -526,6 +617,20 @@ impl RenderOnce for VoiceParticipantRow {
                         d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
                     })
             }))
+            .when(self.camera, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "participant-camera".into())
+                        .flex_none()
+                        .child(icon(IconName::Video).size(px(14.))),
+                )
+            })
+            .when(self.live, |d| d.child(live_badge(cx)))
+            .children(self.end)
+            .when_some(self.on_click, |d, f| {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| f(window, cx))
+            })
     }
 }
 
@@ -548,6 +653,81 @@ impl Delivery {
             Self::Pending => c.text_muted,
         }
     }
+}
+
+/// How a [`progress_ring`] is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingTone {
+    /// The accent, with normal text.
+    Accent,
+    /// Danger, text included.
+    Danger,
+}
+
+const RING: f32 = 26.;
+const RING_LINE: f32 = 2.;
+
+/// A small ring that is `fill` (0 to 1) full, clockwise from the top, with
+/// `label` inside (UI-52).
+pub fn progress_ring(
+    fill: f32,
+    label: SharedString,
+    tone: RingTone,
+    t: &ThemeTokens,
+) -> impl IntoElement {
+    let c = t.colors;
+    let (line, text) = match tone {
+        RingTone::Accent => (c.accent, c.text_normal),
+        RingTone::Danger => (c.red, c.red),
+    };
+    let fill = fill.clamp(0., 1.);
+    let full = fill >= 1.;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(RING))
+        .flex()
+        .items_center()
+        .justify_center()
+        // Four characters only just fit.
+        .text_size(px(if label.len() > 3 { 8.5 } else { 10. }))
+        .text_color(text)
+        // Its own element: a border is drawn over the children.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_2()
+                .border_color(if full { line } else { c.border_strong }),
+        )
+        .when(!full && fill > 0., |d| {
+            d.child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |b, (), window, _| {
+                        let r = (RING - RING_LINE) / 2.;
+                        let mid = b.center();
+                        let turn = fill * std::f32::consts::TAU;
+                        let mut p = gpui::PathBuilder::stroke(px(RING_LINE));
+                        p.move_to(gpui::point(mid.x, mid.y - px(r)));
+                        p.arc_to(
+                            gpui::point(px(r), px(r)),
+                            px(0.),
+                            fill > 0.5,
+                            true,
+                            gpui::point(mid.x + px(r * turn.sin()), mid.y - px(r * turn.cos())),
+                        );
+                        if let Ok(path) = p.build() {
+                            window.paint_path(path, line);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        })
+        .child(label)
 }
 
 /// Placeholder rows while a conversation's first rows load (UI-07): an

@@ -306,6 +306,7 @@ fn heading(text: SharedString, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A channel kind's icon and name.
 pub(crate) fn kind_label(kind: ChannelKind) -> (IconName, Key) {
     match kind {
         ChannelKind::Voice => (IconName::Volume2, Key::KindVoice),

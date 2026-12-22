@@ -22,6 +22,7 @@
 //! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
 //! | any member, presence or member snapshot delta | MembersSnapshot | MembersSnapshot only |
 //! | Presence/Typing | Presence/Typing | last write wins |
+//! | SlowModeStarted | SlowModeStarted (same channel) | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
 //! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers, DM requests, their state) | the same kind | last write wins |
 //! | DmsChanged | DmsChanged | last write wins |
@@ -298,6 +299,13 @@ impl DeltaAccumulator {
                         && matches!(&d.kind, DeltaKind::TypingChanged { channel, .. } if *channel == c)
                 });
             }
+            DeltaKind::SlowModeStarted { channel, .. } => {
+                let c = *channel;
+                self.remove_where(|d| {
+                    d.session_id == s
+                        && matches!(&d.kind, DeltaKind::SlowModeStarted { channel, .. } if *channel == c)
+                });
+            }
             DeltaKind::HistoryChanged { window, .. } => {
                 let w = *window;
                 self.remove_where(|d| {
@@ -503,8 +511,14 @@ pub struct DeltaView {
     pub unread: BTreeMap<ChannelId, UnreadRow>,
     /// Typing per channel.
     pub typing: BTreeMap<ChannelId, Arc<[owncord_proto::UserId]>>,
+    /// Since when slow mode holds the viewer back.
+    pub slow: BTreeMap<ChannelId, std::time::Instant>,
     /// The voice roster.
     pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
+    /// The DM call state.
+    pub calls: Arc<crate::calls::CallsView>,
+    /// The voice channel sessions.
+    pub voice_rooms: Vec<crate::voice_rooms::VoiceRoom>,
     /// The open DMs, most recent first.
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
@@ -628,6 +642,7 @@ impl DeltaView {
                 self.stale.retain(|w, _| w.0 != *channel);
                 self.history.retain(|w, _| w.0 != *channel);
                 self.typing.remove(channel);
+                self.slow.remove(channel);
                 self.unread.remove(channel);
             }
             DeltaKind::MembersSnapshot { members } => {
@@ -656,8 +671,17 @@ impl DeltaView {
             DeltaKind::TypingChanged { channel, users } => {
                 self.typing.insert(*channel, Arc::clone(users));
             }
+            DeltaKind::SlowModeStarted { channel, at } => {
+                self.slow.insert(*channel, *at);
+            }
             DeltaKind::VoiceRosterChanged { roster, .. } => {
                 self.voice = roster.to_vec();
+            }
+            DeltaKind::CallsChanged { calls } => {
+                self.calls = Arc::clone(calls);
+            }
+            DeltaKind::VoiceRoomsChanged { rooms } => {
+                self.voice_rooms = rooms.to_vec();
             }
             DeltaKind::DmsChanged { dms } => {
                 self.dms = dms.to_vec();

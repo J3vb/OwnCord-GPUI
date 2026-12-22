@@ -24,3 +24,10 @@ version = "1.0.0"
 sha256 = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
 licence = "Apache-2.0"
 reason = "IME: draw the caret where the input method put it inside the marked text"
+
+[[crate]]
+name = "gpui_renderer_d3d11"
+version = "0.3.0"
+sha256 = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
+licence = "Apache-2.0"
+reason = "Graphics card: prefer_adapter picks the card the windows are drawn with"

@@ -34,6 +34,7 @@ use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserTe
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
+use super::composer_ring::ComposerRing;
 use super::reaction_picker::emoji_button;
 use super::shell::ServerShell;
 use crate::uploads::{UploadBoard, UploadDesk, files_at};
@@ -46,6 +47,9 @@ const PICTURE: f32 = 64.;
 /// beside them.
 const BUTTON: f32 = 28.;
 const BUTTONS_MARGIN: f32 = 12.;
+/// The room of the ring before them, kept free so the text never moves
+/// when the ring comes.
+const RING_ROOM: f32 = 32.;
 
 /// Which message box it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +264,8 @@ fn error(
 pub struct UploadTray {
     models: Entity<ViewModels>,
     composer: ComposerEditor,
+    /// Slow mode and the length limit (UI-52).
+    ring: Entity<ComposerRing>,
     /// Where the emoji picker opens.
     shell: WeakEntity<ServerShell>,
     pane: Pane,
@@ -277,7 +283,7 @@ pub struct UploadTray {
 impl UploadTray {
     pub(crate) fn new(
         models: Entity<ViewModels>,
-        composer: ComposerEditor,
+        (composer, ring): (ComposerEditor, Entity<ComposerRing>),
         shell: WeakEntity<ServerShell>,
         pane: Pane,
         window: &mut Window,
@@ -312,6 +318,7 @@ impl UploadTray {
         Self {
             models,
             composer,
+            ring,
             shell,
             pane,
             at: None,
@@ -384,6 +391,11 @@ impl UploadTray {
             .zip(UploadDesk::get(cx))
             .map(|(at, desk)| desk.actions.draft(at))
             .unwrap_or_default()
+    }
+
+    /// Whether files wait to go with the next message.
+    pub(crate) fn has_files(&self, cx: &App) -> bool {
+        !self.files(cx).is_empty()
     }
 
     /// Holds the session's unsent files against a policy that changed.
@@ -986,13 +998,22 @@ impl Render for UploadTray {
         let desk = UploadDesk::get(cx);
         let gate = gate(&self.models, at, cx);
         let attach = desk.is_some().then(|| self.attach_button(&gate, cx));
+        // Where the viewer may not post, the reason is all the box says.
+        let ring = (!self.composer.is_locked()).then(|| {
+            div()
+                .h(px(28.))
+                .mr(px(4.))
+                .flex()
+                .items_center()
+                .child(self.ring.clone())
+        });
         let emoji = (!self.composer.is_locked())
             .then(|| emoji_button(&self.shell, &self.composer, at.session, self.pane.emoji()));
         let buttons: Vec<_> = attach.into_iter().chain(emoji).collect();
         let room = match buttons.len() {
             0 => 0.,
             n => BUTTON * n as f32 + BUTTONS_MARGIN,
-        };
+        } + if ring.is_some() { RING_ROOM } else { 0. };
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let field = self
             .composer
@@ -1020,6 +1041,7 @@ impl Render for UploadTray {
                         .right(px(4.))
                         .bottom(px(5.))
                         .flex()
+                        .children(ring)
                         .children(buttons),
                 ),
             )

@@ -44,7 +44,7 @@ use owncord_transport::{
 };
 use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
-    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    VideoSettings, VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -64,6 +64,7 @@ use crate::unsent::{SavedDraft, UnsentStore};
 use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+use crate::voice_trust::{self, KeyChange, TrustedKey};
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
@@ -399,6 +400,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The DM calls being started, that have not rung yet.
+    calling: Mutex<std::collections::HashSet<(SessionId, ChannelId)>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The diagnostic event log; in memory and off until the app sets one.
@@ -531,6 +534,7 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            calling: Mutex::default(),
             peer_pins: Mutex::new(None),
             peer_volumes: Mutex::default(),
             events: Arc::clone(&events),
@@ -542,10 +546,11 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
-        let audio_settings = rt.spawn(follow_audio_settings(
+        let audio_settings = rt.spawn(follow_voice_settings(
             Arc::clone(&inner.engine),
             inner.settings.subscribe_voice(),
             inner.settings.subscribe_processing(),
+            inner.settings.subscribe_video(),
             inner.mic_watchers.subscribe(),
             root.clone(),
         ));
@@ -622,19 +627,21 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
     }
 }
 
-/// Hands the engine every change of the voice devices, the audio processing
-/// and whether the microphone is watched, so they apply in a running call.
-/// An engine starts with the default devices and processing; a new call
-/// brings its devices with it.
-async fn follow_audio_settings(
+/// Hands the engine every change of the voice devices, the audio processing,
+/// how video is sent and whether the microphone is watched, so they apply in
+/// a running call. An engine starts with the defaults of all of these; a new
+/// call brings its devices with it.
+async fn follow_voice_settings(
     engine: Arc<dyn VoiceEngine>,
     mut devices: watch::Receiver<DeviceSelection>,
     mut processing: watch::Receiver<AudioProcessing>,
+    mut video: watch::Receiver<VideoSettings>,
     mut mic_watchers: watch::Receiver<usize>,
     stop: CancellationToken,
 ) {
     let mut told_devices = DeviceSelection::default();
     let mut told_processing = AudioProcessing::default();
+    let mut told_video = VideoSettings::default();
     let mut told_watch = false;
     loop {
         let (d, p) = (
@@ -654,6 +661,13 @@ async fn follow_audio_settings(
                 Err(EngineBusy) => busy = true,
             }
         }
+        let v = *video.borrow_and_update();
+        if v != told_video {
+            match engine.submit(VoiceDirective::SetVideo(v)) {
+                Ok(()) => told_video = v,
+                Err(EngineBusy) => busy = true,
+            }
+        }
         // After the devices, so that it opens on the chosen one.
         let watched = *mic_watchers.borrow_and_update() > 0;
         if watched != told_watch {
@@ -669,6 +683,7 @@ async fn follow_audio_settings(
             () = stop.cancelled() => return,
             r = devices.changed() => if r.is_err() { return },
             r = processing.changed() => if r.is_err() { return },
+            r = video.changed() => if r.is_err() { return },
             r = mic_watchers.changed() => if r.is_err() { return },
             () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
         }
@@ -824,6 +839,12 @@ impl ClientHandle {
     /// UI thread.
     pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
         self.inner.engine.devices()
+    }
+
+    /// Opens or closes the microphone for push-to-talk, in this call and
+    /// later ones; a mute stays a mute. Takes effect at once. Any thread.
+    pub fn set_talk(&self, gate: owncord_voice_api::TalkGate) {
+        self.inner.engine.set_talk(gate);
     }
 
     /// Keeps the microphone open for its level until the result is dropped,
@@ -1179,6 +1200,13 @@ impl ClientHandle {
             .collect();
         all.sort_by_key(|(id, _)| *id);
         all
+    }
+
+    /// The joins of DM calls being started (see `calls`).
+    pub(crate) fn calling(
+        &self,
+    ) -> MutexGuard<'_, std::collections::HashSet<(SessionId, ChannelId)>> {
+        lock(&self.inner.calling)
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -2021,6 +2049,24 @@ impl ClientHandle {
             .command(SessionCommand::JumpToPresent { window })?)
     }
 
+    /// The reader saw `channel` up to `message` while scrolling through its
+    /// unread messages: it is read that far. Reaching the end needs no call,
+    /// the panes ([`navigate`](Self::navigate)) say so.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_seen(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: owncord_proto::MessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Seen { channel, message })?)
+    }
+
     /// Searches `session`'s server for messages: one page of hits. The
     /// request runs outside the session (no deltas); a session that ends
     /// meanwhile still answers.
@@ -2152,6 +2198,24 @@ impl ClientHandle {
         self.inner.voice.volumes_imported();
     }
 
+    /// Turns the camera on or off in the held call; nothing without one.
+    /// Every other call starts with it off.
+    pub fn set_voice_camera(&self, on: bool) {
+        self.inner.voice.set_camera(on);
+    }
+
+    /// Tells the server whose shared screens the user watches in the held
+    /// call; all of them each time. Every call starts with nobody.
+    pub fn set_voice_watching(&self, users: Vec<UserId>) {
+        self.inner.voice.set_watching(users);
+    }
+
+    /// Where the screen opens views on the cameras and shared screens of a
+    /// call, and on this computer's camera.
+    pub fn video(&self) -> owncord_voice_api::VideoViews {
+        self.inner.engine.video()
+    }
+
     /// Sets the playback volume of `user` on `session`'s server, for the
     /// held call and every later call on that server; a mute on this
     /// device ends with it.
@@ -2196,6 +2260,64 @@ impl ClientHandle {
     /// How this device plays `user` on `session`'s server.
     pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
         self.inner.voice.peer_sound(session, user)
+    }
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    pub fn trusted_keys(&self, session: SessionId, user: UserId) -> Option<Vec<TrustedKey>> {
+        voice_trust::trusted_keys(&*self.inner.voice.pins(session)?, user)
+    }
+
+    /// Trusts exactly `key` for `user`, whose safety number the user was
+    /// shown and compared. A call held on `session` uses it at once; the
+    /// future ends when the file is written.
+    pub fn confirm_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::confirm(&*pins, user, key),
+            None => KeyChange::Failed,
+        };
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// Forgets an older key of `user`; the one they use in the call now and
+    /// their only one stay ([`KeyChange::Kept`]). The future ends when the
+    /// file is written.
+    pub fn forget_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let in_call = self.inner.voice.key_in_call(session, user);
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
+            None => KeyChange::Failed,
+        };
+        // What is known here of the call can be behind the engine: when it
+        // was the key in use after all, the call takes it as a new one.
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// `change` once it is on disk.
+    fn pins_saved(&self, change: KeyChange) -> impl Future<Output = KeyChange> + Send + 'static {
+        let store = lock(&self.inner.peer_pins).clone();
+        async move {
+            match store.filter(|_| change == KeyChange::Done) {
+                Some(store) if store.flush().await.is_err() => KeyChange::NotSaved,
+                _ => change,
+            }
+        }
     }
 
     /// What the user has to be told about voice; `None` when taken before.

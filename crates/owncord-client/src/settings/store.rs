@@ -15,7 +15,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
-use owncord_voice_api::{AudioProcessing, DeviceId, DeviceSelection, PeerVolume, Sensitivity};
+use owncord_voice_api::{
+    AudioProcessing, CameraQuality, DeviceId, DeviceSelection, PeerVolume, Sensitivity,
+    VideoFormat, VideoSettings,
+};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
@@ -122,6 +125,7 @@ pub struct SettingsStore {
     groups: [watch::Sender<GroupValues>; SettingGroup::ALL.len()],
     voice: watch::Sender<DeviceSelection>,
     processing: watch::Sender<AudioProcessing>,
+    video: watch::Sender<VideoSettings>,
     network: watch::Sender<NetworkSettings>,
 }
 
@@ -167,6 +171,23 @@ fn processing_view(group: &GroupValues) -> AudioProcessing {
     }
 }
 
+fn video_view(group: &GroupValues) -> VideoSettings {
+    VideoSettings {
+        camera: match group.text(registry::CAMERA_QUALITY) {
+            "low" => CameraQuality::Low,
+            "high" => CameraQuality::High,
+            "source" => CameraQuality::Source,
+            _ => CameraQuality::Medium,
+        },
+        format: match group.text(registry::VIDEO_FORMAT) {
+            "vp8" => Some(VideoFormat::Vp8),
+            "h264" => Some(VideoFormat::H264),
+            "vp9" => Some(VideoFormat::Vp9),
+            _ => None,
+        },
+    }
+}
+
 fn network_view(group: &GroupValues) -> NetworkSettings {
     NetworkSettings {
         allow_plain_loopback: group.bool(registry::ALLOW_PLAIN_LOOPBACK),
@@ -189,12 +210,14 @@ impl SettingsStore {
         let groups = SettingGroup::ALL.map(|g| watch::Sender::new(state.group(g)));
         let voice = voice_view(&state.group(SettingGroup::Voice));
         let processing = processing_view(&state.group(SettingGroup::Voice));
+        let video = video_view(&state.group(SettingGroup::Voice));
         let network = network_view(&state.group(SettingGroup::Network));
         Self {
             state: Mutex::new(state),
             groups,
             voice: watch::Sender::new(voice),
             processing: watch::Sender::new(processing),
+            video: watch::Sender::new(video),
             network: watch::Sender::new(network),
         }
     }
@@ -212,6 +235,7 @@ impl SettingsStore {
                 SettingGroup::Voice => {
                     publish(&self.voice, voice_view(&values));
                     publish(&self.processing, processing_view(&values));
+                    publish(&self.video, video_view(&values));
                 }
                 SettingGroup::Network => publish(&self.network, network_view(&values)),
                 SettingGroup::Appearance
@@ -379,6 +403,13 @@ impl SettingsStore {
     #[must_use]
     pub fn subscribe_processing(&self) -> watch::Receiver<AudioProcessing> {
         self.processing.subscribe()
+    }
+
+    /// Follows how this user's video is sent (same rule as
+    /// [`Self::subscribe`] for `borrow()`).
+    #[must_use]
+    pub fn subscribe_video(&self) -> watch::Receiver<VideoSettings> {
+        self.video.subscribe()
     }
 
     /// Replaces the voice device selection (`None` follows the OS default).

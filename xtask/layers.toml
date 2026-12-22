@@ -84,6 +84,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "zbus*" = ["owncord-platform"]
 "interprocess" = ["owncord-platform"]
 "windows*" = ["owncord-platform"]
+"gstreamer*" = ["owncord-platform"]
 "libc" = ["owncord-platform"]
 "nix" = ["owncord-platform"]
 # Images: owncord-client only (D-18, IMG-1).

@@ -263,6 +263,82 @@ pub enum Key {
     MemberListToggle,
     /// "Direct".
     Direct,
+    /// "Accept" on a call that rings.
+    CallAccept,
+    /// "Decline" on a call that rings.
+    CallDecline,
+    /// `seconds`: how long it still rings.
+    CallIsCallingYou,
+    /// In a group; `name` calls, `seconds` as above.
+    CallGroupIsCalling,
+    /// "Calling {name}…".
+    CallCalling,
+    /// "Calling…".
+    CallCallingShort,
+    /// "Ringing stops after 30 seconds".
+    CallRingingHint,
+    /// "{name} declined the call".
+    CallDeclined,
+    /// "{name} declined".
+    CallDeclinedShort,
+    /// "{name} didn't answer".
+    CallNoAnswer,
+    /// "No answer".
+    CallNoAnswerShort,
+    /// "{name} is offline".
+    CallPeerOffline,
+    /// The user's own ring never went out.
+    CallNotRung,
+    /// "You're still in the call, so {name} can join later".
+    CallStillIn,
+    /// "Ring again".
+    CallRingAgain,
+    /// "Not in call".
+    CallNotIn,
+    /// "{name} left the call".
+    CallPeerLeft,
+    /// "{name} is calling…".
+    CallIsCalling,
+    /// "Voice call".
+    CallVoiceCall,
+    /// "Accept call".
+    CallAcceptLong,
+    /// "Decline call".
+    CallDeclineLong,
+    /// "{name} is in a call".
+    CallLiveOne,
+    /// "{count} people are in a call".
+    CallLiveMany,
+    /// "Join to talk".
+    CallJoinHint,
+    /// "Joining leaves {channel}".
+    CallSwitchHint,
+    /// "Join call".
+    CallJoin,
+    /// "Switch to this call".
+    CallSwitch,
+    /// "{name} is speaking".
+    CallSpeaking,
+    /// "Leave call".
+    CallLeave,
+    /// "Collapse".
+    CallFold,
+    /// "Expand".
+    CallUnfold,
+    /// "You".
+    CallYou,
+    /// "Resize call".
+    CallResize,
+    /// The button that calls a DM.
+    CallStart,
+    /// That button while the user is in the call.
+    CallRunning,
+    /// The key that accepts a call.
+    KeybindsAcceptCall,
+    /// The key that declines a call.
+    KeybindsDeclineCall,
+    /// When those keys work.
+    KeybindsCallNote,
     /// "Connected".
     Connected,
     /// "Connecting…".
@@ -501,6 +577,36 @@ pub enum Key {
     MemberListening,
     /// "In a voice channel" (the speaker icon's tooltip).
     MemberInVoice,
+    /// "MODERATION" (a person's menu in voice, UI-64).
+    ModeratorHeading,
+    /// "Server mute".
+    ModeratorMute,
+    /// "Server unmute".
+    ModeratorUnmute,
+    /// "Server deafen".
+    ModeratorDeafen,
+    /// "Server undeafen".
+    ModeratorUndeafen,
+    /// "Move to".
+    ModeratorMoveTo,
+    /// "Disconnect".
+    ModeratorDisconnect,
+    /// Why the lines are grey while the connection is won back.
+    ModeratorReconnecting,
+    /// Why the lines are grey without a connection.
+    ModeratorNotConnected,
+    /// The AFK channel's tooltip.
+    RoomAfkHint,
+    /// "Set a channel status" (voice channel without one, UI-65).
+    RoomStatusSet,
+    /// Its tooltip.
+    RoomStatusSetTip,
+    /// "{text} (set by {name})".
+    RoomStatusBy,
+    /// "Channel status" (the empty field).
+    RoomStatusPlaceholder,
+    /// What Enter and Escape do in the status field.
+    RoomStatusHint,
     /// "{name} is typing...".
     TypingOne,
     /// "{first} and {second} are typing...".
@@ -657,6 +763,8 @@ pub enum Key {
     AccessRoleColoursDesc,
     /// Accessibility settings.
     SettingPercent,
+    /// The push-to-talk key, as the desktop lists it.
+    PushToTalk,
     /// "Settings".
     Settings,
     /// "User" (settings breadcrumb).
@@ -1027,6 +1135,10 @@ pub enum Key {
     SettingsSoundMessage,
     /// The mention sound's tile.
     SettingsSoundMention,
+    /// The tile of a call that rings.
+    SettingsSoundRing,
+    /// The tile of the user's own call ringing at the others.
+    SettingsSoundRingback,
     /// The tile of joins, leaves and moves.
     SettingsSoundJoinLeave,
     /// The tile of mute and deafen.
@@ -1359,6 +1471,72 @@ pub enum Key {
     KeybindsEditLastNote,
     /// Keybinds row.
     KeybindsZoom,
+    /// Keybinds: voice keys.
+    VoiceKeysHeading,
+    /// Keybinds: voice keys.
+    VoiceKeysEverywhere,
+    /// Keybinds: voice keys.
+    VoiceKeysPortal,
+    /// Keybinds: voice keys.
+    VoiceKeysHereOnly,
+    /// Keybinds: voice keys.
+    VoiceKeysSetUp,
+    /// Keybinds: voice keys.
+    VoiceKeysSystem,
+    /// Keybinds: voice keys.
+    VoiceKeysWhere,
+    /// Keybinds: voice keys.
+    VoiceKeysUnnamed,
+    /// Keybinds: voice keys.
+    VoiceKeysRefused,
+    /// Keybinds: voice keys.
+    VoiceKeysCancelled,
+    /// Keybinds: voice keys.
+    VoiceKeysFailed,
+    /// Keybinds: voice keys.
+    VoiceKeyTalk,
+    /// Keybinds: voice keys.
+    VoiceKeyHeld,
+    /// Keybinds: voice keys.
+    VoiceKeyNotPressed,
+    /// Keybinds: voice keys.
+    VoiceKeyUnavailable,
+    /// Keybinds: voice keys.
+    VoiceKeyNotSet,
+    /// Keybinds: voice keys.
+    VoiceKeySetInDesktop,
+    /// Keybinds: voice keys.
+    VoiceKeyChange,
+    /// Keybinds: voice keys.
+    VoiceKeyClear,
+    /// Keybinds: voice keys.
+    VoiceKeyReset,
+    /// Keybinds: voice keys.
+    VoiceKeySet,
+    /// Keybinds: voice keys.
+    VoiceKeyPress,
+    /// Keybinds: voice keys.
+    VoiceKeyPressFunction,
+    /// Keybinds: voice keys.
+    VoiceKeyAsking,
+    /// Keybinds: voice keys.
+    VoiceKeyTaken,
+    /// Keybinds: voice keys.
+    VoiceKeyUsedBy,
+    /// Keybinds: voice keys.
+    VoiceKeyTalkOff,
+    /// Keybinds: voice keys.
+    VoiceKeyRelease,
+    /// Keybinds: voice keys.
+    VoiceKeyReleaseDesc,
+    /// Keybinds: voice keys.
+    VoiceKeyMs,
+    /// Keybinds: voice keys.
+    VoiceKeyDisconnect,
+    /// Keybinds: voice keys.
+    VoiceKeyDisconnectDesc,
+    /// Keybinds: voice keys.
+    KeybindsCommunication,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -1373,8 +1551,24 @@ pub enum Key {
     Undeafen,
     /// The mic button under a moderator's mute.
     MutedByModerator,
+    /// The mic button in the AFK channel.
+    MicAfkLocked,
+    /// The mic button while push-to-talk keeps the microphone closed.
+    MicWaitsForKey,
+    /// The toast in a call whose push-to-talk has no key that can be seen.
+    TalkNotWorking,
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator,
+    /// What opens the microphone: speaking or a key.
+    MicInputMode,
+    /// What the two input modes do.
+    MicInputModeDesc,
+    /// The input mode that opens the microphone on speech.
+    MicModeVoice,
+    /// Push-to-talk is on without a key.
+    MicModeNoKey,
+    /// Push-to-talk is on where no key can be seen.
+    MicModeUnseen,
     /// The microphone settings' first heading (UI-60).
     MicSensitivityHeading,
     /// When the microphone opens.
@@ -1475,6 +1669,130 @@ pub enum Key {
     QualityPoor,
     /// Call quality "Bad".
     QualityBad,
+    /// The voice panel's ping, which opens the connection card (UI-66).
+    LinkOpen,
+    /// The connection card's title.
+    LinkTitle,
+    /// After the big ping.
+    LinkPing,
+    /// The graph's left edge under a minute: `{count}`.
+    LinkSecondsAgo,
+    /// The graph's left edge from a minute on: `{count}`.
+    LinkMinutesAgo,
+    /// The graph's right edge.
+    LinkNow,
+    /// What this client sends.
+    LinkUpload,
+    /// What this client receives.
+    LinkDownload,
+    /// A direction that carries nothing now.
+    LinkIdle,
+    /// One packet so far.
+    LinkOnePacket,
+    /// Packets so far: `{count}`.
+    LinkPackets,
+    /// No packet so far.
+    LinkNoPackets,
+    /// Before the totals.
+    LinkSession,
+    /// The Room Info block's title (UI-66): `{name}`, in capitals.
+    RoomInfoTitle,
+    /// The row of how many people are in it.
+    RoomInfoUsers,
+    /// People in a channel with a limit: `{count}`, `{max}`.
+    RoomInfoUsersOf,
+    /// The row of the microphone's sound.
+    RoomInfoAudio,
+    /// The server's name for the least data.
+    RoomInfoAudioLow,
+    /// The server's name for the default sound.
+    RoomInfoAudioMedium,
+    /// The server's name for the best sound.
+    RoomInfoAudioHigh,
+    /// A bit rate: `{kbps}`.
+    RoomInfoKbps,
+    /// No sound setting came.
+    RoomInfoNotKnown,
+    /// The row of how the call is secured.
+    RoomInfoSecurity,
+    /// The call has no end-to-end encryption.
+    RoomInfoUnsecured,
+    /// People whose key is not trusted: `{count}`.
+    RoomInfoBlocked,
+    /// People with a new key: `{count}`.
+    RoomInfoNewKey,
+    /// The user's own shield (UI-67): `{number}`.
+    ShieldOwn,
+    /// The same key as before: `{number}`.
+    ShieldVerified,
+    /// The first key of somebody: `{number}`.
+    ShieldFirstSight,
+    /// A key not seen before: `{number}`.
+    ShieldChanged,
+    /// A key that waits for the user's trust.
+    ShieldBlocked,
+    /// No key, or one that does not check out.
+    ShieldUnverified,
+    /// The saved keys are not readable.
+    ShieldUnknown,
+    /// The dialog with a person's keys (UI-67): `{name}`.
+    TrustedKeysTitle,
+    /// Its explanation: `{name}`.
+    TrustedKeysHelp,
+    /// The key used in the call.
+    TrustedKeysInCall,
+    /// The key used in the call, not confirmed.
+    TrustedKeysInCallChanged,
+    /// A key not used in the call.
+    TrustedKeysOlder,
+    /// Confirms a key.
+    TrustedKeysConfirm,
+    /// Forgets a key.
+    TrustedKeysForget,
+    /// No keys: `{name}`.
+    TrustedKeysNone,
+    /// The keys could not be read.
+    TrustedKeysUnreadable,
+    /// Confirming failed.
+    TrustedKeysConfirmFailed,
+    /// Forgetting failed.
+    TrustedKeysForgetFailed,
+    /// A change to the keys is not on disk.
+    TrustedKeysNotSaved,
+    /// Closes the dialog.
+    TrustedKeysDone,
+    /// The warning about a blocked person.
+    IdentityTitle,
+    /// What it means.
+    IdentityHelp,
+    /// What trusting does.
+    IdentityNote,
+    /// The person's row.
+    IdentityPerson,
+    /// The new key's row.
+    IdentityNewKey,
+    /// Trusts the key.
+    IdentityTrust,
+    /// Trusting failed.
+    IdentityTrustFailed,
+    /// Somebody uses a new key: `{name}`.
+    VoicePeerKeyChanged,
+    /// The row of the connection's quality.
+    RoomInfoQuality,
+    /// Lost audio: `{percent}`.
+    RoomInfoLoss,
+    /// No quality yet.
+    RoomInfoNotMeasured,
+    /// The row of who shows what.
+    RoomInfoStreams,
+    /// Nobody shows anything.
+    RoomInfoNoStreams,
+    /// Somebody's screen: `{name}`.
+    RoomInfoScreen,
+    /// Somebody's camera: `{name}`.
+    RoomInfoCamera,
+    /// The user among the streams.
+    RoomInfoYou,
     /// A voice participant a moderator muted (UI-56).
     ParticipantMutedByModerator,
     /// A voice participant a moderator deafened.
@@ -1515,6 +1833,196 @@ pub enum Key {
     VoiceNotAvailable,
     /// "Unknown member": a voice participant the member list lacks.
     VoiceUnknownMember,
+    /// "Stage": one video large, the others small below it (UI-68).
+    CallStage,
+    /// "Grid".
+    CallGrid,
+    /// Why Stage cannot be used.
+    CallStageHint,
+    /// The edge between the call and its chat.
+    CallChatResize,
+    /// "Chat": the chat beside the call.
+    CallChat,
+    /// "View": the call view's menu.
+    CallView,
+    /// A View menu entry.
+    CallViewPeople,
+    /// A View menu entry.
+    CallViewSelf,
+    /// A View menu entry.
+    CallViewStrip,
+    /// Who shares a screen.
+    CallSharingOne,
+    /// Who shares a screen.
+    CallSharingMe,
+    /// Who shares a screen.
+    CallSharingMore,
+    /// "Deafen" under its button.
+    CallDeafen,
+    /// "Camera" under its button.
+    CallCamera,
+    /// The camera button while it is on.
+    CallCameraOff,
+    /// "Turn on camera".
+    CallCameraOn,
+    /// The user's own tile until its first picture.
+    CallCameraStarting,
+    /// The arrow on the camera button.
+    CallCameraPick,
+    /// The first entry of the camera list.
+    CallCameraDefault,
+    /// The camera list without a camera.
+    CallCameraNone,
+    /// "People" under its button.
+    CallPeople,
+    /// "Leave" under its button.
+    CallLeaveShort,
+    /// The call bar's middle: channel and people.
+    CallLine,
+    /// A shared screen that is not watched.
+    CallWatch,
+    /// A camera that does not play.
+    CallShowCamera,
+    /// Stops a stream.
+    CallStopWatching,
+    /// Stops somebody's camera.
+    CallStopCamera,
+    /// Pins a tile.
+    CallPin,
+    /// Unpins a tile.
+    CallUnpin,
+    /// A tile over the whole screen.
+    CallFullScreen,
+    /// Back from it.
+    CallExitFullScreen,
+    /// A tile menu entry.
+    CallMenuFullScreen,
+    /// A tile menu entry.
+    CallToStage,
+    /// A tile menu entry.
+    CallOffStage,
+    /// A tile's size.
+    CallSmall,
+    /// A tile's size.
+    CallMedium,
+    /// A tile's size.
+    CallLarge,
+    /// Opens the direct message with somebody.
+    CallMessage,
+    /// Hides the user's own tile.
+    CallHideSelf,
+    /// A video without the call's encryption.
+    CallRefused,
+    /// The call view of a call with nobody else.
+    CallAlone,
+    /// Shows a tile in a window of its own.
+    CallPopOut,
+    /// In place of a tile that is in a window of its own.
+    CallPoppedOut,
+    /// Brings that tile back.
+    CallBringBack,
+    /// Shows the whole call in a window of its own.
+    CallPopOutAll,
+    /// Brings the whole call back.
+    CallBringBackAll,
+    /// Keeps a pop-out window over the others.
+    CallKeepAbove,
+    /// No longer keeps it there.
+    CallKeepAboveOff,
+    /// Closes a pop-out window.
+    CallCloseWindow,
+    /// The title of a pop-out window, for the taskbar.
+    CallWindowTitle,
+    /// Why there is no camera.
+    CameraNoCamera,
+    /// Why there is no camera.
+    CameraDenied,
+    /// Why there is no camera.
+    CameraBusy,
+    /// Why there is no camera.
+    CameraUnsupported,
+    /// Why there is no camera.
+    CameraStopped,
+    /// Why there is no camera.
+    CameraFailed,
+    /// Why there is no camera.
+    CameraNotAllowed,
+    /// Why there is no camera.
+    CameraNotSent,
+    /// The preview until its first picture.
+    CameraOpening,
+    /// The channel shows as many videos as it takes.
+    CameraLimit,
+    /// The server did not take the camera.
+    CameraRefused,
+    /// Camera section of Voice & video.
+    CameraHeading,
+    /// The camera to use.
+    CameraDevice,
+    /// In the box of the preview while it is closed.
+    CameraOff,
+    /// Opens the preview.
+    CameraPreview,
+    /// Closes it.
+    CameraStopPreview,
+    /// Row.
+    CameraMirror,
+    /// Its note.
+    CameraMirrorDesc,
+    /// Row.
+    CameraQuality,
+    /// A camera quality.
+    CameraLow,
+    /// What it is.
+    CameraLowDesc,
+    /// A camera quality.
+    CameraMedium,
+    /// What it is.
+    CameraMediumDesc,
+    /// A camera quality.
+    CameraHigh,
+    /// What it is.
+    CameraHighDesc,
+    /// A camera quality.
+    CameraSource,
+    /// What it is.
+    CameraSourceDesc,
+    /// Row.
+    CameraAutoPlay,
+    /// Its note.
+    CameraAutoPlayDesc,
+    /// Row.
+    VideoFormat,
+    /// Its note.
+    VideoFormatDesc,
+    /// Row.
+    GraphicsCard,
+    /// Its note.
+    GraphicsCardDesc,
+    /// Its note: the picked card is not in this PC.
+    GraphicsCardMissing,
+    /// Its note: the app did not start on the picked card.
+    GraphicsCardFailed,
+    /// The system chooses.
+    GraphicsCardAuto,
+    /// A choice made by the app.
+    SettingAutomatic,
+    /// A video format.
+    VideoFormatVp8,
+    /// A video format.
+    VideoFormatH264,
+    /// A video format.
+    VideoFormatVp9,
+    /// Keybinds row.
+    KeybindsToggleCamera,
+    /// When it works.
+    KeybindsInCallNote,
+    /// Keybinds row.
+    KeybindsFullScreen,
+    /// When it works.
+    KeybindsFullScreenNote,
+    /// "LIVE": someone shares their screen.
+    Live,
     /// "Close".
     Close,
     /// "Dismiss notification" (a toast's close button).
@@ -1724,6 +2232,42 @@ pub enum Key {
     NoticeWebhookTagged,
     /// "Webhook": the byline of a webhook whose name is empty.
     NoticeWebhookUnknown,
+    /// "{name} is calling you": the notification of a call that rings.
+    NoticeCalling,
+    /// "Missed call from {name}": a notification, and a toast.
+    NoticeMissedCall,
+    /// A call from a group that a newer call replaced: `{name}`.
+    CallMissedGroup,
+    /// A call before the other person accepted the message request:
+    /// `{name}`.
+    CallNeedsAcceptance,
+    /// The notice above the composer of a DM whose request may wait.
+    DmWaiting,
+    /// Its second line.
+    DmWaitingCalls,
+    /// A call button's tooltip there.
+    DmWaitingCall,
+    /// A DM row's mark: it rings here.
+    DmMarkIncoming,
+    /// A DM row's mark: somebody is in its call.
+    DmMarkInCall,
+    /// The call button on a person's row.
+    DmPeopleCall,
+    /// The person of [`Self::CallNeedsAcceptance`] when their name is
+    /// unknown.
+    CallOtherPerson,
+    /// A voice room is close to the server's limit: `{name}`, `{users}`,
+    /// `{limit}`.
+    VoiceRoomNearLimit,
+    /// A voice room is large and the server has no limit: `{name}`,
+    /// `{users}`, `{measured}`.
+    VoiceRoomNoLimit,
+    /// A voice room whose name is unknown.
+    VoiceRoomUnnamed,
+    /// A moderator's action or a status line the server refused.
+    VoiceActionForbidden,
+    /// A moderator's action or a status line that did not go through.
+    VoiceActionFailed,
     /// "Open" (the click action of a notification).
     NoticeOpen,
     /// "Back to sign in" (code step, UI-02).
@@ -1736,6 +2280,12 @@ pub enum Key {
     MentionDeletedRole,
     /// "Copy" on a code block.
     CodeCopy,
+    /// "Copied!" on a code block, just after the click.
+    CodeCopied,
+    /// "Go to {channel}": the tooltip of a channel mention.
+    ChannelGoTo,
+    /// "Jump to message in {channel}": the tooltip of a pasted message link.
+    MessageJumpIn,
     /// "{channel} › Jump": a pasted message link.
     MessageLinkJump,
     /// "now" (`<t:..:R>`).
@@ -2076,6 +2626,28 @@ pub enum Key {
     TagImportedTitle,
     /// Drops the message that was not sent.
     SendDelete,
+    /// The label on the line above the first unread message (UI-51).
+    NewLine,
+    /// The unread bar: "{count} new messages since {time}".
+    UnreadSince,
+    /// The same, for one message: "1 new message since {time}".
+    UnreadSinceOne,
+    /// The unread bar with more than the server counts.
+    UnreadMany,
+    /// The unread bar's button.
+    UnreadMarkRead,
+    /// The line over a message box whose text is too long.
+    ComposerTooLong,
+    /// The same, by one character.
+    ComposerTooLongOne,
+    /// The message box ring's tooltip near the length limit.
+    ComposerRoom,
+    /// The message box ring's tooltip while slow mode counts down.
+    ComposerSlowMode,
+    /// The round button back to the newest message.
+    ToNewest,
+    /// The pill over old history.
+    JumpToPresent,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -2238,6 +2810,18 @@ pub enum Key {
     MenuChannel,
     /// The channel menu's entry that reads the channel.
     MenuMarkRead,
+    /// The channel menu's entry that pins the channel in the sidebar.
+    MenuPinToTop,
+    /// The channel menu's entry that takes it out of the pinned group.
+    MenuUnpinFromTop,
+    /// A channel pin the server did not take.
+    ChannelPinFailed,
+    /// A channel unpin the server did not take.
+    ChannelUnpinFailed,
+    /// The pin list is full, for a channel.
+    ChannelPinFull,
+    /// The sidebar's heading over the pinned channels.
+    PinnedGroup,
     /// The channel menu's entry that opens the mute lengths.
     MenuMute,
     /// The channel menu's entry that ends a mute.
@@ -2290,6 +2874,14 @@ pub enum Key {
     DeletePreview,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
+    /// The composer's placeholder in a group, "Message {name}".
+    ComposerPlaceholderGroup,
+    /// Over the message box: the client has too much waiting to take more.
+    ComposerBusy,
+    /// Over the message box: its server is signed out.
+    ComposerNoSession,
+    /// "Message {channel}": a voice channel's chat.
+    ComposerPlaceholderVoice,
     /// The second line of a DM tab while someone types.
     DmTyping,
     /// The Direct panel with no conversation.
@@ -2382,6 +2974,40 @@ pub enum Key {
     GroupIcon,
     /// "{author} removed the group icon".
     GroupIconRemoved,
+    /// "{name} started a call".
+    CallRowLive,
+    /// "Join": the button on a running call's row.
+    CallRowJoin,
+    /// "{name} started a call that lasted a few seconds".
+    CallRowSeconds,
+    /// "{name} started a call that lasted 1 minute".
+    CallRowMinute,
+    /// "{name} started a call that lasted {count} minutes".
+    CallRowMinutes,
+    /// "You missed a call from {name} that lasted a few seconds".
+    CallRowMissedSeconds,
+    /// "You missed a call from {name} that lasted 1 minute".
+    CallRowMissedMinute,
+    /// "You missed a call from {name} that lasted {count} minutes".
+    CallRowMissedMinutes,
+    /// A welcome row's greetings, one per row by its id.
+    Welcome0,
+    /// The second greeting.
+    Welcome1,
+    /// The third greeting.
+    Welcome2,
+    /// The fourth greeting.
+    Welcome3,
+    /// The fifth greeting.
+    Welcome4,
+    /// A welcome row's button.
+    Wave,
+    /// The button once the viewer waved.
+    Waved,
+    /// History that could not be read.
+    MessagesLoadFailed,
+    /// Reads it again.
+    MessagesRetry,
     /// Above a group's messages, "{n} members: {names}".
     DmHeadingMembers,
     /// The member panel's accessible name: "Group members".
@@ -2774,6 +3400,44 @@ fn english(key: Key) -> &'static str {
         Key::SuggestKeys => "Tab completes \u{b7} Enter searches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
+        Key::CallAccept => "Accept",
+        Key::CallDecline => "Decline",
+        Key::CallIsCallingYou => "is calling you · {seconds} s",
+        Key::CallGroupIsCalling => "{name} is calling · {seconds} s",
+        Key::CallCalling => "Calling {name}…",
+        Key::CallCallingShort => "Calling…",
+        Key::CallRingingHint => "Ringing stops after 30 seconds.",
+        Key::CallDeclined => "{name} declined the call",
+        Key::CallDeclinedShort => "{name} declined",
+        Key::CallNoAnswer => "{name} didn't answer",
+        Key::CallNoAnswerShort => "No answer",
+        Key::CallPeerOffline => "{name} is offline",
+        Key::CallNotRung => "Your call did not go out",
+        Key::CallStillIn => "You're still in the call, so {name} can join later.",
+        Key::CallRingAgain => "Ring again",
+        Key::CallNotIn => "Not in call",
+        Key::CallPeerLeft => "{name} left the call",
+        Key::CallIsCalling => "{name} is calling…",
+        Key::CallVoiceCall => "Voice call",
+        Key::CallAcceptLong => "Accept call",
+        Key::CallDeclineLong => "Decline call",
+        Key::CallLiveOne => "{name} is in a call",
+        Key::CallLiveMany => "{count} people are in a call",
+        Key::CallJoinHint => "Join to talk.",
+        Key::CallSwitchHint => "Joining leaves {channel}.",
+        Key::CallJoin => "Join call",
+        Key::CallSwitch => "Switch to this call",
+        Key::CallSpeaking => "{name} is speaking",
+        Key::CallLeave => "Leave call",
+        Key::CallFold => "Collapse",
+        Key::CallUnfold => "Expand",
+        Key::CallYou => "You",
+        Key::CallResize => "Resize call",
+        Key::CallStart => "Call",
+        Key::CallRunning => "In this call",
+        Key::KeybindsAcceptCall => "Accept incoming call",
+        Key::KeybindsDeclineCall => "Decline incoming call",
+        Key::KeybindsCallNote => "While a call rings and OwnCord is in front.",
         Key::Connected => "Connected",
         Key::Connecting => "Connecting…",
         Key::Reconnecting => "Reconnecting…",
@@ -2907,6 +3571,21 @@ fn english(key: Key) -> &'static str {
         Key::MemberPlaying => "Playing {game}",
         Key::MemberListening => "Listening to {song}",
         Key::MemberInVoice => "In a voice channel",
+        Key::ModeratorHeading => "MODERATION",
+        Key::ModeratorMute => "Server mute",
+        Key::ModeratorUnmute => "Server unmute",
+        Key::ModeratorDeafen => "Server deafen",
+        Key::ModeratorUndeafen => "Server undeafen",
+        Key::ModeratorMoveTo => "Move to",
+        Key::ModeratorDisconnect => "Disconnect",
+        Key::ModeratorReconnecting => "Reconnecting. These work again once you are connected.",
+        Key::ModeratorNotConnected => "Not connected. These need a connection to the server.",
+        Key::RoomAfkHint => "AFK channel: people who are idle are moved here and can only listen",
+        Key::RoomStatusSet => "Set a channel status",
+        Key::RoomStatusSetTip => "Set a status everyone sees under this channel",
+        Key::RoomStatusBy => "{text} (set by {name})",
+        Key::RoomStatusPlaceholder => "Channel status",
+        Key::RoomStatusHint => "Enter to save, Esc to cancel. Leave it empty to clear.",
         Key::TypingOne => "{name} is typing...",
         Key::TypingTwo => "{first} and {second} are typing...",
         Key::TypingThree => "{first}, {second}, and {third} are typing...",
@@ -2999,6 +3678,7 @@ fn english(key: Key) -> &'static str {
         Key::AccessRoleColours => "Role colours",
         Key::AccessRoleColoursDesc => "Shows names in the colour of their role",
         Key::SettingPercent => "{value} %",
+        Key::PushToTalk => "Push to Talk",
         Key::Settings => "Settings",
         Key::SettingsCrumbUser => "User",
         Key::SettingsCrumbApp => "App",
@@ -3250,6 +3930,8 @@ fn english(key: Key) -> &'static str {
         Key::SettingsSoundTilesDesc => "Click to turn one on or off, the arrow plays it",
         Key::SettingsSoundMessage => "Messages",
         Key::SettingsSoundMention => "Mentions",
+        Key::SettingsSoundRing => "Someone calls you",
+        Key::SettingsSoundRingback => "Calling someone",
         Key::SettingsSoundJoinLeave => "Join and leave",
         Key::SettingsSoundMuteDeafen => "Mute and deafen",
         Key::SettingsSoundConnection => "Connection",
@@ -3452,14 +4134,75 @@ fn english(key: Key) -> &'static str {
         Key::KeybindsEditLast => "Edit last message",
         Key::KeybindsZoom => "Zoom in / out / reset",
         Key::KeybindsEditLastNote => "In an empty message box.",
+        Key::VoiceKeysHeading => "Voice keys",
+        Key::VoiceKeysEverywhere => {
+            "These also work while another app is in front. Press a key to test it."
+        }
+        Key::VoiceKeysPortal => {
+            "Your desktop manages these keys. They work while another app is in front too, but your desktop keeps them for OwnCord, so choose keys you do not need elsewhere. Press a key to test it."
+        }
+        Key::VoiceKeysHereOnly => {
+            "Mute and deafen work while OwnCord is in front. This desktop gives an app no keys while another one is in front, so push to talk cannot work here."
+        }
+        Key::VoiceKeysSetUp => "Set up global keys",
+        Key::VoiceKeysSystem => "Change in system settings",
+        Key::VoiceKeysWhere => {
+            "To change these keys, open the shortcut settings of your desktop: GNOME Settings > Keyboard > Shortcuts, or KDE System Settings > Shortcuts."
+        }
+        Key::VoiceKeysUnnamed => {
+            "Your desktop knows these keys but does not say which they are. Assign them in its own settings: push-to-talk, toggle-mute and toggle-deafen."
+        }
+        Key::VoiceKeysRefused => {
+            "Your desktop refused global keys for OwnCord. Restart OwnCord. If it keeps happening, check that xdg-desktop-portal is running."
+        }
+        Key::VoiceKeysCancelled => "Cancelled. No key was changed.",
+        Key::VoiceKeysFailed => "Your desktop could not set up global keys. Try again.",
+        Key::VoiceKeyTalk => "Push to talk",
+        Key::VoiceKeyHeld => "Held now",
+        Key::VoiceKeyNotPressed => "Not pressed",
+        Key::VoiceKeyUnavailable => "Not possible here",
+        Key::VoiceKeyNotSet => "Not set",
+        Key::VoiceKeySetInDesktop => "Set in your desktop",
+        Key::VoiceKeyChange => "Change",
+        Key::VoiceKeyClear => "Clear",
+        Key::VoiceKeyReset => "Reset",
+        Key::VoiceKeySet => "Set",
+        Key::VoiceKeyPress => "Press a key...",
+        Key::VoiceKeyPressFunction => "Press F1 to F24...",
+        Key::VoiceKeyAsking => "Waiting for your desktop...",
+        Key::VoiceKeyTaken => "That combination is already used by another shortcut.",
+        Key::VoiceKeyUsedBy => "That key is already used by {action}.",
+        Key::VoiceKeyTalkOff => {
+            "Push to talk is off, so its key does nothing. Turn it on in Voice & video under Input mode."
+        }
+        Key::VoiceKeyRelease => "Keep talking after release",
+        Key::VoiceKeyReleaseDesc => "So the end of your sentence is not cut off",
+        Key::VoiceKeyMs => "{ms} ms",
+        Key::VoiceKeyDisconnect => "Disconnect from voice",
+        Key::VoiceKeyDisconnectDesc => "Ctrl + Shift with this key, while OwnCord is in front.",
+        Key::KeybindsCommunication => "Communication",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",
         Key::SettingsAboutLicence => "Licence",
         Key::SettingsAboutLicenceValue => "AGPL-3.0",
         Key::Unmute => "Unmute",
         Key::Undeafen => "Undeafen",
+        Key::MicAfkLocked => "You can't speak in the AFK channel",
+        Key::MicWaitsForKey => "Push to talk: hold your key to talk",
+        Key::TalkNotWorking => {
+            "Push to talk is not working, so your microphone opens when you speak. Look under Keybinds."
+        }
         Key::MutedByModerator => "You were muted by a moderator",
         Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::MicInputMode => "Input mode",
+        Key::MicInputModeDesc => "Send when you speak, or only while you hold a key",
+        Key::MicModeVoice => "Voice activity",
+        Key::MicModeNoKey => {
+            "Push to talk has no key yet, so your microphone still opens when you speak. Pick a key under Keybinds."
+        }
+        Key::MicModeUnseen => {
+            "Push to talk cannot see your key on this desktop now, so your microphone still opens when you speak. Look under Keybinds."
+        }
         Key::MicSensitivityHeading => "Input sensitivity",
         Key::MicSensitivity => "Sensitivity",
         Key::MicSensitivityDesc => "Automatic learns your room, Manual uses the handle",
@@ -3492,6 +4235,92 @@ fn english(key: Key) -> &'static str {
         Key::VoiceChannelUnnamed => "another voice channel",
         Key::VoiceJoinNoAnswer => "Could not join voice: the server did not answer. Try again.",
         Key::CallPingQuality => "Ping {ms} ms. Quality: {quality}",
+        Key::LinkOpen => "Connection details",
+        Key::LinkTitle => "Connection",
+        Key::LinkPing => "ms ping",
+        Key::LinkSecondsAgo => "{count} s ago",
+        Key::LinkMinutesAgo => "{count} min ago",
+        Key::LinkNow => "now",
+        Key::LinkUpload => "Upload",
+        Key::LinkDownload => "Download",
+        Key::LinkIdle => "Idle",
+        Key::LinkOnePacket => "1 packet",
+        Key::LinkPackets => "{count} packets",
+        Key::LinkNoPackets => "no packets",
+        Key::LinkSession => "This session",
+        Key::RoomInfoTitle => "INFO \u{b7} {name}",
+        Key::RoomInfoUsers => "Users",
+        Key::RoomInfoUsersOf => "{count} / {max}",
+        Key::RoomInfoAudio => "Audio",
+        Key::RoomInfoAudioLow => "Low",
+        Key::RoomInfoAudioMedium => "Medium",
+        Key::RoomInfoAudioHigh => "High",
+        Key::RoomInfoKbps => "{kbps} kbps",
+        Key::RoomInfoNotKnown => "Not known",
+        Key::RoomInfoSecurity => "Security",
+        Key::RoomInfoUnsecured => "Unsecured",
+        Key::RoomInfoBlocked => "Blocked ({count})",
+        Key::RoomInfoNewKey => "New key ({count})",
+        Key::ShieldOwn => {
+            "Your safety number: {number} · Compare it with the number they see for you"
+        }
+        Key::ShieldVerified => {
+            "Same key as before · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldFirstSight => {
+            "First key seen for them, now saved · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldChanged => {
+            "Key changed, not yet confirmed · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldBlocked => "Blocked: this key is new and not trusted yet. Click to review",
+        Key::ShieldUnverified => {
+            "Blocked: this participant's key is missing or its signature is invalid"
+        }
+        Key::ShieldUnknown => {
+            "Could not check this participant's identity: the saved keys can't be read, so they are blocked until that works again"
+        }
+        Key::TrustedKeysTitle => "Keys you trust for {name}",
+        Key::TrustedKeysHelp => {
+            "Compare the number with what {name} sees for themselves, in person or by phone."
+        }
+        Key::TrustedKeysInCall => "In this call",
+        Key::TrustedKeysInCallChanged => "In this call · changed, not confirmed",
+        Key::TrustedKeysOlder => "Older key",
+        Key::TrustedKeysConfirm => "Confirm",
+        Key::TrustedKeysForget => "Forget",
+        Key::TrustedKeysNone => "No saved keys for {name} yet.",
+        Key::TrustedKeysUnreadable => "Couldn't read the saved keys. Try again.",
+        Key::TrustedKeysConfirmFailed => "Couldn't confirm that key. Try again.",
+        Key::TrustedKeysForgetFailed => "Couldn't forget that key. Try again.",
+        Key::TrustedKeysNotSaved => {
+            "Your change to the keys works now, but it couldn't be saved. After a restart you are asked again."
+        }
+        Key::TrustedKeysDone => "Done",
+        Key::IdentityTitle => "Identity not verified",
+        Key::IdentityHelp => {
+            "This participant is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it."
+        }
+        Key::IdentityNote => {
+            "Trusting adds this key and forgets the oldest one. You can forget other keys from their shield."
+        }
+        Key::IdentityPerson => "Participant",
+        Key::IdentityNewKey => "New key",
+        Key::IdentityTrust => "Trust this key",
+        Key::IdentityTrustFailed => {
+            "Couldn't save the new security key, so the participant stays blocked. Try again."
+        }
+        Key::VoicePeerKeyChanged => {
+            "{name} is using a key you haven't seen before. The call continues. If you didn't expect this, compare safety numbers with them."
+        }
+        Key::RoomInfoQuality => "Quality",
+        Key::RoomInfoLoss => "{percent}% loss",
+        Key::RoomInfoNotMeasured => "Not measured",
+        Key::RoomInfoStreams => "Streams",
+        Key::RoomInfoNoStreams => "None",
+        Key::RoomInfoScreen => "{name} \u{b7} screen",
+        Key::RoomInfoCamera => "{name} \u{b7} camera",
+        Key::RoomInfoYou => "You",
         Key::QualityGood => "Good",
         Key::QualityFair => "Fair",
         Key::QualityPoor => "Poor",
@@ -3534,6 +4363,107 @@ fn english(key: Key) -> &'static str {
         Key::VoiceLeave => "Disconnect",
         Key::VoiceNotAvailable => "Not available yet",
         Key::VoiceUnknownMember => "Unknown member",
+        Key::CallStage => "Stage",
+        Key::CallGrid => "Grid",
+        Key::CallStageHint => "Watch a stream or show your camera to use Stage",
+        Key::CallChatResize => "Drag to resize the chat",
+        Key::CallChat => "Chat",
+        Key::CallView => "View",
+        Key::CallViewPeople => "Show people without video",
+        Key::CallViewSelf => "Show my camera",
+        Key::CallViewStrip => "Show the people strip",
+        Key::CallSharingOne => "{name} is sharing their screen",
+        Key::CallSharingMe => "You are sharing your screen",
+        Key::CallSharingMore => "{name} and {count} more are sharing",
+        Key::CallDeafen => "Deafen",
+        Key::CallCamera => "Camera",
+        Key::CallCameraOff => "Turn off camera",
+        Key::CallCameraOn => "Turn on camera",
+        Key::CallCameraStarting => "Turning on your camera\u{2026}",
+        Key::CallCameraPick => "Choose a camera",
+        Key::CallCameraDefault => "Default camera",
+        Key::CallCameraNone => "No camera found",
+        Key::CallPeople => "People",
+        Key::CallLeaveShort => "Leave",
+        Key::CallLine => "{channel} \u{00b7} {count} in call",
+        Key::CallWatch => "Watch stream",
+        Key::CallShowCamera => "Show camera",
+        Key::CallStopWatching => "Stop watching",
+        Key::CallStopCamera => "Hide camera",
+        Key::CallPin => "Pin",
+        Key::CallUnpin => "Unpin",
+        Key::CallFullScreen => "Full screen (F)",
+        Key::CallExitFullScreen => "Exit full screen (F)",
+        Key::CallMenuFullScreen => "Full screen",
+        Key::CallToStage => "Put on stage",
+        Key::CallOffStage => "Take off stage",
+        Key::CallSmall => "Small",
+        Key::CallMedium => "Medium",
+        Key::CallLarge => "Large",
+        Key::CallMessage => "Message",
+        Key::CallHideSelf => "Hide my camera",
+        Key::CallRefused => "This video is not encrypted, so OwnCord does not show it",
+        Key::CallAlone => "You are the only one here",
+        Key::CallPopOut => "Pop out",
+        Key::CallPoppedOut => "Playing in a pop-out window",
+        Key::CallBringBack => "Bring back",
+        Key::CallPopOutAll => "Pop out call",
+        Key::CallBringBackAll => "Bring the call back",
+        Key::CallKeepAbove => "Keep on top",
+        Key::CallKeepAboveOff => "No longer keep on top",
+        Key::CallCloseWindow => "Close",
+        Key::CallWindowTitle => "{name} \u{2014} OwnCord",
+        Key::CameraNoCamera => "No camera is connected",
+        Key::CameraDenied => {
+            "Your system keeps OwnCord from the camera. Allow it in the privacy settings."
+        }
+        Key::CameraBusy => "Another app is using the camera",
+        Key::CameraUnsupported => "Parts your system needs for the camera are not installed",
+        Key::CameraStopped => "The camera was unplugged or stopped",
+        Key::CameraFailed => "The camera could not be opened",
+        Key::CameraNotAllowed => "You may not show your camera in this channel",
+        Key::CameraNotSent => "The camera could not be sent to the call",
+        Key::CameraOpening => "Opening the camera\u{2026}",
+        Key::CameraLimit => "This channel has reached its video limit",
+        Key::CameraRefused => "The server did not turn your camera on",
+        Key::CameraHeading => "Camera",
+        Key::CameraDevice => "Video device",
+        Key::CameraOff => "Camera off",
+        Key::CameraPreview => "Preview camera",
+        Key::CameraStopPreview => "Stop preview",
+        Key::CameraMirror => "Mirror my camera preview",
+        Key::CameraMirrorDesc => "Only your own view; others see you as you are",
+        Key::CameraQuality => "Camera quality",
+        Key::CameraLow => "Low",
+        Key::CameraLowDesc => "Low is 360p",
+        Key::CameraMedium => "Medium",
+        Key::CameraMediumDesc => "Medium is 720p",
+        Key::CameraHigh => "High",
+        Key::CameraHighDesc => "High is 1080p",
+        Key::CameraSource => "Source",
+        Key::CameraSourceDesc => "Source is what the camera gives, up to 4K",
+        Key::CameraAutoPlay => "Automatically play cameras",
+        Key::CameraAutoPlayDesc => "Off: each camera waits for a click",
+        Key::VideoFormat => "Video format",
+        Key::VideoFormatDesc => {
+            "How your video is packed for the call. Automatic suits most computers"
+        }
+        Key::GraphicsCard => "Graphics card for video",
+        Key::GraphicsCardDesc => "Restart OwnCord to apply",
+        Key::GraphicsCardMissing => "The card you picked is not in this PC, so Auto is used",
+        Key::GraphicsCardFailed => {
+            "OwnCord did not start on the card you picked, so it is back on Auto"
+        }
+        Key::GraphicsCardAuto => "Auto",
+        Key::SettingAutomatic => "Automatic",
+        Key::VideoFormatVp8 => "VP8",
+        Key::VideoFormatH264 => "H.264",
+        Key::VideoFormatVp9 => "VP9",
+        Key::KeybindsToggleCamera => "Turn camera on / off",
+        Key::KeybindsInCallNote => "In a call.",
+        Key::KeybindsFullScreen => "Full screen",
+        Key::KeybindsFullScreenNote => "For the video under the pointer or on the stage.",
+        Key::Live => "LIVE",
         Key::Close => "Close",
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
@@ -3639,12 +4569,35 @@ fn english(key: Key) -> &'static str {
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
+        Key::NoticeCalling => "{name} is calling you",
+        Key::NoticeMissedCall => "Missed call from {name}",
+        Key::CallMissedGroup => "Missed call in {name}",
+        Key::DmWaiting => "Waiting for {name} to accept your message request.",
+        Key::DmWaitingCalls => "Calls work once they accept.",
+        Key::DmWaitingCall => "{action} ({name} may not have accepted your request yet)",
+        Key::DmMarkIncoming => "Incoming call…",
+        Key::DmMarkInCall => "In call",
+        Key::DmPeopleCall => "Call {name}",
+        Key::CallNeedsAcceptance => "Calls work once {name} accepts your message request",
+        Key::CallOtherPerson => "the other person",
+        Key::VoiceRoomNearLimit => {
+            "{name} has {users} people in voice. Its limit is {limit}; you can change it in the admin panel."
+        }
+        Key::VoiceRoomNoLimit => {
+            "{name} has {users} people in voice. Rooms above {measured} were not tested on a small server."
+        }
+        Key::VoiceRoomUnnamed => "A voice room",
+        Key::VoiceActionForbidden => "You don't have permission to do that",
+        Key::VoiceActionFailed => "That did not work. Try again.",
         Key::NoticeOpen => "Open",
         Key::TotpBack => "Back to sign in",
         Key::CertCopy => "Copy",
         Key::MentionUnknownUser => "@unknown-user",
         Key::MentionDeletedRole => "@deleted-role",
         Key::CodeCopy => "Copy",
+        Key::CodeCopied => "Copied!",
+        Key::ChannelGoTo => "Go to {channel}",
+        Key::MessageJumpIn => "Jump to message in {channel}",
         Key::MessageLinkJump => "{channel} › Jump",
         Key::RelNow => "now",
         Key::RelIn => "in {amount}",
@@ -3812,6 +4765,17 @@ fn english(key: Key) -> &'static str {
         Key::TagImported => "IMPORTED",
         Key::TagImportedTitle => "Imported from Discord",
         Key::SendDelete => "Delete",
+        Key::NewLine => "NEW",
+        Key::UnreadSince => "{count} new messages since {time}",
+        Key::UnreadSinceOne => "{count} new message since {time}",
+        Key::UnreadMany => "{count} new messages",
+        Key::UnreadMarkRead => "Mark as read",
+        Key::ComposerTooLong => "{count} characters too long.",
+        Key::ComposerTooLongOne => "1 character too long.",
+        Key::ComposerRoom => "{count} characters left",
+        Key::ComposerSlowMode => "Slow mode is on: one message every {seconds}s",
+        Key::ToNewest => "Scroll to bottom",
+        Key::JumpToPresent => "Jump to Present",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",
@@ -3931,6 +4895,12 @@ fn english(key: Key) -> &'static str {
         Key::MenuKeyDelete => "Del",
         Key::MenuChannel => "Channel",
         Key::MenuMarkRead => "Mark as Read",
+        Key::MenuPinToTop => "Pin to Top",
+        Key::MenuUnpinFromTop => "Unpin",
+        Key::ChannelPinFailed => "Could not pin that channel",
+        Key::ChannelUnpinFailed => "Could not unpin that channel",
+        Key::ChannelPinFull => "You can't pin more channels. Unpin one first.",
+        Key::PinnedGroup => "Pinned",
         Key::MenuMute => "Mute Channel",
         Key::MenuUnmute => "Unmute Channel",
         Key::MenuMuteMinutes => "For {count} Minutes",
@@ -3957,6 +4927,10 @@ fn english(key: Key) -> &'static str {
         Key::ReplyCancel => "Cancel reply",
         Key::DeletePreview => "{author}: {text}",
         Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::ComposerPlaceholderGroup => "Message {name}",
+        Key::ComposerBusy => "You're sending too fast. Try again in a moment.",
+        Key::ComposerNoSession => "Not sent: you are not signed in to this server.",
+        Key::ComposerPlaceholderVoice => "Message {channel}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
         Key::DmFind => "Find a conversation",
@@ -4003,6 +4977,23 @@ fn english(key: Key) -> &'static str {
         Key::GroupRenameCleared => "{author} removed the group name",
         Key::GroupIcon => "{author} changed the group icon",
         Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::CallRowLive => "{name} started a call",
+        Key::CallRowJoin => "Join",
+        Key::CallRowSeconds => "{name} started a call that lasted a few seconds",
+        Key::CallRowMinute => "{name} started a call that lasted 1 minute",
+        Key::CallRowMinutes => "{name} started a call that lasted {count} minutes",
+        Key::CallRowMissedSeconds => "You missed a call from {name} that lasted a few seconds",
+        Key::CallRowMissedMinute => "You missed a call from {name} that lasted 1 minute",
+        Key::CallRowMissedMinutes => "You missed a call from {name} that lasted {count} minutes",
+        Key::Welcome0 => "{name} just joined. Say hi!",
+        Key::Welcome1 => "Welcome, {name}. We hope you brought snacks.",
+        Key::Welcome2 => "{name} just showed up.",
+        Key::Welcome3 => "Everyone welcome {name}!",
+        Key::Welcome4 => "Glad you're here, {name}.",
+        Key::Wave => "👋 Wave to say hi!",
+        Key::Waved => "👋 Waved",
+        Key::MessagesLoadFailed => "Couldn't load messages",
+        Key::MessagesRetry => "Retry",
         Key::DmHeadingMembers => "{n} members: {names}",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",

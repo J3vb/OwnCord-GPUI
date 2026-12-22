@@ -75,8 +75,11 @@ pub struct MessageRowView {
     time: SharedString,
     starts_group: bool,
     day: Option<SharedString>,
+    new_line: bool,
     tag: Option<AuthorTag>,
+    highlight: bool,
     detail: Option<(ElementId, SharedString)>,
+    author_tip: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
     toolbar: Option<HoverSlot>,
@@ -100,8 +103,11 @@ impl MessageRowView {
             time,
             starts_group,
             day: None,
+            new_line: false,
             tag: None,
+            highlight: false,
             detail: None,
+            author_tip: None,
             reply: None,
             footer: None,
             toolbar: None,
@@ -157,9 +163,29 @@ impl MessageRowView {
         self
     }
 
+    /// The NEW line above the row (UI-51), under the day divider; the row
+    /// then starts a group.
+    pub fn new_line(mut self, on: bool) -> Self {
+        self.new_line = on;
+        self
+    }
+
     /// The label beside the author's name.
     pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// The row mentions the reader: it is tinted, with a bar at its left.
+    pub fn highlight(mut self, on: bool) -> Self {
+        self.highlight = on;
+        self
+    }
+
+    /// What hovering the author's name says (their username).
+    #[must_use]
+    pub fn author_tip(mut self, id: impl Into<ElementId>, tip: UserText) -> Self {
+        self.author_tip = Some((id.into(), tip.0));
         self
     }
 
@@ -221,6 +247,51 @@ pub fn day_divider(
                 .child(label),
         )
         .child(line())
+}
+
+/// The line above the first message the reader has not seen (UI-51).
+pub fn new_divider(t: &ThemeTokens) -> impl IntoElement {
+    let c = t.colors;
+    let line = || div().flex_1().h(px(1.)).bg(c.red);
+    div()
+        .debug_selector(|| "new-line".into())
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .pt(t.space.s2)
+        .ml(t.space.s4)
+        .mr(t.layout.message_content_right)
+        .child(line())
+        .child(
+            div()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(t.radius.sm)
+                .bg(c.danger_fill)
+                .text_color(c.on_fill)
+                .text_size(t.text.xxs)
+                .font_weight(FontWeight::BOLD)
+                .child(Text::new(Key::NewLine).resolve()),
+        )
+        .child(line())
+}
+
+/// `row` under its day divider and the NEW line, where it has them.
+pub fn under_dividers(
+    row: impl IntoElement,
+    day: Option<SharedString>,
+    new_line: bool,
+    look: RowLook,
+    t: &ThemeTokens,
+) -> AnyElement {
+    if day.is_none() && !new_line {
+        return row.into_any_element();
+    }
+    div()
+        .children(day.map(|label| day_divider(label, look, t)))
+        .children(new_line.then(|| new_divider(t)))
+        .child(row)
+        .into_any_element()
 }
 
 /// The sizes a look draws a row with.
@@ -325,6 +396,14 @@ impl RenderOnce for MessageRowView {
                 .into_any_element(),
             None => d.into_any_element(),
         };
+        let author_tip = self.author_tip;
+        let named = move |d: gpui::Div| match author_tip {
+            Some((id, tip)) => d
+                .id(id)
+                .tooltip(crate::kit::tooltip(tip))
+                .into_any_element(),
+            None => d.into_any_element(),
+        };
         let muted = c.text_muted;
         let name = div()
             .font_weight(FontWeight::SEMIBOLD)
@@ -341,14 +420,30 @@ impl RenderOnce for MessageRowView {
             .pl(m.left)
             .pr(m.right)
             .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover))
+            .map(|row| {
+                if !self.highlight {
+                    return row.hover(move |s| s.bg(c.modifier_hover));
+                }
+                row.bg(c.yellow.opacity(0.08))
+                    .hover(move |s| s.bg(c.yellow.opacity(0.12)))
+                    .child(
+                        div()
+                            .debug_selector(|| "mention-row".into())
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(c.yellow),
+                    )
+            })
             .children(self.toolbar);
         let row = if self.starts_group {
             let avatar = m
                 .avatar
                 .map(|(left, top, size)| (left, top, Avatar::new(self.author.clone(), size)));
             let row = row
-                .mt(if self.day.is_some() {
+                .mt(if self.day.is_some() || self.new_line {
                     m.head_space_after_day
                 } else {
                     m.head_space
@@ -390,12 +485,12 @@ impl RenderOnce for MessageRowView {
                                 .flex()
                                 .items_center()
                                 .gap(px(4.))
-                                .child(
+                                .child(named(
                                     name.min_w_0()
                                         .text_size(t.text.sm)
                                         .when(imported, |d| d.italic())
                                         .child(self.author),
-                                )
+                                ))
                                 .children(tag),
                         ),
                 )
@@ -407,7 +502,7 @@ impl RenderOnce for MessageRowView {
                 .into_any_element()
             } else {
                 let compact = look == RowLook::Compact;
-                let name = name.text_size(t.text.lg).child(self.author);
+                let name = named(name.text_size(t.text.lg).child(self.author));
                 let head = div().flex().items_baseline().gap(t.space.s2);
                 let head = if compact {
                     head.child(time(clock.flex_none()))
@@ -462,13 +557,7 @@ impl RenderOnce for MessageRowView {
                 .child(body)
                 .into_any_element()
         };
-        match self.day {
-            Some(label) => div()
-                .child(day_divider(label, look, t))
-                .child(row)
-                .into_any_element(),
-            None => row,
-        }
+        under_dividers(row, self.day, self.new_line, look, t)
     }
 }
 

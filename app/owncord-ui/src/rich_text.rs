@@ -17,20 +17,23 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, FontStyle, FontWeight, Hsla,
     InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent, ParentElement as _,
     RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
-    Styled as _, StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
+    Styled as _, StyledText, Task, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
 use owncord_text::{
-    BlockKind, HeadingLevel, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
+    BlockKind, HeadingLevel, LinkForm, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
 };
 
+use crate::selectable::{Selectable, ends_a_selection};
+use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
 
 use crate::text::{Key, Text, UserText};
@@ -58,6 +61,10 @@ pub trait Resolve {
     fn channel_label(&self, id: ChannelId) -> Option<SharedString>;
     /// `<t:unix:style>` in the reader's time zone and region (UI-06).
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString;
+    /// The username of `id`, without `@`.
+    fn username(&self, _id: UserId) -> Option<SharedString> {
+        None
+    }
     /// What a pasted invite for the server `host` reads as.
     fn invite(&self, host: Option<&LinkHost>) -> SharedString {
         match host {
@@ -330,7 +337,11 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 }
                 let start = text.len();
                 text.push_str(&shown);
-                let title = (emoji.is_some()).then(|| user_text(rich.run_text(run).to_owned()));
+                let title = if emoji.is_some() {
+                    Some(user_text(rich.run_text(run).to_owned()))
+                } else {
+                    tip(rich, run, &shown, action.as_ref(), r)
+                };
                 let action = action.or(run.link.map(RichAction::Link));
                 spans.push(Span {
                     range: start..text.len(),
@@ -454,6 +465,37 @@ fn resolve_run(
     }
 }
 
+/// What hovering a run says, where that is more than the run shows: the
+/// address behind a link's words, a member's username, the full date.
+fn tip(
+    rich: &RichText,
+    run: &Run,
+    shown: &str,
+    action: Option<&RichAction>,
+    r: &dyn Resolve,
+) -> Option<SharedString> {
+    let link = run.link.and_then(|ix| rich.links().get(ix as usize));
+    if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
+        return Some(user_text(link.target.to_string()));
+    }
+    let to = |key, id| {
+        r.channel_label(id)
+            .map(|label| Text::new(key).arg("channel", label).resolve())
+    };
+    match (&run.kind, action) {
+        (RunKind::Timestamp { unix, .. }, _) => {
+            Some(r.timestamp(*unix, TimestampStyle::LongDateTime))
+        }
+        (_, Some(RichAction::User(id))) => r
+            .username(*id)
+            .map(|name| user_text(format!("@{name}")))
+            .filter(|name| **name != *shown),
+        (_, Some(RichAction::Channel(id))) => to(Key::ChannelGoTo, *id),
+        (_, Some(RichAction::Message { channel, .. })) => to(Key::MessageJumpIn, *channel),
+        _ => None,
+    }
+}
+
 fn user_text(s: String) -> SharedString {
     UserText::new(s).0
 }
@@ -471,6 +513,7 @@ pub struct RichTextView {
     blocks: Rc<[LaidBlock]>,
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
+    order: Option<u64>,
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
@@ -495,6 +538,7 @@ impl RichTextView {
             blocks: lay_out(rich, mentions, resolve).into(),
             revealed: Rc::default(),
             color: None,
+            order: None,
             on_action: None,
             on_press: None,
             jumbo: false,
@@ -531,6 +575,14 @@ impl RichTextView {
         self
     }
 
+    /// Lets the mouse select the text, also across bodies: `order` is this
+    /// one's place among them. The id must then stay the body's own while
+    /// rows come and go around it.
+    pub fn selectable(mut self, order: u64) -> Self {
+        self.order = Some(order);
+        self
+    }
+
     /// What a click on a link, mention, channel or spoiler does.
     pub fn on_action(mut self, f: impl Fn(RichAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_action = Some(Rc::new(f));
@@ -554,6 +606,7 @@ impl RenderOnce for RichTextView {
             id: self.id.clone(),
             revealed: self.revealed,
             color: self.color,
+            order: self.order,
             on_action: self.on_action,
             on_press: self.on_press,
             jumbo: self.jumbo,
@@ -570,9 +623,64 @@ struct Ctx {
     id: ElementId,
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
+    order: Option<u64>,
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+}
+
+/// The block orders one body can use; blocks past them share the last.
+const BLOCK_ORDERS: u64 = 256;
+
+/// How long a code block's button says "Copied!".
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
+impl Ctx {
+    /// `child`, which draws block `b` (the `ix`th) with `layout`, with its
+    /// tooltips and as a part of what the mouse can select.
+    fn finish(
+        &self,
+        ix: usize,
+        b: &LaidBlock,
+        layout: TextLayout,
+        child: impl IntoElement,
+        tips: Vec<(Range<usize>, SharedString)>,
+        cx: &App,
+    ) -> AnyElement {
+        let child = if tips.is_empty() {
+            child.into_any_element()
+        } else {
+            let id = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("tips-{ix}").into(),
+            );
+            SpanTips::new(id, layout.clone(), tips, child).into_any_element()
+        };
+        let Some(order) = self.order else {
+            return child;
+        };
+        // A server emoji's place copies as what was typed.
+        let copied = b
+            .spans
+            .iter()
+            .filter(|s| s.emoji.is_some())
+            .filter_map(|s| Some((s.range.clone(), s.title.clone()?)))
+            .collect();
+        let block = u64::try_from(ix).map_or(BLOCK_ORDERS, |ix| ix.min(BLOCK_ORDERS - 1));
+        Selectable::new(
+            ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("select-{ix}").into(),
+            ),
+            order.saturating_mul(BLOCK_ORDERS).saturating_add(block),
+            b.text.clone(),
+            layout,
+            Theme::of(cx).colors.accent.opacity(0.35),
+            child,
+        )
+        .copied_as(copied)
+        .into_any_element()
+    }
 }
 
 /// Draws `blocks` (all at `depth` or deeper): a run of deeper blocks goes in
@@ -670,7 +778,9 @@ fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App)
                 )
                 .into_any_element()
         }
-        BlockKind::CodeBlock { language } => code_block(ctx, b, ix, language.as_deref(), cx),
+        BlockKind::CodeBlock { language } => {
+            code_block(ctx, b, ix, language.as_deref(), window, cx)
+        }
         _ => {
             let large = ctx.jumbo && !b.spans.iter().any(|s| s.chip == Some(Chip::Edited));
             div()
@@ -690,12 +800,29 @@ fn code_block(
     b: &LaidBlock,
     ix: usize,
     language: Option<&str>,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let group: SharedString = format!("code-{ix}").into();
     let copy_text = b.text.clone();
+    let child_id = |name: &str| {
+        ElementId::NamedChild(
+            std::sync::Arc::new(ctx.id.clone()),
+            format!("{name}-{ix}").into(),
+        )
+    };
+    // The click whose "Copied!" still shows.
+    let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
+    let label = if copied.read(cx).is_some() {
+        Key::CodeCopied
+    } else {
+        Key::CodeCopy
+    };
+    let code = StyledText::new(b.text.clone());
+    let layout = code.layout().clone();
+    let code = ctx.finish(ix, b, layout, code, Vec::new(), cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -721,7 +848,7 @@ fn code_block(
                 .line_height(relative(1.5))
                 .whitespace_nowrap()
                 .overflow_x_scroll()
-                .child(b.text.clone()),
+                .child(code),
         )
         .when_some(language, |d, lang| {
             d.child(
@@ -756,10 +883,28 @@ fn code_block(
                 .group_hover(group, |s| s.visible())
                 .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
+                .debug_selector(move || {
+                    if label == Key::CodeCopied {
+                        "code-copied"
+                    } else {
+                        "code-copy"
+                    }
+                    .into()
                 })
-                .child(Text::new(Key::CodeCopy).resolve()),
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                    copied.update(cx, |copied, cx| {
+                        *copied = Some(cx.spawn(async |this, cx| {
+                            cx.background_executor().timer(COPIED_FOR).await;
+                            let _ = this.update(cx, |copied, cx| {
+                                *copied = None;
+                                cx.notify();
+                            });
+                        }));
+                        cx.notify();
+                    });
+                })
+                .child(Text::new(label).resolve()),
         )
         .into_any_element()
 }
@@ -846,19 +991,19 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         .iter()
         .filter_map(|s| s.click(&ctx.revealed).map(|a| (s.range.clone(), a)))
         .collect();
-    // A closed spoiler does not tell what it hides.
+    // What hovering a part says; a closed spoiler does not tell what it hides.
     let titles: Vec<(Range<usize>, SharedString)> = b
         .spans
         .iter()
         .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
-        .filter_map(|s| s.title.clone().map(|title| (s.range.clone(), title)))
+        .filter_map(|s| Some((s.range.clone(), s.title.clone()?)))
         .collect();
-    let on_action = ctx.on_action.clone().filter(|_| !clickable.is_empty());
-    if on_action.is_none() && titles.is_empty() {
-        return with_layer(text, emoji);
-    }
+    let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
+        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+    };
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
+    let selectable = ctx.order.is_some();
     let text = InteractiveText::new(
         ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -866,25 +1011,21 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         ),
         text,
     )
-    .when_some(on_action, |text, on_action| {
-        text.on_click(ranges, move |i, window, cx| {
-            if let Some(a) = actions.get(i) {
-                on_action(a.clone(), window, cx);
-            }
-        })
-    })
-    .when(!titles.is_empty(), |text| {
-        text.tooltip(move |at, window, cx| {
-            let (_, title) = titles.iter().find(|(range, _)| range.contains(&at))?;
-            Some(crate::kit::tooltip(title.clone())(window, cx))
-        })
+    .on_click(ranges, move |i, window, cx| {
+        if selectable && ends_a_selection(window, cx) {
+            return;
+        }
+        if let Some(a) = actions.get(i) {
+            on_action(a.clone(), window, cx);
+        }
     });
     let Some((on_press, targets)) = press else {
-        return with_layer(text, emoji);
+        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
     };
+    let pressed = layout.clone();
     let text = div()
         .on_any_mouse_down(move |ev, _, cx| {
-            let Ok(at) = layout.index_for_position(ev.position) else {
+            let Ok(at) = pressed.index_for_position(ev.position) else {
                 return;
             };
             if let Some((_, a)) = targets.iter().find(|(range, _)| range.contains(&at)) {
@@ -892,7 +1033,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             }
         })
         .child(text);
-    with_layer(text, emoji)
+    ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx)
 }
 
 /// `text` with the emoji pictures over it.
@@ -1262,6 +1403,22 @@ mod tests {
     }
 
     /// A link inside a spoiler opens once the spoiler is open.
+    #[test]
+    fn hovering_says_what_the_run_does_not_show() {
+        let tips = |text: &str, users: &[i64]| -> Vec<Option<String>> {
+            lay_out(&owncord_text::parse(text), &pinged(users, &[]), &Members)
+                .iter()
+                .flat_map(|b| &b.spans)
+                .map(|s| s.title.as_ref().map(ToString::to_string))
+                .collect()
+        };
+        assert_eq!(
+            tips("[docs](https://example.com/x)", &[]),
+            [Some("https://example.com/x".to_owned())]
+        );
+        assert_eq!(tips("https://example.com/x", &[]), [None]);
+    }
+
     #[test]
     fn a_link_in_a_spoiler_opens_after_the_reveal() {
         let rich = owncord_text::parse("||[a](https://a.example)||");

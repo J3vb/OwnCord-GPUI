@@ -218,12 +218,34 @@ pub enum DeltaKind {
         /// leave.
         resyncs: u64,
     },
+    /// The DM call state: what rings here, the user's own ring and the call
+    /// they are in. Last write wins.
+    CallsChanged {
+        /// The whole state.
+        calls: Arc<crate::calls::CallsView>,
+    },
+    /// The running session of every server voice channel in use, by channel
+    /// id. Last write wins.
+    VoiceRoomsChanged {
+        /// Every session.
+        rooms: Arc<[crate::voice_rooms::VoiceRoom]>,
+    },
     /// The set of users typing in a channel.
     TypingChanged {
         /// The channel.
         channel: ChannelId,
         /// Who is typing.
         users: Arc<[UserId]>,
+    },
+    /// Slow mode holds the viewer back in `channel` from `at` on: the server
+    /// took a message of theirs, or refused one for coming too soon. How
+    /// long is the channel's [`crate::rows::ChannelRow::slow_mode`]. Last
+    /// write wins per channel.
+    SlowModeStarted {
+        /// The channel.
+        channel: ChannelId,
+        /// Since when.
+        at: std::time::Instant,
     },
     /// The viewer's open DMs, most recent first (the whole list; last
     /// write wins). A DM that left the list also gets a `ChannelRemoved`.
@@ -319,6 +341,7 @@ impl DeltaKind {
             Self::ChannelRemoved { channel }
             | Self::PinsChanged { channel }
             | Self::TypingChanged { channel, .. }
+            | Self::SlowModeStarted { channel, .. }
             | Self::UnreadChanged { channel, .. } => Some(*channel),
             other => other.window().map(|w| w.0),
         }
@@ -351,6 +374,8 @@ impl DeltaKind {
                 | Self::RolesChanged { .. }
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
+                | Self::CallsChanged { .. }
+                | Self::VoiceRoomsChanged { .. }
                 | Self::DmRequestsChanged { .. }
                 | Self::BlocksChanged { .. }
                 | Self::DmInboxChanged { .. }

@@ -15,6 +15,7 @@ pub mod actions;
 pub mod alerts;
 pub mod asset_api;
 pub mod blocks;
+pub mod calls;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -38,14 +39,17 @@ pub mod subscriptions;
 pub mod threads;
 pub mod typing;
 pub mod upload_api;
+pub mod voice_rooms;
 pub mod warm;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
+pub use actions::CallAction;
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use blocks::{BlockRead, BlockState};
+pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -58,7 +62,7 @@ pub use dm_requests::{
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
-pub use posting::{PostingFacts, PostingLock, posting_lock};
+pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
@@ -67,7 +71,7 @@ pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
     PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
-    UnreadRow, rich_of, warm_markup,
+    UnreadRow, VoiceRules, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
@@ -80,6 +84,7 @@ pub use session::{
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
+pub use voice_rooms::VoiceRoom;
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

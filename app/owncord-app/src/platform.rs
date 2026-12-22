@@ -206,21 +206,17 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
     }
 }
 
-/// The window as the OS knows it, where the badge needs it (Windows).
-fn native(window: &gpui::Window) -> Option<NativeWindow> {
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        // The trait's method: `Window` has an inherent `window_handle` too.
-        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-            RawWindowHandle::Win32(h) => Some(NativeWindow::Win32(h.hwnd.get())),
-            _ => None,
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = window;
-        None
+/// The window as the OS knows it; `None` under Wayland, which has no ids for
+/// windows.
+pub(crate) fn native(window: &gpui::Window) -> Option<NativeWindow> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // The trait's method: `Window` has an inherent `window_handle` too.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        #[cfg(windows)]
+        RawWindowHandle::Win32(h) => Some(NativeWindow::Win32(h.hwnd.get())),
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Xcb(h) => Some(NativeWindow::X11(h.window.get())),
+        _ => None,
     }
 }
 
@@ -321,16 +317,20 @@ fn stays_in_tray(cx: &App) -> bool {
     running(cx) && tray_live(cx) && (hidden || close_to_tray(cx))
 }
 
-/// A window closed: forget it if it was the main window; with none left,
-/// quit unless Close to tray is on and a live tray keeps the app (D-42).
+/// A window closed: forget it if it was the main window. Without the main
+/// window, whose return only a live tray offers, or without any window, the
+/// app quits unless it stays in that tray (D-42). Windows of a call do not keep
+/// it.
 pub fn window_closed(cx: &mut App, id: WindowId) {
-    if main_window(cx).is_some_and(|w| w.window_id() == id) {
+    let main = main_window(cx).is_some_and(|w| w.window_id() == id);
+    if main {
         MainWindow::opened(None, cx);
     }
-    if cx.windows().is_empty() && !stays_in_tray(cx) {
+    if main || cx.windows().is_empty() {
         // Later: the closed window lets go of what it showed first.
-        cx.defer(|cx| {
-            if cx.windows().is_empty() {
+        cx.defer(move |cx| {
+            let gone = main_window(cx).is_none();
+            if ((main && gone) || cx.windows().is_empty()) && !stays_in_tray(cx) {
                 quit(cx);
             }
         });

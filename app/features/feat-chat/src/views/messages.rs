@@ -14,8 +14,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
-    UserId,
+    Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
+    SessionId, UserId,
 };
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
@@ -25,12 +25,12 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, local_time, now_unix,
-    parse_rfc3339, plain_line,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, call_channel, local_time,
+    now_unix, parse_rfc3339, plain_line,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
-use super::rich::{ChatResolve, NameIndex, physical};
+use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
 
 /// How far the text of a message that was not sent fades (UI-50).
@@ -78,6 +78,9 @@ pub(crate) struct RowContext {
     pub(crate) shell: WeakEntity<ServerShell>,
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
+    /// The message the NEW line sits above.
+    pub(crate) line: super::conversation::NewLine,
+    pub(crate) clock: RelativeClock,
     pub(crate) session: SessionId,
     /// The link under the last right press, until the menu takes it.
     pub(crate) pressed_link: Rc<RefCell<Option<PressedLink>>>,
@@ -343,7 +346,61 @@ pub(crate) fn kind_line(
         author: &row.author_name,
         name_of: &name_of,
     };
-    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+    use super::kind_row::{call_line, fallback_line, group_line, pin_line, welcome_line};
+    Some(
+        group_line(row, &who)
+            .or_else(|| pin_line(row, &who))
+            .or_else(|| call_line(row, &who))
+            .or_else(|| welcome_line(row, &who))
+            .unwrap_or_else(|| fallback_line(row)),
+    )
+}
+
+/// The button of the kind row `row`, `None` where the viewer cannot use it.
+fn kind_button(
+    offer: super::kind_row::Offer,
+    row: &MessageRow,
+    ix: usize,
+    ctx: &RowContext,
+    cx: &App,
+) -> Option<AnyElement> {
+    use super::kind_row::{Offer, offer_button};
+    let channel = row.channel;
+    let shell = ctx.shell.clone();
+    let m = ctx.models.read(cx);
+    match offer {
+        // Not while the viewer is in this call.
+        Offer::Join => {
+            let session = ctx.session;
+            if call_channel(m.voice.read(cx).status()) == Some((session, channel)) {
+                return None;
+            }
+            let join = Rc::new(move |_: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |s, cx| s.join_dm_call(session, channel, cx))
+                    .ok();
+            });
+            let label = Text::new(Key::CallRowJoin);
+            Some(offer_button(ix, "call-join", offer, label, Some(join), cx))
+        }
+        Offer::Wave => {
+            let message = row.server_id()?;
+            let may_send = m.tree.read(cx).channel(channel)?.can_send == Some(true);
+            if !may_send {
+                return None;
+            }
+            let waved = ctx.shell.upgrade()?.read(cx).has_waved(message);
+            let wave = (!waved).then(|| -> super::kind_row::Open {
+                Rc::new(move |window, cx| {
+                    shell
+                        .update(cx, |s, cx| s.wave(channel, message, window, cx))
+                        .ok();
+                })
+            });
+            let label = Text::new(if waved { Key::Waved } else { Key::Wave });
+            Some(offer_button(ix, "welcome-wave", offer, label, wave, cx))
+        }
+    }
 }
 
 fn row(
@@ -354,9 +411,12 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
+    let new_line = ctx.line.get().is_some() && ctx.line.get() == r.row.server_id();
+    // Under the NEW line a message names its author again.
+    let starts_group = r.starts_group || new_line;
     let look = ctx.look.get();
     let times = ctx.models.read(cx).times.read(cx);
-    let time = match (r.starts_group, r.local_time) {
+    let time = match (starts_group, r.local_time) {
         (true, Some(local)) => time_text(times.time_label(local, today)),
         (false, Some(local)) => times.clock(local).into(),
         (_, None) => SharedString::default(),
@@ -384,6 +444,9 @@ fn row(
                 shell.update(cx, open).ok();
             })
         });
+        let button = line
+            .offer
+            .and_then(|offer| kind_button(offer, &r.row, ix, ctx, cx));
         let message = r.row.reply.as_ref().map(|p| p.id).map(|message| {
             let (channel, shell) = (r.row.channel, ctx.shell.clone());
             Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -396,8 +459,9 @@ fn row(
             ix,
             line,
             time,
-            (day, look),
+            (day, new_line, look),
             super::kind_row::Opens { message, pins },
+            button,
             cx,
         );
         let gates = ctx
@@ -420,7 +484,7 @@ fn row(
     }
     // Beside the name instead of after it: the clock time alone.
     let time = match r.local_time {
-        Some(local) if r.starts_group && look != RowLook::Cosy => {
+        Some(local) if starts_group && look != RowLook::Cosy => {
             ctx.models.read(cx).times.read(cx).clock(local).into()
         }
         _ => time,
@@ -446,14 +510,13 @@ fn row(
             times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
             emoji: Some((cx, side)),
+            soonest: Cell::default(),
         };
-        let view = RichTextView::new(
-            ElementId::NamedInteger("message-body".into(), ix as u64),
-            &r.row.rich,
-            &r.row.mentions,
-            &resolve,
-        )
-        .jumbo(jumbo);
+        let view =
+            RichTextView::new("message-body", &r.row.rich, &r.row.mentions, &resolve).jumbo(jumbo);
+        if let Some(wait) = resolve.soonest.get() {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
         match &r.row.edited_at {
             Some(at) => {
                 let local = parse_rfc3339(at).and_then(|t| local_time(t, resolve.tz));
@@ -471,6 +534,7 @@ fn row(
     let body = body
         .revealed(revealed)
         .text_color(color)
+        .selectable(place_in_text(key, ix))
         .on_press(move |action, ev, cx| {
             if ev.button == MouseButton::Right {
                 *pressed.borrow_mut() = web_link(key, &pressed_rich, action);
@@ -590,6 +654,7 @@ fn row(
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
     let body = div()
+        .debug_selector(move || format!("message-body-{ix}"))
         .flex()
         .flex_col()
         .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
@@ -611,11 +676,12 @@ fn row(
                     cx,
                 )),
         );
+    let (author, username) = author_names(&r.row, &ctx.names.borrow());
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
     let el = div()
-        .id(ElementId::NamedInteger("message-row".into(), ix as u64))
+        .id(row_element(key))
         .debug_selector(move || format!("message-row-{ix}"))
         .when_some(
             r.row.server_id().filter(|_| gates.can.mark_unread),
@@ -658,42 +724,76 @@ fn row(
             )
         })
         .child(
-            MessageRowView::new(
-                UserText::new(r.row.author_name.to_string()),
-                body,
-                time,
-                r.starts_group,
-            )
-            .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
-            .look(look)
-            .day(day)
-            .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
-            .reply(
-                reply_quote(&r.row, ctx.window.read(cx), &ctx.names.borrow())
-                    .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
-            )
-            .toolbar(
-                ElementId::NamedInteger("message-actions".into(), ix as u64),
-                toolbar,
-            )
-            .footer(
-                failed
-                    .or_else(|| reactions(&r.row, ix, &gates, ctx, window.scale_factor(), cx))
-                    .map(own_click),
-            )
-            .when_some(r.local_time, |v, local| {
-                v.time_detail(
-                    ElementId::NamedInteger("message-time".into(), ix as u64),
-                    ctx.models
-                        .read(cx)
-                        .times
-                        .read(cx)
-                        .full_date_time(local)
-                        .into(),
+            MessageRowView::new(UserText::new(author), body, time, starts_group)
+                .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+                .look(look)
+                .day(day)
+                .new_line(new_line)
+                .when_some(username, |v, name| {
+                    v.author_tip("author-name", UserText::new(format!("@{name}")))
+                })
+                .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
+                .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
+                .reply(
+                    reply_quote(&r.row, ctx.window.read(cx), &ctx.names.borrow())
+                        .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
-            }),
+                .toolbar(
+                    ElementId::NamedInteger("message-actions".into(), ix as u64),
+                    toolbar,
+                )
+                .footer(
+                    failed
+                        .or_else(|| reactions(&r.row, ix, &gates, ctx, window.scale_factor(), cx))
+                        .map(own_click),
+                )
+                .when_some(r.local_time, |v, local| {
+                    v.time_detail(
+                        ElementId::NamedInteger("message-time".into(), ix as u64),
+                        ctx.models
+                            .read(cx)
+                            .times
+                            .read(cx)
+                            .full_date_time(local)
+                            .into(),
+                    )
+                }),
         );
     owncord_ui::kit::context_menu(el, move |cx| menu(cx)).into_any_element()
+}
+
+/// The author's name and username. A member's name is the one they have
+/// now; who is no member any more keeps the one the message came with.
+fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
+    let member = (row.byline == Byline::Member).then_some(row.author);
+    (
+        member
+            .and_then(|id| names.member_name(id))
+            .map_or_else(|| row.author_name.to_string(), |n| n.to_string()),
+        member.and_then(|id| names.username(id)),
+    )
+}
+
+/// The element of a row. By message and not by place: what its elements
+/// keep between frames (a text's selection) stays with the message when
+/// rows come and go around it.
+fn row_element(key: MessageKey) -> ElementId {
+    match key {
+        MessageKey::Server(id) => {
+            ElementId::NamedInteger("message-row".into(), id.get().unsigned_abs())
+        }
+        MessageKey::Local(id) => ElementId::Name(format!("message-row-{id}").into()),
+    }
+}
+
+/// A row's place among the texts a selection covers: messages by id, then
+/// the echoes that have none yet by row.
+fn place_in_text(key: MessageKey, ix: usize) -> u64 {
+    const ECHOES: u64 = 1 << 54;
+    match key {
+        MessageKey::Server(id) => id.get().unsigned_abs().min(ECHOES),
+        MessageKey::Local(_) => ECHOES + ix as u64 + 1,
+    }
 }
 
 fn on_action(
@@ -765,11 +865,28 @@ pub enum TypingPane {
     Dm,
 }
 
+/// One step of the typing dots, and the steps of a round (1.4 s, as in the
+/// current client).
+const DOT_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+const DOT_STEPS: usize = 14;
+
+/// How far up dot `dot` of three is at `step`: up and down again over the
+/// first 60 % of a round, each dot 0.2 s after the one before it.
+fn dot_lift(step: usize, dot: usize) -> f32 {
+    const LIFTS: [f32; 8] = [0., 0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.25];
+    let at = (step + DOT_STEPS - 2 * dot) % DOT_STEPS;
+    LIFTS.get(at).copied().unwrap_or(0.)
+}
+
 /// The line above the composer naming who types in the open channel. Its
 /// own view, so a typing change redraws only this line.
 pub struct TypingLine {
     models: Entity<ViewModels>,
     pane: TypingPane,
+    /// Which step of [`DOT_STEPS`] the dots are at.
+    step: usize,
+    /// Moves the dots, while someone types and the window is in use.
+    moving: Option<gpui::Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -792,8 +909,50 @@ impl TypingLine {
         Self {
             models,
             pane,
+            step: 0,
+            moving: None,
             _subscriptions: subs,
         }
+    }
+
+    /// The dots move in ten steps a second and not with every frame: each
+    /// step draws the window again.
+    fn keep_moving(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.moving = None;
+        } else if self.moving.is_none() {
+            self.moving = Some(cx.spawn(async |this, cx| {
+                loop {
+                    cx.background_executor().timer(DOT_STEP).await;
+                    let next = this.update(cx, |line, cx| {
+                        line.step = (line.step + 1) % DOT_STEPS;
+                        cx.notify();
+                    });
+                    if next.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Three dots that rise and light up one after the other.
+    fn dots(&self, still: bool, color: gpui::Hsla) -> impl IntoElement + use<> {
+        let step = self.step;
+        div()
+            .debug_selector(|| "typing-dots".into())
+            .flex()
+            .flex_none()
+            .gap(px(3.))
+            .children((0..3).map(move |dot| {
+                let up = if still { 0. } else { dot_lift(step, dot) };
+                div()
+                    .relative()
+                    .top(px(-3. * up))
+                    .size(px(4.))
+                    .rounded_full()
+                    .bg(color.opacity(if still { 1. } else { 0.3 + 0.7 * up }))
+            }))
     }
 
     /// The text drawn now, `None` when nobody types.
@@ -818,19 +977,26 @@ impl TypingLine {
 }
 
 impl gpui::Render for TypingLine {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let text = self.text(cx);
+        let still = cx.reduce_motion() || !window.is_window_active();
+        self.keep_moving(text.is_some() && !still, cx);
+        let dots = self.dots(still, t.colors.text_muted);
         div()
             .debug_selector(|| "typing-line".into())
             .flex_none()
             .h(px(20.))
             .px(t.space.s4)
-            .truncate()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
             .text_size(t.text.sm)
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.colors.text_muted)
-            .when_some(text, |d, text| d.child(text))
+            .when_some(text, |d, text| {
+                d.child(dots).child(div().min_w_0().truncate().child(text))
+            })
     }
 }
 
@@ -906,15 +1072,26 @@ pub(crate) fn start_view(
     }
 }
 
-/// "#", a channel's name and its topic.
-fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) -> Vec<AnyElement> {
+/// "#" or the icon of its kind, a channel's name and its topic.
+fn channel_heading(
+    name: SharedString,
+    topic: Option<SharedString>,
+    kind: ChannelKind,
+    cx: &App,
+) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut parts = vec![
         div()
+            .flex_none()
             .text_color(c.channel_icon)
             .text_size(t.text.xl)
-            .child("#")
+            .child(match kind {
+                ChannelKind::Text => "#".into_any_element(),
+                _ => owncord_ui::kit::icon(super::autocomplete::kind_label(kind).0)
+                    .size(px(20.))
+                    .into_any_element(),
+            })
             .into_any_element(),
         div()
             .debug_selector(|| "main-title".into())
@@ -935,9 +1112,12 @@ fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) ->
         );
         parts.push(
             div()
+                .id("channel-topic")
+                .debug_selector(|| "channel-topic".into())
                 .truncate()
                 .text_size(t.text.md)
                 .text_color(c.text_muted)
+                .tooltip(owncord_ui::kit::tooltip(topic.clone()))
                 .child(topic)
                 .into_any_element(),
         );
@@ -946,7 +1126,13 @@ fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) ->
 }
 
 /// The main pane card.
-pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn main_pane(
+    shell: &mut ServerShell,
+    window: &mut Window,
+    cx: &mut Context<ServerShell>,
+) -> impl IntoElement + use<> {
+    let call = shell.call_view(window, cx);
+    let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
     let channel = shell
@@ -956,6 +1142,7 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
     let dm = shell
         .dm_heading(cx)
         .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
+    let kind = channel.as_ref().map_or(ChannelKind::Text, |c| c.kind);
     let (name, topic): (SharedString, Option<SharedString>) =
         channel.map_or_else(Default::default, |ch| {
             (
@@ -966,13 +1153,43 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                     .map(|t| t.to_string().into()),
             )
         });
+    let call_button = (shell.models.read(cx).navigator.read(cx).session())
+        .zip(shell.open_channel())
+        .filter(|_| dm.is_some())
+        .map(|dm| {
+            super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
+        });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
         .flex_1()
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
-        .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
+        .when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
+    let chat = div()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .children(call.is_none().then(|| shell.call_panel.clone()))
+        .child(messages)
+        .child(shell.waiting_notice.clone())
+        .child(shell.typing.clone())
+        .child(
+            div()
+                .debug_selector(|| "composer".into())
+                .relative()
+                .flex_none()
+                .px(t.space.s4)
+                .pb(t.space.s4)
+                .child(shell.message_box.clone())
+                .children(shell.posting.line(&shell.composer, cx))
+                .child(shell.tray.clone()),
+        );
+    let body = match call {
+        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        None => chat.flex_1().into_any_element(),
+    };
     div()
         .debug_selector(|| "main-pane".into())
         .relative()
@@ -997,23 +1214,12 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                 .border_b_1()
                 .border_color(c.border)
                 .map(|d| match dm {
-                    Some(heading) => d.child(heading),
-                    None => d.children(channel_heading(name, topic, cx)),
-                }),
+                    Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
+                    None => d.children(channel_heading(name, topic, kind, cx)),
+                })
+                .children(call_button),
         )
-        .child(messages)
-        .child(shell.typing.clone())
-        .child(
-            div()
-                .debug_selector(|| "composer".into())
-                .relative()
-                .flex_none()
-                .px(t.space.s4)
-                .pb(t.space.s4)
-                .child(shell.message_box.clone())
-                .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.tray.clone()),
-        )
+        .child(body)
         .child(shell.tray.read(cx).zone())
 }
 
@@ -1052,6 +1258,36 @@ mod tests {
             },
         });
         l
+    }
+
+    /// A rename shows on what the member sent before; a webhook and someone
+    /// who left keep the name they posted under.
+    #[test]
+    fn a_row_shows_the_name_its_author_has_now() {
+        let names = super::NameIndex::for_tests(None, &[(1, "New name")]);
+        let row = |author: i64, byline| {
+            let mut row = owncord_viewmodel::fixtures::messages(1, 1)[0]
+                .as_ref()
+                .clone();
+            row.author = UserId::new(author).unwrap();
+            row.author_name = Arc::from("Old name");
+            row.byline = byline;
+            super::author_names(&row, &names).0
+        };
+        use owncord_client::types::Byline;
+        assert_eq!(row(1, Byline::Member), "New name");
+        assert_eq!(row(2, Byline::Member), "Old name");
+        assert_eq!(row(1, Byline::Webhook { avatar_id: None }), "Old name");
+    }
+
+    #[test]
+    fn the_typing_dots_rise_one_after_the_other() {
+        let top = |dot| {
+            (0..super::DOT_STEPS)
+                .max_by(|a, b| super::dot_lift(*a, dot).total_cmp(&super::dot_lift(*b, dot)))
+        };
+        assert_eq!([top(0), top(1), top(2)], [Some(4), Some(6), Some(8)]);
+        assert!(super::dot_lift(10, 0).abs() < f32::EPSILON);
     }
 
     #[test]

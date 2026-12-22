@@ -5,6 +5,33 @@ Newest first.
 
 ---
 
+## B5: the call view with moving pictures (lane V1)
+
+### Linux, headless (2026-12-22)
+
+**Environment.** Agent cloud container: Ubuntu 24.04.5, kernel 6.18, 4 vCPU
+(Intel Xeon @ 2.30 GHz), no GPU. Rendering through Mesa lavapipe (software
+Vulkan; G-040). Xvfb, no window manager. Window 1280x800.
+
+**Build.** `app/owncord-app/examples/measure.rs`, **release** build with
+`--features bench`; gpui 0.3.0 with its `profiler` feature.
+
+**How.** `MEASURE_MODE=fixture MEASURE_CALL=1 MEASURE_VIDEO=stage|grid`: the
+real app shell in a call of five people with four moving 1280x720 test
+pictures. Frame time is GPUI's own per-frame draw time (layout, prepaint and
+paint; no GPU submit), as in the scroll measurement. Decoding and scaling run
+on other threads and are not in it.
+
+| Call view | p50 | p99 |
+| --- | --- | --- |
+| No call view, for comparison | 4.4 ms | 9.8 ms |
+| Stage | 4.4 ms | 6.7 ms |
+| Grid | 4.1 ms | 7.2 ms |
+
+All are under the 12 ms that B5 allows at p99.
+
+---
+
 ## B5: scroll frame time, 10,000 messages (lane B)
 
 ### Linux, headless (2026-12-17)

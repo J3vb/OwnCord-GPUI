@@ -3,13 +3,14 @@
 //! are the current client's (J3vb/OwnCord `Client/src/i18n/connect.ts` and
 //! `Client/src/i18n/voice.ts`, AGPL-3.0).
 
+use feat_voice_ui::preview::problem_text;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
     ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
     WsErrorCode,
 };
-use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::ViewModels;
 
 /// Shows the client's voice notices until it stops.
@@ -46,6 +47,20 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         if in_dialog {
             return;
         }
+    }
+    if let VoiceNotice::PeerKeyChanged { session, user } = notice {
+        let name = models.read(cx).username(*session, *user, cx).map_or_else(
+            || Text::new(Key::VoiceUnknownMember).resolve(),
+            |n| UserText::new(n.to_string()).0,
+        );
+        // It stays until it is closed: the user may be away from the PC.
+        Toast::new(
+            ToastKind::Warning,
+            Text::new(Key::VoicePeerKeyChanged).arg("name", name),
+        )
+        .sticky()
+        .show(cx);
+        return;
     }
     if let Some((kind, text)) = message(notice, models, cx) {
         Toast::new(kind, text).show(cx);
@@ -100,6 +115,15 @@ fn message(
         } => (Info, moved(*session, *to, *by, *afk, models, cx)),
         VoiceNotice::Device(report) => device(*report)?,
         VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
+        VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
+        VoiceNotice::CameraRefused { code, .. } => {
+            let key = match code {
+                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
+                Some(WsErrorCode::Forbidden) => Key::CameraNotAllowed,
+                _ => Key::CameraRefused,
+            };
+            (Error, Text::new(key))
+        }
         _ => return None,
     })
 }

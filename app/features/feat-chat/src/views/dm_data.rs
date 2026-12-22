@@ -5,7 +5,7 @@
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, SessionId, UserStatus};
 use owncord_ui::{Key, Text, one_line};
-use owncord_viewmodel::{DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
+use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
 
 use super::rich::{ChatResolve, NameIndex};
 
@@ -64,6 +64,32 @@ pub(super) fn dm_title(
         .map(|e| SharedString::from(e.title.to_string()))
 }
 
+/// What the message box of a DM says while empty: that it waits for the
+/// connection, "Message @name", or "Message name" for a group.
+pub(super) fn dm_placeholder(
+    models: &gpui::Entity<ViewModels>,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &App,
+) -> Text {
+    if super::offline::is_offline(models, cx) {
+        return Text::new(Key::ComposerOffline);
+    }
+    let m = models.read(cx);
+    let group = (m.direct.read(cx))
+        .entry(session, channel)
+        .is_some_and(|e| e.row.is_group);
+    let key = if group {
+        Key::ComposerPlaceholderGroup
+    } else {
+        Key::ComposerPlaceholderDm
+    };
+    Text::new(key).arg(
+        "name",
+        dm_title(m, session, channel, cx).unwrap_or_default(),
+    )
+}
+
 /// A DM's age as the Direct panel writes it: "now", "5m", "2h", "3d".
 pub(super) fn ago_text(last_at: &str, now: i64) -> Option<SharedString> {
     let unix = parse_rfc3339(last_at)?;
@@ -107,10 +133,40 @@ pub(super) struct ChatLine {
     /// messages yet".
     pub(crate) preview: SharedString,
     pub(crate) typing: bool,
+    /// Its call.
+    pub(crate) call: Option<CallMark>,
     /// Unread plus mentions.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
+    pub(crate) muted: bool,
     pub(crate) time: Option<SharedString>,
+}
+
+/// What the pill of a count stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pill {
+    /// A mention is in it.
+    Mention,
+    /// Messages.
+    Unread,
+    /// Messages of a muted conversation.
+    Muted,
+}
+
+impl ChatLine {
+    /// Its name is dimmed: it is muted, nobody mentioned the user in it and
+    /// it is not on screen (as a muted channel's row).
+    pub(super) fn quiet(&self) -> bool {
+        self.muted && self.mentions == 0 && !self.active
+    }
+
+    pub(super) fn pill(&self) -> Pill {
+        match (self.mentions, self.muted) {
+            (1.., _) => Pill::Mention,
+            (0, false) => Pill::Unread,
+            (0, true) => Pill::Muted,
+        }
+    }
 }
 
 /// A stranger's held message as one plain line: it names nobody and hides
@@ -139,8 +195,35 @@ fn peer_name(p: &owncord_client::types::DmPeer) -> SharedString {
     })
 }
 
-/// `entry` as a line. Presence comes from the member list when it has the
-/// peer (it is fresher than the DM row's copy).
+/// The member list's row of the DM's first person: fresher than the DM row's
+/// copy.
+fn peer_member<'a>(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    cx: &'a App,
+) -> Option<&'a Member> {
+    let members = m.members.read(cx);
+    let first = entry.row.peers.first()?;
+    (members.session() == Some(session))
+        .then(|| members.members().iter().find(|x| x.user == first.id))?
+}
+
+/// The presence of the DM's first person.
+pub(super) fn peer_status(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    cx: &App,
+) -> UserStatus {
+    let first = || entry.row.peers.first().map(|p| p.status);
+    peer_member(m, session, entry, cx)
+        .map(|x| x.presence.status)
+        .or_else(first)
+        .unwrap_or(UserStatus::Offline)
+}
+
+/// `entry` as a line.
 pub(super) fn chat_line(
     m: &ViewModels,
     session: SessionId,
@@ -150,15 +233,8 @@ pub(super) fn chat_line(
     cx: &App,
 ) -> ChatLine {
     let first = entry.row.peers.first();
-    let members = m.members.read(cx);
-    let known = members.session() == Some(session);
-    let member = first
-        .filter(|_| known)
-        .and_then(|p| members.members().iter().find(|x| x.user == p.id));
-    let status = member.map_or_else(
-        || first.map_or(UserStatus::Offline, |p| p.status),
-        |x| x.presence.status,
-    );
+    let member = peer_member(m, session, entry, cx);
+    let status = peer_status(m, session, entry, cx);
     let avatar_name = first.map_or_else(|| SharedString::from(entry.title.to_string()), peer_name);
     let group = entry.row.is_group;
     let nav = m.navigator.read(cx);
@@ -172,6 +248,7 @@ pub(super) fn chat_line(
             times: m.times.read(cx),
             now,
             emoji: None,
+            soonest: std::cell::Cell::default(),
         };
         one_line(&entry.row.preview, &resolve)
     };
@@ -192,8 +269,10 @@ pub(super) fn chat_line(
         status,
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
+        call: m.dm_call(session, entry.id(), cx).mark(),
         count: unread.saturating_add(mentions),
         mentions,
+        muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),
     }
 }

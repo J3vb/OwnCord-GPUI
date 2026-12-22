@@ -112,6 +112,10 @@ pub struct Navigator {
     visit: u64,
     /// The channel each session showed last, to come back to.
     last_main: HashMap<SessionId, ChannelId>,
+    /// The main pane shows a call without its chat.
+    chat_hidden: bool,
+    /// The channel each session's main pane left last.
+    before: HashMap<SessionId, ChannelId>,
     /// The tab the settings window showed last.
     last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
@@ -168,6 +172,8 @@ impl Default for Navigator {
             wish: None,
             visit: 0,
             last_main: HashMap::new(),
+            chat_hidden: false,
+            before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
             closing: Vec::new(),
@@ -263,8 +269,9 @@ impl Navigator {
         true
     }
 
-    /// Shows `channel` of `session` in the main pane; a new conversation
-    /// opens scrolled to the bottom. Returns whether anything changed.
+    /// Shows `channel` of `session` in the main pane. Nothing of a new
+    /// conversation is read until its view says where it opened
+    /// ([`Self::set_main_at_bottom`]). Returns whether anything changed.
     pub fn open_channel(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let next = Route::Channel { session, channel };
         if self.main == next {
@@ -280,10 +287,62 @@ impl Navigator {
         if self.open_dm == Some(channel) {
             self.open_dm = None;
         }
+        if let Route::Channel { session, channel } = self.main {
+            self.before.insert(session, channel);
+        }
         self.main = next;
+        self.chat_hidden = false;
         self.close_cover();
-        self.main_at_bottom = true;
+        self.main_at_bottom = false;
         true
+    }
+
+    /// The call the main pane shows moved to `channel`: the pane goes along,
+    /// and still knows where the user was before the call. Returns whether
+    /// anything changed.
+    pub fn move_call_view(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        let before = self.before.get(&session).copied();
+        let changed = self.open_channel(session, channel);
+        match before {
+            Some(before) => self.before.insert(session, before),
+            None => self.before.remove(&session),
+        };
+        changed
+    }
+
+    /// The call the main pane showed is over and has no chat: back to the
+    /// channel before it.
+    pub fn leave_call_view(&mut self) -> bool {
+        let Some(session) = self.session() else {
+            return false;
+        };
+        match self.before.get(&session).copied() {
+            Some(before) => self.open_channel(session, before),
+            None => {
+                self.last_main.remove(&session);
+                self.main = Route::Server { session };
+                self.close_cover();
+                true
+            }
+        }
+    }
+
+    /// The call in `channel` is over and it has no chat, while the main pane
+    /// shows another server: [`Self::open_server`] goes back to the channel
+    /// from before the call.
+    pub fn call_ended_elsewhere(&mut self, session: SessionId, channel: ChannelId) {
+        if self.last_main.get(&session) == Some(&channel) {
+            match self.before.get(&session).filter(|c| **c != channel) {
+                Some(before) => self.last_main.insert(session, *before),
+                None => self.last_main.remove(&session),
+            };
+        }
+    }
+
+    /// Whether the main pane shows a call without its chat: then nothing is
+    /// being read there. Returns whether that changed.
+    pub fn set_chat_hidden(&mut self, hidden: bool) -> bool {
+        std::mem::replace(&mut self.chat_hidden, hidden) != hidden
     }
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
@@ -310,6 +369,9 @@ impl Navigator {
             self.close_cover();
             self.main_at_bottom = true;
             changed = true;
+        }
+        if self.before.get(&session) == Some(&channel) {
+            self.before.remove(&session);
         }
         if let Some(t) = self.dm_tabs.get_mut(&session) {
             changed |= t.close(&[channel]);
@@ -427,6 +489,7 @@ impl Navigator {
             wish.after = wish.after.filter(|s| *s != session);
         }
         self.last_main.remove(&session);
+        self.before.remove(&session);
         self.closing.retain(|c| c.0 != session);
         let had = self
             .dm_tabs
@@ -490,7 +553,8 @@ impl Navigator {
         }
         let changed = self.open_dm != Some(channel) || self.direct_open;
         if self.open_dm != Some(channel) {
-            self.dm_at_bottom = true;
+            // As the main pane: its view says when it is read.
+            self.dm_at_bottom = false;
         }
         self.open_dm = Some(channel);
         self.direct_open = false;
@@ -726,13 +790,14 @@ impl Navigator {
         VisiblePanes {
             session_id: self.session(),
             visit: self.visit,
-            main_channel: self.main_channel(),
+            main_channel: self.main_channel().filter(|_| !self.chat_hidden),
             thread: self.thread_panel(),
             open_dm: self.open_dm,
             window_focused: self.window_focused,
             // The settings window covers the channel: nothing is being read.
             main_at_bottom: self.main_at_bottom
                 && self.main_channel().is_some()
+                && !self.chat_hidden
                 && self.settings.is_none(),
             dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some() && self.settings.is_none(),
             thread_at_bottom: self.thread_at_bottom
@@ -802,17 +867,17 @@ mod tests {
         let p = n.take_publish().unwrap();
         assert_eq!(p.session_id, Some(s(1)));
         assert_eq!(p.main_channel, Some(c(5)));
-        assert!(p.window_focused && p.main_at_bottom);
+        assert!(p.window_focused && !p.main_at_bottom);
         assert_eq!(p.thread, None);
 
-        // Scrolling up stops read marking; it is one publish.
-        assert!(n.set_main_at_bottom(false));
-        assert!(!n.take_publish().unwrap().main_at_bottom);
-        // A new channel opens at the bottom.
+        // Its view says where it opened; scrolling is one publish.
+        assert!(n.set_main_at_bottom(true));
+        assert!(n.take_publish().unwrap().main_at_bottom);
+        // Nothing of the next channel is read before its view says so.
         n.open_channel(s(1), c(6));
         let p = n.take_publish().unwrap();
         assert_eq!(p.main_channel, Some(c(6)));
-        assert!(p.main_at_bottom);
+        assert!(!p.main_at_bottom);
     }
 
     #[test]
@@ -966,17 +1031,17 @@ mod tests {
         n.set_window_focused(true);
         n.open_dm_popup(c(40));
         let p = n.visible_panes();
-        assert_eq!((p.open_dm, p.dm_at_bottom), (Some(c(40)), true));
-        assert!(n.set_dm_at_bottom(false));
-        assert!(!n.visible_panes().dm_at_bottom);
+        assert_eq!((p.open_dm, p.dm_at_bottom), (Some(c(40)), false));
+        assert!(n.set_dm_at_bottom(true));
+        assert!(n.visible_panes().dm_at_bottom);
         assert!(n.click_dm_tab(c(40)), "clicking the shown tab minimises");
         let p = n.visible_panes();
         assert_eq!((p.open_dm, p.dm_at_bottom), (None, false));
         assert_eq!(n.dm_tabs(), [c(40)]);
         assert!(n.click_dm_tab(c(40)));
         assert!(
-            n.visible_panes().dm_at_bottom,
-            "a reopened popup starts at the bottom"
+            !n.visible_panes().dm_at_bottom,
+            "a reopened popup is read once its view says so"
         );
         assert!(!n.click_dm_tab(c(99)), "no tab, no popup");
         n.open_dm_popup(c(41));
@@ -1054,5 +1119,25 @@ mod tests {
         n.session_ended(s(1));
         n.open_server(s(1));
         assert_eq!(n.dm_popup_size(), None, "an ended session's size is gone");
+    }
+
+    /// A call without a chat that ends while another server shows leaves
+    /// nothing to come back to.
+    #[test]
+    fn a_server_opens_where_the_user_was_before_a_call_that_ended() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(1));
+        n.open_channel(s(1), c(10));
+        n.open_server(s(2));
+        n.call_ended_elsewhere(s(1), c(10));
+        n.open_server(s(1));
+        assert_eq!(n.main_channel(), Some(c(1)));
+
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(10));
+        n.open_server(s(2));
+        n.call_ended_elsewhere(s(1), c(10));
+        n.open_server(s(1));
+        assert_eq!(n.main_channel(), None);
     }
 }

@@ -15,6 +15,9 @@
 pub mod activity;
 pub mod autocomplete;
 pub mod blocks;
+pub mod call_grid;
+pub mod call_link;
+pub mod calls;
 pub mod channel_tree;
 pub mod composer_draft;
 pub mod direct;
@@ -23,8 +26,9 @@ pub mod dm_view;
 pub mod embeds;
 pub mod emoji_catalog;
 pub mod files;
-#[cfg(feature = "fixtures")]
+#[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
+pub mod identity;
 pub mod image_view;
 pub mod layout;
 pub mod media_layout;
@@ -36,6 +40,7 @@ pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod requests;
+pub mod room_info;
 pub mod router;
 pub mod search;
 pub mod search_suggest;
@@ -45,13 +50,19 @@ pub mod sidebar_pins;
 pub mod sign_ins;
 pub mod source;
 pub mod threads;
+pub mod tile_pack;
 pub mod time;
 pub mod time_formats;
+pub mod visit;
 pub mod voice;
+pub mod voice_channel;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocks::Blocks;
+pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
+pub use call_link::CallLink;
+pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
 };
@@ -60,6 +71,7 @@ pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
@@ -70,6 +82,7 @@ pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
+pub use room_info::{RoomInfo, StreamKind};
 pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
@@ -81,16 +94,24 @@ pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use sidebar_pins::SidebarPins;
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
+pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_next_day, until_tomorrow,
 };
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
+pub use visit::{OpenAt, UnreadBar, Visit};
 pub use voice::{
-    CallFailure, CallPing, CallQuality, Moderation, PanelPhase, PasswordAsk, PasswordProblem,
-    SelfVoice, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, format_call_timer,
+    CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
+    PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster,
+    format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
+
+pub use voice_channel::{
+    ModerationState, VoiceChannelInfo, VoiceModeration, can_drag, session_timer,
+    voice_channel_info, voice_moderation,
+};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};

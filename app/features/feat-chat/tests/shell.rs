@@ -81,6 +81,11 @@ struct Sent(
     RefCell<Vec<String>>,
     /// The saved servers.
     RefCell<Vec<owncord_client::SavedServer>>,
+    /// Sidebar pins asked, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Conversations read as far as they were seen, in order.
+    RefCell<Vec<(ChannelId, MessageId)>>,
     /// Threads read alone, in order, and how such a read ends.
     RefCell<Vec<ChannelId>>,
     Cell<Option<owncord_client::types::JumpLanding>>,
@@ -159,11 +164,12 @@ impl ChatActions for Chat {
     fn set_sidebar_pin(
         &self,
         _: SessionId,
-        _: ChannelId,
-        _: bool,
+        channel: ChannelId,
+        pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        gpui::Task::ready(None)
+        self.0.27.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.28.get())
     }
     fn load_reaction_users(
         &self,
@@ -182,10 +188,10 @@ impl ChatActions for Chat {
         thread: ChannelId,
         _: &mut App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
-        self.0.27.borrow_mut().push(thread);
+        self.0.30.borrow_mut().push(thread);
         gpui::Task::ready(
             self.0
-                .28
+                .31
                 .get()
                 .unwrap_or(owncord_client::types::JumpLanding::Failed),
         )
@@ -240,6 +246,12 @@ impl ChatActions for Chat {
     }
     fn release_history(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("release", w.0));
+    }
+    fn jump_to_present(&self, _: SessionId, w: WindowKey, _: &mut App) {
+        self.0.2.borrow_mut().push(("present", w.0));
+    }
+    fn mark_seen(&self, _: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
+        self.0.29.borrow_mut().push((channel, message));
     }
     fn set_presence(
         &self,
@@ -2342,6 +2354,41 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
     );
 }
 
+/// UI-74: a camera icon on a person whose camera is on, and a red LIVE on
+/// one who shares their screen; both go when they stop.
+#[gpui::test]
+fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, VoiceStateRow};
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let roster = |vcx: &mut VisualTestContext, rev, camera, screenshare| {
+        let row = VoiceStateRow {
+            channel_id: ch(fixtures::LOUNGE),
+            user_id: owncord_client::types::UserId::new(2).unwrap(),
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera,
+            screenshare,
+        };
+        let kinds = vec![DeltaKind::VoiceRosterChanged {
+            roster: vec![row].into(),
+            resyncs: 0,
+        }];
+        let group = DeltaGroup::new(session(), Rev(rev), kinds);
+        vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        vcx.run_until_parked();
+    };
+    assert!(vcx.debug_bounds("participant-camera").is_none());
+    assert!(vcx.debug_bounds("live-badge").is_none());
+    roster(&mut vcx, 50, true, true);
+    let camera = bounds(&mut vcx, "participant-camera");
+    assert!(camera.right() <= bounds(&mut vcx, "live-badge").left());
+    roster(&mut vcx, 51, false, false);
+    assert!(vcx.debug_bounds("participant-camera").is_none());
+    assert!(vcx.debug_bounds("live-badge").is_none());
+}
+
 /// UI-11: the panel shows only in a call, with the secured chip and the
 /// timer; the red button leaves. The unbuilt buttons ask nothing.
 #[gpui::test]
@@ -2367,7 +2414,10 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
         vcx.debug_bounds("voice-ping").is_none(),
         "no stats, no ping"
     );
-    click(&mut vcx, "voice-camera");
+    assert!(
+        vcx.debug_bounds("voice-camera").is_none(),
+        "no camera button without calls with video"
+    );
     click(&mut vcx, "voice-screen");
     click(&mut vcx, "voice-music");
     assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
@@ -5486,7 +5536,7 @@ fn a_thread_hit_opens_the_thread_and_jumps(cx: &mut TestAppContext) {
         sent.19.borrow().as_slice(),
         [(session(), WindowKey(ch(50)), msg(103))]
     );
-    assert!(sent.27.borrow().is_empty(), "a known thread is not read");
+    assert!(sent.30.borrow().is_empty(), "a known thread is not read");
 }
 
 /// A thread the client does not know is read first. One that is gone says
@@ -5499,16 +5549,16 @@ fn a_hit_in_an_unknown_thread_reads_it_first(cx: &mut TestAppContext) {
     script(&sent, 0, Ok(thread_hit()));
     search_for(&mut vcx, "lobby");
 
-    sent.28.set(Some(JumpLanding::Gone));
+    sent.31.set(Some(JumpLanding::Gone));
     click(&mut vcx, "search-hit-0");
     vcx.run_until_parked();
-    assert_eq!(sent.27.borrow().as_slice(), [ch(50)]);
+    assert_eq!(sent.30.borrow().as_slice(), [ch(50)]);
     bounds(&mut vcx, "search-panel");
     thread_delta(&models, &mut vcx, 2, vec![]);
     assert_eq!(thread_shown(&shell, &mut vcx), None);
 
     // Read, but the viewer leaves before it arrives.
-    sent.28.set(Some(JumpLanding::Found));
+    sent.31.set(Some(JumpLanding::Found));
     click(&mut vcx, "search-hit-0");
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
     vcx.run_until_parked();
@@ -6457,12 +6507,32 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
 
-#[path = "shell/ended.rs"]
-mod ended;
+#[path = "shell/unread.rs"]
+mod unread;
+
 #[path = "shell/limits.rs"]
 mod limits;
+
+#[path = "shell/call.rs"]
+mod call;
+#[path = "shell/ended.rs"]
+mod ended;
+#[path = "shell/outcomes.rs"]
+mod outcomes;
+#[path = "shell/pins.rs"]
+mod pins;
 #[path = "shell/rows.rs"]
 mod rows;
+
+#[path = "shell/kinds.rs"]
+mod kinds;
+
+#[path = "shell/keys.rs"]
+mod keys;
+
+#[path = "shell/select.rs"]
+mod select;
+
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 

@@ -62,6 +62,25 @@ pub struct VoiceConfig {
     pub channel_id: ChannelId,
     /// Bit rate to send the microphone with, bit/s.
     pub bitrate: u32,
+    /// The server's name for that sound.
+    #[serde(default)]
+    pub quality: VoiceQuality,
+}
+
+/// How a server names the sound of its voice channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceQuality {
+    /// The least data.
+    Low,
+    /// The default.
+    Medium,
+    /// The best sound.
+    High,
+    /// A name this client does not know, or none.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 impl ServerPayload for VoiceConfig {
@@ -368,6 +387,18 @@ pub struct VoiceDeafen {
 
 impl ClientPayload for VoiceDeafen {
     const TYPE: ClientMsgType = ClientMsgType::VoiceDeafen;
+}
+
+/// `voice_camera` (client to server): this user's camera is on or off.
+/// Setting what the server already has changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VoiceCamera {
+    /// On.
+    pub enabled: bool,
+}
+
+impl ClientPayload for VoiceCamera {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceCamera;
 }
 
 /// `voice_watch` (client to server): the whole watch set, idempotent.

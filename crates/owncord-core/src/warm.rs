@@ -19,7 +19,7 @@ use owncord_proto::{CategoryId, ChannelId, MessageId};
 
 use crate::connection::BoxFuture;
 use crate::read_state::UNREAD_CAP;
-use crate::rows::{ChannelRow, UnreadRow};
+use crate::rows::{ChannelRow, UnreadRow, VoiceRules};
 
 /// The least time between two saves while connected.
 pub const WARM_SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -107,6 +107,7 @@ impl WarmStart {
             can_pin: None,
             can_react: None,
             notification_default: NotificationLevel::Unset,
+            voice: VoiceRules::default(),
             ..row.clone()
         }
     }
@@ -149,6 +150,7 @@ impl WarmStart {
                 private: c.private,
                 nsfw_acknowledged: c.nsfw_acknowledged,
                 notification_default: NotificationLevel::Unset,
+                voice: VoiceRules::default(),
             });
         }
         channels.sort_by_key(|c| (c.category_position, c.category_id, c.position, c.id));
@@ -249,6 +251,7 @@ mod tests {
             private: false,
             nsfw_acknowledged: true,
             notification_default: NotificationLevel::Unset,
+            voice: VoiceRules::default(),
         }
     }
 

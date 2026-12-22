@@ -27,6 +27,7 @@ members = [
     "app/features/feat-connect",
     "app/features/feat-chat",
     "app/features/feat-settings",
+    "app/features/feat-voice-ui",
     "app/owncord-app",
     "tests/interop",
     "xtask",
@@ -59,6 +60,7 @@ owncord-ui = { path = "app/owncord-ui" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 feat-settings = { path = "app/features/feat-settings" }
+feat-voice-ui = { path = "app/features/feat-voice-ui" }
 owncord-testserver = { path = "crates/owncord-testserver" }
 owncord-bench = { path = "crates/owncord-bench" }
 
@@ -209,3 +211,4 @@ panic = "unwind"
 gpui = { path = "patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }
+gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }

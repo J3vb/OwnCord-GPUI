@@ -418,3 +418,33 @@ fn an_edit_racing_a_page_is_kept() {
     assert_eq!(&*row.content, "edited");
     assert!(row.edited_at.is_some());
 }
+
+/// The first read of a window failed: it says so while online, and the next
+/// read starts clean. Offline the reconnect reads it, so nothing is said.
+#[test]
+fn a_first_read_that_failed_is_said_and_read_again() {
+    let mut s = DomainState::new();
+    s.open_window(w(), false);
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(s.fail_fetch(t, false), None);
+    assert!(!s.first_read_failed(w()));
+
+    let t = s.begin_fetch(w()).unwrap();
+    assert!(matches!(
+        s.fail_fetch(t, true),
+        Some(DeltaKind::HistoryChanged {
+            older: HistoryEdge::Failed,
+            ..
+        })
+    ));
+    assert!(s.first_read_failed(w()));
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(edges(&s).0, HistoryEdge::More, "being read again");
+    s.finish_fetch(t, &[page([3, 2, 1], false)], true, true, Rev(1));
+    assert_eq!(ids(&s), [1, 2, 3]);
+
+    // A window that holds rows keeps them and says nothing.
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(s.fail_fetch(t, true), None);
+    assert_eq!(edges(&s).0, HistoryEdge::End);
+}

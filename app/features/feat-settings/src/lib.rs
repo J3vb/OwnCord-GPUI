@@ -10,6 +10,7 @@ pub mod account;
 pub mod actions;
 pub mod advanced;
 pub mod appearance;
+pub mod camera;
 pub mod diagnostics;
 pub mod kept_secret;
 pub mod keybinds;
@@ -23,6 +24,7 @@ pub mod profile;
 pub mod search;
 pub mod sign_in_notice;
 pub mod text_images;
+pub mod voice_keys;
 pub mod window;
 
 use std::future::Future;
@@ -30,9 +32,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
+use gpui::{
+    AnyView, App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task, Window,
+};
 use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
 use owncord_client::connection_test::StageResult;
+use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
@@ -45,6 +50,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 pub use kept_secret::KeptSecret;
 pub use microphone::MicMeter;
 pub use sign_in_notice::SignInNotice;
+pub use voice_keys::{KeysNow, VoiceKeysApi};
 pub use window::SettingsWindow;
 
 /// Hears the steps of a connection test, on any thread.
@@ -62,6 +68,17 @@ pub trait SettingsActions: 'static {
     /// call or not; `None` where there is none to watch.
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         None
+    }
+
+    /// The user's camera for a look at it: the camera is on while the view
+    /// lives and is drawn, and nobody else sees it.
+    fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView;
+
+    /// The graphics cards to choose from (asked off the UI thread), and why
+    /// the picked one is not in use. None where there is no choice.
+    fn graphics_cards(&self, cx: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
+        let _ = cx;
+        (Task::ready(Vec::new()), None)
     }
 
     /// Forgets what the user let load from other sites, on every server, so
@@ -190,6 +207,9 @@ pub trait SettingsActions: 'static {
     /// The report for asking for help, as JSON, with the results of the
     /// last connection test.
     fn diagnostics_report(&self, tests: &[StageResult]) -> String;
+
+    /// The voice keys; `None` where the app has none.
+    fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>>;
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
