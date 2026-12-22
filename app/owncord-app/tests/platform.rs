@@ -14,8 +14,8 @@ use std::rc::Rc;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::platform::{
-    MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_mentions,
-    watch_pending_links, watch_unread, window_closed,
+    MainWindow, ReopenMain, apply, follow_settings, set_tray_present, tray_live, tray_tooltip,
+    unread_mentions, watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
     DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayText, deep_link,
@@ -186,6 +186,81 @@ fn closing_the_window_to_a_live_tray_keeps_the_app(cx: &mut TestAppContext) {
         apply(PlatformEvent::Activate, &models, cx);
     });
     assert_eq!(reopened.get(), 1);
+}
+
+/// With Close to tray off, closing the last window quits, tray or not.
+#[gpui::test]
+fn closing_the_window_quits_when_close_to_tray_is_off(cx: &mut TestAppContext) {
+    let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
+    cx.update(|cx| {
+        follow_settings(std::sync::Arc::clone(&store), cx);
+        cx.set_global(MainWindow::default());
+        set_tray_present(cx);
+    });
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let id = window.window_id();
+    store
+        .set(
+            owncord_client::settings::registry::CLOSE_TO_TRAY,
+            owncord_client::SettingValue::Bool(false),
+        )
+        .unwrap();
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        window_closed(cx, id);
+        assert!(!tray_live(cx), "quitting drops the tray first");
+    });
+}
+
+/// The tray's Show/Hide keeps the app with Close to tray off, and the next
+/// plain close quits again.
+#[gpui::test]
+fn hiding_from_the_tray_keeps_the_app_when_close_to_tray_is_off(cx: &mut TestAppContext) {
+    use owncord_client::platform::TrayCommand;
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
+    store
+        .set(
+            owncord_client::settings::registry::CLOSE_TO_TRAY,
+            owncord_client::SettingValue::Bool(false),
+        )
+        .unwrap();
+    let open = |cx: &mut TestAppContext| {
+        let window = cx.add_window(|_, _| gpui::Empty);
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| MainWindow::opened(Some(window.into()), cx));
+        window
+    };
+    let window = open(cx);
+    cx.update(|cx| {
+        follow_settings(store, cx);
+        set_tray_present(cx);
+        apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        window_closed(cx, window.window_id());
+        assert!(tray_live(cx), "hidden on purpose: still running");
+        apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
+
+    let window = open(cx);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        window_closed(cx, window.window_id());
+        assert!(!tray_live(cx), "a plain close quits");
+    });
 }
 
 /// A window closed before its opening finished is not kept as the main

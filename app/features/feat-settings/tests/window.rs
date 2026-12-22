@@ -758,3 +758,20 @@ fn clear_image_cache_runs_once_at_a_time_and_says_how_it_went(cx: &mut TestAppCo
     wait(&mut vcx, std::time::Duration::from_secs(1));
     assert_eq!(state(&mut vcx), ClearState::Failed);
 }
+
+#[gpui::test]
+fn the_advanced_switches_save_at_once(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    click(&mut vcx, "settings-developer_mode-on");
+    click(&mut vcx, "settings-close_to_tray-off");
+    let get = |key| fake.store.get(key);
+    assert_eq!(
+        get(registry::DEVELOPER_MODE),
+        Some(SettingValue::Bool(true))
+    );
+    assert_eq!(
+        get(registry::CLOSE_TO_TRAY),
+        Some(SettingValue::Bool(false))
+    );
+}

@@ -713,6 +713,16 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section.
+    AdvancedGeneral,
+    /// Row label.
+    DeveloperMode,
+    /// What Developer mode adds.
+    DeveloperModeDesc,
+    /// Row label.
+    CloseToTray,
+    /// What Close to tray does.
+    CloseToTrayDesc,
     /// Advanced section: the import.
     ImportHeading,
     /// What the import brings over.
@@ -935,6 +945,8 @@ pub enum Key {
     ActionMore,
     /// A quick reaction's tooltip.
     ActionReactWith,
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId,
     /// The message menu's Copy Text.
     MenuCopyText,
     /// The message menu's Pin Message.
@@ -1549,6 +1561,13 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::AdvancedGeneral => "General",
+        Key::DeveloperMode => "Developer mode",
+        Key::DeveloperModeDesc => "Add Copy Message ID to right-click menus",
+        Key::CloseToTray => "Close to tray",
+        Key::CloseToTrayDesc => {
+            "Closing the window keeps OwnCord running in the tray, if your desktop shows one. Quit from the tray menu."
+        }
         Key::ImportHeading => "Import",
         Key::ImportDesc => {
             "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
@@ -1679,6 +1698,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionDelete => "Delete",
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyId => "Copy Message ID",
         Key::MenuCopyText => "Copy Text",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",

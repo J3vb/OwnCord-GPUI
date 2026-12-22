@@ -51,7 +51,7 @@ Settings rows are the settings tabs of the current client.
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people"). The viewer's own typing goes out from the main message box, the DM popup and the thread panel, at most once per 3 s and channel (D-270) |
 | Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
-| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Delete Message), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Mark Unread, Report, Copy Message ID, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
+| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Delete Message, and Copy Message ID with Developer mode on), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Mark Unread, Report, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
 | Jump to message / permalinks | partial: `jump_to_message` opens a window around any message (`messages/around`), keeps the place across reconnects, scrolls to it and flashes it; the "message no longer exists" notice waits for in-app notices; reply quotes, pins and search results call it from their own screens |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
@@ -186,7 +186,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers), Close to tray, Developer mode and Clear image cache; launch on login, start minimized, activity sharing, clear logs and clear all not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
 | Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |
@@ -197,7 +197,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Full admin panel | out: opens in the browser (non-goal) |
 | Inline admin-lite | not started |
-| Developer mode | not started |
+| Developer mode | partial: Copy Message ID in the message menu; the other Copy ID entries not started |
 
 ## Uploads and files
 
@@ -241,7 +241,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started |
+| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray (Settings > Advanced, on by default) with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started |
 | Autostart | not started |
 | Global shortcuts | not started |
 | Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |

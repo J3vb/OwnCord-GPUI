@@ -278,10 +278,7 @@ fn row(
         .read(cx)
         .quick(super::message_actions::QUICK_REACTIONS);
     let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell, &quick);
-    let menu = {
-        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
-        move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
-    };
+    let menu = super::message_actions::menu_source(&r.row, &ctx.shell);
     let opener = || {
         super::viewer::Opener::new(
             ctx.shell.clone(),
@@ -370,7 +367,7 @@ fn row(
                 )
             }),
         );
-    owncord_ui::kit::context_menu(el, menu).into_any_element()
+    owncord_ui::kit::context_menu(el, move |cx| menu(cx)).into_any_element()
 }
 
 fn on_action(

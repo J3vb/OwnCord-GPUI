@@ -209,14 +209,18 @@ impl ImportSource {
     #[must_use]
     pub fn read(&self) -> Found {
         let mut found = Found::default();
+        let mut close_to_tray = None;
         match read_map(&self.dir.join(SETTINGS_FILE)) {
-            Ok(settings) => match read_servers(settings.get(PROFILES_KEY)) {
-                Ok((servers, dropped)) => {
-                    found.servers = servers;
-                    found.dropped += dropped;
+            Ok(settings) => {
+                close_to_tray = settings.get(CLOSE_TO_TRAY_KEY).and_then(Value::as_bool);
+                match read_servers(settings.get(PROFILES_KEY)) {
+                    Ok((servers, dropped)) => {
+                        found.servers = servers;
+                        found.dropped += dropped;
+                    }
+                    Err(issue) => found.issues.push((ImportPart::Servers, issue)),
                 }
-                Err(issue) => found.issues.push((ImportPart::Servers, issue)),
-            },
+            }
             Err(issue) => found.issues.push((ImportPart::Servers, issue)),
         }
         match read_map(&self.dir.join(CERTS_FILE)) {
@@ -262,6 +266,9 @@ impl ImportSource {
                 .push((ImportPart::Settings, ImportIssue::Unreadable));
         }
         found.settings = map_settings(&prefs);
+        found
+            .settings
+            .extend(close_to_tray.map(|on| (registry::CLOSE_TO_TRAY, SettingValue::Bool(on))));
         found
     }
 }
@@ -400,6 +407,8 @@ const PREFS_PREFIX: &str = "owncord:";
 const PREF: &str = "owncord:settings:";
 /// The chosen theme, stored as plain text.
 const THEME_KEY: &str = "owncord:theme:active";
+/// Close to tray, which the native side keeps in [`SETTINGS_FILE`].
+const CLOSE_TO_TRAY_KEY: &str = "owncord:window:minimizeToTray";
 
 /// Sets the settings the user has not set here; returns how many.
 fn import_settings(store: &SettingsStore, settings: &[(&'static str, SettingValue)]) -> usize {
@@ -487,6 +496,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("notifications.sounds", flag("notificationSounds")),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
         ("notifications.unread_badge", flag("unreadBadge")),
+        ("app.developer_mode", flag("developerMode")),
     ];
     candidates
         .into_iter()
@@ -1054,6 +1064,25 @@ mod tests {
         assert!(!found.cert_pins.certs.is_empty());
     }
 
+    /// Close to tray is in the settings file, not with the preferences.
+    #[test]
+    fn close_to_tray_comes_from_the_settings_file() {
+        for (value, expected) in [
+            (serde_json::json!(false), Some(SettingValue::Bool(false))),
+            (serde_json::json!("no"), None),
+        ] {
+            let dir = Scratch::new("close-to-tray");
+            let settings = serde_json::json!({ CLOSE_TO_TRAY_KEY: value });
+            dir.write(SETTINGS_FILE, &settings.to_string());
+            let found = ImportSource::at(dir.path().to_path_buf()).read();
+            let mut got = found.settings.into_iter().map(|(key, v)| {
+                assert_eq!(key, registry::CLOSE_TO_TRAY);
+                v
+            });
+            assert_eq!(got.next_back(), expected);
+        }
+    }
+
     /// Values are clamped like the current client clamps them; values our
     /// registry refuses, Log density and device ids are left out.
     #[test]
@@ -1067,6 +1096,7 @@ mod tests {
             ("owncord:settings:inputVolume", "250"),
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
+            ("owncord:settings:developerMode", "true"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
         ]
         .into_iter()
@@ -1078,6 +1108,7 @@ mod tests {
                 ("appearance.font_size", SettingValue::Int(18)),
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
                 ("voice.input_volume", SettingValue::Int(200)),
+                ("app.developer_mode", SettingValue::Bool(true)),
             ]
         );
         let log: BTreeMap<String, String> = [

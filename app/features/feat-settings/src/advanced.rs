@@ -5,14 +5,14 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div, px,
 };
 use owncord_ui::import_card::{self, ImportCard, ImportServer};
 use owncord_ui::{Button, ButtonKind, Key, Text};
 use owncord_viewmodel::SettingsTab;
 
-use crate::pages::{row, section};
+use crate::pages::{ADVANCED_SWITCHES, row, section};
 use crate::window::SettingsWindow;
 
 /// How long the clear button shows its result.
@@ -33,8 +33,9 @@ pub enum ClearState {
 }
 
 /// The Advanced page's state.
-#[derive(Default)]
 pub struct AdvancedState {
+    /// The On and Off segments of each switch.
+    switch_focus: [[FocusHandle; 2]; ADVANCED_SWITCHES.len()],
     /// The current client's servers, read each time the window opens.
     offer: Vec<ImportServer>,
     card: ImportCard,
@@ -46,6 +47,19 @@ pub struct AdvancedState {
 }
 
 impl AdvancedState {
+    /// Nothing read, nothing running.
+    pub fn new(cx: &App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            switch_focus: std::array::from_fn(|_| [stop(), stop()]),
+            offer: Vec::new(),
+            card: ImportCard::default(),
+            clear: ClearState::default(),
+            read: None,
+            clearing: None,
+        }
+    }
+
     /// The import card.
     #[must_use]
     pub fn card(&self) -> &ImportCard {
@@ -142,9 +156,17 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(crate) fn advanced_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.import_section(cx)
-            .into_iter()
+    pub(crate) fn advanced_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let rows: Vec<AnyElement> = ADVANCED_SWITCHES
+            .iter()
+            .zip(&self.advanced.switch_focus)
+            .map(|(&(key, label, desc), focus)| {
+                let control = self.switch(focus, key, window, cx);
+                row(label, Some(Text::new(desc).resolve()), control, cx)
+            })
+            .collect();
+        std::iter::once(section(Key::AdvancedGeneral, rows, cx))
+            .chain(self.import_section(cx))
             .chain([self.storage_section(cx)])
             .collect()
     }

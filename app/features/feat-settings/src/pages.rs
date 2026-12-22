@@ -55,6 +55,20 @@ pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
     (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
 ];
 
+/// The Advanced page's switches: key, label and description.
+pub const ADVANCED_SWITCHES: [(&str, Key, Key); 2] = [
+    (
+        registry::DEVELOPER_MODE,
+        Key::DeveloperMode,
+        Key::DeveloperModeDesc,
+    ),
+    (
+        registry::CLOSE_TO_TRAY,
+        Key::CloseToTray,
+        Key::CloseToTrayDesc,
+    ),
+];
+
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
@@ -77,7 +91,12 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
         ],
         SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
-        SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
+        SettingsTab::Advanced => &[
+            (registry::DEVELOPER_MODE, Key::DeveloperMode),
+            (registry::CLOSE_TO_TRAY, Key::CloseToTray),
+            ("", Key::StorageHeading),
+            ("", Key::ClearImages),
+        ],
         _ => &[],
     }
 }

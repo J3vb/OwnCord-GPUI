@@ -5,11 +5,12 @@ use feat_chat::{
 };
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::settings::registry;
 use owncord_client::types::{
     ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
     SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_client::{ClientError, ClientHandle, DmError, SettingGroup};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -25,6 +26,13 @@ pub struct ClientChat(
 );
 
 impl ChatActions for ClientChat {
+    fn developer_mode(&self) -> bool {
+        self.0
+            .settings()
+            .group(SettingGroup::App)
+            .bool(registry::DEVELOPER_MODE)
+    }
+
     fn send_message(
         &self,
         session: SessionId,

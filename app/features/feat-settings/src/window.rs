@@ -181,7 +181,7 @@ impl SettingsWindow {
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
-            advanced: AdvancedState::default(),
+            advanced: AdvancedState::new(cx),
             profile,
             was_open: false,
             _subscriptions: subs,
@@ -1273,9 +1273,9 @@ impl SettingsWindow {
     }
 
     /// A squared On | Off segmented control for the setting `key` (UI-15).
-    fn switch(
+    pub(crate) fn switch(
         &self,
-        i: usize,
+        focus: &[FocusHandle; 2],
         key: &'static str,
         window: &Window,
         cx: &mut Context<Self>,
@@ -1288,7 +1288,7 @@ impl SettingsWindow {
             .unwrap_or(false);
         let name = key.rsplit('.').next().unwrap_or(key);
         let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
-        self.on_off(name, &self.switch_focus[i], on, true, set, window, cx)
+        self.on_off(name, focus, on, true, set, window, cx)
     }
 
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
@@ -1719,14 +1719,14 @@ impl SettingsWindow {
                     .zip(descriptions)
                     .enumerate()
                     .map(|(i, (&(key, label), desc))| {
-                        let control = self.switch(i, key, window, cx);
+                        let control = self.switch(&self.switch_focus[i], key, window, cx);
                         row(label, Some(Text::new(desc).resolve()), control, cx)
                     })
                     .collect();
                 vec![section(Key::SettingsNotificationsHeading, rows, cx)]
             }
             SettingsTab::Keybinds => keybinds_page(cx),
-            SettingsTab::Advanced => self.advanced_page(cx),
+            SettingsTab::Advanced => self.advanced_page(window, cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {
                 let tiles = self.theme_tiles(window, cx).into_any_element();

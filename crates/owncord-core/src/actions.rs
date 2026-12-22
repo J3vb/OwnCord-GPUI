@@ -105,6 +105,8 @@ pub struct Affordances {
     /// none yet, where the viewer may post (whether the server has threads
     /// at all is the caller's to check).
     pub create_thread: bool,
+    /// Copy its id: developer mode, which is the caller's to check.
+    pub copy_id: bool,
 }
 
 /// The actions `row` offers `me`. `channel` is `None` for a DM, which
@@ -128,6 +130,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
                 && allowed(c.can_send)
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
+            copy_id: false,
         },
         None => Affordances {
             reply: user_row,
@@ -136,6 +139,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             delete: own,
             pin: user_row,
             create_thread: false,
+            copy_id: false,
         },
     }
 }

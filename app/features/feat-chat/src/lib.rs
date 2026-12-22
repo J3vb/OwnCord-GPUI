@@ -106,6 +106,11 @@ pub enum Dismissal {
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
 pub trait ChatActions: 'static {
+    /// Whether menus offer to copy ids (Settings > Advanced).
+    fn developer_mode(&self) -> bool {
+        false
+    }
+
     /// Sends `text` to `channel` (a local echo appears through the deltas).
     /// The caller checks length and emptiness first (`owncord-proto`'s
     /// `MAX_MESSAGE_CHARS`); `Err` means the message was not queued.
