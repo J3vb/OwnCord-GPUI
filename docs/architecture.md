@@ -511,7 +511,8 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
   `ChannelRemoved`, `UnreadChanged`, `MembersSnapshot`, `MemberChanged`,
   `MemberRemoved`, `PresenceChanged`, `RolesChanged`, `TimeoutsChanged`,
-  `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`. Member profile and
+  `TypingChanged`, `VoiceRosterChanged`, `CallsChanged`, `VoiceRoomsChanged`,
+  `SessionEnded`. Member profile and
   presence are separate rows (`MemberRow`, `PresenceRow`), so a status flip
   never touches the profile; an unknown status text reads as offline.
 - Deltas from one source event form a group; groups are applied in source
@@ -532,7 +533,7 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
 | `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
-| a whole-value kind (`RolesChanged`, `TimeoutsChanged`, `VoiceRosterChanged`, `PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`, `DmRequestsChanged`) | the same kind | last write wins |
+| a whole-value kind (`RolesChanged`, `TimeoutsChanged`, `VoiceRosterChanged`, `CallsChanged`, `VoiceRoomsChanged`, `PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`, `DmRequestsChanged`) | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and

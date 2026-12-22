@@ -12,6 +12,7 @@
 //! notes: `docs/architecture-notes/session.md`.
 
 pub mod alert_queue;
+pub mod calls;
 pub mod client;
 pub mod clips;
 pub mod downloads;
@@ -35,6 +36,7 @@ pub mod voice_identity;
 pub mod warm;
 
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
+pub use calls::DmCallOutcome;
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, ReactionUsersReply,
     TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,

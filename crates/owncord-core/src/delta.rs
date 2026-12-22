@@ -203,6 +203,18 @@ pub enum DeltaKind {
         /// Every voice participant, by user id.
         roster: Arc<[VoiceStateRow]>,
     },
+    /// The DM call state: what rings here, the user's own ring and the call
+    /// they are in. Last write wins.
+    CallsChanged {
+        /// The whole state.
+        calls: Arc<crate::calls::CallsView>,
+    },
+    /// The running session of every server voice channel in use, by channel
+    /// id. Last write wins.
+    VoiceRoomsChanged {
+        /// Every session.
+        rooms: Arc<[crate::voice_rooms::VoiceRoom]>,
+    },
     /// The set of users typing in a channel.
     TypingChanged {
         /// The channel.
@@ -324,6 +336,8 @@ impl DeltaKind {
                 | Self::RolesChanged { .. }
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
+                | Self::CallsChanged { .. }
+                | Self::VoiceRoomsChanged { .. }
                 | Self::DmRequestsChanged { .. }
         )
     }

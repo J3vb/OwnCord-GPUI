@@ -1677,6 +1677,21 @@ impl VoiceOrchestrator {
         rx
     }
 
+    /// Leaves the held call if it is the one `join` asked for and the user
+    /// is not on the way to another. Returns whether it was left.
+    pub(crate) fn leave_joined_by(&self, join: RequestId) -> bool {
+        let mut st = self.lock();
+        let owner = st
+            .held
+            .filter(|o| o.request_id == join)
+            .filter(|_| st.sessions.values().all(|s| s.outstanding.is_none()));
+        if let Some(owner) = owner {
+            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, None);
+        }
+        self.release(st);
+        owner.is_some()
+    }
+
     /// Queues `voice_leave` on the session. When the command queue is
     /// full the leave stays pending (`leave_unsent`) and the receiver gets
     /// no outcome.

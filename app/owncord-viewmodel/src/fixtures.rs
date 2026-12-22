@@ -54,6 +54,7 @@ fn channel(
         can_delete_others: None,
         can_pin: None,
         can_react: None,
+        voice: owncord_client::types::VoiceRules::default(),
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,

@@ -207,6 +207,8 @@ impl Alerts {
                 policy.on_mention_count(*channel, *previous, *count, &view, now);
                 Vec::new()
             }
+            // Not notifications of a message: their screens show them.
+            LiveAlert::Call(_) | LiveAlert::VoiceRoomWarning(_) => Vec::new(),
         };
         for alert in planned {
             deliver(self.notifier.as_ref(), alert);

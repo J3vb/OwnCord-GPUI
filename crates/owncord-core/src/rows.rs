@@ -14,6 +14,21 @@ use owncord_proto::{
 };
 use owncord_text::RichText;
 
+/// What a voice channel is and lets the viewer do in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoiceRules {
+    /// The viewer may mute, deafen and disconnect people here (and move
+    /// those they outrank); `None` when the server did not say.
+    pub can_moderate: Option<bool>,
+    /// The viewer may move people out of here; `None` when the server did
+    /// not say.
+    pub can_move: Option<bool>,
+    /// Most people in it; 0 for no limit.
+    pub max_users: u32,
+    /// The server's AFK channel.
+    pub afk: bool,
+}
+
 /// A channel in the sidebar tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelRow {
@@ -49,6 +64,8 @@ pub struct ChannelRow {
     pub private: bool,
     /// The viewer consented to this NSFW-labelled channel.
     pub nsfw_acknowledged: bool,
+    /// A voice channel's own part; the default on any other type.
+    pub voice: VoiceRules,
 }
 
 impl ChannelRow {
@@ -74,6 +91,12 @@ impl ChannelRow {
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
+            voice: VoiceRules {
+                can_moderate: c.can_moderate_voice,
+                can_move: c.can_move_voice,
+                max_users: c.voice_max_users,
+                afk: c.afk,
+            },
         }
     }
 
@@ -87,6 +110,8 @@ impl ChannelRow {
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
         next.can_react = next.can_react.or(self.can_react);
+        next.voice.can_moderate = next.voice.can_moderate.or(self.voice.can_moderate);
+        next.voice.can_move = next.voice.can_move.or(self.voice.can_move);
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next

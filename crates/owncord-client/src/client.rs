@@ -351,6 +351,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The joins of DM calls that have not rung yet.
+    calling: Mutex<std::collections::HashSet<RequestId>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The server of every session in `registry`, for the voice engine.
@@ -474,6 +476,7 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            calling: Mutex::default(),
             peer_pins: Mutex::new(None),
             peer_volumes: Mutex::default(),
             servers,
@@ -941,6 +944,11 @@ impl ClientHandle {
     /// call it once at start.
     pub fn set_peer_volumes(&self, volumes: Arc<PeerVolumeStore>) {
         *lock(&self.inner.peer_volumes) = volumes;
+    }
+
+    /// The joins of DM calls being started (see `calls`).
+    pub(crate) fn calling(&self) -> MutexGuard<'_, std::collections::HashSet<RequestId>> {
+        lock(&self.inner.calling)
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.

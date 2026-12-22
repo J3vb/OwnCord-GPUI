@@ -14,6 +14,7 @@ pub mod accumulator;
 pub mod actions;
 pub mod alerts;
 pub mod asset_api;
+pub mod calls;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -35,13 +36,16 @@ pub mod state;
 pub mod subscriptions;
 pub mod threads;
 pub mod typing;
+pub mod voice_rooms;
 pub mod warm;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
+pub use actions::CallAction;
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
+pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -60,7 +64,7 @@ pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
     FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
     MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
-    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+    ServerPolicies, StickerRow, UnreadRow, VoiceRules, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
@@ -72,6 +76,7 @@ pub use session::{
     VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+pub use voice_rooms::VoiceRoom;
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

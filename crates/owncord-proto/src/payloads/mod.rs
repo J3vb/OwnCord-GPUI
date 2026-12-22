@@ -8,6 +8,7 @@
 //! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
 
 mod actions;
+mod calls;
 mod channels;
 mod chat;
 mod connection;
@@ -30,6 +31,10 @@ mod wire;
 pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
     ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,
+};
+pub use calls::{
+    CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, VoiceChannelSession,
+    VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceRoomWarning, VoiceStatusSet,
 };
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{

@@ -565,6 +565,23 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// A DM call or voice moderation command (see
+    /// [`crate::actions::CallAction`]).
+    CallAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::actions::CallAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Whether the user is in the voice channel `channel` with nobody else.
+    AloneIn {
+        /// The voice channel.
+        channel: ChannelId,
+        /// The answer.
+        reply: oneshot::Sender<bool>,
+    },
     /// Creates, changes, deletes or follows a thread.
     ThreadAct {
         /// The envelope id of the frame.
@@ -639,6 +656,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
+            Self::CallAct { .. } => "CallAct",
+            Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
@@ -1347,6 +1366,7 @@ struct Task {
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    desk: call_frames::CallDesk,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
     terminal: Option<TerminalReason>,
@@ -1476,6 +1496,7 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            desk: call_frames::CallDesk::default(),
             presence: crate::presence::PresenceOut::default(),
             typing_out: crate::typing::TypingOut::default(),
             terminal: None,
@@ -1800,6 +1821,7 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let calls_at = self.calls_due();
             // Cancel safety: every arm is cancel-safe (token, sleep,
             // mpsc/watch receive, `Sender::reserve`, which only loses its
             // place in the queue); sends happen in the arm bodies only.
@@ -1807,6 +1829,9 @@ impl Task {
                 biased;
                 () = self.stop.cancelled() => return false,
                 () = sleep_until(until) => return true,
+                () = sleep_until(calls_at.unwrap_or(until)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::NetworkUp) if shortenable => {
                         self.wake_next_dial = true;
@@ -1940,6 +1965,7 @@ impl Task {
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
+            let calls_at = self.calls_due();
             let presence_at = self.presence.due_at(Instant::now());
             let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
@@ -2024,6 +2050,9 @@ impl Task {
                 () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
                     self.send_marks(&live);
                 }
+                () = sleep_until(calls_at.unwrap_or(far)), if calls_at.is_some() => {
+                    self.calls_tick(connected.then_some(&live));
+                }
                 // The viewer's waiting status change, once the budget allows.
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
@@ -2049,9 +2078,11 @@ impl Task {
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
             self.presence.connection_lost();
+            self.calls_disconnected();
             return (e, live);
         }
         self.presence.connection_lost();
+        self.calls_disconnected();
         (end, live)
     }
 
@@ -2488,6 +2519,7 @@ impl Task {
                 d.extend(server.apply_threads(r.capabilities.threads));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                self.ready_rooms(&r.voice_channel_sessions);
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
@@ -2514,6 +2546,7 @@ impl Task {
                 let d = self.domain.apply_chat_message(&m, next);
                 self.emit(d);
                 self.send_marks(live);
+                self.call_message(m.channel_id, m.user.id);
                 if !replay {
                     self.alert(LiveAlert::Message(Arc::new(m)));
                 }
@@ -2641,6 +2674,7 @@ impl Task {
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
@@ -2664,16 +2698,16 @@ impl Task {
             }),
             ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
                 if self.domain.apply_voice_state(&s.0) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_state_shown(&s.0);
                 self.voice(VoiceSignal::State(s.0));
             }),
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_left(l.user_id);
                 self.voice(VoiceSignal::Left {
                     channel: l.channel_id,
                     user: l.user_id,
@@ -2698,8 +2732,7 @@ impl Task {
                     self.voice(VoiceSignal::State(s));
                 }
                 if changed {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
                 for a in r.keys {
                     self.voice_announce(a);
@@ -2782,6 +2815,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
+            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 if r.delay_seconds > 0 {
@@ -2848,6 +2882,9 @@ impl Task {
                     && let Some(t) = e.thread_id
                 {
                     self.thread_exists(t);
+                }
+                if let crate::actions::Waits::Ring(channel) = waits {
+                    self.ring_refused(channel, code);
                 }
                 self.undo_refused(waits);
                 return None;
@@ -3108,6 +3145,14 @@ impl Task {
                 emoji,
                 reply,
             } => self.load_reaction_users(channel, message, &emoji, reply),
+            SessionCommand::CallAct {
+                request,
+                action,
+                reply,
+            } => self.call_act(live, request, action, reply),
+            SessionCommand::AloneIn { channel, reply } => {
+                let _ = reply.send(self.alone_in(channel));
+            }
             SessionCommand::ThreadAct {
                 request,
                 action,
@@ -3724,6 +3769,7 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
     }
 }
 
+mod call_frames;
 mod dm_requests;
 mod server_frames;
 mod warm_save;

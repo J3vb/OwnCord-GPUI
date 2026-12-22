@@ -811,6 +811,11 @@ impl DomainState {
         self.dms.list()
     }
 
+    /// The open DM `channel`.
+    pub fn dm(&self, channel: ChannelId) -> Option<&Arc<DmRow>> {
+        self.dms.get(channel)
+    }
+
     /// Whether `channel` is an open DM.
     pub fn is_open_dm(&self, channel: ChannelId) -> bool {
         self.dms.contains(channel)
@@ -1010,6 +1015,19 @@ impl DomainState {
     }
 
     // ----- voice roster ---------------------------------------------------
+
+    /// The voice channel `user` is in, as the roster shows it.
+    pub fn voice_channel_of(&self, user: UserId) -> Option<ChannelId> {
+        self.voice.get(&user).map(|v| v.channel_id)
+    }
+
+    /// Who is in the voice channel `channel`.
+    pub fn voice_users_in(&self, channel: ChannelId) -> impl Iterator<Item = UserId> + '_ {
+        self.voice
+            .values()
+            .filter(move |v| v.channel_id == channel)
+            .map(|v| v.user_id)
+    }
 
     /// `voice_state`. Returns whether the roster changed (then the session
     /// sends [`DomainState::voice_roster_changed`]).
