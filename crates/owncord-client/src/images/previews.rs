@@ -415,7 +415,8 @@ mod tests {
         loop {
             match s.get(session, url) {
                 PreviewState::Loading => {
-                    tokio::time::timeout(Duration::from_secs(5), rx.changed())
+                    // Long: a panic under test first prints a backtrace, which reads all debug info.
+                    tokio::time::timeout(Duration::from_secs(30), rx.changed())
                         .await
                         .unwrap()
                         .unwrap();
@@ -497,7 +498,8 @@ mod tests {
         }
         s.end_session(session(1));
         fake.release();
-        tokio::time::timeout(Duration::from_secs(5), rx.changed())
+        // Long: a panic under test first prints a backtrace, which reads all debug info.
+        tokio::time::timeout(Duration::from_secs(30), rx.changed())
             .await
             .unwrap()
             .unwrap();

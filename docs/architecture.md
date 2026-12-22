@@ -1721,8 +1721,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   service, single-instance names, autostart). Display name "OwnCord (Native)"
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
-- **CI.** One job per OS for clippy then tests; `rust-cache` saved only from
-  `main`; libwebrtc archive cached by tag and SHA-256 and verified on restore;
+- **CI.** One Linux job for clippy then tests, two Windows jobs side by side
+  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
+  tag and SHA-256 and verified on restore;
   voice job path-filtered; nightly runs voice on both OS, advisories against an
   unlocked lockfile, packaging smoke and the update rehearsal.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from
