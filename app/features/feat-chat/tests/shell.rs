@@ -3021,6 +3021,46 @@ fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
     );
 }
 
+/// The member toggle over the results shows the member list at once: as an
+/// overlay in a medium window, and docked even when it was hidden before.
+#[gpui::test]
+fn the_member_toggle_replaces_the_results(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(1000.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-overlay");
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("search-overlay").is_none());
+    bounds(&mut vcx, "member-overlay");
+
+    vcx.simulate_resize(size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    if vcx.debug_bounds("member-list").is_some() {
+        click(&mut vcx, "toggle-members");
+    }
+    assert!(vcx.debug_bounds("member-list").is_none(), "hidden first");
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    bounds(&mut vcx, "member-list");
+}
+
+/// Ctrl+K over open results jumps; a click into the field keeps it so.
+#[gpui::test]
+fn a_click_keeps_the_jump_search_over_open_results(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("gen");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-results");
+    click(&mut vcx, "search");
+    bounds(&mut vcx, "jump-results");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "gen");
+}
+
 /// A click into the field keeps the words of a message search, while they
 /// are typed and while their results are open.
 #[gpui::test]

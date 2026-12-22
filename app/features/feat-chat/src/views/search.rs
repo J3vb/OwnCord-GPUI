@@ -351,7 +351,7 @@ pub fn search_field(
         })
         .on_click(cx.listener(|this, _, window, cx| {
             // A click into the words of a message search edits them.
-            if this.search_mode == SearchMode::Messages || this.search_panel.is_some() {
+            if this.search_mode == SearchMode::Messages {
                 this.focus_message_search(window, cx);
             } else {
                 this.focus_search(window, cx);

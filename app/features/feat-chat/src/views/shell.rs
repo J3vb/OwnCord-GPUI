@@ -908,9 +908,23 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // With the results open the toggle brings the member list back.
+        // With the results open the toggle shows the member list instead,
+        // also one that was hidden before the search.
         if self.search_panel.is_some() {
             self.replace_search_panel(window, cx);
+            if Self::fold(window) != Fold::Wide {
+                self.members_overlay = true;
+                self.sidebar_overlay = false;
+            } else {
+                let navigator = self.models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if n.side_panel().is_none() {
+                        n.toggle_side_panel();
+                        cx.notify();
+                    }
+                });
+            }
+            cx.notify();
             return;
         }
         if Self::fold(window) != Fold::Wide {
