@@ -150,21 +150,30 @@ fn poster(
     let t = *Theme::of(cx);
     let c = t.colors;
     let state = Downloads::state(session, &a.id, cx);
+    let saving = Downloads::saving(session, &a.id, cx);
     let id = |part: &str| ElementId::NamedInteger(format!("video-{part}-{ix}").into(), row as u64);
     let center: AnyElement = match &state {
         Some(d @ Download::Running { .. }) => div()
             .text_size(t.text.sm)
             .child(
-                Text::new(Key::VideoOpening)
-                    .arg("percent", d.percent().unwrap_or(0).to_string())
-                    .resolve(),
+                Text::new(if saving {
+                    Key::Downloading
+                } else {
+                    Key::VideoOpening
+                })
+                .arg("percent", d.percent().unwrap_or(0).to_string())
+                .resolve(),
             )
             .into_any_element(),
         _ => icon(IconName::Play).size(px(24.)).into_any_element(),
     };
     let label: SharedString =
         format!("{} · {}", clean_file_name(&a.filename), size_text(a.size)).into();
-    let failed = matches!(state, Some(Download::Failed(_)));
+    let failed = match &state {
+        Some(Download::Failed(why)) if saving => Some(failure_text(*why)),
+        Some(Download::Failed(_)) => Some(Text::new(Key::VideoFailed)),
+        _ => None,
+    };
     let on_play = a.clone();
     let on_save = a.clone();
     div()
@@ -234,7 +243,7 @@ fn poster(
                         .truncate()
                         .child(UserText::new(label).0),
                 )
-                .when(failed, |d| {
+                .when_some(failed, |d, failed| {
                     d.child(
                         div()
                             .px(px(6.))
@@ -243,7 +252,7 @@ fn poster(
                             .bg(c.bg_overlay)
                             .text_size(t.text.xs)
                             .text_color(c.text_danger)
-                            .child(Text::new(Key::VideoFailed).resolve()),
+                            .child(failed.resolve()),
                     )
                 }),
         )

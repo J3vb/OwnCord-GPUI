@@ -369,11 +369,12 @@ impl AddPeopleDialog {
         };
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let events = cx.subscribe(&people, |this: &mut Self, _, ev, cx| {
-                if *ev == PickEvent::Picked {
+            let events = cx.subscribe(&people, |this: &mut Self, _, ev, cx| match ev {
+                PickEvent::Picked => {
                     this.error = None;
                     cx.notify();
                 }
+                PickEvent::Submit => this.submit(cx),
             });
             Self {
                 chat,

@@ -213,6 +213,16 @@ impl ComposerRing {
                 IconName::CircleAlert,
                 Text::new(Key::ComposerNoSession),
             ),
+            Refusal::Rejected(SendRejected::Full) => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::ComposerOutboxFull),
+            ),
+            Refusal::Rejected(SendRejected::Refused) => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::ComposerNotSent),
+            ),
         };
         let me = me.clone();
         let t = *Theme::of(cx);

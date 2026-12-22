@@ -299,7 +299,7 @@ fn reactions(
                     message,
                     emoji: Arc::clone(&r.emoji),
                     count: r.count,
-                    mine: r.me,
+                    reactions: Arc::clone(&tip_list),
                 });
                 match target {
                     Some(target) => WhoReacted::build(&tip.shell, names, target, cx),

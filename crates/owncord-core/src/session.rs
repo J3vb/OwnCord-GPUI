@@ -1620,8 +1620,12 @@ struct Task {
     /// A `ready` has told the server's clock in this session.
     clock_known: bool,
     aux: JoinSet<()>,
-    /// Limit on pin calls and pin list reads.
+    /// Limit on pin calls.
     action_calls: Arc<tokio::sync::Semaphore>,
+    /// Limit on side reads.
+    read_calls: Arc<tokio::sync::Semaphore>,
+    /// Limit on reads of who reacted.
+    hover_calls: Arc<tokio::sync::Semaphore>,
     /// Limit on recheck reads.
     recheck_calls: Arc<tokio::sync::Semaphore>,
     /// Rows with a recheck read waiting or running: a second request for
@@ -1747,6 +1751,8 @@ impl Task {
             clock_known: false,
             aux: JoinSet::new(),
             action_calls: limits.0,
+            read_calls: Arc::new(tokio::sync::Semaphore::new(msg_actions::MAX_READ_CALLS)),
+            hover_calls: Arc::new(tokio::sync::Semaphore::new(msg_actions::MAX_HOVER_CALLS)),
             recheck_calls: limits.1,
             pinning: std::collections::HashSet::new(),
             rechecking: std::collections::HashSet::new(),

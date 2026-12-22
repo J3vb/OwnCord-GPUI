@@ -66,7 +66,7 @@ pub use flow::{
 };
 pub use layout::{LayoutFile, LayoutSink};
 pub use notify_choices::NotifyChoices;
-pub use owncord_core::{DmPrivacy, ProfileChanges};
+pub use owncord_core::{DmPrivacy, OutboxError, ProfileChanges, SendTicket};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::{profile_input, username_input};

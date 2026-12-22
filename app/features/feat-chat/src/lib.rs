@@ -38,14 +38,22 @@ pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
 pub use views::thread_panel::ThreadPanel;
 
-/// Why a message was not taken for sending. The composer keeps its text
-/// in every case, so nothing typed is lost.
+/// The outbox's answer to a message the client took: it arrives a moment
+/// after the send.
+pub type SendAnswer = gpui::Task<Result<(), SendRejected>>;
+
+/// Why a message was not taken for sending. The composer keeps its text, or
+/// gets it back, in every case, so nothing typed is lost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendRejected {
     /// The session's command queue is full; trying again later can work.
     Busy,
     /// The session is gone (signed out, or switching servers).
     NoSession,
+    /// The outbox holds all it can: unsent messages have to go first.
+    Full,
+    /// The outbox refused it for another reason.
+    Refused,
 }
 
 /// A change to a DM that the group screens ask for (UI-12, D-133). Every one
@@ -132,7 +140,7 @@ pub trait ChatActions: 'static {
         channel: ChannelId,
         text: String,
         cx: &mut App,
-    ) -> Result<(), SendRejected>;
+    ) -> Result<SendAnswer, SendRejected>;
 
     /// Sends `text` to `channel` as a reply to `to` (the reply bar); as
     /// [`ChatActions::send_message`] otherwise.
@@ -147,7 +155,7 @@ pub trait ChatActions: 'static {
         text: String,
         to: ReplyTo,
         cx: &mut App,
-    ) -> Result<(), SendRejected>;
+    ) -> Result<SendAnswer, SendRejected>;
 
     /// Sends the message `id`, which failed, again: the same message, so a
     /// server that did get it answers without storing it twice.
