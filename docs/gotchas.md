@@ -704,6 +704,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround (developer machines).
 - Refs: rustc 1.100.1, GNU ld.
 
+### G-730 A local check without the WebRTC crates still builds webrtc-sys
+- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
+- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
+- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `tests/interop/Cargo.toml`, G-051.
+
 ## Voice interop
 
 ### G-057 livekit 0.13 has no sender key-index setter
@@ -1711,6 +1718,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
 
+### G-480 A search hit cannot be built in a test outside the proto crate
+- Symptom: a `feat-chat` test that needs a `SearchPage` with hits has no way to make a `SearchHit`; its `user` and `timestamp` fields have types the app crates cannot name.
+- Cause: `owncord_client::types` re-exported `SearchHit` and `SearchPage` but not `SearchUser` or `Timestamp`, and the app crates must not depend on `owncord-proto`.
+- Fix: `types` re-exports both, and `owncord_viewmodel::fixtures::search_hit` and `search_page` build the sample hits tests use.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/types.rs`, `app/owncord-viewmodel/src/fixtures.rs`.
+
 ### G-455 GPUI's Linux clipboards take text only
 - Symptom: on Linux, an image written with `cx.write_to_clipboard(ClipboardItem::new_image(..))` never reaches other apps; X11 even replaces the clipboard with an empty string.
 - Cause: in `gpui_platform_linux` 0.3.0 the X11 client writes `item.text().unwrap_or_default()` and the Wayland client offers only text MIME types plus GPUI's own; neither offers an image type. Windows writes the image (and a PNG copy).
@@ -1731,10 +1745,3 @@ Neutral, factual wording only: this repository is public.
 - Fix: the fake serves a 64 x 48 picture and the test waits until the box is 64 px wide before it clicks (`width_soon`).
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-chat/tests/shell.rs`.
-
-### G-730 A local check without the WebRTC crates still builds webrtc-sys
-- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
-- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
-- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
-- Date: 2026-12-22; Status: resolved (2026-12-22).
-- Refs: `tests/interop/Cargo.toml`, G-051.

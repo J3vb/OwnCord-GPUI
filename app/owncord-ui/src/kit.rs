@@ -76,6 +76,8 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         AtSign,
         Megaphone,
+        Timer,
+        Funnel,
         ZoomIn,
         ZoomOut
     ]
