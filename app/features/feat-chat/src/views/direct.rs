@@ -114,7 +114,7 @@ impl DirectDock {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
-                owncord_ui::ComposerEvent::Changed => this.tell_typing(cx),
+                owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);

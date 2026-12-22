@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
     Window, div, px,
 };
@@ -16,7 +16,7 @@ use owncord_client::types::{
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
-use owncord_viewmodel::{DraftKey, ViewModels};
+use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
 use super::autocomplete::{Autocomplete, autocomplete_list};
 use super::message_actions::Replying;
@@ -111,29 +111,49 @@ impl MessageBox {
         true
     }
 
-    /// Leaves the conversation: its text and picked mentions become its
-    /// draft, and the reply is dropped.
+    /// The composer's text with its picked mentions and reply.
+    fn draft(&self, cx: &App) -> Draft {
+        Draft {
+            text: self.composer.value(cx).to_string(),
+            picks: self.autocomplete.picks.clone(),
+            reply: self.replying.as_ref().map(|r| DraftReply {
+                to: ReplyTo {
+                    id: r.message,
+                    ping: r.ping,
+                },
+                name: r.name.to_string(),
+            }),
+        }
+    }
+
+    /// Hands what the composer holds over to be kept across a restart.
+    pub(crate) fn keep_draft(&self, cx: &mut Context<Self>) {
+        if let Some((session, channel)) = self.at {
+            let draft = self.draft(cx).into();
+            self.chat.keep_draft(session, channel, draft, cx);
+        }
+    }
+
+    /// Leaves the conversation: its text, picked mentions and reply become
+    /// its draft.
     pub(crate) fn park(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((session, channel)) = self.at.take() else {
             return;
         };
         self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
+        let draft = self.draft(cx);
         let key = DraftKey { session, channel };
-        let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete.picks.clear();
         self.autocomplete_reset();
         self.replying = None;
         self._window = None;
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| {
-            d.set(key, text);
-            d.set_picks(key, picks);
-        });
+        drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
         cx.notify();
     }
 
-    /// Enters a conversation and takes its draft back, which is returned.
+    /// Enters a conversation and takes its draft back; returns its text.
     pub(crate) fn enter(
         &mut self,
         session: SessionId,
@@ -157,14 +177,30 @@ impl MessageBox {
         }));
         let key = DraftKey { session, channel };
         let drafts = self.models.read(cx).drafts.clone();
-        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        let draft = drafts.update(cx, |d, _| d.take(key));
         // `set_value` leaves the caret at the start (G-466); the composer
         // is empty here, so an insert puts the caret after the draft.
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
         }
-        self.autocomplete.picks = picks;
-        draft
+        self.autocomplete.picks = draft.picks;
+        self.replying = draft.reply.and_then(|r| {
+            let w = entity.read(cx);
+            let row = w.row_by_id(r.to.id);
+            (!w.was_deleted(r.to.id)).then(|| Replying {
+                message: r.to.id,
+                name: r.name.into(),
+                ping: r.to.ping,
+                mentionable: row.is_none_or(|w| self.mentionable(session, &w.row, cx)),
+            })
+        });
+        draft.text
+    }
+
+    /// Whether a reply to `row` can mention its author.
+    fn mentionable(&self, session: SessionId, row: &MessageRow, cx: &App) -> bool {
+        let me = self.models.read(cx).servers.read(cx).user(session);
+        row.byline == Byline::Member && Some(row.author) != me
     }
 
     /// The reply being written, if any.
@@ -182,14 +218,14 @@ impl MessageBox {
         let (Some(message), Some((session, _))) = (row.server_id(), self.at) else {
             return;
         };
-        let me = self.models.read(cx).servers.read(cx).user(session);
-        let mentionable = row.byline == Byline::Member && Some(row.author) != me;
+        let mentionable = self.mentionable(session, row, cx);
         self.replying = Some(Replying {
             message,
             name: row.author_name.to_string().into(),
             ping: mentionable,
             mentionable,
         });
+        self.keep_draft(cx);
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -197,6 +233,7 @@ impl MessageBox {
     /// Drops the reply (the bar's close button, Escape).
     pub(crate) fn cancel_reply(&mut self, cx: &mut Context<Self>) {
         if self.replying.take().is_some() {
+            self.keep_draft(cx);
             cx.notify();
         }
     }
@@ -206,6 +243,7 @@ impl MessageBox {
     fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.replying.as_mut().filter(|r| r.mentionable) {
             r.ping = !r.ping;
+            self.keep_draft(cx);
             cx.notify();
         }
         self.composer.focus(window, cx);
@@ -246,7 +284,8 @@ impl MessageBox {
         self.composer.set_value("", window, cx);
         self.autocomplete.picks.clear();
         self.autocomplete_reset();
-        self.cancel_reply(cx);
+        self.replying = None;
+        self.keep_draft(cx);
         cx.notify();
         true
     }
