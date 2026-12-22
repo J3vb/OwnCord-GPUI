@@ -47,8 +47,6 @@ const CHANGED: u32 = MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32;
 #[expect(clippy::needless_pass_by_value, reason = "for `map_err`")]
 fn reason(error: Error) -> CameraError {
     let code = error.code();
-    #[cfg(test)]
-    println!("camera error {error:?}");
     tracing::info!(target: "owncord_platform", code = format_args!("{:#010x}", code.0), "camera error");
     if code == E_ACCESSDENIED {
         CameraError::Denied
@@ -670,6 +668,8 @@ mod tests {
             0,
             0,
         ]);
+        // Exactly 56 bytes: Windows finds no conversion for a longer one,
+        // though Wine does.
         let stream = [
             b"vidsDIB ".to_vec(),
             words(&[0, 0, 0, 1, 30, 0, pictures, image, u32::MAX, 0]),
@@ -700,74 +700,10 @@ mod tests {
         chunk(b"RIFF", &body)
     }
 
+    /// A build machine has none, which is an empty list and not an error.
     #[test]
-    fn zz_temporary_diagnosis() {
-        use windows::Win32::Media::MediaFoundation::{
-            MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_VERSION,
-        };
-        let _ = MF_VERSION;
-        let _started = Started::new().unwrap();
-        let path = std::env::temp_dir().join(format!("owncord-diag-{}.avi", std::process::id()));
-        std::fs::write(&path, avi((322, 242), 3)).unwrap();
-        let url = HSTRING::from(path.as_os_str());
-        for (label, advanced, simple, asynchronous) in [
-            ("plain", false, false, false),
-            ("async", false, false, true),
-            ("simple", false, true, false),
-            ("advanced", true, false, false),
-            ("advanced async", true, false, true),
-        ] {
-            let attributes = attributes().unwrap();
-            let (tx, _events) = mpsc::sync_channel(2);
-            let callback: IMFSourceReaderCallback = Reads { events: tx }.into();
-            let (a, b, c) = (
-                MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
-                MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
-                MF_SOURCE_READER_ASYNC_CALLBACK,
-            );
-            if advanced {
-                // SAFETY: diagnosis.
-                unsafe { attributes.SetUINT32(&raw const a, 1) }.unwrap();
-            }
-            if simple {
-                // SAFETY: diagnosis.
-                unsafe { attributes.SetUINT32(&raw const b, 1) }.unwrap();
-            }
-            if asynchronous {
-                // SAFETY: diagnosis.
-                unsafe { attributes.SetUnknown(&raw const c, &callback) }.unwrap();
-            }
-            // SAFETY: diagnosis.
-            let reader = match unsafe { MFCreateSourceReaderFromURL(&url, &attributes) } {
-                Ok(r) => r,
-                Err(e) => {
-                    println!("{label}: create {e:?}");
-                    continue;
-                }
-            };
-            for i in 0..4 {
-                // SAFETY: diagnosis.
-                match unsafe { reader.GetNativeMediaType(VIDEO, i) } {
-                    Ok(m) => println!("{label}: native {i} {:?}", guid(&m, MF_MT_SUBTYPE)),
-                    Err(e) => {
-                        println!("{label}: native {i} {e:?}");
-                        break;
-                    }
-                }
-            }
-            for size in [None, Some((322, 242))] {
-                println!("{label}: nv12 {size:?} {:?}", set_nv12(&reader, size));
-            }
-        }
-        let ask = "Get-WindowsFeature *Media* | Format-Table Name,InstallState; \
-             Get-Item C:/Windows/System32/mf*.dll,C:/Windows/System32/ms*vid*.dll \
-             | Format-Table Name,Length";
-        let out = std::process::Command::new("powershell")
-            .args(["-Command", ask])
-            .output()
-            .unwrap();
-        println!("{}", String::from_utf8_lossy(&out.stdout));
-        panic!("diagnosis");
+    fn the_cameras_can_be_listed() {
+        assert!(cameras().is_ok());
     }
 
     /// The reader, the conversion and the end of the stream on a file, since
