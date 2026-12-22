@@ -39,6 +39,9 @@ pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// Most bytes a PNG's header and metadata may take up once unpacked
 /// (IMG-3).
 const MAX_METADATA_BYTES: u64 = 32 * 1024 * 1024;
+/// Most bytes of colour profile an animated PNG may hold while it plays,
+/// outside its frames' budget (IMG-3).
+const MAX_ANIMATION_PROFILE_BYTES: usize = 1024 * 1024;
 
 /// An image format this client decodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,7 +237,7 @@ pub fn animate(
         let cursor = Cursor::new(bytes);
         let frames = match format {
             ImageFormat::Png => {
-                let mut d = png_decoder(cursor)?;
+                let mut d = animated_png_decoder(cursor)?;
                 limit(&mut d, true)?;
                 d.apng().map_err(fail)?.into_frames()
             }
@@ -285,7 +288,7 @@ pub(super) fn frame_pixels(bytes: &[u8]) -> Option<u64> {
     catch_unwind(AssertUnwindSafe(|| {
         let cursor = Cursor::new(bytes);
         let (w, h) = match format {
-            ImageFormat::Png => png_decoder(cursor).ok()?.dimensions(),
+            ImageFormat::Png => animated_png_decoder(cursor).ok()?.dimensions(),
             ImageFormat::Gif => GifDecoder::new(cursor).ok()?.dimensions(),
             ImageFormat::Webp => webp_decoder(cursor).ok()?.dimensions(),
             ImageFormat::Jpeg => return None,
@@ -309,7 +312,20 @@ fn png_decoder(cursor: Cursor<&[u8]>) -> Result<PngDecoder<Cursor<&[u8]>>, Decod
     PngDecoder::with_limits(cursor, limits(MAX_METADATA_BYTES)).map_err(fail)
 }
 
+fn animated_png_decoder(cursor: Cursor<&[u8]>) -> Result<PngDecoder<Cursor<&[u8]>>, DecodeFailure> {
+    let mut decoder = png_decoder(cursor)?;
+    let profile = decoder.icc_profile().map_err(fail)?;
+    if profile.is_some_and(|p| p.len() > MAX_ANIMATION_PROFILE_BYTES) {
+        return Err(DecodeFailure::TooLarge);
+    }
+    Ok(decoder)
+}
+
 /// The only way to a WebP decoder, see [`webp_frames_agree`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sizes are checked just before (IMG-3)"
+)]
 fn webp_decoder(cursor: Cursor<&[u8]>) -> Result<WebPDecoder<Cursor<&[u8]>>, DecodeFailure> {
     if !webp_frames_agree(cursor.get_ref()) {
         return Err(DecodeFailure::Corrupt);
@@ -766,6 +782,8 @@ mod tests {
             riff(&[vp8x(0, 4, 4), lossy(16_383, 16_383)]),
             riff(&[vp8x(0, 10, 10), lossless(4)]),
             animated_webp(&[anmf(4, 4, &lossy(16_383, 16_383))]),
+            animated_webp(&[anmf(4, 4, &[lossless(4), vec![0]].concat())]),
+            riff(&[riff_chunk(b"VP8X", &[0; 6]), lossless(4)]),
             animated_webp(&[anmf(4, 4, &lossless(4)), anmf(2, 2, &lossless(4))]),
             animated_webp(&[anmf(
                 4,
@@ -813,6 +831,31 @@ mod tests {
         };
         assert_eq!(profile_of(1024), Some(1024));
         assert_eq!(profile_of(MAX_METADATA_BYTES as usize + 1), None);
+    }
+
+    #[test]
+    fn an_animation_does_not_keep_a_large_colour_profile() {
+        let png = |profile: usize| {
+            let mut out = Vec::new();
+            let mut encoder = PngEncoder::new(&mut out);
+            encoder.set_icc_profile(vec![0; profile]).unwrap();
+            encoder
+                .write_image(red(2, 2).as_raw(), 2, 2, ExtendedColorType::Rgba8)
+                .unwrap();
+            out
+        };
+        assert_eq!(frame_pixels(&png(MAX_ANIMATION_PROFILE_BYTES)), Some(4));
+        let large = png(MAX_ANIMATION_PROFILE_BYTES + 1);
+        assert_eq!(frame_pixels(&large), None);
+        let fit = Fit {
+            width: 2,
+            height: 2,
+        };
+        assert_eq!(
+            animate(&large, fit, |_, _| true),
+            Err(DecodeFailure::TooLarge)
+        );
+        assert_eq!(decode(&large, None).unwrap().width(), 2);
     }
 
     /// Edge case 2: damaged or cut-off data fails cleanly, never panics.
