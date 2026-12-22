@@ -20,6 +20,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Backtraces keep file and line. Full debug info made linking the test
+  # binaries the longest part of a run, and the caches twice as big (D-400).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   RUST_BACKTRACE: short
 
 jobs:
@@ -74,14 +77,19 @@ jobs:
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt
       - run: cargo fmt --all -- --check
 
+  # Windows builds slower, so clippy and the tests run side by side there. On
+  # Linux clippy takes seconds and a second runner would only do more setup.
   rust:
-    name: Clippy and tests (${{ matrix.os }})
+    name: ${{ matrix.name }}
     needs: plan
     if: needs.plan.outputs.mode == 'full'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        include:
+          - { name: Clippy and tests (Linux), os: ubuntu-24.04, part: all }
+          - { name: Clippy (Windows), os: windows-2025, part: clippy }
+          - { name: Tests (Windows), os: windows-2025, part: tests }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
@@ -106,25 +114,39 @@ jobs:
       - name: libwebrtc toolchain (Linux)
         if: runner.os == 'Linux'
         run: bash scripts/webrtc-toolchain.sh
+      # Before the cache step: the linker is part of the cache key.
+      - name: Link with lld (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
+      # A failed test on main must not leave the next PRs without a cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: matrix.part != 'clippy'
         with:
           tool: cargo-nextest@0.9.154
       - name: Clippy
+        if: matrix.part != 'tests'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
+        if: matrix.part != 'clippy'
         run: cargo nextest run --locked --workspace --profile ci
+      # Linux only: a second build of the workspace, and no doc test depends
+      # on the system.
       - name: Doc tests
+        if: matrix.part == 'all'
         run: cargo test --locked --workspace --doc
       # Patched upstream crates (D-70) are not workspace members; run the
       # unit tests we added to them. gpui-base's published tests do not build.
       - name: Patched crate tests
-        if: runner.os == 'Linux'
+        if: matrix.part == 'all'
         run: cargo test --locked -p gpui_platform_linux --lib
 
   deny:
