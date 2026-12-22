@@ -219,7 +219,9 @@ impl GifPlayer {
         self.task = Some(cx.spawn(async move |this, cx| {
             let clock = cx.background_executor().clone();
             let mut due = clock.now();
+            let mut counted = None;
             while let Some((picture, shown)) = animation.next().await {
+                let since = *counted.get_or_insert_with(|| clock.now());
                 let next = |p: &mut Self, cx: &mut Context<Self>| {
                     p.show(Some(picture.image), cx);
                 };
@@ -240,7 +242,12 @@ impl GifPlayer {
                     looks += 1;
                     clock.timer(LOOK_EVERY).await;
                 }
-                if !matches!(this.update(cx, |p, cx| p.go_on(shown, cx)), Ok(true)) {
+                // The time that passed, which is longer than the frames ask
+                // for when they decode slowly.
+                let now = clock.now();
+                counted = Some(now);
+                let spent = shown.max(now - since);
+                if !matches!(this.update(cx, |p, cx| p.go_on(spent, cx)), Ok(true)) {
                     return;
                 }
             }
@@ -262,9 +269,9 @@ impl GifPlayer {
         }
     }
 
-    /// Counts a frame that showed for `shown`; `false` once the time is up.
-    fn go_on(&mut self, shown: Duration, cx: &mut Context<Self>) -> bool {
-        self.played += shown;
+    /// Counts the time a frame took; `false` once the time is up.
+    fn go_on(&mut self, spent: Duration, cx: &mut Context<Self>) -> bool {
+        self.played += spent;
         if self.place == Place::Viewer || self.played < PLAYS_FOR {
             return true;
         }

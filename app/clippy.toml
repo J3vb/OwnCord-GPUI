@@ -21,6 +21,7 @@ disallowed-methods = [
     { path = "image::load_from_memory", reason = "format-specific decoders only (IMG-1, G-011)" },
     { path = "image::load_from_memory_with_format", reason = "format-specific decoders only (IMG-1, G-011)" },
     { path = "image::ImageReader::with_guessed_format", reason = "format from magic bytes, decoders by format (IMG-1, IMG-2)" },
+    { path = "image::codecs::png::PngDecoder::new", reason = "reads the header without limits: use PngDecoder::with_limits (IMG-3)" },
     { path = "gpui::App::set_http_client", reason = "GPUI never fetches (IMG-7, G-005)" },
     # app/ only: std::fs::* and Path file-system queries.
     { path = "std::fs::read", reason = "no file I/O in app/ crates: go through owncord-client/owncord-persist" },

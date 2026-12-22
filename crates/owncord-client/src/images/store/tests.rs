@@ -782,6 +782,34 @@ async fn an_animation_plays_round_until_it_is_dropped() {
     assert!(next(&mut b).await.is_some());
 }
 
+#[tokio::test]
+async fn animations_share_a_budget_of_frame_pixels() {
+    let fake = Fake::new(gif());
+    let config = ImageStoreConfig {
+        animation_pixels: 4 * 2,
+        ..ImageStoreConfig::default()
+    };
+    let s = store(&fake, config);
+    let mut a = s.play(&key(1, "a"));
+    assert!(next(&mut a).await.is_some());
+    let mut b = s.play(&key(1, "b"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), b.next())
+            .await
+            .is_err()
+    );
+    drop(a);
+    assert!(next(&mut b).await.is_some());
+
+    // One larger than the whole budget still plays, alone.
+    let small = ImageStoreConfig {
+        animation_pixels: 1,
+        ..ImageStoreConfig::default()
+    };
+    let s = store(&fake, small);
+    assert!(next(&mut s.play(&key(1, "c"))).await.is_some());
+}
+
 /// Edge case: the session ends while an animation plays; what was decoded
 /// ahead may still come, then it is over, and nothing plays for it again.
 #[tokio::test]
