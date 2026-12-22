@@ -161,6 +161,11 @@ libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
 # The 1.x line gpui-component already brings in.
 jiff = "1.1.1"
+# Dates and times as the user's region writes them (D-238), with ICU's data
+# built in; only owncord-viewmodel. The line GPUI's icu crates are on.
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "2.4.0", default-features = false }
+icu_locale_core = { version = "2.4.0", default-features = false }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"

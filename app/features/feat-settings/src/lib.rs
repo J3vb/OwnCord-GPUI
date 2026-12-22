@@ -107,6 +107,13 @@ pub trait SettingsActions: 'static {
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
 
+    /// Whether the system lets the app show notifications; `None` where it
+    /// has no such switch.
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Opens the system's own notification settings.
+    fn open_notification_settings(&self, cx: &mut App);
+
     /// Plays `sound` as it is set up now, whatever its switch says: its id
     /// and how long it sounds. `None` when it would not be heard.
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)>;

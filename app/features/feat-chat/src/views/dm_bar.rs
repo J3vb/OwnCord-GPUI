@@ -55,6 +55,7 @@ impl DirectDock {
         ix: usize,
         line: &ChatLine,
         shown: bool,
+        ring: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -79,7 +80,13 @@ impl DirectDock {
             .border_color(c.border)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
+            .when(ring, |d| d.border_color(c.focus_ring))
             .on_click(cx.listener(move |this, _, _, cx| this.click_tab(id, cx)))
+            .on_aux_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                if ev.is_middle_click() {
+                    this.close_tab(id, cx);
+                }
+            }))
             .child(tab_probe(Rc::clone(&self.tab_bounds)))
             .child(
                 Avatar::new(line.avatar_name.clone(), px(28.)).status(line.status, c.bg_secondary),

@@ -720,7 +720,7 @@ impl ConnectView {
             }
         });
         self.models
-            .update(cx, |m, cx| m.refresh_unread(info.session, cx));
+            .update(cx, |m, cx| m.signed_in(info.session, cx));
         navigator.update(cx, |n, cx| {
             let opened = match last_channel {
                 Some(channel) => n.open_channel(info.session, channel),

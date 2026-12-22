@@ -32,6 +32,7 @@ use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
+use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -101,6 +102,8 @@ pub struct ViewModels {
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
+    /// How dates and times are written.
+    pub times: Entity<TimeFormats>,
     ended: Vec<SessionId>,
     floor: u64,
     on_ended: OnSessionEnded,
@@ -139,6 +142,7 @@ impl ViewModels {
             policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
+            times: cx.new(|_| TimeFormats::default()),
             ended: Vec::new(),
             floor: 0,
             on_ended,
@@ -212,10 +216,56 @@ impl ViewModels {
         })
     }
 
-    /// Puts [`Self::unread_counts`] on `session`'s server tab. The deltas and
-    /// the choices call it; sign-in does too, since a session's first deltas
-    /// may come before its tab.
-    pub fn refresh_unread(&self, session: SessionId, cx: &mut App) {
+    /// `session` has its server tab now: what its first deltas left out
+    /// because they came before the tab, and the DM tabs its server had.
+    pub fn signed_in(&self, session: SessionId, cx: &mut App) {
+        self.refresh_unread(session, cx);
+        let user = self.servers.read(cx).user(session);
+        let Some((server, user)) = self.server_key(session, cx).zip(user) else {
+            return;
+        };
+        let saved = self.layout.read(cx).dm_tabs(server, user);
+        self.navigator.update(cx, |n, cx| {
+            if n.restore_dm_tabs(session, &saved) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Shows the member list as the last run left it, and saves it and the
+    /// DM tabs as they change, while the subscription lives.
+    pub fn follow_layout(models: &Entity<Self>, cx: &mut App) -> Subscription {
+        let m = models.read(cx);
+        let (navigator, layout) = (m.navigator.clone(), m.layout.clone());
+        let servers = m.servers.clone();
+        let open = !layout.read(cx).members_hidden();
+        navigator.update(cx, |n, cx| {
+            if n.restore_members(open) {
+                cx.notify();
+            }
+        });
+        cx.observe(&navigator, move |navigator, cx| {
+            let nav = navigator.read(cx);
+            let hidden = !nav.members_open();
+            let tabs: Vec<_> = nav
+                .dm_tabs_to_save()
+                .filter_map(|(session, tabs)| {
+                    let server = servers.read(cx).entry(session)?;
+                    Some((Arc::clone(&server.key), server.user?, tabs.to_vec()))
+                })
+                .collect();
+            // Nothing draws by these: no notify.
+            layout.update(cx, |l, _| {
+                l.set_members_hidden(hidden);
+                for (server, user, tabs) in tabs {
+                    l.set_dm_tabs(&server, user, &tabs);
+                }
+            });
+        })
+    }
+
+    /// Puts [`Self::unread_counts`] on `session`'s server tab.
+    fn refresh_unread(&self, session: SessionId, cx: &mut App) {
         let counts = self.unread_counts(session, cx);
         self.servers.update(cx, |s, cx| {
             if s.set_unread(session, counts.unread, counts.mentions)

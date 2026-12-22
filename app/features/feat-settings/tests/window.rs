@@ -534,6 +534,32 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
 }
 
 #[gpui::test]
+fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    assert!(
+        vcx.debug_bounds("settings-permission").is_none(),
+        "a system without the switch has no row"
+    );
+
+    // Blocked in the system's settings while the window stood behind them.
+    fake.allowed.set(Some(false));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    click(&mut vcx, "settings-permission-allow");
+    assert_eq!(fake.system_settings.get(), 1);
+
+    fake.allowed.set(Some(true));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
+}
+
+#[gpui::test]
 fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Notifications);

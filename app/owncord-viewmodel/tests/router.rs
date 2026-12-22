@@ -283,6 +283,84 @@ fn dm_counters_bring_tabs_back_after_the_sign_in(cx: &mut TestAppContext) {
     });
 }
 
+/// What the window looked like comes back: the DM tabs of each server with
+/// its next sign-in, also when its DM list came first, and a hidden member
+/// list at once. Edge case: a sign-out keeps the saved tabs, for that account
+/// only.
+#[gpui::test]
+fn tabs_and_the_member_list_come_back_at_the_next_start(cx: &mut TestAppContext) {
+    use owncord_viewmodel::Layout;
+    let dms = |rev, ids: &[i64]| {
+        let dms = ids.iter().map(|id| dm(*id)).collect();
+        DeltaGroup::new(sid(1), Rev(rev), vec![DeltaKind::DmsChanged { dms }])
+    };
+    let start = |layout: Layout, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let saved = models.read(cx).layout.clone();
+            saved.update(cx, |l, _| *l = layout);
+            let follow = ViewModels::follow_layout(&models, cx);
+            (models, follow)
+        })
+    };
+    let sign_in = |models: &gpui::Entity<ViewModels>, user, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.servers.update(cx, |s, _| {
+                    s.signed_in("a", "A", sid(1));
+                    s.set_user(sid(1), UserId::new(user).unwrap());
+                });
+                m.navigator.update(cx, |n, _| n.open_server(sid(1)));
+                m.signed_in(sid(1), cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let tabs = |models: &gpui::Entity<ViewModels>, cx: &mut TestAppContext| {
+        cx.update(|cx| models.read(cx).navigator.read(cx).dm_tabs().to_vec())
+    };
+
+    let (models, _follow) = start(Layout::default(), cx);
+    sign_in(&models, 7, cx);
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(dms(1, &[40, 41, 42]), cx);
+            m.navigator.update(cx, |n, cx| {
+                for id in [40, 41, 42] {
+                    n.open_dm_popup(ch(id));
+                }
+                n.toggle_side_panel();
+                cx.notify();
+            });
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            let end = vec![DeltaKind::SessionEnded];
+            m.apply_group(DeltaGroup::new(sid(1), Rev(2), end), cx)
+        });
+    });
+    cx.run_until_parked();
+    let layout = cx.update(|cx| {
+        let layout = models.read(cx).layout.clone();
+        layout.update(cx, |l, _| std::mem::take(l))
+    });
+    let of = |user| layout.dm_tabs("a", UserId::new(user).unwrap());
+    assert_eq!(of(7), [ch(42), ch(41), ch(40)]);
+    assert!(of(8).is_empty(), "another account on this server");
+    assert!(layout.members_hidden());
+
+    // 41 was closed on another device meanwhile; its list comes first.
+    let (models, _follow) = start(layout, cx);
+    let open = cx.update(|cx| models.read(cx).navigator.read(cx).members_open());
+    assert!(!open);
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(dms(1, &[40, 42]), cx)));
+    cx.run_until_parked();
+    sign_in(&models, 7, cx);
+    assert_eq!(tabs(&models, cx), [ch(42), ch(40)]);
+}
+
 /// `after_turn` runs once per turn, after the turn's groups were applied,
 /// and `open_window` never creates a window.
 #[gpui::test]

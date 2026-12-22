@@ -25,7 +25,8 @@ use owncord_client::types::SessionId;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, device_text, time_text};
 use owncord_viewmodel::{
-    ConnectionBadge, SettingsTab, TimeZone, ViewModels, device_label, server_time_label,
+    ConnectionBadge, SettingsTab, TimeFormats, TimeZone, ViewModels, device_label,
+    server_time_label,
 };
 
 use crate::{SettingsActions, ask};
@@ -270,13 +271,13 @@ impl SignInNotice {
 /// What the notice says about the unreviewed sign-ins, newest first:
 /// "Chrome on Windows · 203.0.113.7 · Today at 09:09"; `None` when there
 /// are none.
-fn detail(new: &[SignedInDevice], tz: &TimeZone) -> Option<SharedString> {
+fn detail(new: &[SignedInDevice], times: &TimeFormats, tz: &TimeZone) -> Option<SharedString> {
     let (newest, more) = new.split_first()?;
     let mut parts = vec![device_text(device_label(&newest.device))];
     if !newest.ip.is_empty() {
         parts.push(UserText::new(newest.ip.clone()).0);
     }
-    parts.extend(server_time_label(&newest.created_at, tz).map(time_text));
+    parts.extend(server_time_label(&newest.created_at, times, tz).map(time_text));
     let detail = SharedString::from(parts.join(" · "));
     Some(match more.len() {
         0 => detail,
@@ -293,7 +294,10 @@ impl Render for SignInNotice {
         let c = t.colors;
         let detail = (self.shown)
             .and_then(|session| self.new.get(&session))
-            .and_then(|new| detail(&new.devices, self.models.read(cx).tz()));
+            .and_then(|new| {
+                let m = self.models.read(cx);
+                detail(&new.devices, m.times.read(cx), m.tz())
+            });
         let Some(detail) = detail else {
             return div();
         };

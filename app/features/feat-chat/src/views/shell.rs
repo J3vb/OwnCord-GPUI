@@ -94,6 +94,8 @@ pub struct ServerShell {
     /// The top bar's search field and its picked result (UI-09).
     pub(crate) search: TextField,
     pub(crate) search_pick: usize,
+    pub(crate) jump_list: super::search::JumpList,
+    pub(crate) jump_scroll: gpui::UniformListScrollHandle,
     /// What Enter in the field does (Ctrl+K jumps, Ctrl+F searches).
     pub(crate) search_mode: super::search_panel::SearchMode,
     /// The message search results, in the right panel while open (UI-32).
@@ -221,6 +223,8 @@ impl ServerShell {
                 },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
+                    this.jump_scroll
+                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
                     this.refresh_search_suggest(window, cx);
                     cx.notify();
                 }
@@ -419,6 +423,15 @@ impl ServerShell {
             this.update_placeholder(window, cx);
             cx.notify();
         }));
+        let times = models.read(cx).times.clone();
+        subs.push(cx.observe_in(&times, window, |this, _, window, cx| {
+            // A timestamp in a message can wrap differently.
+            if let Some(open) = &this.open {
+                open.list.update(cx, MessageList::remeasure_all);
+            }
+            this.update_placeholder(window, cx);
+            cx.notify();
+        }));
 
         let mut shell = Self {
             models,
@@ -441,6 +454,8 @@ impl ServerShell {
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
             search,
             search_pick: 0,
+            jump_list: super::search::JumpList::default(),
+            jump_scroll: gpui::UniformListScrollHandle::new(),
             names,
             search_mode: SearchMode::Jump,
             search_panel: None,

@@ -47,6 +47,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "gpui-kit" = ["owncord-ui"]
 "gpui-component" = ["owncord-ui"]
 "gpui-base" = ["owncord-ui"]
+# Dates and times of a region: the view models only (D-238).
+"icu_*" = ["owncord-viewmodel"]
 # Network and TLS: owncord-transport only (TLS-1).
 "reqwest" = ["owncord-transport"]
 "hyper*" = ["owncord-transport"]

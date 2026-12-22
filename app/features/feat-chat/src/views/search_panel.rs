@@ -22,7 +22,7 @@ use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter, time_label,
+    hit_time, is_searchable, remove_filter,
 };
 
 use super::shell::ServerShell;
@@ -880,7 +880,16 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
-            let when = hit_time(hit, &tz).map(|l| time_text(time_label(l, shell.today)));
+            let when = hit_time(hit, &tz).map(|l| {
+                time_text(
+                    shell
+                        .models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .time_label(l, shell.today),
+                )
+            });
             let content = if hit.content.is_empty() {
                 hit.sticker.as_ref().map_or("", |s| s.name.as_str())
             } else {

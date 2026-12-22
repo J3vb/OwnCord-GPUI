@@ -864,7 +864,8 @@ impl AccountPage {
     }
 
     fn time(&self, server: &str, cx: &Cx) -> SharedString {
-        server_time_label(server, self.models.read(cx).tz())
+        let m = self.models.read(cx);
+        server_time_label(server, m.times.read(cx), m.tz())
             .map_or_else(|| text(Key::AccountSecurityUnknown), time_text)
     }
 

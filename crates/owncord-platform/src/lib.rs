@@ -25,6 +25,7 @@ pub mod keychain;
 pub mod notify;
 pub mod perms;
 pub mod process;
+pub mod region;
 pub mod scheme;
 pub mod taskbar;
 pub mod tray;

@@ -8,9 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use feat_settings::{KeptSecret, SettingsActions, SignInNotice};
-use gpui::{
-    App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
@@ -172,6 +170,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         );
         let models = build_models(&handle, cx);
         feat_chat::follow_reconnects(&models, cx);
+        let times = models.read(cx).times.clone();
+        crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
@@ -198,6 +198,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         });
         watchers.push(crate::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
+        watchers.push(ViewModels::follow_layout(&models, cx));
         watch_call(&handle, &models, cx);
         crate::voice_notices::follow(&handle, &models, cx);
         watchers.push(crate::sounds::install(
@@ -612,9 +613,10 @@ fn open_shell(
     size: Size<gpui::Pixels>,
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
-    let bounds = Bounds::centered(None, size, cx);
+    let saved = models.read(cx).layout.read(cx).window();
+    let place = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(place),
         window_min_size: Some(MIN_WINDOW),
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
@@ -625,6 +627,7 @@ fn open_shell(
         cx.new(|cx| {
             crate::appearance::follow_os(window, cx);
             crate::health::follow_window(window, cx);
+            crate::window_place::follow(&m, window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })
     })

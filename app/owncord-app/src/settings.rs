@@ -21,7 +21,7 @@ use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
-    SettingsStore,
+    SettingsStore, platform,
 };
 use owncord_ui::import_card::{ImportDone, ImportServer};
 
@@ -120,6 +120,15 @@ impl SettingsActions for ClientSettings {
     ) -> Task<Result<(), PrivacyError>> {
         let client = self.0.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>> {
+        cx.background_executor()
+            .spawn(async { platform::notifications_allowed() })
+    }
+
+    fn open_notification_settings(&self, cx: &mut App) {
+        cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
