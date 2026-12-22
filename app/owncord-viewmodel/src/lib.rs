@@ -50,7 +50,7 @@ pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
-pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
+pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
