@@ -76,6 +76,54 @@ pub struct ReplyTo {
     pub ping: bool,
 }
 
+/// An entry as it is kept across a restart (section 4.6).
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredSend {
+    /// Its id, never minted again.
+    pub id: ClientMessageId,
+    /// The channel, DM or thread.
+    pub channel: ChannelId,
+    /// The text.
+    pub content: Arc<str>,
+    /// The message it replies to.
+    pub reply: Option<ReplyTo>,
+}
+
+impl std::fmt::Debug for StoredSend {
+    /// Ids and sizes only, never the text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredSend")
+            .field("id", &self.id)
+            .field("channel", &self.channel)
+            .field("content_len", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Keeps the outbox's entries for the next run.
+pub trait UnsentSink: Send + Sync + 'static {
+    /// The entries now, oldest first. Called after every entry that comes
+    /// or goes; must not block.
+    fn save(&self, sends: Vec<StoredSend>);
+}
+
+/// A session's kept entries: what the last run left and where changes go.
+#[derive(Clone)]
+pub struct Unsent {
+    /// Left by the last run, oldest first.
+    pub seed: Vec<StoredSend>,
+    /// Where the outbox reports its entries.
+    pub sink: Arc<dyn UnsentSink>,
+}
+
+impl std::fmt::Debug for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unsent")
+            .field("seed", &self.seed.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntryState {
     Pending,
@@ -158,7 +206,7 @@ impl std::fmt::Debug for Ack {
 }
 
 /// The outbox of one (server, account).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Outbox {
     entries: VecDeque<Entry>,
     acked: VecDeque<(ClientMessageId, MessageId)>,
@@ -166,12 +214,83 @@ pub struct Outbox {
     written: VecDeque<Instant>,
     /// When the last message was written to each channel.
     last_in: BTreeMap<ChannelId, Instant>,
+    /// Told of every entry that comes or goes.
+    kept: Option<Arc<dyn UnsentSink>>,
+}
+
+impl std::fmt::Debug for Outbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Outbox")
+            .field("entries", &self.entries)
+            .field("kept", &self.kept.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Outbox {
     /// An empty outbox.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Takes over what the last run left, as failed entries the user may
+    /// retry, and reports every later change to the sink. Entries past the
+    /// limits, empty, too long or already here are left out.
+    pub fn restore(&mut self, unsent: Unsent) {
+        for s in unsent.seed {
+            let known = self.entries.iter().any(|e| e.id == s.id);
+            if known || self.admit(&s.content).is_err() {
+                continue;
+            }
+            self.entries.push_back(Entry {
+                id: s.id,
+                channel: s.channel,
+                rich: rich_of(&s.content),
+                content: s.content,
+                reply: s.reply,
+                state: EntryState::Failed(FailReason::Recovered),
+                request: None,
+                written_at: None,
+                resent: false,
+                owed: false,
+                queued: false,
+                asked: None,
+            });
+        }
+        self.kept = Some(unsent.sink);
+    }
+
+    fn keep(&self) {
+        let Some(sink) = &self.kept else {
+            return;
+        };
+        sink.save(
+            self.entries
+                .iter()
+                .map(|e| StoredSend {
+                    id: e.id,
+                    channel: e.channel,
+                    content: Arc::clone(&e.content),
+                    reply: e.reply,
+                })
+                .collect(),
+        );
+    }
+
+    /// Whether `content` may join the entries.
+    fn admit(&self, content: &str) -> Result<(), OutboxError> {
+        if content.trim().is_empty() {
+            return Err(OutboxError::Empty);
+        }
+        if message_too_long(content) {
+            return Err(OutboxError::TooLong);
+        }
+        if self.entries.len() >= MAX_OUTBOX_ENTRIES
+            || self.bytes().saturating_add(content.len()) > MAX_OUTBOX_BYTES
+        {
+            return Err(OutboxError::Full);
+        }
+        Ok(())
     }
 
     /// Entries waiting or failed.
@@ -218,17 +337,7 @@ impl Outbox {
         millis: u64,
         random: [u8; 16],
     ) -> Result<ClientMessageId, OutboxError> {
-        if content.trim().is_empty() {
-            return Err(OutboxError::Empty);
-        }
-        if message_too_long(content) {
-            return Err(OutboxError::TooLong);
-        }
-        if self.entries.len() >= MAX_OUTBOX_ENTRIES
-            || self.bytes().saturating_add(content.len()) > MAX_OUTBOX_BYTES
-        {
-            return Err(OutboxError::Full);
-        }
+        self.admit(content)?;
         let id = ClientMessageId::new(millis, random).ok_or(OutboxError::Expired)?;
         self.entries.push_back(Entry {
             id,
@@ -244,6 +353,7 @@ impl Outbox {
             queued: false,
             asked: None,
         });
+        self.keep();
         Ok(id)
     }
 
@@ -373,6 +483,7 @@ impl Outbox {
             self.acked.pop_front();
         }
         self.acked.push_back((e.id, message));
+        self.keep();
         Ack::Reconciled {
             local: e.id,
             channel: e.channel,
@@ -486,7 +597,11 @@ impl Outbox {
     pub fn discard(&mut self, id: ClientMessageId) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| e.id != id);
-        before != self.entries.len()
+        let gone = before != self.entries.len();
+        if gone {
+            self.keep();
+        }
+        gone
     }
 
     /// The echo row of `id` for author `me`.
@@ -804,5 +919,55 @@ mod tests {
         assert_eq!(f.reply_to, None);
         assert!(!f.reply_ping);
         assert!(o.echo_row(b, me, &name).unwrap().reply.is_none());
+    }
+
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<Vec<Vec<StoredSend>>>);
+
+    impl UnsentSink for Kept {
+        fn save(&self, sends: Vec<StoredSend>) {
+            self.0.lock().unwrap().push(sends);
+        }
+    }
+
+    #[test]
+    fn what_the_last_run_left_waits_for_the_user_and_changes_are_kept() {
+        let kept = Arc::new(Kept::default());
+        let left = |n: u8, text: &str| StoredSend {
+            id: ClientMessageId::new(1_800_000_000_000, [n; 16]).unwrap(),
+            channel: ChannelId::new(5).unwrap(),
+            content: Arc::from(text),
+            reply: None,
+        };
+        let mut o = Outbox::new();
+        o.restore(Unsent {
+            seed: vec![left(1, "a"), left(1, "twice"), left(2, " "), left(3, "b")],
+            sink: kept.clone(),
+        });
+        assert_eq!(o.len(), 2, "a repeated id and an empty text are left out");
+        assert!(o.after_auth_ok().is_empty(), "never sent by itself");
+        let t = Instant::now();
+        assert_eq!(due(&o, t), None);
+        assert!(o.unwritten().is_empty());
+        assert!(kept.0.lock().unwrap().is_empty());
+
+        o.retry(left(1, "").id).unwrap();
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), Some((t, left(1, "").id)));
+        assert!(o.discard(left(3, "").id));
+        let new = o
+            .enqueue(ChannelId::new(5).unwrap(), "c", 1_800_000_000_001, [9; 16])
+            .unwrap();
+        o.acknowledge(Some(left(1, "").id), None, MessageId::new(70).unwrap());
+        let kept = kept.0.lock().unwrap();
+        let ids: Vec<Vec<_>> = kept
+            .iter()
+            .map(|k| k.iter().map(|s| s.id).collect())
+            .collect();
+        assert_eq!(
+            ids,
+            [vec![left(1, "").id], vec![left(1, "").id, new], vec![new]]
+        );
+        assert!(!format!("{:?}", kept[2]).contains("\"c\""));
     }
 }

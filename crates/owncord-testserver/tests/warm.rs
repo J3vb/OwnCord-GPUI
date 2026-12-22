@@ -145,6 +145,7 @@ impl Harness {
                 seed,
                 sink: saves.clone(),
             }),
+            unsent: None,
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
             sink: acc.clone(),
             alerts: None,

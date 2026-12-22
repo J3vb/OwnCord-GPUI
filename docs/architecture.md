@@ -689,7 +689,7 @@ main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
 | `VoicePanel` | app | call ownership, timer, ping, secured state |
 | `Speaking` | session | speaking set (mailbox-fed, <= 10 Hz) |
 | `VideoTile` | track subscription | mailbox dirty |
-| `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text; a session end drops that sign-in's drafts |
+| `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text, picked mentions and reply; sign-in seeds it with the drafts kept on disk (D-273); a session end drops that sign-in's drafts |
 | `Settings` | app | mirror of `SettingsStore`, per key group |
 | `Navigator` | app | navigation changes |
 

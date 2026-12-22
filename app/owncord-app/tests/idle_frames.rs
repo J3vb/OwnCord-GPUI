@@ -68,6 +68,28 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
+    fn retry_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
+    fn discard_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::SavedDraft,
+        _: &mut gpui::App,
+    ) {
+    }
     fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
     fn message_action(
         &self,

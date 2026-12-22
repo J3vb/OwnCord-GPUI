@@ -36,7 +36,9 @@ use owncord_core::{
 use owncord_persist::{AppPaths, BlobCache};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
+use owncord_proto::{
+    ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, SessionId, UserId,
+};
 use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
@@ -55,6 +57,7 @@ use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
+use crate::unsent::{SavedDraft, UnsentStore};
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 
@@ -314,6 +317,7 @@ struct Entry {
     media: Option<Arc<Transport>>,
     search: Arc<dyn SearchSource>,
     blobs: Option<Arc<BlobCache>>,
+    unsent: Option<UnsentStore>,
 }
 
 #[derive(Default)]
@@ -780,7 +784,10 @@ impl ClientHandle {
         tokio::time::timeout(inner.timings.barrier, wait)
             .await
             .map_err(|_| ClientError::BarrierPending)?;
-        let identity = self.load_identity_for(&mut params).await;
+        let (identity, unsent) = tokio::join!(
+            self.load_identity_for(&mut params.identity_public_key, params.account.as_ref()),
+            self.open_unsent(params.account.as_ref()),
+        );
         let blob_dir = params.account.as_ref().and_then(|a| a.blobs.clone());
         let (voice_tx, voice_rx) = mpsc::channel(VOICE_SIGNAL_QUEUE);
         let id = {
@@ -810,6 +817,7 @@ impl ClientHandle {
                 profile_source: params.profile_source,
                 privacy_source: params.privacy_source,
                 warm: params.warm,
+                unsent: unsent.as_ref().map(UnsentStore::for_session),
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -849,6 +857,7 @@ impl ClientHandle {
                     media: params.media,
                     search: params.search,
                     blobs: None,
+                    unsent,
                 },
             );
             if let Some(identity) = identity {
@@ -898,12 +907,32 @@ impl ClientHandle {
         })
     }
 
+    /// Opens the account's kept unsent text, waiting at most
+    /// [`ClientTimings::identity`] for the keychain; without it the session
+    /// runs and keeps nothing.
+    async fn open_unsent(&self, account: Option<&AccountData>) -> Option<UnsentStore> {
+        let account = account?;
+        let folder = account.warm.clone()?;
+        let open = UnsentStore::open(folder, &account.keychain, account.user, &account.host);
+        match tokio::time::timeout(self.inner.timings.identity, open).await {
+            Ok(store) => store,
+            Err(_) => {
+                tracing::warn!("the keychain is slow; unsent messages are not kept this time");
+                None
+            }
+        }
+    }
+
     /// Loads the voice identity key of `params`' account when the peer pin
     /// store is set, waiting at most [`ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still
     /// running then goes on in its own task.
-    async fn load_identity_for(&self, params: &mut ConnectParams) -> Option<IdentityLoad> {
-        let account = params.account.as_ref()?;
+    async fn load_identity_for(
+        &self,
+        public_key: &mut Option<String>,
+        account: Option<&AccountData>,
+    ) -> Option<IdentityLoad> {
+        let account = account?;
         let pins = lock(&self.inner.peer_pins).clone()?;
         let (keychain, user, host) = (account.keychain.clone(), account.user, account.host.clone());
         let key_host = host.clone();
@@ -912,9 +941,7 @@ impl ClientHandle {
             Ok(joined) => {
                 let result = joined.unwrap_or(Err(IdentityError::Keychain));
                 if let Ok(identity) = &result {
-                    params
-                        .identity_public_key
-                        .get_or_insert_with(|| identity.public.clone());
+                    public_key.get_or_insert_with(|| identity.public.clone());
                 }
                 IdentityKeyState::Ready(result)
             }
@@ -979,6 +1006,68 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_reply(channel, content, Some(to))?)
+    }
+
+    /// Keeps `draft` as the text left in the message box of `channel`,
+    /// across restarts too; an empty one drops it. Written behind.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn keep_draft(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        draft: SavedDraft,
+    ) -> Result<(), ClientError> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session).ok_or(ClientError::NoSession)?;
+        if let Some(unsent) = &entry.unsent {
+            unsent.set_draft(channel, draft);
+        }
+        Ok(())
+    }
+
+    /// The drafts kept for the account of `session`.
+    pub fn drafts(&self, session: SessionId) -> Vec<(ChannelId, SavedDraft)> {
+        lock(&self.inner.registry)
+            .sessions
+            .get(&session)
+            .and_then(|e| e.unsent.as_ref())
+            .map(UnsentStore::drafts)
+            .unwrap_or_default()
+    }
+
+    /// Sends the failed message `id` again under the same id. Its row turns
+    /// pending at once; while offline it waits for the connection.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn retry_message(
+        &self,
+        session: SessionId,
+        id: ClientMessageId,
+    ) -> Result<(), ClientError> {
+        let (reply, _) = oneshot::channel();
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Retry { id, reply })?)
+    }
+
+    /// Drops the failed message `id`; its row goes.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn discard_message(
+        &self,
+        session: SessionId,
+        id: ClientMessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Discard { id })?)
     }
 
     /// The viewer types in `channel`: the others see it, at most one signal
@@ -1878,6 +1967,18 @@ async fn teardown_steps(
         router.abort();
         let _ = router.await;
         report.aborted = true;
+    }
+
+    if let Some(unsent) = entry.unsent {
+        // The session is over, so this is its last state. On sign-out the
+        // folder goes right after.
+        let until = step(inner.timings.session);
+        if tokio::time::timeout_at(until, unsent.finish())
+            .await
+            .is_err()
+        {
+            report.aborted = true;
+        }
     }
 
     // 4. Cache (sign-out and forget): the account's keychain entries and

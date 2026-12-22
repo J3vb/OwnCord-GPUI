@@ -35,6 +35,9 @@ pub struct DirectDock {
     pub(super) composer: owncord_ui::ComposerEditor,
     pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
+    /// The mentions and the reply of the draft the popup took over from the
+    /// main chat, where the popup shows neither (its text is unused).
+    pub(super) carried: owncord_viewmodel::Draft,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     pub(super) popup: Option<PopupWindow>,
@@ -105,7 +108,7 @@ impl DirectDock {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
-                owncord_ui::ComposerEvent::Changed => this.tell_typing(cx),
+                owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);
@@ -142,6 +145,7 @@ impl DirectDock {
             composer,
             posting: super::posting::PostingGate::default(),
             own_typing: super::own_typing::OwnTyping::default(),
+            carried: owncord_viewmodel::Draft::default(),
             typing,
             popup: None,
             popup_focus: cx.focus_handle(),

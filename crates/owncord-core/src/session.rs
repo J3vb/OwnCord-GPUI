@@ -733,6 +733,9 @@ pub struct SessionParams {
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
+    /// Messages the last run left unsent, and where the outbox is kept.
+    /// `None` keeps nothing on disk.
+    pub unsent: Option<crate::outbox::Unsent>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -1433,6 +1436,10 @@ impl Task {
         let now = Instant::now();
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
+        let mut domain = DomainState::new();
+        if let Some(unsent) = p.unsent {
+            domain.outbox_mut().restore(unsent);
+        }
         Self {
             id: p.session_id,
             token: p.token,
@@ -1481,7 +1488,7 @@ impl Task {
             rng: p
                 .rng_seed
                 .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain: DomainState::new(),
+            domain,
             subs: Subscriptions::new(),
             seq: SeqState::default(),
             rev: Rev::default(),
