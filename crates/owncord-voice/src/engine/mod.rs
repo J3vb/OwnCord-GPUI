@@ -125,7 +125,7 @@ impl VoiceEngine for LiveKitEngine {
     }
 
     fn devices(&self) -> Vec<DeviceInfo> {
-        let mut devices = self.audio.devices();
+        let mut devices = self.audio.listed_devices();
         devices.extend(self.cameras.list());
         devices
     }

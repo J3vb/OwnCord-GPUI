@@ -12,8 +12,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    TestAppContext, Window, div, px, size,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px, size,
 };
 use owncord_ui::OverlayHost;
 
@@ -146,4 +146,68 @@ fn close_view_closes_that_overlay_only(cx: &mut TestAppContext) {
     assert_eq!(dismissed.get(), 0, "no dismiss handler");
     let again = vcx.update(|_, cx| host.update(cx, |h, cx| h.close_view(first, cx)));
     assert!(!again);
+}
+
+struct Stops(Vec<FocusHandle>);
+
+impl Stops {
+    fn new(cx: &mut gpui::App) -> Self {
+        Self((0..2).map(|_| cx.focus_handle().tab_stop(true)).collect())
+    }
+}
+
+impl Render for Stops {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().children(
+            self.0
+                .iter()
+                .map(|f| div().w(px(50.)).h(px(20.)).track_focus(f)),
+        )
+    }
+}
+
+struct Page {
+    behind: Entity<Stops>,
+    host: Entity<OverlayHost>,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(self.behind.clone())
+            .child(self.host.clone())
+    }
+}
+
+#[gpui::test]
+fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (page, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), |_, cx| {
+            let behind = cx.new(|cx| Stops::new(cx));
+            let host = cx.new(OverlayHost::new);
+            cx.new(|_| Page { behind, host })
+        });
+    let (behind, host) = vcx.read_entity(&page, |p, _| (p.behind.clone(), p.host.clone()));
+    let dialog = vcx.update(|window, cx| {
+        let dialog = cx.new(|cx| Stops::new(cx));
+        host.update(cx, |h, cx| h.push(dialog.clone().into(), None, window, cx));
+        dialog
+    });
+    vcx.run_until_parked();
+
+    let behind = vcx.read_entity(&behind, |s, _| s.0.clone());
+    let inside = vcx.read_entity(&dialog, |s, _| s.0.clone());
+    for key in ["tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab"] {
+        vcx.simulate_keystrokes(key);
+        vcx.run_until_parked();
+        vcx.update(|window, _| {
+            assert!(
+                inside.iter().any(|f| f.is_focused(window)),
+                "{key} left the dialog"
+            );
+            assert!(!behind.iter().any(|f| f.is_focused(window)));
+        });
+    }
 }

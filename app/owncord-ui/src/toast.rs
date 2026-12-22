@@ -21,7 +21,7 @@ use gpui::{
     Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakFocusHandle, Window, WindowId, canvas, div, px, relative,
+    WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
@@ -594,8 +594,9 @@ impl Render for Toasts {
         let me = cx.weak_entity();
         let pointer = me.clone();
         // Laid out while the frame is placed, after the content under it: by
-        // then this frame's marks are in.
-        canvas(
+        // then this frame's marks are in. Deferred: a video over the whole
+        // screen is too, and the toasts come after it.
+        let layer = canvas(
             move |_, window, cx| {
                 me.update(cx, |this, cx| {
                     let marks = std::mem::take(&mut this.marks);
@@ -650,7 +651,8 @@ impl Render for Toasts {
         )
         .absolute()
         .inset_0()
-        .size_full()
+        .size_full();
+        deferred(layer)
     }
 }
 

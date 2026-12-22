@@ -13,9 +13,9 @@
 //! `Watcher`), `capture.rs` (`Capture::set_device`) and `hotplug.rs`
 //! (AGPL-3.0), on one thread instead of a watcher thread per stream.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,15 @@ use super::host::CpalHost;
 use super::mixer::{MixerControl, PeerFeed, PeerKey, SharedMixer, mixer};
 use super::process::{Processing, Processor};
 use super::{AUDIO_EVENTS, AudioEvent, AudioIo};
+
+/// How long a fresh device list is waited for, and how often the device
+/// thread is checked meanwhile.
+const LIST_WAIT: Duration = Duration::from_secs(3);
+const LIST_STEP: Duration = Duration::from_millis(100);
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Commands to the device thread. Wakes are coalesced (at most one is
 /// queued), so the queue only ever holds a wake and the stop.
@@ -106,6 +115,10 @@ struct Shared {
     wanted: Mutex<Wanted>,
     /// A device list was asked for since the thread last listed.
     refresh: AtomicBool,
+    /// Fresh lists asked for, and the last of them answered.
+    asked: AtomicU64,
+    served: Mutex<u64>,
+    listed: Condvar,
     /// A wake is queued and not yet taken.
     wake: AtomicBool,
     devices: Mutex<Arc<[DeviceInfo]>>,
@@ -187,6 +200,9 @@ impl SystemAudio {
             shared: Arc::new(Shared {
                 wanted: Mutex::new(Wanted::default()),
                 refresh: AtomicBool::new(false),
+                asked: AtomicU64::new(0),
+                served: Mutex::new(0),
+                listed: Condvar::new(),
                 wake: AtomicBool::new(false),
                 devices: Mutex::new(Arc::from(Vec::new())),
                 mixer: Arc::new(shared_mixer),
@@ -289,6 +305,10 @@ impl SystemAudio {
         self.lost.store(false, Ordering::Release);
     }
 
+    fn running(&self) -> bool {
+        lock(&self.worker).as_ref().is_some_and(|w| !w.ended())
+    }
+
     fn capture_wanted(&self) -> bool {
         self.shared.capture.has_sink() && !self.muted.load(Ordering::Acquire)
     }
@@ -321,6 +341,20 @@ impl AudioIo for SystemAudio {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .to_vec()
+    }
+
+    fn listed_devices(&self) -> Vec<DeviceInfo> {
+        let ticket = self.shared.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shared.refresh.store(true, Ordering::Release);
+        self.wake();
+        let until = Instant::now() + LIST_WAIT;
+        let mut served = lock(&self.shared.served);
+        while *served < ticket && Instant::now() < until && self.running() {
+            let waited = self.shared.listed.wait_timeout(served, LIST_STEP);
+            served = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        drop(served);
+        lock(&self.shared.devices).to_vec()
     }
 
     fn select(&self, devices: &DeviceSelection) {
@@ -622,6 +656,7 @@ impl DeviceThread {
     /// forgotten, so it is tried again when it returns. On a new connection
     /// to the sound server both streams are opened anew.
     fn refresh(&mut self) {
+        let ticket = self.shared.asked.load(Ordering::SeqCst);
         if let Ok(list) = self.backend.list(Direction::Input) {
             self.inputs = list;
         }
@@ -646,6 +681,8 @@ impl DeviceThread {
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = all;
+        *lock(&self.shared.served) = ticket;
+        self.shared.listed.notify_all();
     }
 
     fn want(&self, direction: Direction) -> bool {
