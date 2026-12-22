@@ -96,6 +96,8 @@ pub struct Script {
     pub cut_before_ack: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
+    /// Refuse every `chat_send` with this error code (nothing is stored).
+    pub refuse_sends: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -1161,6 +1163,19 @@ impl State {
 
     fn chat_send(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         if self.script.swallow_sends {
+            return;
+        }
+        if let Some(code) = self.script.refuse_sends {
+            self.push(
+                conn,
+                frame(
+                    "error",
+                    json!({"code": code, "message": "refused"}),
+                    None,
+                    None,
+                    id,
+                ),
+            );
             return;
         }
         let Some(account) = self.conns.get(&conn).and_then(|c| c.account.clone()) else {

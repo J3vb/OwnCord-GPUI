@@ -509,6 +509,7 @@ impl ClientConnect {
                     user_name: done.user_name.map(Into::into),
                     user: done.user,
                     last_channel: done.last_channel,
+                    drafts: done.drafts,
                 }))
             }
             Err(retry) => {
@@ -913,6 +914,7 @@ mod tests {
                         user_name: None,
                         token_saved: false,
                         last_channel: None,
+                        drafts: Vec::new(),
                     }),
                     Some(Connect::Fail) | None => Err(Box::new(Retry {
                         state: signed,
