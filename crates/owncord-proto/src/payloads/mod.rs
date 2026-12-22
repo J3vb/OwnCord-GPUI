@@ -65,7 +65,9 @@ pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
     UserStatus, WireActivity, WireListening,
 };
-pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
+pub use read_state::{
+    ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,
+};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
     AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,

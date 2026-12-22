@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    ChatDelete, ChatEdit, ChatPinned, MessagePage, ReactionAction, ReactionAdd, ReactionRemove,
-    ReactionTarget, ReactionUpdate, ReactionUser, message_too_long, reaction_is_valid,
+    ChatDelete, ChatEdit, ChatPinned, MarkUnread, MessagePage, ReactionAction, ReactionAdd,
+    ReactionRemove, ReactionTarget, ReactionUpdate, ReactionUser, message_too_long,
+    reaction_is_valid,
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
@@ -162,6 +163,17 @@ impl Task {
                     action,
                     mark,
                 })
+            }
+            MessageAction::MarkUnread => {
+                let frame = MarkUnread {
+                    channel_id: channel,
+                    message_id: message,
+                };
+                let sent = write(live, Some(request), &frame);
+                if sent {
+                    self.domain.hold_unread(channel);
+                }
+                sent.then_some(Waits::MarkUnread { channel, message })
             }
             MessageAction::Pin { .. } => None,
         };
@@ -319,6 +331,11 @@ impl Task {
     /// the row is read again either way, since another device may have made
     /// the same change.
     pub(super) fn undo_refused(&mut self, waits: Waits) {
+        if let Waits::MarkUnread { channel, .. } = waits {
+            let d = self.domain.release_unread(channel);
+            self.emit(d);
+            return;
+        }
         if let Waits::React {
             channel,
             message,
@@ -347,6 +364,10 @@ impl Task {
     /// revalidation.
     pub(super) fn recheck_unanswered(&mut self, ended: Vec<Waits>, live: bool) {
         for w in ended {
+            if let Waits::MarkUnread { channel, .. } = w {
+                let d = self.domain.release_unread(channel);
+                self.emit(d);
+            }
             if let Waits::React {
                 channel, message, ..
             } = w

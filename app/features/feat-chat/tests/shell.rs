@@ -3154,6 +3154,14 @@ fn letter_keys_run_the_open_message_menu(cx: &mut TestAppContext) {
     );
     vcx.simulate_input("s");
     assert_eq!(composer_text(&shell, &mut vcx), "rs");
+
+    right_click(&mut vcx, "message-row-9");
+    vcx.simulate_keystrokes("u");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.7.borrow().last(),
+        Some(&(ch(fixtures::GENERAL), row_id(9), MessageAction::MarkUnread))
+    );
 }
 
 /// The message being replied to is marked, and the reply bar closes when

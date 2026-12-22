@@ -607,6 +607,19 @@ pub(crate) fn menu_items(
         .icon(icon)
         .key(MenuKey::Letter('P'))
     });
+    let unread = row
+        .server_id()
+        .filter(|_| gates.mark_unread)
+        .map(|message| {
+            let (shell, channel) = (shell.clone(), row.channel);
+            MenuItem::new(Text::new(Key::MenuMarkUnread), move |_, cx| {
+                drop(shell.update(cx, |s, cx| {
+                    s.act(channel, message, MessageAction::MarkUnread, cx);
+                }));
+            })
+            .icon(IconName::Mail)
+            .key(MenuKey::Letter('U'))
+        });
     let link = row.server_id().map(|message| {
         let link = message_link(row.channel, message);
         MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
@@ -620,6 +633,7 @@ pub(crate) fn menu_items(
         }
         items.extend(copy);
         items.extend(pin);
+        items.extend(unread);
         items.extend(link);
     }
     if gates.delete {

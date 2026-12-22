@@ -2407,8 +2407,10 @@ impl Task {
                 }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
-                let d = self.domain.apply_read_state(&r);
-                self.emit(d);
+                if self.actions.read_moved(r.channel_id, r.last_read()) {
+                    let d = self.domain.apply_read_state(&r);
+                    self.emit(d);
+                }
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
                 let c = m.channel_id;

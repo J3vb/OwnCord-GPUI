@@ -195,6 +195,54 @@ fn mention_count_and_read_state_respect_the_channel_being_read() {
     assert!(t.read_state(&rs(3, 1, 1, 1)).is_empty());
 }
 
+/// Edge case: a channel marked unread while it is on screen stays unread
+/// until the reader was away and sees a new message, or leaves it.
+#[test]
+fn a_channel_marked_unread_is_held_until_the_reader_comes_back() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 12, 13)]);
+    t.set_panes(panes(Some(1), true));
+    sync(&mut t, mid(13));
+    t.hold(c(1));
+    assert_eq!(t.next_mark_at(), None, "the mark not sent yet is dropped");
+    t.requeue(c(1), MessageId::new(13).unwrap());
+    assert_eq!(t.next_mark_at(), None);
+    t.read_state(&ReadState {
+        channel_id: c(1),
+        last_read_message_id: 11,
+        unread_count: 2,
+        mention_count: 1,
+    });
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
+    assert!(
+        sync(&mut t, mid(13)).is_none(),
+        "looking at it reads nothing"
+    );
+    // Never away: a new message counts too.
+    t.message(&message(14, 1, 2, json!({})), Some(me()));
+    assert_eq!(row(&t, 1).unread, 3);
+    // Away and back is not enough, a message that then arrives is.
+    t.set_panes(panes(Some(1), false));
+    t.set_panes(panes(Some(1), true));
+    assert!(sync(&mut t, mid(14)).is_none());
+    t.message(&message(15, 1, 2, json!({})), Some(me()));
+    sync(&mut t, mid(15));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (0, mid(15)));
+
+    // Leaving ends it: coming back reads the channel.
+    t.hold(c(1));
+    t.set_panes(panes(Some(2), true));
+    t.set_panes(panes(Some(1), true));
+    assert!(t.is_reading(c(1)));
+    // So does sending, and a mark that did not happen.
+    t.hold(c(1));
+    t.message(&message(16, 1, 1, json!({})), Some(me()));
+    assert!(t.is_reading(c(1)));
+    t.hold(c(1));
+    t.release(c(1));
+    assert!(t.is_reading(c(1)));
+}
+
 #[test]
 fn activity_counts_once_per_new_message_and_skips_live_channels() {
     let mut t = ReadTracker::new();

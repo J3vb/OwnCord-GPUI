@@ -1,5 +1,5 @@
 //! Read state frames (protocol.md "Channel Focus and Read State"):
-//! `mark_read`, `read_state`, `mention_count` and `channel_activity`.
+//! `mark_read`, `mark_unread`, `read_state`, `mention_count` and `channel_activity`.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,22 @@ pub struct MarkRead {
 
 impl ClientPayload for MarkRead {
     const TYPE: ClientMsgType = ClientMsgType::MarkRead;
+}
+
+/// `mark_unread` (client to server): moves the pointer to just before
+/// `message_id`, so it and every later message are unread again. Answered
+/// with `read_state`, or an `error` (`NOT_FOUND`, `RATE_LIMITED`: 5 per
+/// second).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MarkUnread {
+    /// The channel, DM or thread.
+    pub channel_id: ChannelId,
+    /// The first message to be unread.
+    pub message_id: MessageId,
+}
+
+impl ClientPayload for MarkUnread {
+    const TYPE: ClientMsgType = ClientMsgType::MarkUnread;
 }
 
 /// `read_state` (direct, unsequenced): the caller's read pointer after an

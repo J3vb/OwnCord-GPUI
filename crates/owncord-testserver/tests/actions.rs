@@ -115,6 +115,13 @@ impl Harness {
             .cloned()
     }
 
+    fn unread(&mut self) -> Option<(u32, Option<MessageId>)> {
+        let groups = self.acc.take_all();
+        self.view.apply_all(groups.iter());
+        let row = self.view.unread.get(&ch())?;
+        Some((row.unread, row.last_read))
+    }
+
     fn chips(&mut self, id: i64) -> Vec<(String, u32, bool)> {
         self.row(id).map_or_else(Vec::new, |r| {
             r.reactions
@@ -188,6 +195,33 @@ async fn own_messages_edit_and_delete_and_another_users_edit_is_refused() {
         Ok(ActionOutcome::Done)
     );
     h.until("row removed", |h| h.row(mine).is_none()).await;
+    h.finish().await;
+}
+
+/// Marked unread while it is on screen at the bottom, the channel keeps its
+/// count; a refused mark leaves it read.
+#[tokio::test(start_paused = true)]
+async fn mark_unread_brings_the_count_back_and_a_refusal_does_not() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let first = server.post(1, OTHER, "one");
+    let second = server.post(1, OTHER, "two");
+    server.post(1, OTHER, "three");
+    let mut h = Harness::connected(&server).await;
+    h.until("history", |h| h.row(second).is_some()).await;
+    assert_eq!(
+        h.act(second + 100, MessageAction::MarkUnread).await,
+        Ok(ActionOutcome::Refused(Some(WsErrorCode::NotFound)))
+    );
+    assert_eq!(h.unread().map(|(n, _)| n), Some(0));
+    assert_eq!(
+        h.act(second, MessageAction::MarkUnread).await,
+        Ok(ActionOutcome::Done)
+    );
+    h.until("unread", |h| h.unread() == Some((2, MessageId::new(first))))
+        .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(h.unread(), Some((2, MessageId::new(first))));
     h.finish().await;
 }
 

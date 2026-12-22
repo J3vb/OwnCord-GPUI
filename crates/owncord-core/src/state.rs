@@ -502,6 +502,18 @@ impl DomainState {
         self.read.requeue(channel, id);
     }
 
+    /// `channel` is being marked unread: nothing in it is read until the
+    /// reader comes back to it.
+    pub fn hold_unread(&mut self, channel: ChannelId) {
+        self.read.hold(channel);
+    }
+
+    /// The channel was not marked unread after all.
+    pub fn release_unread(&mut self, channel: ChannelId) -> Vec<DeltaKind> {
+        self.read.release(channel);
+        self.read_sync()
+    }
+
     /// `read_state`.
     pub fn apply_read_state(&mut self, r: &owncord_proto::payloads::ReadState) -> Vec<DeltaKind> {
         self.read.read_state(r)

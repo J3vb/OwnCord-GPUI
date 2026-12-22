@@ -15,6 +15,12 @@
 //! server drops frames over 5 per second); one that could not be written is
 //! queued again.
 //!
+//! A channel the reader marked unread ([`ReadTracker::hold`]) is **held**:
+//! nothing it shows counts as read, or the next frame would undo the mark.
+//! The hold ends when the reader leaves the channel, sends in it, or sees a
+//! new message arrive after having been away from it (scrolled up, or the
+//! window in the background).
+//!
 //! Mentions are never counted locally: `mention_count` carries the server's
 //! total, which also knows whether an `@here` reached this reader. It is
 //! ignored only for the channel being read, whose marks reset it.
@@ -66,6 +72,9 @@ pub struct ReadTracker {
     rows: BTreeMap<ChannelId, UnreadRow>,
     panes: ReadPanes,
     queued: BTreeMap<ChannelId, MessageId>,
+    /// Channels marked unread and not read since; whether the reader has
+    /// been away from them meanwhile.
+    held: BTreeMap<ChannelId, bool>,
     last_mark: Option<Instant>,
 }
 
@@ -113,7 +122,7 @@ impl ReadTracker {
     /// `channel`, being read, shows rows up to `shown`: read it that far,
     /// and clear its badge when that is its newest message.
     pub fn sync(&mut self, channel: ChannelId, shown: Option<MessageId>) -> Option<DeltaKind> {
-        if !self.panes.is_reading(channel) {
+        if !self.is_reading(channel) {
             return None;
         }
         let shown = shown?;
@@ -173,6 +182,7 @@ impl ReadTracker {
         }
         self.rows.retain(|c, _| keep.contains(c));
         self.queued.retain(|c, _| keep.contains(c));
+        self.held.retain(|c, _| keep.contains(c));
         out
     }
 
@@ -185,16 +195,35 @@ impl ReadTracker {
     /// New panes; [`Self::sync`] then reads the channel being read.
     pub fn set_panes(&mut self, panes: ReadPanes) {
         self.panes = panes;
+        self.held.retain(|c, away| {
+            *away |= !panes.is_reading(*c);
+            panes.is_live(*c)
+        });
+    }
+
+    /// `channel`, on screen, is being marked unread: until the hold ends
+    /// nothing in it is read, and a mark not sent yet is dropped.
+    pub fn hold(&mut self, channel: ChannelId) {
+        self.queued.remove(&channel);
+        if self.panes.is_live(channel) {
+            self.held.insert(channel, !self.panes.is_reading(channel));
+        }
+    }
+
+    /// The mark did not happen: what is on screen counts as read again.
+    pub fn release(&mut self, channel: ChannelId) {
+        self.held.remove(&channel);
     }
 
     /// The conversations being read (main pane, DM popup).
     pub fn reading(&self) -> impl Iterator<Item = ChannelId> + '_ {
-        self.panes.reading.iter().flatten().copied()
+        let on_screen = self.panes.reading.iter().flatten().copied();
+        on_screen.filter(|c| !self.held.contains_key(c))
     }
 
     /// Whether `channel` is being read.
     pub fn is_reading(&self, channel: ChannelId) -> bool {
-        self.panes.is_reading(channel)
+        self.panes.is_reading(channel) && !self.held.contains_key(&channel)
     }
 
     /// A live `chat_message` (the window may or may not be on screen). A
@@ -206,16 +235,21 @@ impl ReadTracker {
         if row.last_message >= Some(m.id) {
             return None;
         }
+        let mine = me == Some(m.user.id);
+        let back = self.held.get(&c) == Some(&true) && self.panes.is_reading(c);
+        if mine || back {
+            self.held.remove(&c);
+        }
         let mut next = UnreadRow {
             last_message: Some(m.id),
             ..row
         };
-        if me == Some(m.user.id) {
+        if mine {
             // Sending reads the channel up to the message.
             next.last_read = Some(m.id);
             next.unread = 0;
             next.mentions = 0;
-        } else if !self.panes.is_reading(c) {
+        } else if !self.is_reading(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
         }
         self.set(c, next)
@@ -229,7 +263,7 @@ impl ReadTracker {
             return Vec::new();
         };
         let last_read = r.last_read();
-        let reading = self.panes.is_reading(c);
+        let reading = self.is_reading(c);
         let next = UnreadRow {
             unread: if reading {
                 0
@@ -249,7 +283,7 @@ impl ReadTracker {
         let Some(row) = self.rows.get(&channel).copied() else {
             return Vec::new();
         };
-        if self.panes.is_reading(channel) {
+        if self.is_reading(channel) {
             return Vec::new();
         }
         self.set(
@@ -292,6 +326,7 @@ impl ReadTracker {
     pub fn channel_gone(&mut self, channel: ChannelId) {
         self.rows.remove(&channel);
         self.queued.remove(&channel);
+        self.held.remove(&channel);
     }
 
     /// When queued marks may go out, if any are queued.
@@ -324,7 +359,7 @@ impl ReadTracker {
 
     /// A mark that could not be written goes back in the queue.
     pub fn requeue(&mut self, channel: ChannelId, id: MessageId) {
-        if self.rows.contains_key(&channel) {
+        if self.rows.contains_key(&channel) && !self.held.contains_key(&channel) {
             self.queue(channel, id);
         }
     }

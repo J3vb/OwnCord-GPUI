@@ -48,6 +48,8 @@ pub enum MessageAction {
         /// The new state.
         pinned: bool,
     },
+    /// Make it and every later message unread again.
+    MarkUnread,
 }
 
 impl std::fmt::Debug for MessageAction {
@@ -65,6 +67,7 @@ impl std::fmt::Debug for MessageAction {
                 .field("action", action)
                 .finish(),
             Self::Pin { pinned } => f.debug_struct("Pin").field("pinned", pinned).finish(),
+            Self::MarkUnread => f.write_str("MarkUnread"),
         }
     }
 }
@@ -105,6 +108,8 @@ pub struct Affordances {
     /// none yet, where the viewer may post (whether the server has threads
     /// at all is the caller's to check).
     pub create_thread: bool,
+    /// Mark it unread. Not in a thread, which shows no unread count yet.
+    pub mark_unread: bool,
 }
 
 /// The actions `row` offers `me`. `channel` is the row's channel, or for a
@@ -140,6 +145,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
                 && allowed(c.can_send)
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
+            mark_unread: c.id == row.channel,
         },
         None => Affordances {
             reply: user_row,
@@ -148,6 +154,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             delete: deletable && mine,
             pin: user_row,
             create_thread: false,
+            mark_unread: true,
         },
     }
 }
@@ -164,6 +171,11 @@ pub(crate) enum Waits {
         action: ReactionAction,
         /// The window's number for the optimistic change.
         mark: Option<u64>,
+    },
+    /// Answered by a `read_state` whose pointer is before `message`.
+    MarkUnread {
+        channel: ChannelId,
+        message: MessageId,
     },
     /// A thread create: answered by `thread_create_ok` or an `error`
     /// (`THREAD_EXISTS` names the thread that won).
@@ -294,6 +306,20 @@ impl PendingActions {
             }
             None => false,
         }
+    }
+
+    /// A `read_state` of `channel` arrived. Returns whether it holds: with
+    /// a mark-unread of the channel waiting, a pointer at or past its
+    /// message is the answer to an older `mark_read`.
+    pub(crate) fn read_moved(&mut self, channel: ChannelId, last_read: Option<MessageId>) -> bool {
+        self.finish_all(ActionOutcome::Done, |w| {
+            matches!(w, Waits::MarkUnread { channel: c, message }
+                if *c == channel && last_read < Some(*message))
+        });
+        !self
+            .by_request
+            .values()
+            .any(|p| matches!(p.waits, Waits::MarkUnread { channel: c, .. } if c == channel))
     }
 
     /// Thread `id` was deleted: its delete is done.
@@ -466,7 +492,14 @@ mod tests {
         let me = UserId::new(1).unwrap();
         let theirs = row(2, "");
         let none = affordances(&theirs, Some(&channel(Some(false))), me);
-        assert_eq!(none, Affordances::default());
+        let only_unread = Affordances {
+            mark_unread: true,
+            ..Affordances::default()
+        };
+        assert_eq!(none, only_unread);
+        let mut parent = channel(None);
+        parent.id = ChannelId::new(99).unwrap();
+        assert!(!affordances(&theirs, Some(&parent), me).mark_unread);
         let all = affordances(&theirs, Some(&channel(None)), me);
         assert!(all.reply && all.react && all.delete && all.pin && !all.edit);
         assert!(all.create_thread);
