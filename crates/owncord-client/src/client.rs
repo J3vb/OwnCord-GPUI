@@ -944,6 +944,18 @@ impl ClientHandle {
             .send_reply(channel, content, Some(to))?)
     }
 
+    /// The viewer types in `channel`: the others see it, at most one signal
+    /// per channel every 3 s. Nothing is sent while offline.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn typing(&self, session: SessionId, channel: ChannelId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Typing { channel })?)
+    }
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. The
     /// receiver answers once the server applied or refused it (see
     /// [`owncord_core::actions`]); a reaction shows at once.
@@ -1552,6 +1564,25 @@ impl ClientHandle {
             };
             reply.map_err(|e| SearchFailure::from(&e))
         })
+    }
+
+    /// Shows `window` around `message` (search hits, replies, pins): the
+    /// answer is a `DeltaKind::JumpTarget` after the window's rows. Send it
+    /// after (or with) the [`navigate`](Self::navigate) that shows the
+    /// window; a window not open yet takes the jump when it opens.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn jump_to_message(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+        message: owncord_proto::MessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::JumpToMessage { window, message })?)
     }
 
     /// Joins voice because the user clicked (`user_initiated: true`).

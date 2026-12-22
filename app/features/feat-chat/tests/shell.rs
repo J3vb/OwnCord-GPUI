@@ -50,6 +50,8 @@ struct Sent(
     /// Thread actions, in order, and the answer to give (`None`: done).
     RefCell<Vec<owncord_client::types::ThreadAction>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Typing signals asked for, in order.
+    RefCell<Vec<ChannelId>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,9 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.16.borrow_mut().push(channel);
     }
     fn thread_action(
         &self,
@@ -288,6 +293,27 @@ fn the_keyboard_path_sends_and_moves_between_channels(cx: &mut TestAppContext) {
     vcx.simulate_input("x");
     vcx.simulate_keystrokes("enter");
     assert_eq!(sent.0.borrow().last().map(|s| s.1), Some(ch(4)));
+}
+
+/// Each change the viewer makes to the text tells the client they type;
+/// sending, switching channels and a draft that comes back do not.
+#[gpui::test]
+fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("ab");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1)]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.16.borrow().len(), 2, "sending is not typing");
+
+    vcx.simulate_input("c");
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
+
+    vcx.simulate_keystrokes("backspace");
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+    assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
 
 fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
@@ -1783,6 +1809,85 @@ fn top_bar_controls_take_the_press(cx: &mut TestAppContext) {
     );
 }
 
+/// A jump flashes the message without changing its height, and the flash
+/// ends on its own.
+#[gpui::test]
+fn a_jumped_to_message_flashes_then_fades(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let before = bounds(&mut vcx, "message-row-10");
+    let target = fixtures::messages(fixtures::GENERAL, 12)[10]
+        .server_id()
+        .unwrap();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::JumpTarget {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        message: target,
+                        found: true,
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let flash = bounds(&mut vcx, "jump-flash");
+    let row = bounds(&mut vcx, "message-row-10");
+    assert_eq!(
+        row.size.height, before.size.height,
+        "the flash keeps the height"
+    );
+    assert_eq!(flash.origin.y, row.origin.y);
+    assert_eq!(flash.size.height, row.size.height);
+
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("jump-flash").is_none(),
+        "the flash ends after 1.5 s"
+    );
+}
+
+/// A jump the list cannot show leaves no mark behind for later.
+#[gpui::test]
+fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageId, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let w = WindowKey(ch(fixtures::GENERAL));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::JumpTarget {
+                        window: w,
+                        message: MessageId::new(999).unwrap(),
+                        found: true,
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let mark = vcx.update(|_, cx| {
+        models
+            .read(cx)
+            .open_window(w)
+            .and_then(|win| win.read(cx).highlight())
+    });
+    assert_eq!(mark, None);
+}
+
 /// UI-17: Log out in the status menu asks first, with Cancel focused;
 /// Cancel and Escape both cancel; only the red button logs out, once.
 #[gpui::test]
@@ -2637,6 +2742,7 @@ fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestApp
     ));
 
     vcx.simulate_input("gg");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(50), ch(50)]);
     vcx.simulate_keystrokes("enter");
     assert_eq!(
         sent.0.borrow().last().cloned(),
