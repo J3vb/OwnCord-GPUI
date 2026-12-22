@@ -524,7 +524,7 @@ pub(crate) fn hover_bar(
     gates: Affordances,
     shell: &WeakEntity<ServerShell>,
     quick: &[Arc<str>],
-) -> Option<AnyElement> {
+) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
     let id = |name: &str| ElementId::NamedInteger(name.to_string().into(), ix as u64);
@@ -619,11 +619,7 @@ pub(crate) fn hover_bar(
     if buttons.is_empty() && menu_items(row, gates, shell).is_empty() {
         return None;
     }
-    Some(
-        HoverBar::new(buttons)
-            .more(id("more"), menu)
-            .into_any_element(),
-    )
+    Some(HoverBar::new(buttons).more(id("more"), menu))
 }
 
 /// The bar above the composer while a reply is written (UI-26): "Replying
