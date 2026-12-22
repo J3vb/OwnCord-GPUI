@@ -157,7 +157,7 @@ impl Element for Selectable {
 }
 
 /// The lines between two places in a text of `bounds`.
-fn quads(
+pub(crate) fn quads(
     start: gpui::Point<Pixels>,
     end: gpui::Point<Pixels>,
     bounds: Bounds<Pixels>,

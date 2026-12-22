@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    ParentElement, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    Byline, ChannelId, ChannelKind, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
+    UserId,
 };
 use owncord_ui::components::{
     AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
@@ -28,7 +29,7 @@ use owncord_viewmodel::{
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
-use super::rich::{ChatResolve, NameIndex};
+use super::rich::{ChatResolve, NameIndex, RelativeClock};
 use super::shell::ServerShell;
 
 /// How far the text of a message that was not sent fades (UI-50).
@@ -72,6 +73,7 @@ pub(crate) struct RowContext {
     pub(crate) names: Names,
     /// The message the NEW line sits above.
     pub(crate) line: super::conversation::NewLine,
+    pub(crate) clock: RelativeClock,
     pub(crate) session: SessionId,
 }
 
@@ -307,12 +309,11 @@ fn row(
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
     let body = {
         let index = Rc::clone(&ctx.names.borrow());
-        let resolve = ChatResolve {
-            index: &index,
-            tz: ctx.models.read(cx).tz(),
-            now: now_unix(),
-        };
+        let resolve = ChatResolve::new(&index, ctx.models.read(cx).tz(), now_unix());
         let view = RichTextView::new("message-body", &r.row.rich, &r.row.mentions, &resolve);
+        if let Some(wait) = resolve.soonest.get() {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
         if r.row.edited_at.is_some() && !r.only_emoji {
             view.edited(Text::new(Key::MessageEdited).resolve())
         } else {
@@ -414,6 +415,7 @@ fn row(
             super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
             ParentElement::child,
         );
+    let (author, username) = author_names(&r.row, &ctx.names.borrow());
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
@@ -433,30 +435,40 @@ fn row(
             )
         })
         .child(
-            MessageRowView::new(
-                UserText::new(r.row.author_name.to_string()),
-                body,
-                time,
-                starts_group,
-            )
-            .day(day)
-            .new_line(new_line)
-            .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
-            .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
-            .reply(
-                reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| ReplyLine::new(q).into_any_element()),
-            )
-            .toolbar(toolbar)
-            .footer(failed.or_else(|| reactions(&r.row, ix, gates.react, ctx)))
-            .when_some(r.local_time, |v, local| {
-                v.time_detail(
-                    ElementId::NamedInteger("message-time".into(), ix as u64),
-                    full_date_time(local).into(),
+            MessageRowView::new(UserText::new(author), body, time, starts_group)
+                .day(day)
+                .new_line(new_line)
+                .when_some(username, |v, name| {
+                    v.author_tip("author-name", UserText::new(format!("@{name}")))
+                })
+                .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
+                .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
+                .reply(
+                    reply_quote(&r.row, ctx.window.read(cx))
+                        .map(|q| ReplyLine::new(q).into_any_element()),
                 )
-            }),
+                .toolbar(toolbar)
+                .footer(failed.or_else(|| reactions(&r.row, ix, gates.react, ctx)))
+                .when_some(r.local_time, |v, local| {
+                    v.time_detail(
+                        ElementId::NamedInteger("message-time".into(), ix as u64),
+                        full_date_time(local).into(),
+                    )
+                }),
         );
     owncord_ui::kit::context_menu(el, menu).into_any_element()
+}
+
+/// The author's name and username. A member's name is the one they have
+/// now; who is no member any more keeps the one the message came with.
+fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
+    let member = (row.byline == Byline::Member).then_some(row.author);
+    (
+        member
+            .and_then(|id| names.member_name(id))
+            .map_or_else(|| row.author_name.to_string(), |n| n.to_string()),
+        member.and_then(|id| names.username(id)),
+    )
 }
 
 /// The element of a row. By message and not by place: what its elements
@@ -549,11 +561,28 @@ pub enum TypingPane {
     Dm,
 }
 
+/// One step of the typing dots, and the steps of a round (1.4 s, as in the
+/// current client).
+const DOT_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+const DOT_STEPS: usize = 14;
+
+/// How far up dot `dot` of three is at `step`: up and down again over the
+/// first 60 % of a round, each dot 0.2 s after the one before it.
+fn dot_lift(step: usize, dot: usize) -> f32 {
+    const LIFTS: [f32; 8] = [0., 0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.25];
+    let at = (step + DOT_STEPS - 2 * dot) % DOT_STEPS;
+    LIFTS.get(at).copied().unwrap_or(0.)
+}
+
 /// The line above the composer naming who types in the open channel. Its
 /// own view, so a typing change redraws only this line.
 pub struct TypingLine {
     models: Entity<ViewModels>,
     pane: TypingPane,
+    /// Which step of [`DOT_STEPS`] the dots are at.
+    step: usize,
+    /// Moves the dots, while someone types and the window is in use.
+    moving: Option<gpui::Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -576,8 +605,50 @@ impl TypingLine {
         Self {
             models,
             pane,
+            step: 0,
+            moving: None,
             _subscriptions: subs,
         }
+    }
+
+    /// The dots move in ten steps a second and not with every frame: each
+    /// step draws the window again.
+    fn keep_moving(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.moving = None;
+        } else if self.moving.is_none() {
+            self.moving = Some(cx.spawn(async |this, cx| {
+                loop {
+                    cx.background_executor().timer(DOT_STEP).await;
+                    let next = this.update(cx, |line, cx| {
+                        line.step = (line.step + 1) % DOT_STEPS;
+                        cx.notify();
+                    });
+                    if next.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Three dots that rise and light up one after the other.
+    fn dots(&self, still: bool, color: gpui::Hsla) -> impl IntoElement + use<> {
+        let step = self.step;
+        div()
+            .debug_selector(|| "typing-dots".into())
+            .flex()
+            .flex_none()
+            .gap(px(3.))
+            .children((0..3).map(move |dot| {
+                let up = if still { 0. } else { dot_lift(step, dot) };
+                div()
+                    .relative()
+                    .top(px(-3. * up))
+                    .size(px(4.))
+                    .rounded_full()
+                    .bg(color.opacity(if still { 1. } else { 0.3 + 0.7 * up }))
+            }))
     }
 
     /// The text drawn now, `None` when nobody types.
@@ -602,19 +673,26 @@ impl TypingLine {
 }
 
 impl gpui::Render for TypingLine {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let text = self.text(cx);
+        let still = cx.reduce_motion() || !window.is_window_active();
+        self.keep_moving(text.is_some() && !still, cx);
+        let dots = self.dots(still, t.colors.text_muted);
         div()
             .debug_selector(|| "typing-line".into())
             .flex_none()
             .h(px(20.))
             .px(t.space.s4)
-            .truncate()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
             .text_size(t.text.sm)
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.colors.text_muted)
-            .when_some(text, |d, text| d.child(text))
+            .when_some(text, |d, text| {
+                d.child(dots).child(div().min_w_0().truncate().child(text))
+            })
     }
 }
 
@@ -704,6 +782,10 @@ pub fn main_pane(
     // A DM moved to the main pane is no channel of the tree: it shows the
     // conversation's title with an "@".
     let dm = shell.open_dm_title(cx);
+    let kind = match &dm {
+        Some(_) => None,
+        None => Some(channel.as_ref().map_or(ChannelKind::Text, |ch| ch.kind)),
+    };
     let (name, topic): (SharedString, Option<SharedString>) = match (&dm, channel) {
         (Some(title), _) => (title.clone(), None),
         (None, Some(ch)) => (
@@ -746,9 +828,19 @@ pub fn main_pane(
                 .border_color(c.border)
                 .child(
                     div()
+                        .flex_none()
                         .text_color(c.channel_icon)
                         .text_size(t.text.xl)
-                        .child(if dm.is_some() { "@" } else { "#" }),
+                        .map(|d| match kind {
+                            // Voice, announcement and forum channels have
+                            // their own.
+                            Some(kind) if kind != ChannelKind::Text => d.child(
+                                owncord_ui::kit::icon(super::autocomplete::kind_label(kind).0)
+                                    .size(px(20.)),
+                            ),
+                            Some(_) => d.child("#"),
+                            None => d.child("@"),
+                        }),
                 )
                 .child(
                     div()
@@ -762,9 +854,12 @@ pub fn main_pane(
                     d.child(div().w(px(1.)).h(px(24.)).mx(t.space.s2).bg(c.border))
                         .child(
                             div()
+                                .id("channel-topic")
+                                .debug_selector(|| "channel-topic".into())
                                 .truncate()
                                 .text_size(t.text.md)
                                 .text_color(c.text_muted)
+                                .tooltip(owncord_ui::kit::tooltip(topic.clone()))
                                 .child(topic),
                         )
                 }),
@@ -824,6 +919,36 @@ mod tests {
             },
         });
         l
+    }
+
+    /// A rename shows on what the member sent before; a webhook and someone
+    /// who left keep the name they posted under.
+    #[test]
+    fn a_row_shows_the_name_its_author_has_now() {
+        let names = super::NameIndex::for_tests(None, &[(1, "New name")]);
+        let row = |author: i64, byline| {
+            let mut row = owncord_viewmodel::fixtures::messages(1, 1)[0]
+                .as_ref()
+                .clone();
+            row.author = UserId::new(author).unwrap();
+            row.author_name = Arc::from("Old name");
+            row.byline = byline;
+            super::author_names(&row, &names).0
+        };
+        use owncord_client::types::Byline;
+        assert_eq!(row(1, Byline::Member), "New name");
+        assert_eq!(row(2, Byline::Member), "Old name");
+        assert_eq!(row(1, Byline::Webhook { avatar_id: None }), "Old name");
+    }
+
+    #[test]
+    fn the_typing_dots_rise_one_after_the_other() {
+        let top = |dot| {
+            (0..super::DOT_STEPS)
+                .max_by(|a, b| super::dot_lift(*a, dot).total_cmp(&super::dot_lift(*b, dot)))
+        };
+        assert_eq!([top(0), top(1), top(2)], [Some(4), Some(6), Some(8)]);
+        assert!(super::dot_lift(10, 0).abs() < f32::EPSILON);
     }
 
     #[test]

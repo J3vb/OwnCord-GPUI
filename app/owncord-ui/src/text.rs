@@ -623,6 +623,12 @@ pub enum Key {
     MentionDeletedRole,
     /// "Copy" on a code block.
     CodeCopy,
+    /// "Copied!" on a code block, just after the click.
+    CodeCopied,
+    /// "Go to {channel}": the tooltip of a channel mention.
+    ChannelGoTo,
+    /// "Jump to message in {channel}": the tooltip of a pasted message link.
+    MessageJumpIn,
     /// "{channel} › Jump": a pasted message link.
     MessageLinkJump,
     /// "now" (`<t:..:R>`).
@@ -1572,6 +1578,9 @@ fn english(key: Key) -> &'static str {
         Key::MentionUnknownUser => "@unknown-user",
         Key::MentionDeletedRole => "@deleted-role",
         Key::CodeCopy => "Copy",
+        Key::CodeCopied => "Copied!",
+        Key::ChannelGoTo => "Go to {channel}",
+        Key::MessageJumpIn => "Jump to message in {channel}",
         Key::MessageLinkJump => "{channel} › Jump",
         Key::RelNow => "now",
         Key::RelIn => "in {amount}",

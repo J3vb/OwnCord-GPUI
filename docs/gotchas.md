@@ -1766,3 +1766,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: none yet; run the test programs one after another.
 - Date: 2026-12-22; Status: open.
 - Refs: `app/features/feat-chat/tests/shell.rs`, `app/owncord-viewmodel/src/voice.rs`.
+
+### G-634 One tooltip for a whole text kept the first link's address
+- Symptom: `InteractiveText::tooltip` shows the tooltip of the part the pointer was over first; moving on to another link in the same paragraph keeps it.
+- Cause: gpui 0.3.0 builds one tooltip per text and hides it only when the pointer leaves the text (read in `elements/text.rs`).
+- Fix: `owncord-ui/src/span_tips.rs` lays an empty element with its own tooltip over each part, one per line it covers.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/owncord-ui/src/span_tips.rs`.

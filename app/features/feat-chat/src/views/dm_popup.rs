@@ -144,6 +144,7 @@ impl DirectDock {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             line: Rc::clone(&line),
+            clock: super::rich::RelativeClock::default(),
             session,
             window: entity.clone(),
         });

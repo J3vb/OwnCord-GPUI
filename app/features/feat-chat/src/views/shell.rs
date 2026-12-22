@@ -694,6 +694,7 @@ impl ServerShell {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             line: Rc::clone(&line),
+            clock: super::rich::RelativeClock::default(),
             session,
         });
         let padding = Theme::of(cx).space.s4;

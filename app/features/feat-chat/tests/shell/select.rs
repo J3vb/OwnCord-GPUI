@@ -100,3 +100,31 @@ fn a_drag_over_a_link_does_not_open_it(cx: &mut TestAppContext) {
     r.vcx.run_until_parked();
     assert_eq!(here(&mut r), Some(ch(2)));
 }
+
+/// The button of a code block says for a moment that it copied.
+#[gpui::test]
+fn a_code_block_says_it_copied(cx: &mut TestAppContext) {
+    let mut r = show(cx, &["```\nlet x = 1;\n```"]);
+    hover(&mut r.vcx, "message-body-0");
+    let button = bounds(&mut r.vcx, "code-copy");
+    r.vcx.simulate_click(button.center(), Modifiers::default());
+    r.vcx.run_until_parked();
+    let clip = r.vcx.update(|_, cx| cx.read_from_clipboard());
+    assert_eq!(clip.and_then(|c| c.text()).as_deref(), Some("let x = 1;"));
+    assert!(r.vcx.debug_bounds("code-copied").is_some());
+    r.vcx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    r.vcx.run_until_parked();
+    assert!(r.vcx.debug_bounds("code-copied").is_none());
+}
+
+/// Each part of a text has a tooltip area of its own.
+#[gpui::test]
+fn a_channel_mention_has_its_own_tooltip(cx: &mut TestAppContext) {
+    let mut r = show(cx, &["see #games for more"]);
+    let tip = bounds(&mut r.vcx, "span-tip");
+    let body = bounds(&mut r.vcx, "message-body-0");
+    assert!(tip.left() > body.left() && tip.right() < body.right());
+    assert!(body.contains(&tip.center()));
+}

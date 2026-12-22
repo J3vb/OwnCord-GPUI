@@ -280,11 +280,7 @@ fn card(
         .unwrap_or_default();
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
-    let resolve = ChatResolve {
-        index: &index,
-        tz: &tz,
-        now: now_unix(),
-    };
+    let resolve = ChatResolve::new(&index, &tz, now_unix());
     let text = RichTextView::new(
         ElementId::NamedInteger("pin-text".into(), ix as u64),
         &row.rich,

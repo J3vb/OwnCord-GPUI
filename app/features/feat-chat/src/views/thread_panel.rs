@@ -226,6 +226,7 @@ impl ThreadPanel {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             line: super::conversation::NewLine::default(),
+            clock: super::rich::RelativeClock::default(),
             session,
             window: entity.clone(),
         });

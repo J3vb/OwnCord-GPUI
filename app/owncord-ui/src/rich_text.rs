@@ -16,19 +16,22 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, FontStyle, FontWeight, Hsla,
     InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    TextLayout, TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px, relative,
+    Task, TextLayout, TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::{
-    BlockKind, HeadingLevel, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
+    BlockKind, HeadingLevel, LinkForm, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
 };
 
 use crate::selectable::{Selectable, ends_a_selection};
+use crate::span_tips::SpanTips;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{MONO_FONT, Theme};
 
@@ -54,6 +57,10 @@ pub trait Resolve {
     fn channel_label(&self, id: ChannelId) -> Option<SharedString>;
     /// `<t:unix:style>` in the reader's time zone and region (UI-06).
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString;
+    /// The username of `id`, without `@`.
+    fn username(&self, _id: UserId) -> Option<SharedString> {
+        None
+    }
 }
 
 /// What a click on link `ix` of `rich` may do, by the link policy
@@ -188,6 +195,8 @@ pub struct Span {
     pub spoiler: Option<u32>,
     /// What a click does once any spoiler over it is open.
     pub action: Option<RichAction>,
+    /// What hovering it says.
+    pub tip: Option<SharedString>,
 }
 
 impl Span {
@@ -224,6 +233,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
             let mut spans = Vec::new();
             for run in rich.block_runs(b) {
                 let (shown, chip, action) = resolve_run(rich, run, mentions, r);
+                let tip = tip(rich, run, &shown, action.as_ref(), r);
                 if shown.is_empty() {
                     continue;
                 }
@@ -237,6 +247,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                     link: run.link.is_some() && chip.is_none(),
                     spoiler: run.spoiler,
                     action,
+                    tip,
                 });
             }
             LaidBlock {
@@ -330,6 +341,37 @@ fn resolve_run(
         // Custom emoji resolve against the emoji store with images (phase
         // 2); unresolved, a shortcode shows its text.
         _ => (raw(), None, None),
+    }
+}
+
+/// What hovering a run says, where that is more than the run shows: the
+/// address behind a link's words, a member's username, the full date.
+fn tip(
+    rich: &RichText,
+    run: &Run,
+    shown: &str,
+    action: Option<&RichAction>,
+    r: &dyn Resolve,
+) -> Option<SharedString> {
+    let link = run.link.and_then(|ix| rich.links().get(ix as usize));
+    if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
+        return Some(user_text(link.target.to_string()));
+    }
+    let to = |key, id| {
+        r.channel_label(id)
+            .map(|label| Text::new(key).arg("channel", label).resolve())
+    };
+    match (&run.kind, action) {
+        (RunKind::Timestamp { unix, .. }, _) => {
+            Some(r.timestamp(*unix, TimestampStyle::LongDateTime))
+        }
+        (_, Some(RichAction::User(id))) => r
+            .username(*id)
+            .map(|name| user_text(format!("@{name}")))
+            .filter(|name| **name != *shown),
+        (_, Some(RichAction::Channel(id))) => to(Key::ChannelGoTo, *id),
+        (_, Some(RichAction::Message { channel, .. })) => to(Key::MessageJumpIn, *channel),
+        _ => None,
     }
 }
 
@@ -432,19 +474,32 @@ struct Ctx {
 /// The block orders one body can use; blocks past them share the last.
 const BLOCK_ORDERS: u64 = 256;
 
+/// How long a code block's button says "Copied!".
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
 impl Ctx {
-    /// `child`, which draws `text` of block `ix` with `layout`, as a part
-    /// of what the mouse can select.
-    fn selectable(
+    /// `child`, which draws `text` of block `ix` with `layout`, with its
+    /// tooltips and as a part of what the mouse can select.
+    fn finish(
         &self,
         ix: usize,
         text: &str,
         layout: TextLayout,
         child: impl IntoElement,
+        tips: Vec<(Range<usize>, SharedString)>,
         cx: &App,
     ) -> AnyElement {
+        let child = if tips.is_empty() {
+            child.into_any_element()
+        } else {
+            let id = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("tips-{ix}").into(),
+            );
+            SpanTips::new(id, layout.clone(), tips, child).into_any_element()
+        };
         let Some(order) = self.order else {
-            return child.into_any_element();
+            return child;
         };
         let block = u64::try_from(ix).map_or(BLOCK_ORDERS, |ix| ix.min(BLOCK_ORDERS - 1));
         Selectable::new(
@@ -557,7 +612,9 @@ fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App)
                 )
                 .into_any_element()
         }
-        BlockKind::CodeBlock { language } => code_block(ctx, b, ix, language.as_deref(), cx),
+        BlockKind::CodeBlock { language } => {
+            code_block(ctx, b, ix, language.as_deref(), window, cx)
+        }
         _ => div()
             .child(inline(ctx, b, ix, window, cx))
             .into_any_element(),
@@ -569,15 +626,29 @@ fn code_block(
     b: &LaidBlock,
     ix: usize,
     language: Option<&str>,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let group: SharedString = format!("code-{ix}").into();
     let copy_text = b.text.clone();
+    let child_id = |name: &str| {
+        ElementId::NamedChild(
+            std::sync::Arc::new(ctx.id.clone()),
+            format!("{name}-{ix}").into(),
+        )
+    };
+    // The click whose "Copied!" still shows.
+    let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
+    let label = if copied.read(cx).is_some() {
+        Key::CodeCopied
+    } else {
+        Key::CodeCopy
+    };
     let code = StyledText::new(b.text.clone());
     let layout = code.layout().clone();
-    let code = ctx.selectable(ix, &b.text, layout, code, cx);
+    let code = ctx.finish(ix, &b.text, layout, code, Vec::new(), cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -638,10 +709,28 @@ fn code_block(
                 .group_hover(group, |s| s.visible())
                 .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
+                .debug_selector(move || {
+                    if label == Key::CodeCopied {
+                        "code-copied"
+                    } else {
+                        "code-copy"
+                    }
+                    .into()
                 })
-                .child(Text::new(Key::CodeCopy).resolve()),
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                    copied.update(cx, |copied, cx| {
+                        *copied = Some(cx.spawn(async |this, cx| {
+                            cx.background_executor().timer(COPIED_FOR).await;
+                            let _ = this.update(cx, |copied, cx| {
+                                *copied = None;
+                                cx.notify();
+                            });
+                        }));
+                        cx.notify();
+                    });
+                })
+                .child(Text::new(label).resolve()),
         )
         .into_any_element()
 }
@@ -718,13 +807,20 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         .collect();
     let text = StyledText::new(b.text.clone()).with_runs(runs);
     let layout = text.layout().clone();
+    let tips: Vec<(Range<usize>, SharedString)> = b
+        .spans
+        .iter()
+        // A covered spoiler keeps what it hides.
+        .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
+        .filter_map(|s| Some((s.range.clone(), s.tip.clone()?)))
+        .collect();
     let clickable: Vec<(Range<usize>, RichAction)> = b
         .spans
         .iter()
         .filter_map(|s| s.click(&ctx.revealed).map(|a| (s.range.clone(), a)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return ctx.selectable(ix, &b.text, layout, text, cx);
+        return ctx.finish(ix, &b.text, layout, text, tips, cx);
     };
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let selectable = ctx.order.is_some();
@@ -743,7 +839,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             on_action(a.clone(), window, cx);
         }
     });
-    ctx.selectable(ix, &b.text, layout, text, cx)
+    ctx.finish(ix, &b.text, layout, text, tips, cx)
 }
 
 /// `blocks` with `label` appended as an [`Chip::Edited`] span.
@@ -756,6 +852,7 @@ pub fn with_edited(blocks: &[LaidBlock], label: &str) -> Vec<LaidBlock> {
         link: false,
         spoiler: None,
         action: None,
+        tip: None,
     };
     let inline = out.last_mut().filter(|b| {
         b.quote_depth == 0
@@ -937,6 +1034,22 @@ mod tests {
     }
 
     /// A link inside a spoiler opens once the spoiler is open.
+    #[test]
+    fn hovering_says_what_the_run_does_not_show() {
+        let tips = |text: &str, users: &[i64]| -> Vec<Option<String>> {
+            lay_out(&owncord_text::parse(text), &pinged(users, &[]), &Members)
+                .iter()
+                .flat_map(|b| &b.spans)
+                .map(|s| s.tip.as_ref().map(ToString::to_string))
+                .collect()
+        };
+        assert_eq!(
+            tips("[docs](https://example.com/x)", &[]),
+            [Some("https://example.com/x".to_owned())]
+        );
+        assert_eq!(tips("https://example.com/x", &[]), [None]);
+    }
+
     #[test]
     fn a_link_in_a_spoiler_opens_after_the_reveal() {
         let rich = owncord_text::parse("||[a](https://a.example)||");

@@ -428,6 +428,7 @@ pub struct MessageRowView {
     tag: Option<AuthorTag>,
     highlight: bool,
     detail: Option<(ElementId, SharedString)>,
+    author_tip: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
     toolbar: Option<AnyElement>,
@@ -453,6 +454,7 @@ impl MessageRowView {
             tag: None,
             highlight: false,
             detail: None,
+            author_tip: None,
             reply: None,
             footer: None,
             toolbar: None,
@@ -501,6 +503,13 @@ impl MessageRowView {
     /// The row mentions the reader: it is tinted, with a bar at its left.
     pub fn highlight(mut self, on: bool) -> Self {
         self.highlight = on;
+        self
+    }
+
+    /// What hovering the author's name says (their username).
+    #[must_use]
+    pub fn author_tip(mut self, id: impl Into<ElementId>, tip: UserText) -> Self {
+        self.author_tip = Some((id.into(), tip.0));
         self
     }
 
@@ -737,7 +746,14 @@ impl RenderOnce for MessageRowView {
                                     .text_size(t.text.lg)
                                     .text_color(c.text_normal)
                                     .truncate()
-                                    .child(self.author),
+                                    .child(self.author)
+                                    .map(|d| match self.author_tip {
+                                        Some((id, tip)) => d
+                                            .id(id)
+                                            .tooltip(crate::kit::tooltip(tip))
+                                            .into_any_element(),
+                                        None => d.into_any_element(),
+                                    }),
                             )
                             .children(self.tag)
                             .child(time(
