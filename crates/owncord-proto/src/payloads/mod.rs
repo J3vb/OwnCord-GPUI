@@ -68,9 +68,9 @@ pub use presence::{
 pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
-    HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser, ReactionUsers,
-    RecoverRequest, RegisterOutcome, RegisterReply, RegisterRequest, RegistrationMode, RestError,
-    RestUser, ServerInfo, ServerRetention, VerifyTotpRequest,
+    AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
+    ReactionUsers, RecoverRequest, RegisterOutcome, RegisterReply, RegisterRequest,
+    RegistrationMode, RestError, RestUser, ServerInfo, ServerRetention, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{

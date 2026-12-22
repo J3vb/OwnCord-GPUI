@@ -19,7 +19,7 @@ use owncord_core::{
     ApiError, AssetSource, DmPrivacy, DmSource, HistoryQuery, HistorySource, PrivacySource,
     ProfileEdit, ProfileSource, SearchRequest, SearchSort, SearchSource,
 };
-use owncord_proto::payloads::{MessagePage, SearchPage, WireEmoji, WireSticker};
+use owncord_proto::payloads::{AroundPage, MessagePage, SearchPage, WireEmoji, WireSticker};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
@@ -35,6 +35,8 @@ mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
+/// Messages in a window read around one message, as the client asks.
+pub const AROUND_PAGE: usize = 100;
 /// Frames queued to one connection before the server drops it (the real
 /// server buffers 256; the fake is roomier so tests control drops).
 const CONN_QUEUE: usize = 8_192;
@@ -187,6 +189,8 @@ struct State {
     privacy_calls: Vec<String>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
+    /// Every around read (channel, message), in order.
+    arounds: Vec<(i64, i64)>,
     /// Threads by id (`ThreadInfo` as the server writes it).
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
@@ -295,6 +299,7 @@ impl FakeServer {
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
+                    arounds: Vec::new(),
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
@@ -747,6 +752,11 @@ impl FakeServer {
         Arc::new(FakeSearch {
             server: self.clone(),
         })
+    }
+
+    /// Every around read (channel, message) so far.
+    pub fn arounds(&self) -> Vec<(i64, i64)> {
+        self.lock().arounds.clone()
     }
 
     /// The profile route (`PATCH /api/v1/users/me`): checks the body as the
@@ -1638,6 +1648,56 @@ impl HistorySource for FakeHistory {
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": false});
             serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    /// Half of [`AROUND_PAGE`] before the message, the message, the rest
+    /// after it, oldest first; a message the store does not hold in
+    /// `channel` is a 404.
+    fn around(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> BoxFuture<'static, Result<AroundPage, ApiError>> {
+        let server = self.server.clone();
+        let viewer = self.viewer;
+        Box::pin(async move {
+            let (msgs, has_before, has_after) = {
+                let mut st = server.lock();
+                st.arounds.push((channel.get(), message.get()));
+                let Some(m) = st
+                    .messages
+                    .get(&channel.get())
+                    .filter(|m| m.contains_key(&message.get()))
+                else {
+                    return Err(ApiError::Transport(
+                        owncord_transport::TransportError::Http {
+                            status: 404,
+                            api_code: None,
+                        },
+                    ));
+                };
+                let half = AROUND_PAGE / 2;
+                let before: Vec<Value> = m
+                    .range(..message.get())
+                    .rev()
+                    .take(half)
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                let after: Vec<Value> = m
+                    .range(message.get()..)
+                    .take(AROUND_PAGE - half)
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                let has_before = m.range(..message.get()).count() > half;
+                let has_after = m.range(message.get()..).count() > AROUND_PAGE - half;
+                let mut msgs: Vec<Value> = before.into_iter().rev().collect();
+                msgs.extend(after);
+                (msgs, has_before, has_after)
+            };
+            let msgs = server.with_reactions(msgs, viewer);
+            let reply = json!({"messages": msgs, "has_more_before": has_before, "has_more_after": has_after});
+            serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
         })
     }
 

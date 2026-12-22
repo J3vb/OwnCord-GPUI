@@ -212,7 +212,8 @@ impl ThreadPanel {
                 MessageListEvent::NeedOlder => this.chat.load_older(session, w, cx),
                 MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
                 MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
-                MessageListEvent::AtBottom(_) => {}
+                // Jumps open in the main pane.
+                MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
             }
         });
         let redraw = list.downgrade();
