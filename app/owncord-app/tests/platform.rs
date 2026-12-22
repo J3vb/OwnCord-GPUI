@@ -555,9 +555,49 @@ fn a_notification_click_for_the_open_channel_uncovers_it(cx: &mut TestAppContext
     });
     assert!(navigator.update(cx, |n, _| n.take_close_request()));
     assert_eq!(jumps.borrow().len(), 1);
+    // A chat turned off beside a call comes back.
+    navigator.update(cx, |n, _| n.set_chat_hidden(true));
+    cx.update(|cx| apply(click(session, fixtures::GENERAL, None), &models, cx));
+    let shown = navigator.update(cx, |n, _| n.visible_panes().main_channel);
+    assert_eq!(shown, Some(general()));
     // An id the session does not show is not opened.
     cx.update(|cx| apply(click(session, 999, Some(1)), &models, cx));
     assert_eq!(jumps.borrow().len(), 1);
+}
+
+/// Another server's notice leaves this server's settings, and what they
+/// hold, alone until they closed.
+#[gpui::test]
+fn a_click_for_another_server_waits_for_settings_to_close(cx: &mut TestAppContext) {
+    let (models, first) = loaded(cx);
+    let other = SessionId::new(2).unwrap();
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |s, _| {
+                s.signed_in("other.example", "Other", other);
+            });
+        });
+        fixtures::set_dms(&models, other, vec![fixtures::dm(60, "fox", 2, "")], cx);
+    });
+    let navigator = cx.update(|cx| models.read(cx).navigator.clone());
+    navigator.update(cx, |n, _| {
+        n.open_channel(first, general());
+        n.open_settings(owncord_viewmodel::SettingsTab::Account);
+    });
+    let window = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| {
+        MainWindow::opened(Some(window.into()), cx);
+        apply(click(other, 60, None), &models, cx);
+    });
+    cx.run_until_parked();
+    navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(first)));
+    assert!(navigator.update(cx, |n, _| n.take_close_request()));
+    navigator.update(cx, |n, cx| {
+        n.close_settings();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(other)));
 }
 
 /// A Windows toast launches its link: the token of a live notice makes it a

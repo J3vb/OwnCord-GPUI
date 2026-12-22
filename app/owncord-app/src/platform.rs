@@ -19,7 +19,7 @@ use owncord_client::platform::{
 use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
-use owncord_viewmodel::{ServerList, ViewModels};
+use owncord_viewmodel::{Navigator, ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
 /// launch or click meanwhile does not open a second).
@@ -530,6 +530,43 @@ fn follow_link(link: DeepLink, models: &Entity<ViewModels>, cx: &mut App) {
     }
 }
 
+/// How long a notice click waits for the settings window to close.
+const AFTER_SETTINGS: Duration = Duration::from_secs(60);
+
+/// The notice click waiting for the settings window to close.
+struct AfterSettings {
+    _watch: Option<Subscription>,
+}
+
+impl gpui::Global for AfterSettings {}
+
+/// Another server's settings may hold unsaved edits of this one: they close
+/// first, asking as usual, and only then does the server change.
+fn open_after_settings(
+    target: NoticeTarget,
+    models: Entity<ViewModels>,
+    navigator: &Entity<Navigator>,
+    cx: &mut App,
+) {
+    let asked = cx.background_executor().now();
+    let watch = cx.observe(navigator, move |navigator, cx| {
+        if navigator.read(cx).settings().is_some() {
+            return;
+        }
+        cx.set_global(AfterSettings { _watch: None });
+        if cx.background_executor().now().duration_since(asked) < AFTER_SETTINGS {
+            open_notice(&target, &models, cx);
+        }
+    });
+    cx.set_global(AfterSettings {
+        _watch: Some(watch),
+    });
+    navigator.update(cx, |n, cx| {
+        n.request_close_settings();
+        cx.notify();
+    });
+}
+
 /// A click on one of the app's own notices: shows its server, channel and
 /// message. Unlike a link, which anyone can write, it may switch servers.
 fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx: &mut App) {
@@ -549,9 +586,21 @@ fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx: &mut App)
     let navigator = m.navigator.clone();
     // Without a window the settings page holds nothing to ask about.
     let window_open = main_window(cx).is_some();
+    let held = window_open && {
+        let n = navigator.read(cx);
+        n.settings().is_some() && n.session() != Some(session)
+    };
+    if held {
+        open_after_settings(target.clone(), models.clone(), &navigator, cx);
+        return;
+    }
     navigator.update(cx, |n, cx| {
         let in_popup = n.session() == Some(session) && n.open_dm() == Some(channel);
-        let moved = !in_popup && n.open_channel(session, channel);
+        let moved = !in_popup && {
+            let opened = n.open_channel(session, channel);
+            // A call may have had this channel's chat turned off.
+            n.set_chat_hidden(false) || opened
+        };
         let uncovered = if window_open {
             n.request_close_settings()
         } else {
