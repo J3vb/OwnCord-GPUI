@@ -921,6 +921,10 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// Message menu: copies the message's link.
+    MenuCopyLink,
+    /// The Delete key's name on a menu entry.
+    MenuKeyDelete,
     /// The message menu's Pin Message.
     MenuPin,
     /// The message menu's Unpin Message.
@@ -1652,6 +1656,8 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::MenuCopyLink => "Copy Message Link",
+        Key::MenuKeyDelete => "Del",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",
         Key::MenuDelete => "Delete Message",

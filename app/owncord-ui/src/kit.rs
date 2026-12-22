@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, WindowOptions,
+    Subscription, Task, Window, WindowOptions, div, prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
@@ -17,7 +17,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
-use crate::text::{Text, UserText};
+use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
 pub use gpui_kit::assets::IconName;
@@ -71,6 +71,8 @@ gpui_kit::assets::icon_assets!(
         Gamepad2,
         Lightbulb,
         Flag,
+        Link,
+        MessagesSquare,
         Play,
         Pause,
         VolumeX,
@@ -631,6 +633,8 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct MenuItem {
     label: SharedString,
+    icon: Option<IconName>,
+    key: Option<MenuKey>,
     danger: bool,
     separator: bool,
     on_click: MenuHandler,
@@ -650,6 +654,8 @@ impl MenuItem {
     fn labelled(label: SharedString, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
             label,
+            icon: None,
+            key: None,
             danger: false,
             separator: false,
             on_click: Rc::new(on_click),
@@ -671,6 +677,20 @@ impl MenuItem {
         self
     }
 
+    /// Draws `icon` before the label.
+    #[must_use]
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Runs the entry when `key` is pressed in the open menu, and shows it.
+    #[must_use]
+    pub fn key(mut self, key: MenuKey) -> Self {
+        self.key = Some(key);
+        self
+    }
+
     /// The entry's label ("" for a separator).
     pub fn label(&self) -> &str {
         &self.label
@@ -688,27 +708,146 @@ impl MenuItem {
     }
 }
 
-fn fill_menu(mut menu: PopupMenu, items: &[MenuItem]) -> PopupMenu {
+/// A key that runs a menu entry while its menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKey {
+    /// A letter, upper case.
+    Letter(char),
+    /// Delete.
+    Delete,
+}
+
+impl MenuKey {
+    /// What the entry shows at its end.
+    fn label(self) -> SharedString {
+        match self {
+            Self::Letter(c) => c.to_string().into(),
+            Self::Delete => Text::new(Key::MenuKeyDelete).resolve(),
+        }
+    }
+
+    /// Whether `k` is this key, pressed alone.
+    fn matches(self, k: &gpui::Keystroke) -> bool {
+        if k.modifiers.modified() {
+            return false;
+        }
+        match self {
+            Self::Letter(c) => k.key.chars().eq(c.to_lowercase()),
+            Self::Delete => k.key == "delete",
+        }
+    }
+}
+
+/// An entry with its key at the end; the kit draws only keys that are
+/// bound everywhere, and these work in the open menu alone.
+fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
+    let (label, danger) = (item.label.clone(), item.danger);
+    PopupMenuItem::element(move |_, cx| {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.space.s4)
+            .child(
+                div()
+                    .when(danger, |d| d.text_color(c.red))
+                    .child(label.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("menu-key-{}", key.label()))
+                    .px(px(5.))
+                    .rounded(t.radius.sm)
+                    .border_1()
+                    .border_color(c.border_strong)
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(key.label()),
+            )
+    })
+    .accessibility_label(item.label.clone())
+}
+
+fn fill_menu(
+    mut menu: PopupMenu,
+    items: &[MenuItem],
+    window: &mut Window,
+    cx: &mut gpui::Context<PopupMenu>,
+) -> PopupMenu {
     for item in items {
         if item.separator {
             menu = menu.separator();
             continue;
         }
         let f = Rc::clone(&item.on_click);
-        let mut entry = PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
-        if item.danger {
-            entry = entry.danger();
+        let mut entry = match item.key {
+            Some(key) => keyed_entry(item, key),
+            None if item.danger => PopupMenuItem::new(item.label.clone()).danger(),
+            None => PopupMenuItem::new(item.label.clone()),
+        };
+        if let Some(name) = item.icon {
+            let mut glyph = icon(name);
+            if item.danger {
+                glyph = glyph.text_color(Theme::of(cx).colors.red);
+            }
+            entry = entry.icon(glyph);
         }
-        menu = menu.item(entry);
+        menu = menu.item(entry.on_click(move |_, w, cx| f(w, cx)));
     }
+    menu_keys(items, window, cx);
     menu
+}
+
+/// Runs the entry whose key is pressed while the menu has the focus, then
+/// closes the menu as a click on the entry does.
+fn menu_keys(items: &[MenuItem], window: &Window, cx: &mut gpui::Context<PopupMenu>) {
+    use gpui::Focusable as _;
+    let keyed: Vec<(MenuKey, MenuHandler)> = items
+        .iter()
+        .filter_map(|i| Some((i.key?, Rc::clone(&i.on_click))))
+        .collect();
+    if keyed.is_empty() {
+        return;
+    }
+    let (menu, opened_in) = (cx.entity().downgrade(), window.window_handle());
+    let before = window.focused(cx);
+    let keys = cx.intercept_keystrokes(move |ev, window, cx| {
+        let Some(menu) = menu
+            .upgrade()
+            .filter(|_| window.window_handle() == opened_in)
+        else {
+            return;
+        };
+        let focus = menu.focus_handle(cx);
+        if !focus.contains_focused(window, cx) {
+            return;
+        }
+        let Some((_, run)) = keyed.iter().find(|(key, _)| key.matches(&ev.keystroke)) else {
+            return;
+        };
+        cx.stop_propagation();
+        run(window, cx);
+        // An entry that moved the focus (a dialog, the composer) keeps it;
+        // else closing gives it back, as Escape does.
+        if let Some(before) = before
+            .as_ref()
+            .filter(|_| focus.contains_focused(window, cx))
+        {
+            window.focus(before, cx);
+        }
+        menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+    });
+    cx.on_release(move |_, _| drop(keys)).detach();
 }
 
 impl Button {
     /// Opens a menu of `items` under the button on click.
     pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
         self.inner
-            .dropdown_menu(move |menu, _, _| fill_menu(menu, &items))
+            .dropdown_menu(move |menu, window, cx| fill_menu(menu, &items, window, cx))
     }
 
     /// Opens the menu `items` builds when clicked (built at each opening,
@@ -728,7 +867,7 @@ impl Button {
         on_open: impl Fn(bool) + 'static,
     ) -> impl IntoElement {
         self.inner
-            .dropdown_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
+            .dropdown_menu(move |menu, window, cx| fill_menu(menu, &items(cx), window, cx))
             .on_open_change(move |open, _, _| on_open(*open))
     }
 }
@@ -739,7 +878,7 @@ pub fn context_menu(
     items: impl Fn(&App) -> Vec<MenuItem> + 'static,
 ) -> impl IntoElement {
     use gpui_kit::component::menu::ContextMenuExt as _;
-    el.context_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
+    el.context_menu(move |menu, window, cx| fill_menu(menu, &items(cx), window, cx))
 }
 
 /// A tick box with a label.

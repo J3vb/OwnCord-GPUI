@@ -16,7 +16,9 @@ use owncord_client::types::{
 };
 use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
-use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme,
+};
 
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
@@ -447,6 +449,12 @@ impl ServerShell {
     }
 }
 
+/// The link that names a message; pasted in a chat of its server it opens
+/// the message.
+fn message_link(channel: ChannelId, message: MessageId) -> String {
+    format!("owncord://message/{}/{}", channel.get(), message.get())
+}
+
 /// The message menu for `row` (right click or More): today's order, with
 /// only what works and what the viewer may do.
 pub(crate) fn menu_items(
@@ -457,62 +465,78 @@ pub(crate) fn menu_items(
     let mut items = Vec::new();
     if let Some(message) = row.server_id().filter(|_| gates.react) {
         let (shell, channel) = (shell.clone(), row.channel);
-        items.push(MenuItem::new(
-            Text::new(Key::MenuAddReaction),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuAddReaction), move |window, cx| {
                 drop(shell.update(cx, |s, cx| {
                     s.open_reaction_picker(channel, message, window, cx);
                 }));
-            },
-        ));
-        items.push(MenuItem::separator());
+            })
+            .icon(IconName::FaceSlightlySmilingPlus),
+        );
     }
     if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::ActionReply),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::ActionReply), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_reply(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::Reply)
+            .key(MenuKey::Letter('R')),
+        );
     }
     if gates.edit {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::MenuEdit),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuEdit), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::Pencil),
+        );
     }
     if gates.create_thread {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::MenuCreateThread),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuCreateThread), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.open_create_thread(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::MessagesSquare)
+            .key(MenuKey::Letter('T')),
+        );
     }
     let copy = (!row.content.is_empty()).then(|| {
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         })
+        .icon(IconName::Copy)
     });
     let pin = row.server_id().filter(|_| gates.pin).map(|message| {
         let (shell, pinned, channel) = (shell.clone(), row.pinned, row.channel);
-        let label = if pinned { Key::MenuUnpin } else { Key::MenuPin };
+        let (icon, label) = if pinned {
+            (IconName::PinOff, Key::MenuUnpin)
+        } else {
+            (IconName::Pin, Key::MenuPin)
+        };
         MenuItem::new(Text::new(label), move |_, cx| {
             drop(shell.update(cx, |s, cx| s.set_pinned(channel, message, !pinned, cx)));
         })
+        .icon(icon)
+        .key(MenuKey::Letter('P'))
     });
-    if copy.is_some() || pin.is_some() {
+    let link = row.server_id().map(|message| {
+        let link = message_link(row.channel, message);
+        MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+        })
+        .icon(IconName::Link)
+    });
+    if copy.is_some() || pin.is_some() || link.is_some() {
         if !items.is_empty() {
             items.push(MenuItem::separator());
         }
         items.extend(copy);
         items.extend(pin);
+        items.extend(link);
     }
     if gates.delete {
         if !items.is_empty() {
@@ -523,6 +547,8 @@ pub(crate) fn menu_items(
             MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
             })
+            .icon(IconName::Trash)
+            .key(MenuKey::Delete)
             .danger(),
         );
     }
@@ -544,6 +570,8 @@ pub(crate) fn server_row_menu(
         MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
             drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
         })
+        .icon(IconName::Trash)
+        .key(MenuKey::Delete)
         .danger(),
     ]
 }

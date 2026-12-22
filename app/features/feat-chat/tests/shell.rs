@@ -3043,6 +3043,66 @@ fn has(items: &[owncord_ui::kit::MenuItem], label: &str) -> bool {
     items.iter().any(|i| i.label() == label)
 }
 
+fn right_click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = bounds(vcx, name).center();
+    vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// A letter runs its entry of the open message menu and closes it, and
+/// types nothing; with no menu open the same letter is only text.
+#[gpui::test]
+fn letter_keys_run_the_open_message_menu(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    right_click(&mut vcx, "message-row-9");
+    assert!(vcx.debug_bounds("menu-key-R").is_some(), "the key is shown");
+    vcx.simulate_keystrokes("r");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reply-ping").is_some(), "Reply ran");
+    assert!(vcx.debug_bounds("menu-key-R").is_none(), "the menu closed");
+    assert_eq!(composer_text(&shell, &mut vcx), "", "nothing typed");
+
+    vcx.simulate_input("r");
+    assert_eq!(composer_text(&shell, &mut vcx), "r", "a letter again");
+
+    // Pin moves no focus: it returns to the composer.
+    right_click(&mut vcx, "message-row-9");
+    vcx.simulate_keystrokes("p");
+    vcx.run_until_parked();
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(9),
+            MessageAction::Pin { pinned: true }
+        )]
+    );
+    vcx.simulate_input("s");
+    assert_eq!(composer_text(&shell, &mut vcx), "rs");
+}
+
+/// Copy Message Link puts the link on the clipboard, in the form a pasted
+/// link is read in.
+#[gpui::test]
+fn copy_message_link_copies_a_link_the_chat_reads(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Copy Message Link");
+    let link = vcx
+        .update(|_, cx| cx.read_from_clipboard())
+        .and_then(|c| c.text())
+        .unwrap();
+    assert_eq!(
+        link,
+        format!(
+            "owncord://message/{}/{}",
+            fixtures::GENERAL,
+            row_id(3).get()
+        )
+    );
+}
+
 /// Create Thread is offered only where the server has threads; its dialog
 /// starts with the message's first line as the name, sends the create on
 /// Enter and opens the thread once it arrives, even when the answer comes
