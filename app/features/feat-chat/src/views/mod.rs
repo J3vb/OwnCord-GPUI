@@ -33,6 +33,7 @@ pub mod shell;
 pub mod status_menu;
 pub mod tabs;
 pub mod thread_panel;
+pub(crate) mod viewer;
 pub mod voice;
 
 pub use dm_requests::RequestView;
