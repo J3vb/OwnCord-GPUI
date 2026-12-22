@@ -104,7 +104,7 @@ fn substitute_in(v: &mut Value, key: &str, counter: &mut i64) {
             *counter += 1;
             *v = match (name, kind) {
                 (_, "null") => Value::Null,
-                ("ts", "string") => json!("2026-12-16T12:00:00Z"),
+                ("ts", "string") => json!("2026-12-16 12:00:00"),
                 ("clock", "number") => json!(1_794_657_600_000_i64 + *counter),
                 (_, "number") => json!(*counter),
                 ("id", "string") => json!(format!("00000000-0000-4000-8000-{:012}", *counter)),
@@ -139,7 +139,12 @@ fn decoder(kind: &str) -> Option<Decoder> {
     Some(match kind {
         "auth_ok" => d::<AuthOk>,
         "auth_error" => d::<AuthError>,
-        "ready" => d::<Ready>,
+        // One bad list entry is skipped, not refused, so here a skipped
+        // entry counts as a failure.
+        "ready" => |v| match decode_as::<Ready>(v)?.skipped() {
+            0 => Ok(()),
+            n => Err(format!("{n} entries skipped")),
+        },
         "chat_message" => d::<ChatMessage>,
         "chat_send_ok" => d::<ChatSendOk>,
         "error" => d::<ErrorFrame>,
@@ -181,7 +186,10 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "member_timeouts" => d::<MemberTimeouts>,
         "read_state" => d::<ReadState>,
         "mention_count" => d::<MentionCount>,
-        "channel_activity" => d::<ChannelActivity>,
+        "channel_activity" => |v| match decode_as::<ChannelActivity>(v)?.channels.skipped() {
+            0 => Ok(()),
+            n => Err(format!("{n} entries skipped")),
+        },
         "presence" => d::<Presence>,
         "presence_batch" => d::<PresenceBatch>,
         "typing" => d::<Typing>,
@@ -1022,7 +1030,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         &[
             ("channel_id", true),
             ("message_id", true),
-            ("author_id", true),
+            ("author_id", false),
             ("mentions_you", true),
             ("mentions_everyone", true),
         ],

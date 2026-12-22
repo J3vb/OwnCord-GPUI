@@ -3,10 +3,10 @@
 //! `ready.dm_channels`, `dm_channel_open` and `GET /api/v1/dms`, plus
 //! `dm_channel_close` and the open/close REST bodies.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
-use super::{ServerPayload, UserStatus};
+use super::{Entries, ServerPayload, UserStatus};
 use crate::ServerMsgType;
 use crate::ids::{ChannelId, MessageId, UserId, zero_as_none};
 
@@ -51,9 +51,9 @@ pub struct DmSummary {
     #[serde(default)]
     pub is_group: bool,
     /// The other participant of a 1:1 DM (backward compatibility; for a
-    /// group the first of `recipients`). `null` for a group nobody else is
-    /// left in.
-    #[serde(default)]
+    /// group the first of `recipients`). `None` for a group nobody else is
+    /// left in, which the server writes as a user with id 0.
+    #[serde(default, deserialize_with = "somebody")]
     pub recipient: Option<DmUser>,
     /// Everyone but the reader; older servers send only `recipient`.
     #[serde(default)]
@@ -70,6 +70,7 @@ pub struct DmSummary {
     /// The newest message's text (a preview).
     pub last_message: String,
     /// The newest message's time (RFC 3339); `""` when empty.
+    #[serde(deserialize_with = "super::wire::time")]
     pub last_message_at: String,
     /// Unread messages, capped at 100.
     pub unread_count: u32,
@@ -79,6 +80,17 @@ pub struct DmSummary {
     /// The reader's read pointer; absent on `dm_channel_open`.
     #[serde(default, deserialize_with = "zero_as_none")]
     pub last_read_message_id: Option<MessageId>,
+}
+
+/// A user block whose id 0 (or `null`) means nobody.
+fn somebody<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DmUser>, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    if raw.is_null() || raw.get("id").and_then(serde_json::Value::as_i64) == Some(0) {
+        return Ok(None);
+    }
+    serde_json::from_value(raw)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
 }
 
 impl DmSummary {
@@ -132,7 +144,7 @@ impl ServerPayload for DmChannelClose {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DmList {
     /// The DMs.
-    pub dm_channels: Vec<DmSummary>,
+    pub dm_channels: Entries<DmSummary>,
 }
 
 /// `POST /api/v1/dms` request body.
@@ -223,6 +235,26 @@ mod tests {
         assert_eq!(others.len(), 1);
         assert_eq!(others[0].status, UserStatus::Offline);
         assert_eq!(s.unread_count, 2);
+    }
+
+    /// The server's `recipient` is a struct, never `null`: with nobody else
+    /// left in a group it is the zero value.
+    #[test]
+    fn a_group_with_nobody_left_has_no_recipient() {
+        let text = r#"{"channel_id": 8, "name": "", "is_group": true, "owner_id": 1, "icon": "",
+            "recipient": {"id": 0, "username": "", "avatar": "", "status": "", "display_name": ""},
+            "recipients": [], "last_message_id": 12, "last_message": "bye",
+            "last_message_at": "2026-12-22 10:26:35", "unread_count": 0, "mention_count": 0}"#;
+        let s: DmSummary = serde_json::from_str(text).unwrap();
+        assert!(s.recipient.is_none() && s.others().is_empty());
+        assert_eq!(s.last_message_at, "2026-12-22T10:26:35Z");
+        let null = text.replace(
+            r#"{"id": 0, "username": "", "avatar": "", "status": "", "display_name": ""}"#,
+            "null",
+        );
+        assert_eq!(serde_json::from_str::<DmSummary>(&null).unwrap(), s);
+        let bad = text.replace(r#""id": 0"#, r#""id": -4"#);
+        assert!(serde_json::from_str::<DmSummary>(&bad).is_err());
     }
 
     #[test]

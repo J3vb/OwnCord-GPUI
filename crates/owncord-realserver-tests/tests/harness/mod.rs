@@ -2,6 +2,8 @@
 //! directory, seeds it through its own first-run setup and REST API, and
 //! drives `owncord-client` against it over real TLS sockets.
 
+pub mod raw;
+
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};

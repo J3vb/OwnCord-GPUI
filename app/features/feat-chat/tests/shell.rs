@@ -660,6 +660,35 @@ fn the_hover_bar_reacts_and_replies(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("reply-bar").is_none());
 }
 
+/// Only the row under the pointer has a bar (a bar per row made every frame
+/// of a scroll slower), and its More menu stays open and works when the
+/// pointer leaves the row.
+#[gpui::test]
+fn only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let drawn = |vcx: &mut VisualTestContext, name| vcx.debug_bounds(name).is_some();
+    hover(&mut vcx, "composer");
+    assert!(!drawn(&mut vcx, "hover-bar"), "no row under the pointer");
+
+    hover(&mut vcx, "message-row-9");
+    assert!(drawn(&mut vcx, "hover-reply-9"));
+    assert!(!drawn(&mut vcx, "hover-reply-7"));
+    hover(&mut vcx, "message-row-7");
+    assert!(drawn(&mut vcx, "hover-reply-7"));
+    assert!(!drawn(&mut vcx, "hover-reply-9"), "the bar moved along");
+
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-more");
+    hover(&mut vcx, "composer");
+    // The pointer is off the row, and the menu still works: its second
+    // entry is Reply.
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+    let replying = vcx.read_entity(&shell, |s, _| s.replying().map(|r| r.message));
+    assert_eq!(replying, Some(row_id(9)));
+    assert!(!drawn(&mut vcx, "hover-bar"), "the menu closed");
+}
+
 fn react(emoji: &str, action: owncord_client::types::ReactionAction) -> MessageAction {
     MessageAction::React {
         emoji: emoji.into(),

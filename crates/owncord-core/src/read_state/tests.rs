@@ -203,7 +203,7 @@ fn activity_counts_once_per_new_message_and_skips_live_channels() {
     let e = |ch: i64, id: i64| ActivityEntry {
         channel_id: c(ch),
         message_id: MessageId::new(id).unwrap(),
-        author_id: UserId::new(9).unwrap(),
+        author_id: Some(UserId::new(9).unwrap()),
         mentions_you: false,
         mentions_everyone: false,
     };

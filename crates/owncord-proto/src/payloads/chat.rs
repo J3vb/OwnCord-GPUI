@@ -17,11 +17,12 @@ pub fn message_too_long(content: &str) -> bool {
     content.chars().count() > MAX_MESSAGE_CHARS
 }
 
-/// An RFC 3339 instant as the server sends it. Kept as text; parsed where it
-/// is shown, so a format change never fails a frame.
+/// A server time as RFC 3339, whichever of its two layouts the server wrote
+/// (`wire::rfc3339`). Kept as text; parsed where it is shown, so a format
+/// change never fails a frame.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
-pub struct Timestamp(pub String);
+pub struct Timestamp(#[serde(deserialize_with = "super::wire::time")] pub String);
 
 /// `chat_send` (client to server). Built by the outbox with a
 /// `client_message_id` minted once per logical message (section 4.6).
@@ -161,7 +162,7 @@ pub struct Attachment {
     /// Size in bytes.
     pub size: u64,
     /// MIME type the server recorded (a hint only, IMG-2).
-    #[serde(default)]
+    #[serde(default, rename = "mime")]
     pub mime_type: Option<String>,
     /// Server path; the client builds its own URL from the id (TLS-8).
     #[serde(default)]
@@ -207,6 +208,10 @@ pub struct ReferencedMessage {
     /// Set when the parent was imported; its name is shown instead of `user`.
     #[serde(default, deserialize_with = "lenient")]
     pub imported_author: Option<ImportedAuthor>,
+    /// Set when the parent came from a webhook; its name is shown instead
+    /// of `user`, which is then an internal account.
+    #[serde(default, deserialize_with = "lenient")]
+    pub webhook_author: Option<WebhookAuthor>,
 }
 
 impl fmt::Debug for ReferencedMessage {

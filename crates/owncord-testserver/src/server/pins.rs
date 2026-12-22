@@ -77,8 +77,8 @@ impl State {
 
     /// Adds the capability and `user`'s list to a `ready`.
     pub(super) fn ready_pins(&self, user: i64, ready: &mut Value) {
+        ready["capabilities"]["sidebar_pins"] = json!(self.pins.supported);
         if self.pins.supported {
-            ready["capabilities"]["sidebar_pins"] = json!(true);
             ready["sidebar_pins"] = self.pins_of(user);
         }
     }
