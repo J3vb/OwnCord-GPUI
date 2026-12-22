@@ -10,9 +10,13 @@ use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
 
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use owncord_client::types::{
-    ChannelId, MessageId, SearchFailure, SearchHit, SearchPage, SearchRequest,
+    ChannelId, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage, SearchRequest,
+    SearchSort,
 };
+pub use owncord_text::search::Preview;
 
 /// Wait after the last key press before searching.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -225,6 +229,23 @@ impl SearchResults {
         self.next_before.is_some()
     }
 
+    /// The first page's request, if a search was started.
+    pub fn request(&self) -> Option<&SearchRequest> {
+        self.request.as_ref()
+    }
+
+    /// Best-match order answers one page only: a full page with no cursor
+    /// means more matched than were shown.
+    pub fn too_broad(&self) -> bool {
+        self.status == SearchStatus::Ready
+            && self
+                .request
+                .as_ref()
+                .is_some_and(|r| r.sort == SearchSort::Relevance)
+            && self.next_before.is_none()
+            && self.hits.len() >= SEARCH_PAGE as usize
+    }
+
     /// The hits' channel groups, in order.
     pub fn groups(&self) -> Vec<HitGroup> {
         let mut groups: Vec<HitGroup> = Vec::new();
@@ -253,6 +274,118 @@ fn regroup(hits: &mut [SearchHit]) {
         }
     }
     hits.sort_by_key(|h| first.iter().position(|c| *c == h.channel_id));
+}
+
+/// The preview a result row shows for a hit's message `content` (markup):
+/// its plain text cut to a window around the first matched word. Each
+/// spoiler reads as the word `spoiler`.
+pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
+    let rich = owncord_text::parse(content);
+    let mut shown = String::new();
+    let mut at = 0;
+    let mut last = None;
+    for run in rich.runs().iter().filter(|r| r.spoiler.is_some()) {
+        let range = run.range.start as usize..run.range.end as usize;
+        if last != run.spoiler {
+            shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
+            shown.push_str(spoiler);
+            last = run.spoiler;
+        }
+        at = range.end;
+    }
+    shown.push_str(rich.text().get(at..).unwrap_or(""));
+    // One line of words: a line break reads as a space.
+    let flat: String = shown
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            ) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    owncord_text::search::preview(&flat, terms)
+}
+
+/// When `hit` was sent, in `tz`; `None` when the server's time does not
+/// parse.
+pub fn hit_time(hit: &SearchHit, tz: &TimeZone) -> Option<DateTime> {
+    let at: jiff::Timestamp = hit.timestamp.0.parse().ok()?;
+    Some(tz.to_datetime(at))
+}
+
+/// A `key:value` filter in a query, shown as a chip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterChip {
+    /// The filter key, lower case.
+    pub key: String,
+    /// The value without quotes.
+    pub value: String,
+    /// The token's byte range in the query.
+    pub range: Range<usize>,
+}
+
+/// The filters of `query` that have a value, in order. Tokens split as
+/// [`owncord_text::search::highlight_terms`] splits them: a quoted value
+/// runs to its closing quote.
+pub fn filter_chips(query: &str) -> Vec<FilterChip> {
+    let mut chips = Vec::new();
+    let mut at = 0;
+    while at < query.len() {
+        let rest = query.get(at..).unwrap_or("");
+        let skipped = rest.len() - rest.trim_start().len();
+        let start = at + skipped;
+        let rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = rest.get(..word_end).unwrap_or(rest);
+        let filter = token
+            .split_once(':')
+            .filter(|(k, _)| !k.is_empty() && owncord_text::search::is_filter_key(k));
+        let mut end = word_end;
+        if let Some((key, value)) = filter {
+            let value = if value.starts_with('"') {
+                let open = key.len() + 2;
+                end = rest
+                    .get(open..)
+                    .and_then(|after| after.find('"'))
+                    .map_or(rest.len(), |close| open + close + 1);
+                rest.get(open..end)
+                    .unwrap_or("")
+                    .trim_end_matches('"')
+                    .to_owned()
+            } else {
+                value.to_owned()
+            };
+            if !value.is_empty() {
+                chips.push(FilterChip {
+                    key: key.to_ascii_lowercase(),
+                    value,
+                    range: start..start + end,
+                });
+            }
+        }
+        at = start + end;
+    }
+    chips
+}
+
+/// `query` without the filter `chip`, the words around it kept and joined
+/// by one space.
+pub fn remove_filter(query: &str, chip: &FilterChip) -> String {
+    let before = query.get(..chip.range.start).unwrap_or("").trim_end();
+    let after = query.get(chip.range.end..).unwrap_or("").trim_start();
+    match (before.is_empty(), after.is_empty()) {
+        (false, false) => format!("{before} {after}"),
+        (false, true) => before.to_owned(),
+        _ => after.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -365,5 +498,87 @@ mod tests {
         assert!(!is_searchable(" a "));
         assert!(is_searchable("ab"));
         assert!(is_searchable("日本"));
+    }
+
+    #[test]
+    fn filters_become_chips_and_come_out_again() {
+        let q = r#"lobby from:Jonas  has:link note from:"ann lee" pinned:"#;
+        let chips = filter_chips(q);
+        let shown: Vec<_> = chips
+            .iter()
+            .map(|c| (c.key.as_str(), c.value.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [("from", "Jonas"), ("has", "link"), ("from", "ann lee")],
+            "a filter with no value is not a chip"
+        );
+        assert_eq!(
+            remove_filter(q, &chips[0]),
+            r#"lobby has:link note from:"ann lee" pinned:"#
+        );
+        assert_eq!(
+            remove_filter(q, &chips[2]),
+            "lobby from:Jonas  has:link note pinned:"
+        );
+        assert_eq!(remove_filter("from:a", &filter_chips("from:a")[0]), "");
+        assert!(filter_chips("note:x 12:30 http://a.b").is_empty());
+        assert_eq!(filter_chips("FROM:Al")[0].key, "from");
+    }
+
+    #[test]
+    fn a_full_best_match_page_with_no_cursor_is_too_broad() {
+        let mut r = SearchResults::new();
+        let t = r.start(req("x"));
+        let hits: Vec<(i64, i64)> = (1..=i64::from(SEARCH_PAGE)).map(|i| (i, 1)).collect();
+        assert!(!r.too_broad(), "not before the reply");
+        r.finish(&t, Ok(page(&hits, None)));
+        assert!(r.too_broad());
+        let mut recent = req("x");
+        recent.sort = SearchSort::Recent;
+        let t = r.start(recent);
+        r.finish(&t, Ok(page(&hits, None)));
+        assert!(!r.too_broad(), "newest first pages on");
+        let t = r.start(req("x"));
+        r.finish(&t, Ok(page(&hits[..3], None)));
+        assert!(!r.too_broad(), "a short page is all there is");
+    }
+
+    #[test]
+    fn a_preview_marks_the_words_in_plain_text() {
+        let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
+        assert_eq!(p.text, "The lobby link");
+        assert_eq!(p.hits.len(), 1);
+        assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
+    }
+
+    #[test]
+    fn a_spoiler_stays_hidden_in_a_preview() {
+        let terms = ["lobby".to_owned()];
+        let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+        assert_eq!(p.text, "a Spoiler b Spoiler lobby");
+        assert_eq!(p.hits.len(), 1, "no mark inside");
+        assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+    }
+
+    #[test]
+    fn line_breaks_in_a_preview_become_spaces() {
+        let p = hit_preview(
+            "one\ntwo\r\nlobby\u{2028}end",
+            &["lobby".to_owned()],
+            "Spoiler",
+        );
+        assert_eq!(p.text, "one two  lobby end");
+        assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
+    }
+
+    #[test]
+    fn a_hit_time_is_read_in_the_zone_given() {
+        let h = serde_json::from_value::<SearchHit>(hit(1, 1)).unwrap();
+        let utc = hit_time(&h, &TimeZone::UTC).unwrap();
+        assert_eq!((utc.hour(), utc.minute()), (10, 30));
+        let mut bad = h;
+        bad.timestamp.0 = "soon".into();
+        assert!(hit_time(&bad, &TimeZone::UTC).is_none());
     }
 }
