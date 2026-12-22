@@ -131,6 +131,7 @@ impl DirectDock {
             m.tree.clone(),
             m.times.clone(),
         );
+        let levels = m.notify_levels.clone();
         let calls = m.calls.clone();
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
@@ -154,6 +155,8 @@ impl DirectDock {
             cx.observe(&calls, |_, _, cx| cx.notify()),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
             cx.observe(&pins, |_, _, cx| cx.notify()),
+            // The muted conversations.
+            cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);

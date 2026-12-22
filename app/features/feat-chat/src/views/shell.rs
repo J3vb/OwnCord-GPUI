@@ -230,6 +230,7 @@ impl ServerShell {
         let pins = m.pins.clone();
         let threads = m.threads.clone();
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
+        let sidebar_pins = m.sidebar_pins.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let overlay = cx.new(OverlayHost::new);
@@ -266,7 +267,8 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
-            // The sidebar's folds, and its muted channels.
+            // The sidebar's pins, its folds, and its muted channels.
+            cx.observe(&sidebar_pins, |_, _, cx| cx.notify()),
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
@@ -982,7 +984,8 @@ impl ServerShell {
             m.server_key(session, cx)
                 .is_some_and(|server| layout.folded(server, key))
         };
-        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, folded) {
+        let pins = m.sidebar_pins.read(cx);
+        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, pins, folded) {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();

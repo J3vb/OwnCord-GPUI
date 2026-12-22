@@ -120,11 +120,11 @@ impl NotifyLevels {
         }
     }
 
-    /// How long until the next timed mute ends, on any server.
+    /// How long until the next timed mute ends, on any server; zero for one
+    /// that ended and is still to be dropped.
     #[must_use]
     pub fn next_end(&self) -> Option<Duration> {
-        let now = now_ms();
-        let left = self.choices.next_end(now)?.saturating_sub(now);
+        let left = self.choices.next_end()?.saturating_sub(now_ms());
         Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
     }
 }

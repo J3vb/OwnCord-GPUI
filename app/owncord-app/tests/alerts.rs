@@ -397,6 +397,31 @@ fn the_nearest_level_counts_and_a_mute_is_quiet(cx: &mut TestAppContext) {
     assert!(rig.alerts(GAMES, 18, cx), "the user does");
 }
 
+/// Lets `wait` pass on the real clock; one park may return early.
+fn let_pass(wait: Duration) {
+    let end = Instant::now() + wait;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        std::thread::park_timeout(left);
+    }
+}
+
+/// A choice made right after a mute ended, before its timer ran, does not
+/// keep the ended mute.
+#[gpui::test]
+fn a_change_after_a_mute_ended_still_ends_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let levels = rig.models.read_with(cx, |m, _| m.notify_levels.clone());
+    let _sub = cx.update(|cx| notifications::end_mutes(&levels, cx));
+    let short = Some(Duration::from_millis(5));
+    rig.levels(|l, cx| l.mute(SERVER, channel(GAMES), short, cx), cx);
+    let_pass(Duration::from_millis(20));
+    rig.levels(|l, cx| l.mute(SERVER, channel(GENERAL), None, cx), cx);
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    let left = levels.read_with(cx, |l, _| l.choices().mutes(SERVER, 0).len());
+    assert_eq!(left, 1);
+}
+
 /// Edge case: a timed mute that nobody looks at ends by itself, and those
 /// who draw it hear about it.
 #[gpui::test]
@@ -419,11 +444,7 @@ fn a_timed_mute_ends_by_itself(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| levels.read_with(cx, |l, _| l.choices().mutes(SERVER, 0).len());
     assert_eq!((muted(cx), changes.get()), (2, 2));
     // The end is measured on the real clock, the wait on the test's.
-    let over = Instant::now() + Duration::from_millis(60);
-    while let Some(left) = over.checked_duration_since(Instant::now()) {
-        // G-663: it may return early.
-        std::thread::park_timeout(left);
-    }
+    let_pass(Duration::from_millis(60));
     cx.executor().advance_clock(Duration::from_secs(60));
     cx.run_until_parked();
     assert_eq!((muted(cx), changes.get()), (1, 3), "one left, for good");

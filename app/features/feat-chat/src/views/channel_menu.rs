@@ -1,5 +1,5 @@
 //! The right-click menus of the sidebar's channel and category rows (UI-36):
-//! read, mute, notification level, link and folding. Built at each opening,
+//! read, pin, mute, notification level, link and folding. Built at each opening,
 //! so they show the state of that moment.
 //!
 //! What a menu offers is ported from J3vb/OwnCord (AGPL-3.0):
@@ -12,10 +12,10 @@ use gpui::{App, ClipboardItem, Entity, SharedString};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::MUTE_LENGTHS;
 use owncord_client::platform::{DeepLink, LinkHost};
-use owncord_client::types::{ChannelId, ChannelKind, SessionId};
+use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, WsErrorCode};
 use owncord_ui::kit::{IconName, MenuItem};
-use owncord_ui::{Key, Text, UserText};
-use owncord_viewmodel::{ChannelTree, GroupKey, NotifyLevels, ViewModels};
+use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
+use owncord_viewmodel::{GroupKey, NotifyLevels, ViewModels};
 
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -26,6 +26,46 @@ pub(super) struct MenuSource {
     pub models: Entity<ViewModels>,
     pub chat: Rc<dyn ChatActions>,
     pub session: SessionId,
+}
+
+/// What a pin entry and its refusals say.
+struct PinWords {
+    pin: Key,
+    unpin: Key,
+    pin_failed: Key,
+    unpin_failed: Key,
+    full: Key,
+}
+
+const CHANNEL_PIN: PinWords = PinWords {
+    pin: Key::MenuPinToTop,
+    unpin: Key::MenuUnpinFromTop,
+    pin_failed: Key::ChannelPinFailed,
+    unpin_failed: Key::ChannelUnpinFailed,
+    full: Key::ChannelPinFull,
+};
+
+const DM_PIN: PinWords = PinWords {
+    pin: Key::DmPin,
+    unpin: Key::DmUnpin,
+    pin_failed: Key::DmPinFailed,
+    unpin_failed: Key::DmUnpinFailed,
+    full: Key::DmPinFull,
+};
+
+impl PinWords {
+    /// What to say about `outcome`; `None` when the server did it.
+    fn failure(&self, pinning: bool, outcome: Option<ActionOutcome>) -> Option<Key> {
+        Some(match outcome {
+            Some(ActionOutcome::Done) => return None,
+            Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => Key::ErrorRateLimited,
+            // The only reason the server gives for a pin it understands: the
+            // list is full.
+            Some(ActionOutcome::Refused(Some(WsErrorCode::BadRequest))) if pinning => self.full,
+            _ if pinning => self.pin_failed,
+            _ => self.unpin_failed,
+        })
+    }
 }
 
 fn level_label(level: Level) -> Key {
@@ -93,6 +133,48 @@ impl MenuSource {
         })
         .icon(IconName::CheckCheck)
         .disabled(none)
+    }
+
+    /// Pin, or Unpin; `None` on a server that keeps no pins. The list moves
+    /// when the server says so; a refusal shows as a toast.
+    fn pin(&self, channel: ChannelId, words: &'static PinWords, cx: &App) -> Option<MenuItem> {
+        let pins = self.models.read(cx).sidebar_pins.read(cx);
+        if !pins.supported(self.session) {
+            return None;
+        }
+        let pinned = pins.is_pinned(self.session, channel);
+        let (label, icon) = if pinned {
+            (words.unpin, IconName::PinOff)
+        } else {
+            (words.pin, IconName::Pin)
+        };
+        let source = self.clone();
+        let item = MenuItem::new(Text::new(label), move |_, cx| {
+            source.set_pin(channel, !pinned, words, cx);
+        });
+        Some(item.icon(icon))
+    }
+
+    fn set_pin(&self, channel: ChannelId, pinned: bool, words: &'static PinWords, cx: &mut App) {
+        let session = self.session;
+        let answer = self.chat.set_sidebar_pin(session, channel, pinned, cx);
+        let models = self.models.downgrade();
+        cx.spawn(async move |cx| {
+            let Some(why) = words.failure(pinned, answer.await) else {
+                return;
+            };
+            cx.update(|cx| {
+                // An answer for a server no longer on screen says nothing.
+                let shown = models.upgrade().and_then(|m| {
+                    let navigator = m.read(cx).navigator.clone();
+                    navigator.read(cx).session()
+                });
+                if shown == Some(session) {
+                    Toast::new(ToastKind::Error, Text::new(why)).show(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Mute with its lengths, or Unmute; `words` are the two labels.
@@ -167,7 +249,8 @@ impl MenuSource {
     }
 
     /// The menu of `channel`'s row; empty when there is nothing to offer (a
-    /// voice channel nobody mentioned the user in).
+    /// voice channel nobody mentioned the user in, on a server without
+    /// pins).
     pub(super) fn channel(&self, channel: ChannelId, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
         let Some(row) = m.channel(self.session, channel) else {
@@ -175,7 +258,8 @@ impl MenuSource {
         };
         let badge = has_badge(m, self.session, channel, cx);
         let voice = row.kind == ChannelKind::Voice;
-        if voice && !badge {
+        let pin = self.pin(channel, &CHANNEL_PIN, cx);
+        if voice && !badge && pin.is_none() {
             return Vec::new();
         }
         let name = if voice {
@@ -184,10 +268,14 @@ impl MenuSource {
             format!("#{}", row.name)
         };
         let unread = if badge { vec![channel] } else { Vec::new() };
-        let mut items = vec![
-            MenuItem::header(Text::new(Key::MenuChannel), UserText::new(name)),
-            self.mark_read(Key::MenuMarkRead, unread),
-        ];
+        let mut items = vec![MenuItem::header(
+            Text::new(Key::MenuChannel),
+            UserText::new(name),
+        )];
+        if badge || !voice {
+            items.push(self.mark_read(Key::MenuMarkRead, unread));
+        }
+        items.extend(pin);
         if !voice {
             items.extend([
                 self.mute(channel, (Key::MenuMute, Key::MenuUnmute), cx),
@@ -199,22 +287,25 @@ impl MenuSource {
     }
 
     /// What a DM's menu offers before its own entries: Mark As Read while it
-    /// is unread, and the mute.
+    /// is unread, the pin and the mute.
     pub(super) fn dm(&self, dm: ChannelId, cx: &App) -> Vec<MenuItem> {
         let unread = has_badge(self.models.read(cx), self.session, dm, cx);
         let read = unread.then(|| self.mark_read(Key::DmMarkRead, vec![dm]));
         let mute = self.mute(dm, (Key::DmMute, Key::DmUnmute), cx);
-        read.into_iter().chain([mute]).collect()
+        let pin = self.pin(dm, &DM_PIN, cx);
+        read.into_iter().chain(pin).chain([mute]).collect()
     }
 
     /// The menu of the category header `key`.
     pub(super) fn category(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
-        let tree = m.tree.read(cx);
+        let groups = m.tree.read(cx).sidebar(m.sidebar_pins.read(cx));
         let Some(server) = m.server_key(self.session, cx) else {
             return Vec::new();
         };
-        let unread = group_channels(tree, key)
+        let own = groups.iter().filter(|g| g.key == *key);
+        let unread = own
+            .flat_map(|g| g.channels.iter().map(|c| c.id))
             .filter(|c| has_badge(m, self.session, *c, cx))
             .collect();
         let folded = m.layout.read(cx).folded(server, key);
@@ -225,7 +316,7 @@ impl MenuSource {
             })
             .icon(icon)
         };
-        let all = tree.groups().iter().map(|g| g.key.clone()).collect();
+        let all = groups.iter().map(|g| g.key.clone()).collect();
         vec![
             self.mark_read(Key::MenuMarkCategoryRead, unread),
             if folded {
@@ -260,16 +351,6 @@ impl MenuSource {
             }
         });
     }
-}
-
-fn group_channels<'a>(
-    tree: &'a ChannelTree,
-    key: &'a GroupKey,
-) -> impl Iterator<Item = ChannelId> + 'a {
-    tree.groups()
-        .iter()
-        .filter(move |g| g.key == *key)
-        .flat_map(|g| g.channels.iter().map(|c| c.id))
 }
 
 impl ServerShell {

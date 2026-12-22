@@ -17,32 +17,39 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
-use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, TAB_W, more_right};
+use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right};
 
-/// The pill of an unread count; "99+" over 99. Red for mentions.
-pub(super) fn count_pill(count: u32, mention: bool, cx: &App) -> gpui::Div {
+/// The colour of a conversation's name: faint while it is muted.
+pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
+    let c = Theme::of(cx).colors;
+    if line.quiet() {
+        c.text_faint
+    } else {
+        c.header_primary
+    }
+}
+
+/// The pill of an unread count; "99+" over 99.
+pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
+    let (fill, ink) = match pill {
+        Pill::Mention => (t.colors.red, t.colors.on_fill),
+        Pill::Unread => (t.colors.accent, t.colors.on_accent),
+        Pill::Muted => (t.colors.text_faint, t.colors.bg_tertiary),
+    };
     div()
         .flex_none()
         .min_w(px(18.))
         .h(px(18.))
         .px(px(5.))
         .rounded_full()
-        .bg(if mention {
-            t.colors.red
-        } else {
-            t.colors.accent
-        })
+        .bg(fill)
         .flex()
         .items_center()
         .justify_center()
         .text_size(t.text.xxs)
         .font_weight(FontWeight::BOLD)
-        .text_color(if mention {
-            t.colors.on_fill
-        } else {
-            t.colors.on_accent
-        })
+        .text_color(ink)
         .child(if count > 99 {
             Text::new(Key::CountOver99).resolve()
         } else {
@@ -134,13 +141,13 @@ impl DirectDock {
                             .truncate()
                             .text_size(t.text.sm)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
+                            .text_color(title_color(line, cx))
                             .child(line.title.clone()),
                     )
                     .child(sub_line(line, cx)),
             )
             .when(line.count > 0, |d| {
-                d.child(count_pill(line.count, line.mentions > 0, cx))
+                d.child(count_pill(line.count, line.pill(), cx))
             })
             .when(shown, |d| {
                 d.child(
@@ -294,13 +301,13 @@ impl DirectDock {
                                 .truncate()
                                 .text_size(t.text.sm)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.header_primary)
+                                .text_color(title_color(line, cx))
                                 .child(line.title.clone()),
                         )
                         .child(sub_line(line, cx)),
                 )
                 .when(line.count > 0, |d| {
-                    d.child(count_pill(line.count, line.mentions > 0, cx))
+                    d.child(count_pill(line.count, line.pill(), cx))
                 })
                 .child(
                     div()
@@ -387,6 +394,11 @@ impl DirectDock {
         // to the DM count); red while a mention is in it. Plain unread
         // messages stay a dot, which a number replaces (D-136).
         let number = mentions.saturating_add(u32::try_from(requests).unwrap_or(u32::MAX));
+        let tone = if mentions > 0 {
+            Pill::Mention
+        } else {
+            Pill::Unread
+        };
         div()
             .id("direct-button")
             .debug_selector(|| "direct-button".into())
@@ -432,7 +444,7 @@ impl DirectDock {
                         .absolute()
                         .top(px(-6.))
                         .right(px(-6.))
-                        .child(count_pill(number, mentions > 0, cx)),
+                        .child(count_pill(number, tone, cx)),
                 )
             })
             .when(number == 0 && any_unread, |d| {

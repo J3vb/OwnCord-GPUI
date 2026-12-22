@@ -81,6 +81,9 @@ struct Sent(
     RefCell<Vec<String>>,
     /// The saved servers.
     RefCell<Vec<owncord_client::SavedServer>>,
+    /// Sidebar pins asked, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,11 +159,12 @@ impl ChatActions for Chat {
     fn set_sidebar_pin(
         &self,
         _: SessionId,
-        _: ChannelId,
-        _: bool,
+        channel: ChannelId,
+        pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        gpui::Task::ready(None)
+        self.0.27.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.28.get())
     }
     fn load_reaction_users(
         &self,
@@ -6361,6 +6365,8 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
 
 #[path = "shell/ended.rs"]
 mod ended;
+#[path = "shell/pins.rs"]
+mod pins;
 #[path = "shell/rows.rs"]
 mod rows;
 #[path = "shell/server_menu.rs"]

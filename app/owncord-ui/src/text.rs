@@ -2556,6 +2556,18 @@ pub enum Key {
     MenuChannel,
     /// The channel menu's entry that reads the channel.
     MenuMarkRead,
+    /// The channel menu's entry that pins the channel in the sidebar.
+    MenuPinToTop,
+    /// The channel menu's entry that takes it out of the pinned group.
+    MenuUnpinFromTop,
+    /// A channel pin the server did not take.
+    ChannelPinFailed,
+    /// A channel unpin the server did not take.
+    ChannelUnpinFailed,
+    /// The pin list is full, for a channel.
+    ChannelPinFull,
+    /// The sidebar's heading over the pinned channels.
+    PinnedGroup,
     /// The channel menu's entry that opens the mute lengths.
     MenuMute,
     /// The channel menu's entry that ends a mute.
@@ -4470,6 +4482,12 @@ fn english(key: Key) -> &'static str {
         Key::MenuKeyDelete => "Del",
         Key::MenuChannel => "Channel",
         Key::MenuMarkRead => "Mark as Read",
+        Key::MenuPinToTop => "Pin to Top",
+        Key::MenuUnpinFromTop => "Unpin",
+        Key::ChannelPinFailed => "Could not pin that channel",
+        Key::ChannelUnpinFailed => "Could not unpin that channel",
+        Key::ChannelPinFull => "You can't pin more channels. Unpin one first.",
+        Key::PinnedGroup => "Pinned",
         Key::MenuMute => "Mute Channel",
         Key::MenuUnmute => "Unmute Channel",
         Key::MenuMuteMinutes => "For {count} Minutes",

@@ -129,6 +129,41 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     assert_eq!(r.sent.10.borrow().last(), Some(&(ch(DM + 1), false)));
 }
 
+/// A muted conversation's name is dimmed until somebody mentions the user;
+/// its menu reads, pins and mutes in that order.
+#[gpui::test]
+fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
+    let mut r = open_panel(cx);
+    apply(&mut r, 50, vec![support(), pins(&[])]);
+    let menu = r.dm_menu(DM);
+    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
+    let forever = mute.unwrap().items().last().unwrap().clone();
+    r.vcx.update(|window, cx| forever.activate(window, cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("direct-row-quiet-0") && !r.drawn("direct-row-quiet-1"));
+
+    let models = r.models.clone();
+    let unread = |r: &mut Rig, mentions| {
+        r.vcx
+            .update(|_, cx| fixtures::set_unread(&models, session(), DM, 3, mentions, cx));
+        r.vcx.run_until_parked();
+    };
+    unread(&mut r, 0);
+    assert!(r.drawn("direct-row-quiet-0"), "messages alone stay quiet");
+    let menu = r.dm_menu(DM);
+    assert_eq!(
+        labels(&menu),
+        [
+            "Mark As Read",
+            "Pin Conversation",
+            "Unmute Conversation",
+            "Close DM"
+        ]
+    );
+    unread(&mut r, 1);
+    assert!(!r.drawn("direct-row-quiet-0"));
+}
+
 /// A refused pin, or one with no answer, leaves the list and says so.
 #[gpui::test]
 fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {

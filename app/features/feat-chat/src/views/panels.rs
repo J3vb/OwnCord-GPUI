@@ -56,7 +56,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let viewer = shell.own_presence(cx).user;
 
     let mut rows = Vec::new();
-    for group in tree.groups() {
+    let pins = m.sidebar_pins.read(cx);
+    let may_pin = session.is_some_and(|s| pins.supported(s));
+    for group in tree.sidebar(pins).iter() {
         let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
         rows.push(category_row(shell, session, group, folded, cx));
         for ch in &group.channels {
@@ -102,8 +104,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .id(("channel-menu", id.get().unsigned_abs()))
                 .debug_selector(move || format!("channel-{id}"))
                 .child(row);
-            // A voice row without a mention has nothing to offer.
-            let row = match session.filter(|_| is_text || mentions > 0) {
+            // Without pins, a voice row that shows no mention offers nothing.
+            let offers = is_text || may_pin || mentions > 0;
+            let row = match session.filter(|_| offers) {
                 Some(s) => {
                     let menu = shell.menu_source(s);
                     context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
@@ -280,6 +283,7 @@ fn category_row(
     cx: &App,
 ) -> AnyElement {
     let header = match (&group.key, &group.name) {
+        (GroupKey::Pinned, _) => CategoryHeader::text(Text::new(Key::PinnedGroup)),
         (GroupKey::VoiceFallback, _) => CategoryHeader::text(Text::new(Key::VoiceCategory)),
         (_, Some(name)) => CategoryHeader::named(UserText::new(name.to_string())),
         (_, None) => return div().h(Theme::of(cx).space.s2).into_any_element(),
