@@ -311,17 +311,19 @@ impl SliderField {
         }
     }
 
-    /// Calls `f` with every new value the user gives it, also while they
-    /// drag.
+    /// Calls `f` with every new value the user gives it: also while they
+    /// drag, and once more with `true` when they let go (or after each key).
     pub fn on_change<T: 'static>(
         &self,
         cx: &mut Context<T>,
-        f: impl Fn(&mut T, i32, &mut Context<T>) + 'static,
+        f: impl Fn(&mut T, i32, bool, &mut Context<T>) + 'static,
     ) -> Subscription {
         cx.subscribe(&self.state, move |this, _, ev: &SliderEvent, cx| {
-            if let SliderEvent::Change(v) = ev {
-                f(this, v.end().round() as i32, cx);
-            }
+            let (v, done) = match ev {
+                SliderEvent::Change(v) => (v, false),
+                SliderEvent::Release(v) => (v, true),
+            };
+            f(this, v.end().round() as i32, done, cx);
         })
     }
 

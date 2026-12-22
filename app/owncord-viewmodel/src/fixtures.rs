@@ -240,7 +240,15 @@ pub fn call(
             started,
             cx,
         );
-        m.set_call_status(CallStatus::Held { owner, media }, started, cx);
+        m.set_call_status(
+            CallStatus::Held {
+                owner,
+                media,
+                moved: false,
+            },
+            started,
+            cx,
+        );
     });
 }
 

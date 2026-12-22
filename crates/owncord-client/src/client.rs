@@ -705,6 +705,12 @@ impl ClientHandle {
         self.inner.voice.subscribe_call()
     }
 
+    /// Whether `session` still runs. `false` from the first step of its
+    /// teardown on, before its call ends and long before `SessionEnded`.
+    pub fn has_session(&self, session: SessionId) -> bool {
+        lock(&self.inner.registry).sessions.contains_key(&session)
+    }
+
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
         lock(&self.inner.registry)
             .sessions
@@ -942,6 +948,18 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_reply(channel, content, Some(to))?)
+    }
+
+    /// The viewer types in `channel`: the others see it, at most one signal
+    /// per channel every 3 s. Nothing is sent while offline.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn typing(&self, session: SessionId, channel: ChannelId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Typing { channel })?)
     }
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. The

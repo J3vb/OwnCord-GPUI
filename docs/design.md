@@ -477,7 +477,8 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-37](design/37B-notifications-tiles.png)
 
 - Two sections: ALERTS (one On | Off row each: Desktop notifications, Flash
-  taskbar, Suppress @everyone and @here, Unread badge) and SOUNDS.
+  taskbar, Suppress @everyone and @here, Unread badge) and SOUNDS. Wayland has
+  no Flash taskbar row: a window cannot ask for attention there.
 - SOUNDS: the App sounds volume slider with its percentage, Sound style as a
   Modern | Classic segmented control, then "Play a sound for" with the tiles,
   three to a row: Messages, Mentions, Join and leave, Mute and deafen,

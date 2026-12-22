@@ -596,6 +596,18 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
     );
 }
 
+/// Presses and lets go of `key`: a focused control acts on the release.
+fn press(vcx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    vcx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    vcx.run_until_parked();
+}
+
 #[gpui::test]
 fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
@@ -605,9 +617,11 @@ fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppC
     click(&mut vcx, "settings-sound_join_leave");
     assert_eq!(on(&fake), Some(SettingValue::Bool(false)));
     assert!(fake.played.borrow().is_empty());
-    vcx.simulate_keystrokes("space");
-    vcx.run_until_parked();
+    press(&mut vcx, "space");
     assert_eq!(on(&fake), Some(SettingValue::Bool(true)));
+    press(&mut vcx, "enter");
+    assert_eq!(on(&fake), Some(SettingValue::Bool(false)));
+    press(&mut vcx, "enter");
 
     // Off or not, the arrow plays the tile's sounds one after another.
     click(&mut vcx, "settings-sound_join_leave");
@@ -631,6 +645,14 @@ fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppC
     vcx.executor().advance_clock(step * 5);
     vcx.run_until_parked();
     assert_eq!(fake.played.borrow().len(), 3, "nothing goes on in the back");
+
+    // The arrow from the keyboard: one press plays, the next one stops.
+    press(&mut vcx, "enter");
+    assert_eq!(fake.played.borrow().len(), 4);
+    assert_eq!(fake.stopped.borrow().len(), 2);
+    press(&mut vcx, "space");
+    assert_eq!(fake.played.borrow().len(), 4);
+    assert_eq!(fake.stopped.borrow().len(), 3);
 }
 
 #[gpui::test]
@@ -668,6 +690,11 @@ fn volume_and_style_save_at_once_and_the_slider_opens_where_it_was(cx: &mut Test
     vcx.simulate_click(bar.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(volume(&fake), Some(SettingValue::Int(50)));
+    assert_eq!(
+        *fake.played.borrow(),
+        vec![AppSound::Message],
+        "letting go plays the new volume"
+    );
 
     click(&mut vcx, "settings-sound-style-classic");
     let style = |fake: &Fake| fake.store.get(registry::SOUND_STYLE);

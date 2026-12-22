@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -87,6 +87,11 @@ fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
     }
 }
 
+/// Whether the system lets a window ask for attention: Wayland does not.
+pub fn can_flash(cx: &App) -> bool {
+    cx.compositor_name() != "Wayland"
+}
+
 /// The part of a setting's key after its group: names its control.
 fn short(key: &str) -> &str {
     key.rsplit('.').next().unwrap_or(key)
@@ -120,8 +125,13 @@ impl NotificationsPage {
             std::array::from_fn::<_, 2, _>(|_| cx.focus_handle().tab_stop(true))
         };
         let volume = SliderField::new(0, 100, 5, 100, cx);
-        let changed = volume.on_change(cx, |this, value, cx| {
+        let changed = volume.on_change(cx, |this, value, done, cx| {
             this.set(registry::SOUND_VOLUME, SettingValue::Int(value.into()), cx);
+            if done {
+                // Lets the user hear how loud that is.
+                this.stop_preview(cx);
+                this.play_from(SoundSwitch::Message, 0, cx);
+            }
         });
         Self {
             actions,
@@ -219,6 +229,7 @@ impl NotificationsPage {
         let rows: Vec<AnyElement> = ALERTS
             .iter()
             .zip(&self.alert_focus)
+            .filter(|((key, ..), _)| *key != registry::FLASH_TASKBAR || can_flash(cx))
             .map(|(&(key, label, desc), focus)| {
                 let me = cx.entity().downgrade();
                 let set: SetSegment = Rc::new(move |i, _, cx| {
@@ -336,6 +347,7 @@ impl NotificationsPage {
             let on = this.is_on(switch.key());
             this.set(switch.key(), SettingValue::Bool(!on), cx);
         };
+        let focus = arrow.clone();
         let play = div()
             .id(play_id)
             .debug_selector(move || play_sel.clone())
@@ -363,16 +375,13 @@ impl NotificationsPage {
                 .resolve(),
             ))
             // The tile under it must not take the press.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&focus, cx);
+                cx.stop_propagation();
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_preview(switch, cx);
-            }))
-            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                    this.toggle_preview(switch, cx);
-                    cx.stop_propagation();
-                }
             }))
             .child(
                 icon(if playing {
@@ -404,12 +413,6 @@ impl NotificationsPage {
             .hover(move |s| s.bg(c.bg_hover))
             .track_focus(tile)
             .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
-            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                    flip(this, cx);
-                    cx.stop_propagation();
-                }
-            }))
             .child(
                 div()
                     .flex_none()

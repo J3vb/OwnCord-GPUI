@@ -259,7 +259,10 @@ impl VoiceCall {
     pub fn view(&self) -> CallView {
         CallView {
             place: call_place(&self.status),
-            moved: matches!(self.status, CallStatus::Joining { moved: true, .. }),
+            moved: matches!(
+                self.status,
+                CallStatus::Joining { moved: true, .. } | CallStatus::Held { moved: true, .. }
+            ),
             connected: matches!(&self.status, CallStatus::Held { media, .. }
                 if matches!(media.state, Some(EngineState::Connected { .. }))),
             others: Arc::clone(&self.others.0),
@@ -370,7 +373,7 @@ impl VoiceCall {
 
     /// The user's own speaking ring in `session`: lit only while connected.
     pub fn speaking(&self, session: SessionId) -> bool {
-        matches!(&self.status, CallStatus::Held { owner, media }
+        matches!(&self.status, CallStatus::Held { owner, media, .. }
             if owner.session_id == session
                 && media.speaking
                 && matches!(media.state, Some(EngineState::Connected { .. })))
@@ -516,6 +519,7 @@ mod tests {
         CallStatus::Held {
             owner: owner(channel, attempt),
             media,
+            moved: false,
         }
     }
 

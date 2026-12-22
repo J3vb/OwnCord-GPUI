@@ -150,6 +150,8 @@ pub enum CallStatus {
         owner: VoiceOwner,
         /// What the engine reported for it.
         media: CallMedia,
+        /// The server moved the user there; they did not pick it.
+        moved: bool,
     },
 }
 
@@ -302,6 +304,8 @@ struct State {
     sessions: HashMap<SessionId, SessionVoice>,
     /// The process's one call.
     held: Option<VoiceOwner>,
+    /// The server moved the user into `held`'s channel.
+    held_moved: bool,
     attempt: JoinAttempt,
     /// Call signals of the held call the engine refused.
     resync: Option<OwedResync>,
@@ -520,6 +524,7 @@ impl VoiceOrchestrator {
             state: Mutex::new(State {
                 sessions: HashMap::new(),
                 held: None,
+                held_moved: false,
                 attempt: JoinAttempt(0),
                 resync: None,
                 pending: VecDeque::new(),
@@ -590,7 +595,11 @@ impl VoiceOrchestrator {
             } else {
                 CallMedia::default()
             };
-            return CallStatus::Held { owner, media };
+            return CallStatus::Held {
+                owner,
+                media,
+                moved: st.held_moved,
+            };
         }
         st.sessions
             .iter()
@@ -1795,6 +1804,7 @@ impl VoiceOrchestrator {
         };
         s.ownership = CallOwnership::HeldHere(owner);
         st.held = Some(owner);
+        st.held_moved = out.moved;
         st.own_row = None;
         st.told = Told::default();
         self.submit(

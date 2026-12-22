@@ -9,6 +9,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -46,6 +47,8 @@ struct Rig {
     models: Entity<ViewModels>,
     out: Arc<Recorder>,
     store: Arc<SettingsStore>,
+    /// The client still runs the session.
+    signed_in: Rc<Cell<bool>>,
     _follows: Subscription,
 }
 
@@ -56,6 +59,8 @@ fn session() -> SessionId {
 /// The sample user is `owl` (user 1); `general` is channel 1.
 fn rig(cx: &mut TestAppContext) -> Rig {
     let out = Arc::new(Recorder::default());
+    let signed_in = Rc::new(Cell::new(true));
+    let runs = Rc::clone(&signed_in);
     let store = Arc::new(SettingsStore::new());
     let (models, follows) = cx.update(|cx| {
         alerts::install_silent(cx);
@@ -68,7 +73,13 @@ fn rig(cx: &mut TestAppContext) -> Rig {
             });
         });
         let sink: Arc<dyn SoundOut> = Arc::clone(&out) as _;
-        let follows = sounds::install(sink, Arc::clone(&store), &m, cx);
+        let follows = sounds::install(
+            sink,
+            Arc::clone(&store),
+            Rc::new(move |_| runs.get()),
+            &m,
+            cx,
+        );
         (m, follows)
     });
     cx.run_until_parked();
@@ -76,6 +87,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         models,
         out,
         store,
+        signed_in,
         _follows: follows,
     }
 }
@@ -225,17 +237,18 @@ fn do_not_disturb_and_a_deafen_are_quiet(cx: &mut TestAppContext) {
     );
 }
 
-/// Edge case: the session ends under the call (a sign-out): no leave sound,
-/// and a preview's stop reaches the output.
+/// Edge case: a sign-out ends the call first, and the server list hears of
+/// it only once the teardown is done: no leave sound. And a preview's stop reaches the output.
 #[gpui::test]
 fn a_sign_out_makes_no_leave_sound(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.join(cx);
     rig.heard();
+    rig.signed_in.set(false);
+    rig.hang_up(cx);
     rig.models.update(cx, |m, cx| {
         m.servers.update(cx, |s, _| s.session_ended(session()));
     });
-    rig.hang_up(cx);
     assert!(rig.heard().is_empty());
 
     let (id, length) = cx
