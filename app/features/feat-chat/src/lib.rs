@@ -166,6 +166,16 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
+    /// Pins or unpins a channel or DM in the viewer's sidebar (D-370). The
+    /// new list arrives through the deltas; `None` when it was not sent.
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
     fn load_reaction_users(

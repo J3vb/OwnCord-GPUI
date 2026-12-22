@@ -156,9 +156,9 @@ pub(crate) enum Waits {
     /// A thread create: answered by `thread_create_ok` or an `error`
     /// (`THREAD_EXISTS` names the thread that won).
     ThreadCreate,
-    /// A thread update or follow: answered by its `thread_*_ok` or an
-    /// `error`, both carrying the request id.
-    ThreadReply,
+    /// A thread update, a follow or a sidebar pin: answered by its `*_ok`
+    /// or an `error`, both carrying the request id.
+    Reply,
     /// A thread delete: answered by `thread_deleted`.
     ThreadDelete(ChannelId),
 }

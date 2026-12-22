@@ -992,6 +992,30 @@ impl ClientHandle {
         Ok(rx)
     }
 
+    /// Pins or unpins a channel or DM in the viewer's sidebar. The receiver
+    /// answers once the server applied or refused it; the new list arrives
+    /// as `DeltaKind::SidebarPinsChanged`, before that answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::SetSidebarPin {
+                request: new_request_id(),
+                channel,
+                pinned,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
     /// Reads a page of `channel`'s threads (open or archived, newest
     /// activity first); they also join the known set.
     ///

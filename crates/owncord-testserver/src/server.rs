@@ -30,6 +30,7 @@ use crate::mem::{MemFrame, MemServerEnd};
 
 mod actions;
 mod groups;
+mod pins;
 mod requests;
 mod threads;
 
@@ -195,6 +196,8 @@ struct State {
     threads: BTreeMap<i64, Value>,
     next_thread: i64,
     follows: threads::Follows,
+    /// Sidebar pins per user.
+    pins: pins::Pins,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
@@ -303,6 +306,7 @@ impl FakeServer {
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
                     follows: threads::Follows::new(),
+                    pins: pins::Pins::default(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     emoji_reads: 0,
@@ -951,6 +955,7 @@ impl State {
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
+            "sidebar_pin" => self.sidebar_pin(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "presence_update" => self.presence_update(conn, id),
@@ -1103,10 +1108,12 @@ impl State {
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }
+            self.resumed_pins(conn);
         } else {
             let mut ready = self.ready(self.author(conn));
             if let Some(user) = self.author(conn) {
                 ready["threads"] = json!(self.followed(user));
+                self.ready_pins(user, &mut ready);
             }
             self.push(conn, frame("ready", ready, None, None, None));
         }

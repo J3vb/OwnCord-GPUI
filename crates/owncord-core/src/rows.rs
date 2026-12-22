@@ -1123,6 +1123,9 @@ pub struct ServerPolicies {
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
+    /// The server keeps sidebar pins (`ready.capabilities.sidebar_pins`):
+    /// only then may a channel or DM be pinned.
+    pub sidebar_pins: bool,
 }
 
 impl Default for ServerPolicies {
@@ -1142,6 +1145,7 @@ impl Default for ServerPolicies {
             video_fec: false,
             link_cards: false,
             threads: false,
+            sidebar_pins: false,
         }
     }
 }

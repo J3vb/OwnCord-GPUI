@@ -511,6 +511,18 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// Pins or unpins a channel or DM in the viewer's sidebar. The new
+    /// list arrives as [`DeltaKind::SidebarPinsChanged`].
+    SetSidebarPin {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// The channel or DM.
+        channel: ChannelId,
+        /// Pin or unpin.
+        pinned: bool,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
     /// Read a page of `channel`'s threads (REST); they join the known set.
     LoadThreads {
         /// The parent channel.
@@ -576,6 +588,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::ThreadAct { .. } => "ThreadAct",
+            Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
         };
@@ -2364,6 +2377,7 @@ impl Task {
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
                 d.extend(server.apply_threads(r.capabilities.threads));
+                d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
                 self.warm_next
@@ -2944,6 +2958,12 @@ impl Task {
                 action,
                 reply,
             } => self.thread_act(live, request, action, reply),
+            SessionCommand::SetSidebarPin {
+                request,
+                channel,
+                pinned,
+                reply,
+            } => self.set_sidebar_pin(live, request, channel, pinned, reply),
             SessionCommand::LoadThreads {
                 channel,
                 query,

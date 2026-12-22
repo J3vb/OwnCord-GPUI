@@ -48,6 +48,15 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         gpui::Task::ready(None)
     }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
     fn load_reaction_users(
         &self,
         _: SessionId,

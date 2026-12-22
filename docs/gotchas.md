@@ -1710,3 +1710,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: call every `env_remove` before the `env` calls that set the variables.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-730 A local check without the WebRTC crates still builds webrtc-sys
+- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
+- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
+- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `tests/interop/Cargo.toml`, G-051.

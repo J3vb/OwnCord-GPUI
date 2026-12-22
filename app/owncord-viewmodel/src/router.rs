@@ -26,6 +26,7 @@ use crate::navigator::Navigator;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
+use crate::sidebar_pins::SidebarPins;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
@@ -81,6 +82,8 @@ pub struct ViewModels {
     pub voice: Entity<VoiceCall>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
+    /// The channels and DMs pinned in the sidebar, by session (D-370).
+    pub sidebar_pins: Entity<SidebarPins>,
     /// The threads each session knows (chips, the thread panel).
     pub threads: Entity<ThreadList>,
     /// The emoji the viewer picked last (picker, quick reactions).
@@ -120,6 +123,7 @@ impl ViewModels {
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
+            sidebar_pins: cx.new(|_| SidebarPins::new()),
             threads: cx.new(|_| ThreadList::new()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
@@ -213,6 +217,7 @@ impl ViewModels {
         let mut voice = false;
         let mut names = false;
         let mut pins = false;
+        let mut sidebar = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster } => {
@@ -251,6 +256,7 @@ impl ViewModels {
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
                     self.policies.insert(session, Arc::clone(policies));
+                    sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                     // Embeds under messages follow the link-card switch.
                     if cards {
                         for (key, w) in &self.windows {
@@ -261,6 +267,9 @@ impl ViewModels {
                         }
                     }
                 }
+                DeltaKind::SidebarPinsChanged { .. } => {
+                    sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
+                }
                 DeltaKind::PinsChanged { channel } => {
                     self.pins.update(cx, |p, _| p.changed(session, *channel));
                     pins = true;
@@ -268,6 +277,7 @@ impl ViewModels {
                 DeltaKind::SessionEnded => {
                     out.ended = true;
                     self.pins.update(cx, |p, _| p.session_ended(session));
+                    sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                     self.threads.update(cx, |t, cx| {
                         t.session_ended(session);
                         cx.notify();
@@ -321,6 +331,9 @@ impl ViewModels {
         }
         if pins {
             self.pins.update(cx, |_, cx| cx.notify());
+        }
+        if sidebar {
+            self.sidebar_pins.update(cx, |_, cx| cx.notify());
         }
         if voice {
             out.tree |= self.refresh_voice(cx);
