@@ -245,14 +245,6 @@ time, so the current client is also the reference for any state not drawn.
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
 
-Picks by @J3vb on 2026-12-22, same way:
-
-| ID | Screen | Decision |
-| --- | --- | --- |
-| UI-53 | Chats list | Pinned and Recent headings, low rows |
-| UI-54 | DM header | Two lines: the name, below it the status or the members |
-| UI-55 | New message window | Picked people as chips under the search field |
-
 ## UI-15 Settings window
 
 ![UI-15](design/15A-settings-deck-window.png)
@@ -471,50 +463,3 @@ Picks by @J3vb on 2026-12-22, same way:
   the row back (picked 2026-12-22).
 
 ![UI-34 in Settings](design/34E-import-in-settings.png)
-
-## UI-53 Chats list
-
-![UI-53](design/53B-chats-pinned-recent.png)
-
-The Direct panel's Chats tab (UI-12, D-371).
-
-- A "Find a conversation" field on top finds by title and by people's names and
-  usernames. No match says so; closing the panel clears the search.
-- Pinned conversations stand under PINNED, oldest pin first, the others under
-  RECENT, newest first. Without pins there are no headings.
-- A row is 50 px: picture, name and one line below it. The line is "typing…",
-  else what the other person plays or listens to (green), else the last
-  message as plain words, spoilers as "(spoiler)".
-- A group shows two faces and its member count. A small accent square marks a
-  conversation that has a tab; the one on screen has the selected background
-  and an accent edge.
-- Hovering a row shows an x over its count, else over its time. It closes a DM
-  or asks to leave a group; Shift+click leaves without asking.
-- The right-click menu starts with Pin Conversation or Unpin Conversation,
-  when the server keeps pins. A refusal shows as a notice.
-
-## UI-54 DM header
-
-![UI-54](design/54B-dm-header-two-lines.png)
-
-- Above a DM's messages, in the main pane and in the popup: a 34 px picture
-  and two lines. A channel keeps "#", its name and its topic.
-- One person: the presence dot on the picture; below the name the status and,
-  in green, what they play or listen to: "Online · Playing Stardew Valley".
-- A group: two faces; below the name "5 members: You, Kai, Tessa, …", cut at
-  the end of the line. A click on the name opens Rename Group.
-
-## UI-55 New message window
-
-![UI-55](design/55A-new-message-chips.png)
-
-- Add People uses the same picker; only the title, the hint and the room left
-  differ (D-372).
-- The search finds nicknames and usernames. Under it stand the picked people
-  as chips, in the order they were picked; a click on a chip removes it and
-  typing goes on. The chips stay when the search hides their rows.
-- A row: picture with presence, name, the status in words, a tick box.
-  Reachable people come first, then by name.
-- Keys: Down goes from the field into the list, Up on the first row goes back,
-  Home and End jump, Enter or Space picks the row. Enter in the field confirms.
-- One pick opens the DM; two to nine make a group, which holds ten with you.

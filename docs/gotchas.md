@@ -574,13 +574,6 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: workaround.
 - Refs: webrtc-sys 0.4.0, webrtc-sys-build 0.3.22.
 
-### G-730 A local check without the WebRTC crates still builds webrtc-sys
-- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
-- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
-- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
-- Date: 2026-12-22; Status: resolved (2026-12-22).
-- Refs: `tests/interop/Cargo.toml`, G-051.
-
 ### G-052 gitleaks reports the pinned apt.llvm.org key fingerprint
 - Symptom: the secret scan reports `generic-api-key` in `.github/workflows/link-probe.yml`.
 - Cause: a 40-character hex value assigned to a variable whose name contains `KEY` matches the generic rule; it is the public signing-key fingerprint.
@@ -1181,13 +1174,6 @@ Neutral, factual wording only: this repository is public.
 - Fix: app-lifetime tasks and subscriptions live in a `Global` (`AppTasks` in `app/owncord-app/src/app.rs`), so they are dropped only with the app. The unit test `the_pump_kept_for_the_app_lifetime_delivers_deltas` in `app.rs` pushes a group after the pump was started and stored there, and checks that the view models applied it.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: gpui 0.3.0 `Task::detach`, async-task `Runnable`.
-
-### G-731 Secondary buttons were white in the dark theme
-- Symptom: Cancel, Add People and Message were white boxes on the dark window.
-- Cause: `owncord_ui::Button` left `ButtonKind::Secondary` without a variant. The kit's `Default` variant is not its `Secondary`: it takes `input_background` and `button`, which our theme does not map, so the kit's light colours stayed.
-- Fix: `ButtonKind::Secondary` calls `.secondary()`, whose colours the theme maps.
-- Date: 2026-12-22; Status: resolved (2026-12-22).
-- Refs: `app/owncord-ui/src/kit.rs` (`Button::styled`, `map_theme`); `gpui-component` `button.rs`.
 
 ### G-126 Editing the kit theme with `global_mut` leaves its derived tokens stale
 - Symptom: after mapping the Gunmetal colours onto gpui-kit's theme, kit buttons still drew with the kit's default palette (the primary button was dark).
