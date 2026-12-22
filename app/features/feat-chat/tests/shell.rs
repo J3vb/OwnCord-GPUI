@@ -4241,6 +4241,8 @@ fn width_soon(vcx: &mut VisualTestContext, name: &'static str, width: Pixels) ->
 struct Pics {
     fetches: std::sync::atomic::AtomicUsize,
     fail_from: std::sync::atomic::AtomicUsize,
+    /// Stickers answer 404.
+    no_stickers: std::sync::atomic::AtomicBool,
 }
 
 impl Pics {
@@ -4253,7 +4255,7 @@ impl owncord_client::images::MediaFetch for Pics {
     fn fetch(
         &self,
         _: SessionId,
-        _: String,
+        path: String,
         _: u64,
     ) -> owncord_client::images::BoxFuture<
         '_,
@@ -4263,7 +4265,14 @@ impl owncord_client::images::MediaFetch for Pics {
         let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
+        let gone = path.starts_with("/api/v1/stickers/") && self.no_stickers.load(Ordering::SeqCst);
         Box::pin(async move {
+            if gone {
+                return Err(owncord_client::images::TransportError::Http {
+                    status: 404,
+                    api_code: None,
+                });
+            }
             if fail {
                 return Err(owncord_client::images::TransportError::Closed);
             }
@@ -4920,4 +4929,63 @@ fn a_right_click_on_a_picture_opens_its_menu(cx: &mut TestAppContext) {
     right(&mut vcx, at);
     assert_eq!(copy_link(&mut vcx), url);
     assert!(viewer(&shell, &mut vcx).is_some(), "still open");
+}
+
+/// Replaces row 12 with a sticker message of `id`.
+fn show_sticker(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    row: &owncord_client::types::MessageRow,
+    rev: u64,
+    id: Option<i64>,
+) {
+    use owncord_client::types::{DeltaKind, MessageSticker};
+    let mut row = row.clone();
+    row.set_content("[Sticker: Wave]");
+    row.sticker = Some(MessageSticker {
+        id,
+        name: "Wave".into(),
+    });
+    let window = WindowKey(ch(fixtures::GENERAL));
+    apply(
+        models,
+        vcx,
+        rev,
+        DeltaKind::MessageReplaced {
+            window,
+            row: Arc::new(row),
+        },
+    );
+}
+
+/// A sticker message shows its image alone in a 160 px box; edge case (a):
+/// one whose sticker was deleted before it was read shows the grey line and
+/// fetches nothing.
+#[gpui::test]
+fn a_sticker_message_shows_its_image_or_that_it_was_deleted(cx: &mut TestAppContext) {
+    let (_, mut vcx, models, pics, row) = with_pictures(cx, "hi", &[], 0);
+    show_sticker(&models, &mut vcx, &row, 3, Some(3));
+    let b = bounds(&mut vcx, "sticker-12");
+    assert_eq!((b.size.width, b.size.height), (px(160.), px(160.)));
+    assert_eq!(pics.fetched(), 1);
+
+    show_sticker(&models, &mut vcx, &row, 4, None);
+    assert!(vcx.debug_bounds("sticker-12").is_none());
+    let line = bounds(&mut vcx, "sticker-deleted-12");
+    assert!(line.size.height < px(40.));
+    assert_eq!(pics.fetched(), 1);
+}
+
+/// Edge case (b): a sticker deleted after its message was loaded. The server
+/// answers 404: the grey line shows and the row keeps its height.
+#[gpui::test]
+fn a_sticker_gone_from_the_server_keeps_the_rows_height(cx: &mut TestAppContext) {
+    let (_, mut vcx, models, pics, row) = with_pictures(cx, "hi", &[], 0);
+    pics.no_stickers
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    show_sticker(&models, &mut vcx, &row, 3, Some(3));
+    let before = bounds(&mut vcx, "message-row-12").size.height;
+    assert!(drawn_soon(&mut vcx, "sticker-deleted-12"));
+    assert_eq!(bounds(&mut vcx, "message-row-12").size.height, before);
+    assert_eq!(pics.fetched(), 1, "not asked again on a redraw");
 }

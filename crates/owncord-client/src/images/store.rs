@@ -47,6 +47,9 @@ pub enum ImageSource {
     },
     /// A link card's thumbnail.
     LinkCard(ImageHash),
+    /// A custom sticker of the server, by id. Its image never changes: a new
+    /// one gets a new id.
+    Sticker(i64),
     /// An image on another site, fetched through the external-content
     /// broker; never kept on disk.
     External(Arc<str>),
@@ -69,6 +72,11 @@ impl ImageSource {
             id: Arc::from(id),
             thumb,
         })
+    }
+
+    /// A sticker's image; `None` unless `id` is positive.
+    pub fn sticker(id: i64) -> Option<Self> {
+        (id > 0).then_some(Self::Sticker(id))
     }
 
     /// An image on another site; `None` unless `url` is `https` and at most
@@ -103,6 +111,7 @@ impl ImageSource {
                 ))
             }
             Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
+            Self::Sticker(id) => Some(format!("s-{id}")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
@@ -113,6 +122,7 @@ impl ImageSource {
             Self::Attachment { id, thumb: true } => Some(format!("/api/v1/files/{id}/thumb")),
             Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
             Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
+            Self::Sticker(id) => Some(format!("/api/v1/stickers/{id}/image")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
@@ -137,6 +147,9 @@ pub struct ImageKey {
 pub enum ImageFailure {
     /// The server did not deliver it (gone, refused, network).
     Unavailable,
+    /// The server says it no longer has this sticker; a reconnect does not
+    /// ask again.
+    Missing,
     /// It arrived but did not decode.
     Decode(DecodeFailure),
     /// Decoding ran over its time budget.
@@ -554,7 +567,12 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
                     self.fetch
                         .fetch(key.session, path, cap)
                         .await
-                        .map_err(|_| ImageFailure::Unavailable)?
+                        .map_err(|e| match (e, source) {
+                            (TransportError::Http { status: 404, .. }, ImageSource::Sticker(_)) => {
+                                ImageFailure::Missing
+                            }
+                            _ => ImageFailure::Unavailable,
+                        })?
                         .bytes,
                 )
             }

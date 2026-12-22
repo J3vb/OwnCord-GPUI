@@ -38,6 +38,7 @@ pub mod search_panel;
 pub mod search_suggest;
 pub mod shell;
 pub mod status_menu;
+pub(crate) mod sticker;
 pub mod tabs;
 pub mod thread_panel;
 pub(crate) mod upload_strip;

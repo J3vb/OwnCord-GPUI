@@ -261,24 +261,36 @@ pub(super) fn picture_box(
                         .text_color(colors.text_micro),
                 ),
         ),
-        ImageState::Failed(_) => place
-            .border_1()
-            .border_dashed()
-            .border_color(colors.border_strong)
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .items_center()
-            .justify_center()
-            .text_color(colors.text_muted)
-            .child(icon(IconName::ImageOff).size(px(20.)))
-            .child(Text::new(Key::ImageUnavailable).resolve())
-            .child(
-                Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
-                    .on_click(move |_, cx| on_retry(cx)),
-            )
-            .into_any_element(),
+        ImageState::Failed(_) => unavailable(place, retry, on_retry, cx),
     }
+}
+
+/// The dashed "Image unavailable" box whose Retry image (`retry`) calls
+/// `on_retry`.
+pub(super) fn unavailable(
+    place: Div,
+    retry: ElementId,
+    on_retry: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let colors = Theme::of(cx).colors;
+    place
+        .border_1()
+        .border_dashed()
+        .border_color(colors.border_strong)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .items_center()
+        .justify_center()
+        .text_color(colors.text_muted)
+        .child(icon(IconName::ImageOff).size(px(20.)))
+        .child(Text::new(Key::ImageUnavailable).resolve())
+        .child(
+            Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
+                .on_click(move |_, cx| on_retry(cx)),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

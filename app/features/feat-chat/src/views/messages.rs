@@ -101,10 +101,10 @@ fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
 }
 
 fn live_quote(author: &str, text: &str) -> ReplyQuote {
-    let line = first_line(text);
+    let line = super::sticker::quoted(text).unwrap_or_else(|| first_line(text).to_string().into());
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
-        text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
+        text: (!line.trim().is_empty()).then(|| UserText::new(line)),
     }
 }
 
@@ -364,9 +364,11 @@ fn row(
         .shell
         .upgrade()
         .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
-    let body = match editing {
-        Some(field) => field,
-        None => body.into_any_element(),
+    let body = match (editing, &r.row.sticker) {
+        (Some(field), _) => field,
+        // The text of a sticker message is only a fallback.
+        (None, Some(s)) => super::sticker::body(ctx.session, ix, s, window, cx),
+        (None, None) => body.into_any_element(),
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);

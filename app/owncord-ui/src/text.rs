@@ -1414,6 +1414,10 @@ pub enum Key {
     PictureSave,
     /// "Spoiler": the cover of a picture marked as one.
     PictureSpoiler,
+    /// "Deleted sticker: Wave": a sticker the server no longer has.
+    StickerDeleted,
+    /// "Sticker: Wave": a quote of a sticker message.
+    StickerQuote,
     /// "Play" (an audio clip).
     ClipPlay,
     /// "Pause" (an audio clip).
@@ -3002,6 +3006,8 @@ fn english(key: Key) -> &'static str {
         Key::PictureOpenLink => "Open Link",
         Key::PictureSave => "Save Image",
         Key::PictureSpoiler => "Spoiler",
+        Key::StickerDeleted => "Deleted sticker: {name}",
+        Key::StickerQuote => "Sticker: {name}",
         Key::ClipPlay => "Play",
         Key::ClipPause => "Pause",
         Key::ClipMute => "Mute clips",

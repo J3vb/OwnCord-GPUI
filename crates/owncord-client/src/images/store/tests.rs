@@ -232,6 +232,12 @@ fn sources_build_their_paths_from_checked_parts() {
     );
     let site = ImageSource::external("https://i.example.net/cat.png").unwrap();
     assert_eq!((site.path(), site.blob_key()), (None, None));
+    let sticker = ImageSource::sticker(3).unwrap();
+    assert_eq!(
+        (sticker.path().as_deref(), sticker.blob_key().as_deref()),
+        (Some("/api/v1/stickers/3/image"), Some("s-3"))
+    );
+    assert!(ImageSource::sticker(0).is_none() && ImageSource::sticker(-3).is_none());
     let long = format!("https://i.example.net/{}.png", "a".repeat(2048));
     for bad in ["http://i.example.net/cat.png", "file:///cat.png", &long] {
         assert!(ImageSource::external(bad).is_none(), "{bad}");

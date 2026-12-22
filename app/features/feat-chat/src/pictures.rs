@@ -176,6 +176,24 @@ impl Pictures {
         }
     }
 
+    /// The image of sticker `id`, decoded for a box of `side` x `side`
+    /// physical pixels; starts loading it if needed.
+    pub fn sticker(
+        session: SessionId,
+        id: i64,
+        side: u32,
+        cx: &App,
+    ) -> ImageState<Arc<RenderImage>> {
+        Self::get(sticker_key(session, id, side), cx)
+    }
+
+    /// Tries a failed sticker again.
+    pub fn retry_sticker(session: SessionId, id: i64, side: u32, cx: &App) {
+        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), sticker_key(session, id, side)) {
+            p.store.retry(&k);
+        }
+    }
+
     fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
             (Some(p), Some(k)) => p.store.get(&k),
@@ -248,6 +266,17 @@ fn card_key(session: SessionId, hash: &ImageHash, width: u32, height: u32) -> Im
         source: ImageSource::LinkCard(hash.clone()),
         fit: Fit { width, height },
     }
+}
+
+fn sticker_key(session: SessionId, id: i64, side: u32) -> Option<ImageKey> {
+    Some(ImageKey {
+        session,
+        source: ImageSource::sticker(id)?,
+        fit: Fit {
+            width: side,
+            height: side,
+        },
+    })
 }
 
 fn external_key(session: SessionId, url: &str, width: u32, height: u32) -> Option<ImageKey> {
