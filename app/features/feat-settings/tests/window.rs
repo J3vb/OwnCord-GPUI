@@ -10,6 +10,7 @@
 
 mod common;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,8 +22,8 @@ use owncord_client::notify::Level;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, NotificationLevel, PresenceRow, Rev,
-    ServerPolicies, UserId, UserStatus,
+    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel,
+    PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
@@ -223,6 +224,20 @@ fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
         "log",
         "left of the first is the last"
     );
+
+    for (name, key, picked) in [
+        ("settings-time_format-12h", registry::TIME_FORMAT, "12h"),
+        ("settings-time_format-24h", registry::TIME_FORMAT, "24h"),
+        ("settings-time_format-auto", registry::TIME_FORMAT, "auto"),
+        ("settings-date_order-mdy", registry::DATE_ORDER, "mdy"),
+        ("settings-date_order-dmy", registry::DATE_ORDER, "dmy"),
+        ("settings-date_order-ymd", registry::DATE_ORDER, "ymd"),
+    ] {
+        click(&mut vcx, name);
+        assert_eq!(text(key), picked);
+    }
+    vcx.simulate_keystrokes("right");
+    assert_eq!(text(registry::DATE_ORDER), "auto", "round again");
 
     let b = bounds(&mut vcx, "settings-font_size-slider");
     vcx.simulate_click(
@@ -533,6 +548,32 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
 }
 
 #[gpui::test]
+fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    assert!(
+        vcx.debug_bounds("settings-permission").is_none(),
+        "a system without the switch has no row"
+    );
+
+    // Blocked in the system's settings while the window stood behind them.
+    fake.allowed.set(Some(false));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    click(&mut vcx, "settings-permission-allow");
+    assert_eq!(fake.system_settings.get(), 1);
+
+    fake.allowed.set(Some(true));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
+}
+
+#[gpui::test]
 fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Notifications);
@@ -787,6 +828,26 @@ fn show_me_as_picks_a_status_and_follows_the_member_list(cx: &mut TestAppContext
     assert_eq!(shown(&mut vcx), UserStatus::Invisible);
 }
 
+/// The page says how long the server on screen keeps messages, and nothing
+/// for a server that did not say.
+#[gpui::test]
+fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    bounds(&mut vcx, "settings-retention");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |list, cx| {
+            let key = list.active().unwrap().key.clone();
+            assert!(list.set_retention(&key, None));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-retention").is_none());
+}
+
 /// The call volumes save while the thumb moves, up to 200 %.
 #[gpui::test]
 fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
@@ -964,4 +1025,92 @@ fn clear_image_cache_runs_once_at_a_time_and_says_how_it_went(cx: &mut TestAppCo
     click(&mut vcx, "settings-clear-images");
     wait(&mut vcx, std::time::Duration::from_secs(1));
     assert_eq!(state(&mut vcx), ClearState::Failed);
+}
+
+/// UI-60: the microphone is watched only while its page shows; the bar is
+/// green past the handle while the gate is open.
+#[gpui::test]
+fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    let watchers = || Rc::strong_count(&fake.level) - 1;
+    let tick = |vcx: &mut VisualTestContext, ms| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        vcx.run_until_parked();
+    };
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(watchers(), 0);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    assert_eq!(watchers(), 1);
+
+    let level = |level_db, open| {
+        Some(MicLevel {
+            level_db,
+            threshold_db: Some(-40.),
+            open,
+        })
+    };
+    fake.level.set(level(-25., true));
+    tick(&mut vcx, 60);
+    let bar = bounds(&mut vcx, "mic-bar");
+    let sent = bounds(&mut vcx, "mic-level-sent");
+    let at = |share: f32| f32::from(bar.left() + bar.size.width * share);
+    assert!((f32::from(sent.left()) - at(0.5)).abs() < 3., "{sent:?}");
+    assert!((f32::from(sent.right()) - at(0.75)).abs() < 3., "{sent:?}");
+    fake.level.set(level(-55., false));
+    tick(&mut vcx, 1_000);
+    assert!(vcx.debug_bounds("mic-level-sent").is_none());
+    assert!(vcx.debug_bounds("mic-hint").is_none());
+    fake.level.set(None);
+    tick(&mut vcx, 1_500);
+    assert!(vcx.debug_bounds("mic-level-held").is_none());
+    bounds(&mut vcx, "mic-hint");
+
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(watchers(), 0, "the page is gone");
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(watchers(), 0, "the window is closed");
+}
+
+/// UI-60: the handle sets a manual sensitivity (left sends everything) and
+/// is the client's own on automatic; Strong is both noise settings.
+#[gpui::test]
+fn the_microphone_choices_are_saved(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let int = |key| fake.store.get(key).and_then(|v| v.as_int());
+    let on = |key| fake.store.get(key).and_then(|v| v.as_bool());
+    let press = |vcx: &mut VisualTestContext, share: f32| {
+        let bar = bounds(vcx, "mic-bar");
+        let at = gpui::point(bar.left() + bar.size.width * share, bar.center().y);
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    press(&mut vcx, 0.2);
+    assert_eq!(int(registry::SENSITIVITY), Some(50), "automatic");
+    click(&mut vcx, "settings-sensitivity-manual");
+    assert_eq!(on(registry::AUTO_SENSITIVITY), Some(false));
+    press(&mut vcx, 0.2);
+    assert_eq!(int(registry::SENSITIVITY), Some(80));
+    vcx.simulate_keystrokes("right shift-right");
+    assert_eq!(int(registry::SENSITIVITY), Some(69));
+    vcx.simulate_keystrokes("home");
+    assert_eq!(int(registry::SENSITIVITY), Some(100), "everything is sent");
+
+    let noise = || {
+        (
+            on(registry::NOISE_SUPPRESSION),
+            on(registry::ENHANCED_SUPPRESSION),
+        )
+    };
+    click(&mut vcx, "settings-noise-strong");
+    assert_eq!(noise(), (Some(true), Some(true)));
+    click(&mut vcx, "settings-noise-off");
+    assert_eq!(noise(), (Some(false), Some(false)));
+    click(&mut vcx, "settings-echo_cancellation-off");
+    assert_eq!(on(registry::ECHO_CANCELLATION), Some(false));
+    click(&mut vcx, "settings-auto_gain-off");
+    assert_eq!(on(registry::AUTO_GAIN), Some(false));
 }

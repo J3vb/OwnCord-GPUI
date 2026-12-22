@@ -199,7 +199,8 @@ async fn settled<P: Clone + Send + Sync + 'static>(
     loop {
         match s.get(k) {
             ImageState::Loading => {
-                tokio::time::timeout(Duration::from_secs(5), rx.changed())
+                // Long: a panic under test first prints a backtrace, which reads all debug info.
+                tokio::time::timeout(Duration::from_secs(30), rx.changed())
                     .await
                     .unwrap()
                     .unwrap();

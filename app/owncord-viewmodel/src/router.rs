@@ -7,11 +7,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, Subscription, Task, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::{AdminLevels, Mute};
+use owncord_client::platform::deep_link::InviteInput;
+use owncord_client::platform::server_key_for;
 use owncord_client::types::{
     CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
     SessionId, SharedAccumulator, UserId, WindowKey,
@@ -25,13 +27,14 @@ use crate::emoji_catalog::RecentEmoji;
 use crate::layout::Layout;
 use crate::member_list::{Member, MemberList};
 use crate::message_window::MessageWindow;
-use crate::navigator::{GonePlace, Navigator};
+use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
+use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -63,13 +66,22 @@ pub struct Applied {
 /// `ClientHandle::ack_session_ended`).
 pub type OnSessionEnded = Rc<dyn Fn(SessionId)>;
 
+/// What [`ViewModels::open_invite`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteOutcome {
+    /// The invite's server is signed in to already: it is shown.
+    AlreadyIn,
+    /// The sign-in screen takes the invite.
+    Asked,
+}
+
 /// The app's view-model entities and the delta routing between them.
 pub struct ViewModels {
     /// The server list (top bar).
     pub servers: Entity<ServerList>,
-    /// The channel tree of the live session.
+    /// The channel tree of the session shown.
     pub tree: Entity<ChannelTree>,
-    /// The member list of the live session.
+    /// The member list of the session shown.
     pub members: Entity<MemberList>,
     /// Unread counters and typing, by session.
     pub activity: Entity<Activity>,
@@ -99,11 +111,30 @@ pub struct ViewModels {
     channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
+    /// The message windows of [`ViewModels::held`] only: a server that is
+    /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
+    /// The session `tree`, `members` and `windows` belong to: the one shown
+    /// (or shown last, under the sign-in screen).
+    held: Option<SessionId>,
+    /// The session the navigator showed at its last change.
+    shown: Option<SessionId>,
+    /// The channels and members of the other live sessions.
+    rest: HashMap<SessionId, Rest>,
+    _follow: Subscription,
     tz: TimeZone,
+    /// How dates and times are written.
+    pub times: Entity<TimeFormats>,
     ended: Vec<SessionId>,
     floor: u64,
     on_ended: OnSessionEnded,
+}
+
+/// What a session keeps while another one is shown.
+#[derive(Debug, Default)]
+struct Rest {
+    tree: ChannelTree,
+    members: MemberList,
 }
 
 impl std::fmt::Debug for ViewModels {
@@ -118,7 +149,10 @@ impl std::fmt::Debug for ViewModels {
 impl ViewModels {
     /// Creates the entities. Times are shown in `tz` (read once at start,
     /// off the frame path).
-    pub fn new(cx: &mut App, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
+    pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
+        let navigator = cx.new(|_| Navigator::new());
+        // Registered before any view's, so they find the session's own tree.
+        let follow = cx.observe(&navigator, |m, _, cx| m.follow_navigator(cx));
         Self {
             servers: cx.new(|_| ServerList::new()),
             tree: cx.new(|_| ChannelTree::new()),
@@ -126,7 +160,7 @@ impl ViewModels {
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
             requests: cx.new(|_| DmRequests::new()),
-            navigator: cx.new(|_| Navigator::new()),
+            navigator,
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
@@ -138,7 +172,12 @@ impl ViewModels {
             channels: HashMap::new(),
             policies: HashMap::new(),
             windows: HashMap::new(),
+            held: None,
+            shown: None,
+            rest: HashMap::new(),
+            _follow: follow,
             tz,
+            times: cx.new(|_| TimeFormats::default()),
             ended: Vec::new(),
             floor: 0,
             on_ended,
@@ -222,10 +261,56 @@ impl ViewModels {
         })
     }
 
-    /// Puts [`Self::unread_counts`] on `session`'s server tab. The deltas and
-    /// the choices call it; sign-in does too, since a session's first deltas
-    /// may come before its tab.
-    pub fn refresh_unread(&self, session: SessionId, cx: &mut App) {
+    /// `session` has its server tab now: what its first deltas left out
+    /// because they came before the tab, and the DM tabs its server had.
+    pub fn signed_in(&self, session: SessionId, cx: &mut App) {
+        self.refresh_unread(session, cx);
+        let user = self.servers.read(cx).user(session);
+        let Some((server, user)) = self.server_key(session, cx).zip(user) else {
+            return;
+        };
+        let saved = self.layout.read(cx).dm_tabs(server, user);
+        self.navigator.update(cx, |n, cx| {
+            if n.restore_dm_tabs(session, &saved) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Shows the member list as the last run left it, and saves it and the
+    /// DM tabs as they change, while the subscription lives.
+    pub fn follow_layout(models: &Entity<Self>, cx: &mut App) -> Subscription {
+        let m = models.read(cx);
+        let (navigator, layout) = (m.navigator.clone(), m.layout.clone());
+        let servers = m.servers.clone();
+        let open = !layout.read(cx).members_hidden();
+        navigator.update(cx, |n, cx| {
+            if n.restore_members(open) {
+                cx.notify();
+            }
+        });
+        cx.observe(&navigator, move |navigator, cx| {
+            let nav = navigator.read(cx);
+            let hidden = !nav.members_open();
+            let tabs: Vec<_> = nav
+                .dm_tabs_to_save()
+                .filter_map(|(session, tabs)| {
+                    let server = servers.read(cx).entry(session)?;
+                    Some((Arc::clone(&server.key), server.user?, tabs.to_vec()))
+                })
+                .collect();
+            // Nothing draws by these: no notify.
+            layout.update(cx, |l, _| {
+                l.set_members_hidden(hidden);
+                for (server, user, tabs) in tabs {
+                    l.set_dm_tabs(&server, user, &tabs);
+                }
+            });
+        })
+    }
+
+    /// Puts [`Self::unread_counts`] on `session`'s server tab.
+    fn refresh_unread(&self, session: SessionId, cx: &mut App) {
         let counts = self.unread_counts(session, cx);
         self.servers.update(cx, |s, cx| {
             if s.set_unread(session, counts.unread, counts.mentions)
@@ -268,6 +353,109 @@ impl ViewModels {
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
         self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
+    /// Another server is shown: its channels and members take the place of
+    /// the ones held so far, and the message windows go.
+    fn follow_navigator(&mut self, cx: &mut App) {
+        let shown = self.navigator.read(cx).session();
+        if shown == self.shown {
+            return;
+        }
+        self.shown = shown;
+        let Some(session) = shown else {
+            // The sign-in screen covers it; coming back is a new visit,
+            // which sends the open windows again.
+            self.windows.clear();
+            return;
+        };
+        self.servers.update(cx, |s, cx| {
+            if s.activate(session) {
+                cx.notify();
+            }
+        });
+        if self.held == Some(session) {
+            // Its first rows may have arrived before it was shown.
+            return;
+        }
+        self.windows.clear();
+        let next = self.rest.remove(&session).unwrap_or_default();
+        let before = Rest {
+            tree: self.tree.update(cx, |t, _| std::mem::replace(t, next.tree)),
+            members: self
+                .members
+                .update(cx, |m, _| std::mem::replace(m, next.members)),
+        };
+        if let Some(held) = self.held.replace(session) {
+            self.rest.insert(held, before);
+        }
+        self.refresh_voice(cx);
+        self.tree.update(cx, |_, cx| cx.notify());
+        self.members.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Whether `tree`, `members` and `windows` are `session`'s. The first
+    /// session takes them, unless another one is shown. One with lists of its
+    /// own in `rest` gets them back when it is shown.
+    fn holds(&mut self, session: SessionId) -> bool {
+        if self.held.is_none()
+            && self.shown.is_none_or(|s| s == session)
+            && !self.rest.contains_key(&session)
+        {
+            self.held = Some(session);
+        }
+        self.held == Some(session)
+    }
+
+    /// The channel tree of `session`, shown or not.
+    pub fn tree_of<'a>(&'a self, session: SessionId, cx: &'a App) -> Option<&'a ChannelTree> {
+        if self.held == Some(session) {
+            Some(self.tree.read(cx))
+        } else {
+            self.rest.get(&session).map(|r| &r.tree)
+        }
+    }
+
+    /// The member list of `session`, shown or not.
+    pub fn members_of<'a>(&'a self, session: SessionId, cx: &'a App) -> Option<&'a MemberList> {
+        if self.held == Some(session) {
+            Some(self.members.read(cx))
+        } else {
+            self.rest.get(&session).map(|r| &r.members)
+        }
+    }
+
+    /// The live session of the server `key`.
+    pub fn session_of(&self, key: &str, cx: &App) -> Option<SessionId> {
+        let servers = self.servers.read(cx);
+        let entry = servers.entries().iter().find(|e| *e.key == *key)?;
+        entry.session
+    }
+
+    /// Takes an invite from a link: shows its server when the user is signed
+    /// in there, else the sign-in screen. Nobody is signed out for it.
+    pub fn open_invite(this: &Entity<Self>, invite: InviteInput, cx: &mut App) -> InviteOutcome {
+        let m = this.read(cx);
+        let session = invite
+            .host
+            .as_ref()
+            .and_then(server_key_for)
+            .and_then(|key| m.session_of(key.as_str(), cx));
+        let navigator = m.navigator.clone();
+        navigator.update(cx, |n, cx| {
+            match session {
+                Some(session) => {
+                    n.open_server(session);
+                }
+                None => n.go_to_connect(OnConnect::Invite(invite)),
+            }
+            cx.notify();
+        });
+        if session.is_some() {
+            InviteOutcome::AlreadyIn
+        } else {
+            InviteOutcome::Asked
+        }
     }
 
     /// The time zone message times are shown in.
@@ -328,6 +516,7 @@ impl ViewModels {
                 ..Applied::default()
             };
         }
+        let holds = self.holds(session);
         let mut out = Applied::default();
         let mut touched: Vec<WindowKey> = Vec::new();
         // The participants are rebuilt once per group, when the roster, the
@@ -357,10 +546,14 @@ impl ViewModels {
                         }
                         _ => {}
                     }
-                    out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
+                    if holds {
+                        out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
+                    } else {
+                        self.rest.entry(session).or_default().tree.apply(delta);
+                    }
                     if let DeltaKind::ChannelRemoved { channel } = &delta.kind {
-                        if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
-                            drop(w);
+                        if holds {
+                            self.windows.remove(&WindowKey(*channel));
                         }
                         self.drafts
                             .update(cx, |d, _| d.channel_removed(session, *channel));
@@ -391,13 +584,18 @@ impl ViewModels {
                     let held = self.policies(session);
                     out.tree |= held.voice_text_chat != policies.voice_text_chat
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
+                    let uploads = held.upload != policies.upload;
                     let level = held.notification_default;
                     self.policies.insert(session, Arc::clone(policies));
+                    // The composers follow the upload policy.
+                    if uploads {
+                        self.servers.update(cx, |_, cx| cx.notify());
+                    }
                     if level != policies.notification_default {
                         self.notify_levels.update(cx, |_, cx| cx.notify());
                     }
                     // Embeds under messages follow the link-card switch.
-                    if cards {
+                    if cards && holds {
                         for (key, w) in &self.windows {
                             w.update(cx, |w, _| w.redraw_all());
                             if !touched.contains(key) {
@@ -421,12 +619,16 @@ impl ViewModels {
                     self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
-                    out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
-                    out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                    if holds {
+                        self.held = None;
+                        out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
+                        out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                    }
+                    self.rest.remove(&session);
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
-                    for (key, w) in &self.windows {
+                    for (key, w) in self.windows.iter().filter(|_| holds) {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
                         }
@@ -438,9 +640,13 @@ impl ViewModels {
                 | DeltaKind::PresenceChanged { .. }
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
-                    let changed = self.members.update(cx, |m, _| m.apply(delta));
-                    out.members |= changed;
-                    voice |= changed;
+                    if holds {
+                        let changed = self.members.update(cx, |m, _| m.apply(delta));
+                        out.members |= changed;
+                        voice |= changed;
+                    } else {
+                        self.rest.entry(session).or_default().members.apply(delta);
+                    }
                 }
                 DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
@@ -453,7 +659,7 @@ impl ViewModels {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                 }
                 kind => {
-                    if let Some(key) = kind.window() {
+                    if let Some(key) = kind.window().filter(|_| holds) {
                         let w = self.window(key, cx);
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(&key) {
                             touched.push(key);
@@ -463,7 +669,7 @@ impl ViewModels {
             }
         }
         if names {
-            self.refresh_channel_names(cx);
+            self.set_channel_names(session, cx);
         }
         if pins {
             self.pins.update(cx, |_, cx| cx.notify());
@@ -502,15 +708,25 @@ impl ViewModels {
         out.windows = touched.len();
         if out.ended {
             self.remember_ended(session);
-            self.windows.clear();
+            if holds {
+                self.windows.clear();
+            }
             self.drafts.update(cx, |d, _| d.session_ended(session));
             self.servers.update(cx, |s, cx| {
                 if s.session_ended(session) {
                     cx.notify();
                 }
             });
+            let next = self.servers.read(cx).active().and_then(|e| e.session);
             self.navigator.update(cx, |n, cx| {
-                if n.session_ended(session) {
+                let was_shown = n.session() == Some(session);
+                let mut changed = n.session_ended(session);
+                // Another server is still open: on with that one, unless the
+                // user is on the way back to this one.
+                if let Some(next) = next.filter(|_| was_shown && !n.is_wanted_on_connect()) {
+                    changed |= n.open_server(next);
+                }
+                if changed {
                     cx.notify();
                 }
             });
@@ -568,10 +784,9 @@ impl ViewModels {
         self.tree.update(cx, |t, _| t.set_voice(people))
     }
 
-    /// Keeps the voice channel names of the tree's session for the panel.
-    fn refresh_channel_names(&mut self, cx: &mut App) {
-        let tree = self.tree.read(cx);
-        let Some(session) = tree.session() else {
+    /// Keeps `session`'s voice channel names for the panel.
+    fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
+        let Some(tree) = self.tree_of(session, cx) else {
             return;
         };
         let names: HashMap<ChannelId, Arc<str>> = tree

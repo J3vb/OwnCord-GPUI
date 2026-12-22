@@ -6,7 +6,8 @@
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use crate::time::{TimeLabel, local_time, parse_rfc3339, short_date, time_label, today};
+use crate::time::{TimeLabel, local_time, parse_rfc3339, today};
+use crate::time_formats::TimeFormats;
 
 /// What a device signed in with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,17 +86,17 @@ pub fn parse_server_time(text: &str) -> Option<i64> {
 /// The label of a server time in `tz`; `None` when it is empty or
 /// malformed.
 #[must_use]
-pub fn server_time_label(text: &str, tz: &TimeZone) -> Option<TimeLabel> {
+pub fn server_time_label(text: &str, times: &TimeFormats, tz: &TimeZone) -> Option<TimeLabel> {
     let local = local_time(parse_server_time(text)?, tz)?;
-    Some(time_label(local, today(tz)))
+    Some(times.time_label(local, today(tz)))
 }
 
-/// The day of a server time in `tz` ("18 Dec 2026"); `None` as for
+/// The day of a server time in `tz` ("18/12/2026"); `None` as for
 /// [`server_time_label`].
 #[must_use]
-pub fn server_date(text: &str, tz: &TimeZone) -> Option<String> {
+pub fn server_date(text: &str, times: &TimeFormats, tz: &TimeZone) -> Option<String> {
     let local = local_time(parse_server_time(text)?, tz)?;
-    Some(short_date(local.date()))
+    Some(times.date(local.date()))
 }
 
 #[cfg(test)]
@@ -155,6 +156,11 @@ mod tests {
         assert_eq!(parse_server_time("2026-12-19 10:00:00"), want);
         assert_eq!(parse_server_time(""), None);
         assert_eq!(parse_server_time("soon"), None);
-        assert_eq!(server_time_label("soon", &TimeZone::UTC), None);
+        let times = TimeFormats::default();
+        assert_eq!(server_time_label("soon", &times, &TimeZone::UTC), None);
+        assert_eq!(
+            server_date("2026-12-18 10:00:00", &times, &TimeZone::UTC).as_deref(),
+            Some("2026-12-18")
+        );
     }
 }

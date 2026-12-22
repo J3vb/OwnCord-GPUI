@@ -43,6 +43,7 @@ tray-icon = { version = "=0.28.0", default-features = false }
 windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

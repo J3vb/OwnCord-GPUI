@@ -85,6 +85,13 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
     fn send_reply(
         &self,
         session: SessionId,
@@ -668,6 +675,49 @@ fn a_tabs_x_closes_it_without_touching_the_shown_popup(cx: &mut TestAppContext) 
     r.click("dm-tab-close-0");
     assert!(r.tabs().is_empty());
     assert_eq!(r.open_dm(), None, "closing the shown tab closes its popup");
+}
+
+/// A middle click closes a tab without opening it. From the keyboard the row
+/// is one stop: arrows move, Enter opens, Delete and Backspace close, and
+/// the next tab takes the closed one's place.
+#[gpui::test]
+fn tabs_close_with_a_middle_click_and_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 4);
+    for n in 0..4 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    let (a, b, c, d) = (ch(DM + 3), ch(DM + 2), ch(DM + 1), ch(DM));
+    let mut tabs = r.tabs();
+    tabs.sort();
+    assert_eq!(tabs, [d, c, b, a]);
+    let tabs = r.tabs();
+
+    let on_second = r.bounds("dm-tab-1").center();
+    let none = gpui::Modifiers::none();
+    r.vcx
+        .simulate_mouse_down(on_second, gpui::MouseButton::Middle, none);
+    r.vcx
+        .simulate_mouse_up(on_second, gpui::MouseButton::Middle, none);
+    r.vcx.run_until_parked();
+    assert_eq!(r.tabs(), [tabs[0], tabs[2], tabs[3]]);
+    assert_eq!(r.open_dm(), None, "closing is not opening");
+
+    let key = |r: &mut Rig, k: &str| {
+        r.vcx.simulate_keystrokes(k);
+        r.vcx.run_until_parked();
+    };
+    let dock = r.shell.read_with(&r.vcx, |s, _| s.dock().clone());
+    r.vcx
+        .update(|w, cx| dock.update(cx, |d, cx| d.focus_tabs(w, cx)));
+    key(&mut r, "right");
+    key(&mut r, "delete");
+    assert_eq!(r.tabs(), [tabs[0], tabs[3]], "the second one");
+    key(&mut r, "backspace");
+    assert_eq!(r.tabs(), [tabs[0]], "the one that took its place");
+    key(&mut r, "right");
+    key(&mut r, "enter");
+    assert_eq!(r.open_dm(), Some(tabs[0]), "round the end to the only one");
 }
 
 /// Tabs that do not fit go behind "+N" with a menu: a pick makes the chat

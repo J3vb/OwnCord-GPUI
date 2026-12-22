@@ -1,14 +1,38 @@
+diff -ruN a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs
+--- a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs
++++ b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs
+@@ -1,4 +1,7 @@
++// Modified for OwnCord-GPUI (see patches/README.md): an activation token
++// another process handed over can be offered to the windows.
++
+ #![cfg(any(target_os = "linux", target_os = "freebsd"))]
+ mod linux;
+ 
+-pub use linux::{current_platform, linux_platform};
++pub use linux::{current_platform, linux_platform, offer_activation_token};
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
-+// preedit caret is placed at cursor_end.
++// preedit caret is placed at cursor_end; a new window uses an activation
++// token another process handed over.
 +
  use std::{
      cell::{RefCell, RefMut},
      hash::Hash,
-@@ -2333,8 +2336,11 @@
+@@ -562,7 +566,9 @@
+ 
+ impl WaylandClientState {
+     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
+-        let Some(startup_activation_token) = self.startup_activation_token.take() else {
++        let Some(startup_activation_token) =
++            crate::linux::take_activation_token().or_else(|| self.startup_activation_token.take())
++        else {
+             return;
+         };
+         let Some(activation) = self.globals.activation.as_ref() else {
+@@ -2333,8 +2339,11 @@
                  cursor_end,
              } => {
                  state.composing = true;
@@ -20,6 +44,28 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                  });
                  state.ime_pre_edit = text;
              }
+diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): activating a window uses
++// an activation token another process handed over.
++
+ use std::{
+     cell::{Cell, Ref, RefCell, RefMut},
+     ffi::c_void,
+@@ -1912,6 +1915,11 @@
+         let state = self.borrow();
+         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+         {
++            // The compositor gave this token for the user's own click, so it grants focus.
++            if let Some(token) = crate::linux::take_activation_token() {
++                activation.activate(token, &state.surface);
++                return;
++            }
+             let token = activation.get_activation_token(
+                 &state.globals.qh,
+                 PendingActivation::Window(state.surface.id()),
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
@@ -691,3 +737,57 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/xim_handler.rs b/gpui_platfo
 +        assert_eq!(b.move_caret(9, CaretDirection::AbsolutePosition), 3);
 +    }
  }
+diff -ruN a/gpui_platform_linux-0.3.0/src/linux.rs b/gpui_platform_linux-0.3.0/src/linux.rs
+--- a/gpui_platform_linux-0.3.0/src/linux.rs
++++ b/gpui_platform_linux-0.3.0/src/linux.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): an activation token
++// another process handed over can be offered to the windows.
++
+ mod dispatcher;
+ mod display_connection;
+ mod headless;
+@@ -29,6 +32,7 @@
+ pub(crate) use x11::*;
+ 
+ use std::rc::Rc;
++use std::sync::{Mutex, PoisonError};
+ 
+ use gpui::WindowingModes;
+ 
+@@ -52,3 +56,35 @@
+ pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
+     Rc::new(LinuxPlatform::new(allowed_modes))
+ }
++
++static ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
++
++/// Offers the `xdg_activation_v1` token the desktop gave for a click outside our windows (a
++/// notification, a link another launch forwarded). The next window that is activated or opened
++/// under Wayland uses it once; X11 has no use for it. A newer token replaces one still waiting.
++pub fn offer_activation_token(token: Option<String>) {
++    *ACTIVATION_TOKEN
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner) = token;
++}
++
++#[cfg_attr(not(feature = "wayland"), allow(dead_code))]
++pub(crate) fn take_activation_token() -> Option<String> {
++    ACTIVATION_TOKEN
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .take()
++}
++
++#[cfg(test)]
++mod activation_token_tests {
++    use super::*;
++
++    #[test]
++    fn the_newest_token_is_used_once() {
++        offer_activation_token(Some("a".into()));
++        offer_activation_token(Some("b".into()));
++        assert_eq!(take_activation_token().as_deref(), Some("b"));
++        assert_eq!(take_activation_token(), None);
++    }
++}

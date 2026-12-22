@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    ParentElement as _, Pixels, Position, RenderOnce, SharedString,
+    MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
     prelude::FluentBuilder as _, px, size,
 };
@@ -422,13 +422,29 @@ pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
         .child(label)
 }
 
+/// A small icon at the right of a voice participant's row (UI-56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParticipantMark {
+    /// The glyph.
+    pub icon: IconName,
+    /// A moderator's doing: red.
+    pub danger: bool,
+    /// What it says on hover.
+    pub tooltip: Option<Key>,
+}
+
 /// A voice participant under its channel (option D).
 #[derive(IntoElement)]
 pub struct VoiceParticipantRow {
     id: ElementId,
     name: SharedString,
     speaking: bool,
+    marks: Vec<ParticipantMark>,
+    menu: Option<OpenMenu>,
 }
+
+/// Opens a menu at a window point.
+type OpenMenu = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App) + 'static>;
 
 impl VoiceParticipantRow {
     /// A participant row.
@@ -437,7 +453,23 @@ impl VoiceParticipantRow {
             id: id.into(),
             name: name.0,
             speaking,
+            marks: Vec::new(),
+            menu: None,
         }
+    }
+
+    /// Adds an icon after the name.
+    #[must_use]
+    pub fn mark(mut self, mark: ParticipantMark) -> Self {
+        self.marks.push(mark);
+        self
+    }
+
+    /// A right click opens a menu where the pointer is.
+    #[must_use]
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.menu = Some(Box::new(f));
+        self
     }
 }
 
@@ -448,8 +480,10 @@ impl RenderOnce for VoiceParticipantRow {
         if self.speaking {
             avatar = avatar.ring(t.colors.green);
         }
+        let selector = self.id.to_string();
         div()
             .id(self.id)
+            .debug_selector(move || selector)
             .ml(px(36.))
             .mr(t.space.s2)
             .py(px(3.))
@@ -458,8 +492,32 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
+            .when_some(self.menu, |d, open| {
+                let hover = t.colors.bg_hover;
+                d.rounded(t.radius.sm)
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                        cx.stop_propagation();
+                        open(ev.position, window, cx);
+                    })
+            })
             .child(avatar)
-            .child(div().truncate().child(self.name))
+            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .children(self.marks.into_iter().enumerate().map(|(n, m)| {
+                div()
+                    .id(("participant-mark", n))
+                    .debug_selector(|| "participant-mark".into())
+                    .flex_none()
+                    .text_color(if m.danger {
+                        t.colors.red
+                    } else {
+                        t.colors.text_muted
+                    })
+                    .child(icon(m.icon).size(px(14.)))
+                    .when_some(m.tooltip, |d, key| {
+                        d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
+                    })
+            }))
     }
 }
 

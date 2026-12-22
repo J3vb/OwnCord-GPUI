@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_settings::{SettingsActions, SettingsWindow, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, SettingsWindow, StepHeard};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, RenderImage, SharedString, Subscription, Task,
     TestAppContext, VisualTestContext, px, size,
@@ -30,7 +30,9 @@ use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId, UserStatus};
+use owncord_client::types::{
+    DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId, UserStatus,
+};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 use owncord_viewmodel::{NotifyLevels, SettingsTab, TimeZone, ViewModels, fixtures};
@@ -52,6 +54,10 @@ pub struct Fake {
     /// The previews asked for; the n-th has id n.
     pub played: RefCell<Vec<AppSound>>,
     pub stopped: RefCell<Vec<u64>>,
+    /// What the system says about notifications, and how often its settings
+    /// were opened.
+    pub allowed: std::cell::Cell<Option<bool>>,
+    pub system_settings: std::cell::Cell<u32>,
     pub privacy_fails: RefCell<Option<PrivacyError>>,
     pub offer: RefCell<Vec<ImportServer>>,
     pub imports: std::cell::Cell<u32>,
@@ -66,6 +72,16 @@ pub struct Fake {
     /// What the next one finds; it goes on for ever after them if held.
     pub steps: RefCell<Vec<StageResult>>,
     pub test_hold: std::cell::Cell<bool>,
+    /// What the watched microphone hears; each watcher holds a clone.
+    pub level: Rc<std::cell::Cell<Option<MicLevel>>>,
+}
+
+struct Meter(Rc<std::cell::Cell<Option<MicLevel>>>);
+
+impl MicMeter for Meter {
+    fn level(&self) -> Option<MicLevel> {
+        self.0.get()
+    }
 }
 
 pub struct Actions(pub Rc<Fake>);
@@ -85,6 +101,9 @@ impl SettingsActions for Actions {
             device("mic-1", "Desk mic", DeviceKind::AudioInput),
             device("out-1", "Headset", DeviceKind::AudioOutput),
         ])
+    }
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        Some(Box::new(Meter(Rc::clone(&self.0.level))))
     }
     fn reset_external_content(&self, _: &mut App) {
         self.0.resets.set(self.0.resets.get() + 1);
@@ -134,6 +153,12 @@ impl SettingsActions for Actions {
         }
         self.0.blocked.borrow_mut().retain(|u| *u != user);
         Task::ready(Ok(()))
+    }
+    fn notifications_allowed(&self, _: &mut App) -> Task<Option<bool>> {
+        Task::ready(self.0.allowed.get())
+    }
+    fn open_notification_settings(&self, _: &mut App) {
+        self.0.system_settings.set(self.0.system_settings.get() + 1);
     }
     fn play_sound(&self, sound: AppSound, _: &mut App) -> Option<(u64, Duration)> {
         self.0.played.borrow_mut().push(sound);
@@ -238,6 +263,8 @@ pub fn fake() -> Fake {
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
         played: RefCell::default(),
         stopped: RefCell::default(),
+        allowed: std::cell::Cell::default(),
+        system_settings: std::cell::Cell::default(),
         privacy_fails: RefCell::default(),
         offer: RefCell::default(),
         imports: std::cell::Cell::default(),
@@ -250,6 +277,7 @@ pub fn fake() -> Fake {
         tests: RefCell::default(),
         steps: RefCell::default(),
         test_hold: std::cell::Cell::default(),
+        level: Rc::default(),
     }
 }
 
@@ -266,6 +294,10 @@ pub fn open(
     let models = cx.update(|cx| {
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         fixtures::load(&m, session(), 12, cx);
+        m.read(cx).servers.clone().update(cx, |list, _| {
+            let key = list.active().map(|e| e.key.clone()).unwrap();
+            list.set_retention(&key, Some(30));
+        });
         m.update(cx, |m, cx| {
             m.servers
                 .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));

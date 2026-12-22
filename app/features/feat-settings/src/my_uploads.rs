@@ -422,9 +422,9 @@ impl UploadsPage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &file.attachment;
-        let tz = self.models.read(cx).tz();
+        let models = self.models.read(cx);
         let mut meta = files::size_text(a.size);
-        if let Some(date) = server_date(&file.uploaded_at, tz) {
+        if let Some(date) = server_date(&file.uploaded_at, models.times.read(cx), models.tz()) {
             meta = format!("{meta} · {date}");
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

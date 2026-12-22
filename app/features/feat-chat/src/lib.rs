@@ -11,16 +11,18 @@ pub mod clips;
 pub mod downloads;
 pub mod external;
 pub mod pictures;
+pub mod uploads;
 pub mod views;
 
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PendingCert, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
+use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -28,6 +30,7 @@ pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
+pub use uploads::{UploadActions, init_uploads};
 pub use views::shell::ServerShell;
 
 /// Why a message was not taken for sending. The composer keeps its text
@@ -225,6 +228,30 @@ pub trait ChatActions: 'static {
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// [`ChatActions::join_voice`] with the channel's password (UI-59);
+    /// returns whether the join was sent. A refusal reaches
+    /// `VoiceCall::join_refused`.
+    fn join_voice_with_password(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    /// How this device plays `user` in calls on `session`'s server.
+    fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {
+        PeerSound::DEFAULT
+    }
+
+    /// Sets `user`'s volume in percent, which also ends their mute here.
+    fn set_peer_volume(&self, _session: SessionId, _user: UserId, _percent: u16, _cx: &mut App) {}
+
+    /// Mutes `user` on this device only, or ends that.
+    fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
+
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.
     fn leave_voice(&self, session: SessionId, cx: &mut App);
@@ -238,6 +265,24 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// The saved servers, as the sign-in screen lists them.
+    fn saved_servers(&self) -> Vec<SavedServer>;
+
+    /// Marks every channel of `session` as read; its DMs stay as they are.
+    fn mark_server_read(&self, session: SessionId, cx: &mut App);
+
+    /// Closes `session` and keeps everything saved, its sign-in included.
+    /// The shell returns to sign-in when the session's end arrives.
+    fn close_server(&self, session: SessionId, cx: &mut App);
+
+    /// Removes the server of `session` from this app after the user
+    /// confirmed; nothing on the server changes.
+    fn remove_server(&self, session: SessionId, cx: &mut App);
+
+    /// Trusts the changed certificate `pending` the user accepted, and lets
+    /// `session`, which waits for that answer, connect again.
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App);
 
     /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
     /// "Message" button in the Direct panel, UI-12). The answer is not

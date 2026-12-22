@@ -151,7 +151,9 @@ impl ReadTracker {
             return None;
         }
         let last = row.last_message?;
-        self.queue(channel, last);
+        if row.last_read < Some(last) {
+            self.queue(channel, last);
+        }
         self.set(channel, read_up_to(row, last))
     }
 

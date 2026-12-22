@@ -22,11 +22,15 @@ pub mod metrics;
 pub mod notifications;
 pub mod panics;
 pub mod platform;
+mod server_faces;
 pub mod settings;
 pub mod shell;
 pub mod sounds;
 pub mod text_images;
+pub mod time_format;
 pub mod voice;
+pub mod voice_notices;
+pub mod window_place;
 pub mod zoom;
 
 pub use app::{RunConfig, StartError, Started, run};

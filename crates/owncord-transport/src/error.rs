@@ -100,7 +100,93 @@ pub enum TransportError {
     Closed,
 }
 
+/// What the server said when it refused a sign-in call, as sent: show it
+/// only after sanitising. `Debug` gives sizes only (LOG-3).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Refusal {
+    /// The refusal's text; empty when the server sent none.
+    pub message: String,
+    /// With a ban: where the owner takes appeals, when they set it.
+    pub appeal_contact: Option<String>,
+    /// How long the server asks to wait before the next try.
+    pub retry_after: Option<Duration>,
+}
+
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Refusal")
+            .field("message_len", &self.message.len())
+            .field(
+                "appeal_contact_len",
+                &self.appeal_contact.as_ref().map(String::len),
+            )
+            .field("retry_after", &self.retry_after)
+            .finish()
+    }
+}
+
+/// A failed sign-in, registration or recovery call. Apart from
+/// [`TransportError`], which never carries server text: these calls are the
+/// ones whose refusal the user has to read (a ban, an account waiting for
+/// approval, a password the server finds too weak).
+#[derive(Debug, thiserror::Error)]
+#[error("sign-in failed: {error}")]
+pub struct SignInError {
+    /// Why the call failed.
+    #[source]
+    pub error: TransportError,
+    /// What the server said; empty when it did not answer. Boxed to keep the
+    /// error small next to what callers return with it.
+    pub refusal: Box<Refusal>,
+}
+
+impl From<TransportError> for SignInError {
+    fn from(error: TransportError) -> Self {
+        Self {
+            error,
+            refusal: Box::default(),
+        }
+    }
+}
+
+impl From<DecodeError> for SignInError {
+    fn from(error: DecodeError) -> Self {
+        TransportError::from(error).into()
+    }
+}
+
 impl TransportError {
+    /// Whether the server may have carried out the request although no
+    /// usable answer came back. `false` when nothing can have reached it, or
+    /// when it answered with a refusal. A server error counts as `true`: a
+    /// proxy may have given up waiting, or the server failed after the change.
+    /// So does a request timeout (408).
+    #[must_use]
+    pub fn may_have_been_carried_out(&self) -> bool {
+        match self {
+            Self::Http { status, api_code } => {
+                (*status >= 500 || *status == 408)
+                    && *api_code != Some(RestErrorCode::RecoveredSignInRequired)
+            }
+            Self::Dns
+            | Self::Connect
+            | Self::Timeout(Phase::Connect | Phase::Handshake)
+            | Self::PinRejected(_)
+            | Self::Tls
+            | Self::Redirect
+            | Self::ForeignOrigin
+            | Self::Proxy
+            | Self::Busy { .. }
+            | Self::Address(_) => false,
+            Self::Timeout(_)
+            | Self::BodyTooLarge { .. }
+            | Self::WebPage
+            | Self::Io(_)
+            | Self::Decode(_)
+            | Self::Closed => true,
+        }
+    }
+
     /// Classifies a reqwest error; `phase` names what was running.
     pub(crate) fn from_reqwest(err: &reqwest::Error, phase: Phase) -> Self {
         if let Some(pending) = find_pin_rejection(err) {
@@ -119,12 +205,15 @@ impl TransportError {
         if err.is_dns() {
             return Self::Dns;
         }
-        if chain_has_tls_error(err) {
-            return Self::Tls;
-        }
         if err.is_connect() {
-            return Self::Connect;
+            return if chain_has_tls_error(err) {
+                Self::Tls
+            } else {
+                Self::Connect
+            };
         }
+        // After the handshake a TLS failure is a broken connection like any
+        // other: the request may have arrived.
         Self::Io(find_io_kind(err).unwrap_or(io::ErrorKind::Other))
     }
 
@@ -256,6 +345,46 @@ mod tests {
             TransportError::from_io(&outer),
             TransportError::PinRejected(_)
         ));
+    }
+
+    #[test]
+    fn a_lost_answer_is_told_apart_from_a_request_never_sent() {
+        for sent in [
+            TransportError::Timeout(Phase::Request),
+            TransportError::Timeout(Phase::Body),
+            TransportError::Io(io::ErrorKind::ConnectionReset),
+            TransportError::Http {
+                status: 504,
+                api_code: None,
+            },
+            TransportError::Http {
+                status: 408,
+                api_code: None,
+            },
+            TransportError::Http {
+                status: 500,
+                api_code: Some(RestErrorCode::InternalError),
+            },
+        ] {
+            assert!(sent.may_have_been_carried_out(), "{sent:?}");
+        }
+        for not in [
+            TransportError::Dns,
+            TransportError::Connect,
+            TransportError::Tls,
+            TransportError::Timeout(Phase::Connect),
+            TransportError::PinRejected(pending()),
+            TransportError::Http {
+                status: 400,
+                api_code: None,
+            },
+            TransportError::Http {
+                status: 500,
+                api_code: Some(RestErrorCode::RecoveredSignInRequired),
+            },
+        ] {
+            assert!(!not.may_have_been_carried_out(), "{not:?}");
+        }
     }
 
     #[test]

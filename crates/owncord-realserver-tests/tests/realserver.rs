@@ -24,10 +24,16 @@ use std::time::Duration;
 
 use harness::raw::RawClient;
 use harness::{
-    Device, PASSWORD, Server, assert_strictly_increasing, password_sign_in, totp, totp_step, until,
+    Device, PASSWORD, Server, assert_strictly_increasing, password_sign_in, post, totp, totp_step,
+    until,
 };
-use owncord_client::{SignInError, SignInStep, TeardownKind, sign_in};
-use owncord_core::{ConnectionState, DeltaKind, WindowKey};
+use owncord_client::{
+    KeptSession, RegisterStep, Registration, SignInError, SignInStep, TeardownKind,
+    check_kept_session, recover, register, sign_in,
+};
+use owncord_core::{ConnectionState, DeltaKind, TerminalReason, WindowKey};
+use owncord_proto::RestErrorCode;
+use owncord_proto::payloads::RegistrationMode;
 use owncord_testserver::Shapes;
 use owncord_transport::TransportError;
 use owncord_transport::test_support::TcpRelay;
@@ -48,10 +54,10 @@ async fn login() {
     assert!(
         matches!(
             wrong,
-            Err(SignInError::Transport(TransportError::Http {
-                status: 401,
+            Err(SignInError {
+                error: TransportError::Http { status: 401, .. },
                 ..
-            }))
+            })
         ),
         "{wrong:?}"
     );
@@ -88,6 +94,91 @@ async fn login() {
     alice.shutdown().await;
 }
 
+/// A new account: what the server says about itself first, a refused invite,
+/// then an account by invite, which recovers with its recovery kit: the new
+/// password signs in, the old one and the spent kit do not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn register_then_recover() {
+    const NEW_PASSWORD: &str = "Another-Passw0rd-42!";
+    let server = Server::start().await;
+    let t = server.transport(server.port).await;
+    let (_owner, invite) = server.set_up_owner(&t).await;
+
+    let info = t.server_info().await.unwrap();
+    assert_eq!(info.protocol_epoch, Some(owncord_proto::PROTOCOL_EPOCH));
+    assert_eq!(info.registration_mode, RegistrationMode::Invite);
+
+    let registration = |code: &str| Registration {
+        username: "nora".to_owned(),
+        password: PASSWORD.into(),
+        invite: Some(code.into()),
+    };
+    let refused = register(t.clone(), registration("not-an-invite"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused.error,
+            TransportError::Http {
+                status: 400,
+                api_code: Some(RestErrorCode::InvalidCredentials)
+            }
+        ),
+        "{refused:?}"
+    );
+    assert!(!refused.refusal.message.is_empty());
+    let step = register(t.clone(), registration(&invite)).await.unwrap();
+    let RegisterStep::SignedIn(nora) = step else {
+        panic!("an invite signs in at once: {step:?}");
+    };
+    assert_eq!(nora.user.as_ref().unwrap().username, "nora");
+
+    let issued = post(
+        &t,
+        "/api/v1/users/me/recovery-kit",
+        &serde_json::json!({ "password": PASSWORD }),
+        Some(&nora.token),
+    )
+    .await;
+    let kit = issued["kit_secret"].as_str().unwrap().to_owned();
+    let recover_with_kit = || {
+        recover(
+            t.clone(),
+            "nora".into(),
+            kit.clone().into(),
+            NEW_PASSWORD.into(),
+        )
+    };
+    let back = recover_with_kit().await.unwrap();
+    assert_eq!(
+        back.user.as_ref().unwrap().id,
+        nora.user.as_ref().unwrap().id
+    );
+    // A recovery ends every session from before it.
+    let id = back.user.as_ref().unwrap().id;
+    let ended = check_kept_session(&*t, nora.token, id).await.unwrap();
+    assert!(matches!(ended, KeptSession::Ended), "{ended:?}");
+    let live = check_kept_session(&*t, back.token, id).await.unwrap();
+    assert!(matches!(live, KeptSession::Live(_)), "{live:?}");
+    let spent = recover_with_kit().await.unwrap_err();
+    assert!(
+        matches!(spent.error, TransportError::Http { status: 401, .. }),
+        "{spent:?}"
+    );
+    let old = sign_in(t.clone(), "nora".into(), PASSWORD.into())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(old.error, TransportError::Http { status: 401, .. }),
+        "{old:?}"
+    );
+    let step = sign_in(t, "nora".into(), NEW_PASSWORD.into())
+        .await
+        .unwrap();
+    assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
+}
+
 /// Sign-in with TOTP: the password step asks for a code; a wrong code and
 /// the code already used to confirm the enrolment are refused and keep the
 /// challenge usable; a fresh code from the seeded secret signs in.
@@ -111,20 +202,14 @@ async fn login_with_totp() {
         .await
         .expect_err("a wrong code is refused");
     assert!(
-        matches!(
-            err,
-            SignInError::Transport(TransportError::Http { status: 401, .. })
-        ),
+        matches!(err.error, TransportError::Http { status: 401, .. }),
         "{err:?}"
     );
     let (challenge, err) = challenge
         .verify(SecretString::from(used))
         .await
         .expect_err("a used code is refused");
-    assert!(
-        matches!(err, SignInError::Transport(TransportError::Http { .. })),
-        "{err:?}"
-    );
+    assert!(matches!(err.error, TransportError::Http { .. }), "{err:?}");
     // The server accepts one step of skew either way; a step after the one
     // used at enrolment gives a code not used before.
     let fresh = totp(
@@ -516,6 +601,83 @@ async fn message_search() {
 
     alice.assert_protocol_clean();
     alice.shutdown().await;
+}
+
+/// Why a session ends for good reaches the client (UI-46): the same session
+/// in another window, which the first can take back with its kept token; a
+/// sign-out of that session elsewhere; and a ban.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn an_ended_session_says_why() {
+    let server = Server::start().await;
+    let t = server.transport(server.port).await;
+    let (owner, invite) = server.set_up_owner(&t).await;
+    let account = serde_json::json!({
+        "username": "alice", "password": PASSWORD, "invite_code": invite,
+    });
+    post(&t, "/api/v1/auth/register", &account, None).await;
+    let general = {
+        let list = t.get("/api/v1/channels", Some(&owner), None).await.unwrap();
+        let list: serde_json::Value = serde_json::from_slice(&list).unwrap();
+        let mut all = list.as_array().unwrap().iter();
+        let text = all.find(|c| c["type"] == "text").unwrap();
+        owncord_proto::ChannelId::new(text["id"].as_i64().unwrap()).unwrap()
+    };
+    // Close tab, with the end applied as the app's pump does.
+    let close = async |d: &mut Device| {
+        d.h().teardown(d.sid(), TeardownKind::SwitchServer).await;
+        d.pump();
+        d.h().ack_session_ended(d.sid());
+    };
+    let ended = |d: &Device, why: TerminalReason| d.state() == ConnectionState::Terminal(why);
+
+    let token = password_sign_in(&t, "alice").await;
+    let mut one = Device::new("alice-1");
+    let mut two = Device::new("alice-2");
+    one.connect(t.clone(), token.clone(), general).await;
+    two.connect(t.clone(), token.clone(), general).await;
+    until("one was replaced", || {
+        ended(&one, TerminalReason::SessionReplaced)
+    })
+    .await;
+
+    // "Use here": the ended session closes, the same token connects again.
+    close(&mut one).await;
+    one.connect(t.clone(), token.clone(), general).await;
+    until("two was replaced", || {
+        ended(&two, TerminalReason::SessionReplaced)
+    })
+    .await;
+
+    post(
+        &t,
+        "/api/v1/auth/logout",
+        &serde_json::json!({}),
+        Some(&token),
+    )
+    .await;
+    until("one was signed out", || {
+        ended(&one, TerminalReason::AuthFailed)
+    })
+    .await;
+
+    let token = password_sign_in(&t, "alice").await;
+    let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
+    let me: serde_json::Value = serde_json::from_slice(&me).unwrap();
+    close(&mut two).await;
+    two.connect(t.clone(), token, general).await;
+    let ban = serde_json::json!({ "banned": true, "ban_reason": "test" });
+    t.patch_json(
+        &format!("/admin/api/users/{}", me["id"]),
+        &ban,
+        Some(&owner),
+        None,
+    )
+    .await
+    .unwrap();
+    until("two was banned", || ended(&two, TerminalReason::Banned)).await;
+    one.shutdown().await;
+    two.shutdown().await;
 }
 
 /// Every account call of Settings > Account against the real server, in the

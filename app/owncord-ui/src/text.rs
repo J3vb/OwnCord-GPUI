@@ -85,6 +85,56 @@ pub enum Key {
     ErrorSavedPasswordGone,
     /// The system keyring did not answer.
     ErrorKeychain,
+    /// A session to come back to is over and no password is saved.
+    ErrorSignInAgain,
+    /// A saved server that speaks a newer protocol.
+    ServerNeedsAppUpdate,
+    /// A saved server that speaks an older protocol.
+    ServerNeedsServerUpdate,
+    /// "Signed out", the connection state of a session that ended for good.
+    SignedOut,
+    /// The page of a session that ended (UI-46): a ban; `{server}`.
+    EndedBannedTitle,
+    /// What a ban did.
+    EndedBannedBody,
+    /// Before the way to appeal a ban.
+    EndedAppealLabel,
+    /// How to appeal a ban when the server named no contact.
+    EndedAppealBody,
+    /// The same sign-in is in use somewhere else.
+    EndedElsewhereTitle,
+    /// Its explanation.
+    EndedElsewhereBody,
+    /// The server no longer accepts the sign-in.
+    EndedSignedOutTitle,
+    /// Its explanation; `{server}`.
+    EndedSignedOutBody,
+    /// The server needs a newer app.
+    EndedAppTooOldTitle,
+    /// Its explanation; `{server}`.
+    EndedAppTooOldBody,
+    /// The app needs a newer server.
+    EndedServerTooOldTitle,
+    /// Its explanation; `{server}`.
+    EndedServerTooOldBody,
+    /// Versions differ and the server did not say which is older.
+    EndedIncompatibleTitle,
+    /// Its explanation; `{server}`.
+    EndedIncompatibleBody,
+    /// The first sign-in did not finish.
+    EndedNoAnswerTitle,
+    /// Its explanation; `{server}`.
+    EndedNoAnswerBody,
+    /// Closes the server's tab; it stays saved.
+    EndedCloseTab,
+    /// Removes the server from this app.
+    EndedRemoveServer,
+    /// Takes the sign-in back from the other place.
+    EndedUseHere,
+    /// Signs in again.
+    EndedSignInAgain,
+    /// Tries the server again.
+    EndedTryAgain,
     /// "Too many requests. Try again later.".
     ErrorRateLimited,
     /// "Message #{channel}".
@@ -229,6 +279,104 @@ pub enum Key {
     UsernameRequired,
     /// The password is empty.
     PasswordRequired,
+    /// "Need an account? Register".
+    RegisterLink,
+    /// "Create an account".
+    RegisterTitle,
+    /// "Register".
+    RegisterSubmit,
+    /// "Registering…".
+    Registering,
+    /// "Invite Code".
+    InviteCodeLabel,
+    /// "Invite code is required for registration.".
+    InviteRequired,
+    /// The rules of a new username (`{min}`, `{max}`).
+    UsernameHint,
+    /// The username is too short or too long (`{min}`, `{max}`).
+    UsernameLength,
+    /// "Username is reserved.".
+    UsernameReserved,
+    /// The username holds an invisible character.
+    UsernameInvisible,
+    /// The username starts with something else.
+    UsernameStart,
+    /// The username holds another character.
+    UsernameChars,
+    /// A combining mark without a letter.
+    UsernameMarkPlacement,
+    /// Too many combining marks (`{max}`).
+    UsernameMarkStack,
+    /// The new password is too short (`{min}`).
+    PasswordTooShort,
+    /// "At least {min} characters.".
+    PasswordHint,
+    /// "Registration closed" (the button).
+    RegistrationClosed,
+    /// The server takes no registrations.
+    RegistrationClosedNotice,
+    /// An admin must approve a new account.
+    RegistrationApprovalNotice,
+    /// The registration waits for an admin.
+    RegistrationReceived,
+    /// How long the server keeps messages: for good.
+    RetentionKept,
+    /// The heading over it on the Account page.
+    RetentionHeading,
+    /// How long the server keeps messages: one day.
+    RetentionDay,
+    /// How long the server keeps messages (`{days}`).
+    RetentionDays,
+    /// The link to account recovery.
+    RecoverLink,
+    /// "Account recovery".
+    RecoverTitle,
+    /// What a recovery does.
+    RecoverDescription,
+    /// The kit secret or credential field.
+    RecoverSecretLabel,
+    /// Placeholder of the recovery secret field.
+    RecoverSecretPlaceholder,
+    /// "New password".
+    RecoverPasswordLabel,
+    /// "Recover account".
+    RecoverSubmit,
+    /// "Recovering…".
+    Recovering,
+    /// The secret field is empty.
+    RecoverSecretRequired,
+    /// "Recovery failed.".
+    RecoverFailed,
+    /// "Server busy, retrying…".
+    ServerBusyRetrying,
+    /// The server has no room for another sign-in now.
+    ErrorAuthBusy,
+    /// "Your account has been suspended.".
+    ErrorBanned,
+    /// Where to appeal (`{contact}`).
+    ErrorBannedAppeal,
+    /// Too many failed sign-ins for this account.
+    ErrorAccountLocked,
+    /// Too many failed recoveries.
+    ErrorRecoveryLocked,
+    /// "Too many failed attempts. Try again later.".
+    ErrorTooManyAttempts,
+    /// Too many registrations wait for an admin.
+    ErrorRegistrationQueueFull,
+    /// Too many registrations from this network.
+    ErrorRegistrationRateLimited,
+    /// "Registration failed. Please try again.".
+    ErrorRegistrationFailed,
+    /// The server takes no new members now.
+    ErrorRegistrationPaused,
+    /// The account exists; signing in failed.
+    ErrorRegisteredSignInFailed,
+    /// The recovery worked; signing in failed.
+    ErrorRecoveredSignInFailed,
+    /// The answer to a registration was lost.
+    ErrorRegisterUnconfirmed,
+    /// The answer to a recovery was lost.
+    ErrorRecoverUnconfirmed,
     /// The TOTP code has the wrong shape.
     TotpInvalidCode,
     /// The member list heading.
@@ -403,6 +551,28 @@ pub enum Key {
     AppearanceDensity,
     /// Appearance settings.
     AppearanceDensityDesc,
+    /// Appearance settings.
+    AppearanceTime,
+    /// Appearance settings.
+    AppearanceClock,
+    /// Appearance settings.
+    AppearanceClockDesc,
+    /// Appearance settings.
+    AppearanceClock12,
+    /// Appearance settings.
+    AppearanceClock24,
+    /// Appearance settings.
+    AppearanceDate,
+    /// Appearance settings.
+    AppearanceDateDesc,
+    /// Appearance settings.
+    AppearanceDateMdy,
+    /// Appearance settings.
+    AppearanceDateDmy,
+    /// Appearance settings.
+    AppearanceDateYmd,
+    /// The clock or the date as the region writes it.
+    AppearanceAuto,
     /// Appearance settings.
     AppearanceCosy,
     /// Appearance settings.
@@ -805,6 +975,18 @@ pub enum Key {
     SettingsDesktopNotifications,
     /// Its description.
     SettingsDesktopNotificationsDesc,
+    /// Whether the system lets the app show notifications.
+    SettingsPermission,
+    /// It does.
+    SettingsPermissionAllowed,
+    /// It does not.
+    SettingsPermissionBlocked,
+    /// What to do about it.
+    SettingsPermissionBlockedDesc,
+    /// Opens the system's settings.
+    SettingsPermissionAllow,
+    /// The popup switch's description while the system blocks them.
+    SettingsDesktopNotificationsBlocked,
     /// Unread badge switch.
     SettingsUnreadBadge,
     /// Its description.
@@ -1153,8 +1335,6 @@ pub enum Key {
     SettingsDeviceDefault,
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing,
-    /// When a device change takes effect.
-    SettingsDevicesNextCall,
     /// Keybinds group heading.
     KeybindsNavigation,
     /// Keybinds group heading.
@@ -1187,6 +1367,112 @@ pub enum Key {
     MutedByModerator,
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator,
+    /// The microphone settings' first heading (UI-60).
+    MicSensitivityHeading,
+    /// When the microphone opens.
+    MicSensitivity,
+    /// Its explanation.
+    MicSensitivityDesc,
+    /// The client finds the level itself.
+    MicAutomatic,
+    /// The user sets the level.
+    MicManual,
+    /// A refused join: the channel has no room.
+    VoiceChannelFull,
+    /// A refused join: the user may not join.
+    VoiceJoinForbidden,
+    /// A refused join, for any other reason.
+    VoiceJoinRefused,
+    /// The server ended the call.
+    VoiceKicked,
+    /// The call goes on on another device of the account.
+    VoiceElsewhere,
+    /// Moved to `{channel}` for being idle.
+    VoiceMovedAfk,
+    /// `{name}` moved the user to `{channel}`.
+    VoiceMovedBy,
+    /// Moved to `{channel}`.
+    VoiceMoved,
+    /// The AFK channel when its name is unknown.
+    VoiceAfkUnnamed,
+    /// The microphone in use went away.
+    VoiceInputSwitched,
+    /// The speakers in use went away.
+    VoiceOutputSwitched,
+    /// No microphone is connected.
+    VoiceNoInput,
+    /// No speakers are connected.
+    VoiceNoOutput,
+    /// The microphone does not open.
+    VoiceInputFailed,
+    /// The speakers do not open.
+    VoiceOutputFailed,
+    /// The microphone could not be sent to the call.
+    VoiceMicNotSent,
+    /// The level the microphone opens at: `{db}`.
+    MicDecibels,
+    /// That level before the client knows it.
+    MicDecibelsUnknown,
+    /// The level bar is empty: muted in a call.
+    MicLevelMuted,
+    /// The level bar is empty: nothing comes from the microphone.
+    MicLevelNone,
+    /// The microphone settings' second heading.
+    MicProcessingHeading,
+    /// Noise suppression.
+    MicNoise,
+    /// Its explanation.
+    MicNoiseDesc,
+    /// The usual amount.
+    MicNoiseNormal,
+    /// Everything that is not speech.
+    MicNoiseStrong,
+    /// Echo cancellation.
+    MicEcho,
+    /// Its explanation.
+    MicEchoDesc,
+    /// Automatic gain control.
+    MicAutoGain,
+    /// Its explanation.
+    MicAutoGainDesc,
+    /// The volume menu's reset row (UI-57).
+    VolumeReset,
+    /// Its mute switch.
+    VolumeMuteForMe,
+    /// A participant muted on this device only.
+    ParticipantMutedForYou,
+    /// The voice password dialog's title (UI-59).
+    VoicePasswordTitle,
+    /// Its explanation: `{channel}`.
+    VoicePasswordHelp,
+    /// The field's label.
+    VoicePasswordField,
+    /// Its main button.
+    VoicePasswordJoin,
+    /// The password was wrong.
+    VoicePasswordWrong,
+    /// The server takes no more tries for a while.
+    VoicePasswordTooMany,
+    /// A voice channel whose name is not known.
+    VoiceChannelUnnamed,
+    /// A join got no answer.
+    VoiceJoinNoAnswer,
+    /// The top bar's ping in words (UI-58): `{ms}`, `{quality}`.
+    CallPingQuality,
+    /// Call quality "Good".
+    QualityGood,
+    /// Call quality "Fair".
+    QualityFair,
+    /// Call quality "Poor".
+    QualityPoor,
+    /// Call quality "Bad".
+    QualityBad,
+    /// A voice participant a moderator muted (UI-56).
+    ParticipantMutedByModerator,
+    /// A voice participant a moderator deafened.
+    ParticipantDeafenedByModerator,
+    /// A voice participant who deafened themselves.
+    ParticipantDeafened,
     /// "Voice connected" (voice panel row 1, UI-11).
     VoiceConnected,
     /// "Connecting…": the join or the room is on its way.
@@ -1417,6 +1703,48 @@ pub enum Key {
     ServersEmpty,
     /// "Add Server".
     ServersAdd,
+    /// The sign-in screen's button to the server shown before; `{server}`.
+    BackToServer,
+    /// The + button after the server tabs (UI-47).
+    AddMenu,
+    /// Its row for a new server.
+    AddMenuAdd,
+    /// Its row for an invite, and that dialog's title.
+    AddMenuJoin,
+    /// The join dialog's field.
+    JoinLabel,
+    /// The join dialog's example.
+    JoinPlaceholder,
+    /// The join dialog's button.
+    JoinContinue,
+    /// What was pasted is no invite.
+    JoinInvalid,
+    /// A pasted invite whose server is not known.
+    InviteJoin,
+    /// A pasted invite: "Join {server}".
+    InviteJoinServer,
+    /// A pasted invite for a server the user is signed in to.
+    InviteAlreadyIn,
+    /// The code step took too long, or had too many wrong codes.
+    ErrorTotpExpired,
+    /// The last recovery code was used.
+    RecoveryCodesNone,
+    /// "Recovery codes left: {count}..."
+    RecoveryCodesLeft,
+    /// Remember password was ticked and nothing could be saved.
+    PasswordNotSaved,
+    /// A saved server's row: "{user} \u{b7} {when}".
+    ServerLastUser,
+    /// A saved server never connected to.
+    ServerNever,
+    /// Server menu (UI-48): opens Settings on Notifications.
+    ServerNotifications,
+    /// Server tab menu (UI-49).
+    ServerMarkRead,
+    /// Server tab menu.
+    ServerCopyAddress,
+    /// Server tab menu; asks first.
+    ServerRemoveAsk,
     /// The first-run import card's title (UI-34).
     ImportTitle,
     /// "We found the OwnCord app on this PC with {count} servers."
@@ -1565,6 +1893,10 @@ pub enum Key {
     SendFailRecovered,
     /// Not sent, and too old to send again.
     SendFailExpired,
+    /// "Upload failed".
+    UploadFailed,
+    /// "Upload cancelled".
+    UploadCancelled,
     /// Sends the message again.
     SendRetry,
     /// The label beside a webhook's name.
@@ -1971,6 +2303,64 @@ pub enum Key {
     RequestBlockBody,
     /// The Block confirm's button.
     RequestBlockConfirm,
+    /// "Attach file".
+    AttachFile,
+    /// "File uploads not available".
+    AttachUnavailable,
+    /// "Uploads are disabled on this server".
+    AttachServerDisabled,
+    /// "You can't attach files in this channel".
+    AttachNotAllowed,
+    /// "Remove attachment {filename}".
+    AttachRemove,
+    /// "Mark as spoiler".
+    AttachMarkSpoiler,
+    /// "Dismiss".
+    AttachDismiss,
+    /// "Remove".
+    AttachRemoveFile,
+    /// "Add a message (Enter sends when uploads finish)".
+    ComposerWithFiles,
+    /// "Drop to upload to {target}".
+    DropToUpload,
+    /// "Up to {max} files, {limit} MB each on this server".
+    DropLimits,
+    /// "File too large: {filename} exceeds {limit} MB limit".
+    UploadTooLarge,
+    /// "{filename} can't be uploaded: this server doesn't allow .{ext} files".
+    UploadTypeBlocked,
+    /// "{filename} can't be uploaded: this server only accepts certain file types".
+    UploadTypeNotAccepted,
+    /// "You can attach at most {max} files to a message".
+    UploadTooMany,
+    /// "Upload failed: {detail}".
+    UploadFailedDetail,
+    /// "Some files weren't sent — send again to attach them, or remove them".
+    UploadNotAttached,
+    /// "Your storage is full — delete files or ask a server admin.".
+    UploadQuotaFull,
+    /// "The server is low on disk space — try again later.".
+    UploadLowDisk,
+    /// "The server could not store that. Try again.".
+    UploadNotStored,
+    /// "The upload took too long for this connection. Try a smaller file or a faster network.".
+    UploadTimedOut,
+    /// "The server is temporarily unavailable. Try again.".
+    UploadServerUnavailable,
+    /// "Your session has expired — sign in again.".
+    UploadSessionExpired,
+    /// "Connection problem".
+    UploadNoConnection,
+    /// "The file could not be read.".
+    UploadUnreadable,
+    /// "Cancel upload".
+    UploadCancel,
+    /// "Retry".
+    UploadRetry,
+    /// "Uploading 1 file".
+    UploadingOne,
+    /// "Uploading {count} files".
+    UploadingMany,
 }
 
 fn english(key: Key) -> &'static str {
@@ -2045,6 +2435,37 @@ fn english(key: Key) -> &'static str {
         Key::ErrorServer => "Server error",
         Key::ErrorSessionFailed => "Could not start your session. Try signing in again.",
         Key::ErrorSavedPasswordGone => "The saved password no longer works. Type your password.",
+        Key::ErrorSignInAgain => "Type your password to sign in again.",
+        Key::ServerNeedsAppUpdate => "App update needed",
+        Key::ServerNeedsServerUpdate => "Server update needed",
+        Key::SignedOut => "Signed out",
+        Key::EndedBannedTitle => "You have been banned from {server}",
+        Key::EndedBannedBody => {
+            "The server closed your session. Your other servers are not affected."
+        }
+        Key::EndedAppealLabel => "To appeal:",
+        Key::EndedAppealBody => "contact the person who runs this server.",
+        Key::EndedElsewhereTitle => "Signed in elsewhere",
+        Key::EndedElsewhereBody => "This sign-in is in use in another window or app.",
+        Key::EndedSignedOutTitle => "You were signed out",
+        Key::EndedSignedOutBody => "Your session on {server} ended. Sign in again to go back.",
+        Key::EndedAppTooOldTitle => "Update this app to connect",
+        Key::EndedAppTooOldBody => "{server} runs a newer version of OwnCord than this app.",
+        Key::EndedServerTooOldTitle => "This server is too old",
+        Key::EndedServerTooOldBody => {
+            "{server} runs an older version of OwnCord than this app. Ask the server owner to update it."
+        }
+        Key::EndedIncompatibleTitle => "Different versions",
+        Key::EndedIncompatibleBody => {
+            "{server} runs a different version of OwnCord, so this app can't connect."
+        }
+        Key::EndedNoAnswerTitle => "The server did not answer",
+        Key::EndedNoAnswerBody => "{server} did not finish the sign-in in time.",
+        Key::EndedCloseTab => "Close tab",
+        Key::EndedRemoveServer => "Remove server",
+        Key::EndedUseHere => "Use here",
+        Key::EndedSignInAgain => "Sign in again",
+        Key::EndedTryAgain => "Try again",
         Key::ErrorKeychain => {
             "The system keyring did not answer. Unlock it and try again, or type your password."
         }
@@ -2126,6 +2547,91 @@ fn english(key: Key) -> &'static str {
         }
         Key::UsernameRequired => "Username is required.",
         Key::PasswordRequired => "Password is required.",
+        Key::RegisterLink => "Need an account? Register",
+        Key::RegisterTitle => "Create an account",
+        Key::RegisterSubmit => "Register",
+        Key::Registering => "Registering…",
+        Key::InviteCodeLabel => "Invite Code",
+        Key::InviteRequired => "Invite code is required for registration.",
+        Key::UsernameHint => {
+            "{min}–{max} characters: letters, digits, _ . and -. Start with a letter or digit."
+        }
+        Key::UsernameLength => "Username must be {min}–{max} characters.",
+        Key::UsernameReserved => "Username is reserved.",
+        Key::UsernameInvisible => "Username must not contain invisible characters.",
+        Key::UsernameStart => "Username must start with a letter or digit.",
+        Key::UsernameChars => "Username may only contain letters, digits, '_', '.' and '-'.",
+        Key::UsernameMarkPlacement => {
+            "Username has a combining mark that does not follow a letter."
+        }
+        Key::UsernameMarkStack => "Username must not stack more than {max} combining marks.",
+        Key::PasswordTooShort => "Password must be at least {min} characters.",
+        Key::PasswordHint => "At least {min} characters.",
+        Key::RegistrationClosed => "Registration closed",
+        Key::RegistrationClosedNotice => "Registration is closed on this server.",
+        Key::RegistrationApprovalNotice => {
+            "Registration requires admin approval. You can register now, but an admin must approve your account before you can sign in."
+        }
+        Key::RegistrationReceived => {
+            "Registration received. An admin has to approve your account before you can sign in."
+        }
+        Key::RetentionKept => {
+            "By default this server keeps messages until they are deleted; attachments are removed with their messages."
+        }
+        Key::RetentionHeading => "Message retention",
+        Key::RetentionDay => {
+            "By default this server deletes messages after 1 day; attachments are removed with their messages."
+        }
+        Key::RetentionDays => {
+            "By default this server deletes messages after {days} days; attachments are removed with their messages."
+        }
+        Key::RecoverLink => "Lost your password or 2FA device? Recover your account",
+        Key::RecoverTitle => "Account recovery",
+        Key::RecoverDescription => {
+            "Sign back in without your password or two-factor device. This sets a new password and signs out every other device."
+        }
+        Key::RecoverSecretLabel => {
+            "Recovery kit secret, or a recovery credential from your server owner"
+        }
+        Key::RecoverSecretPlaceholder => "Secret or credential",
+        Key::RecoverPasswordLabel => "New password",
+        Key::RecoverSubmit => "Recover account",
+        Key::Recovering => "Recovering…",
+        Key::RecoverSecretRequired => "Enter your recovery kit secret or recovery credential.",
+        Key::RecoverFailed => "Recovery failed.",
+        Key::ServerBusyRetrying => "Server busy, retrying…",
+        Key::ErrorAuthBusy => "The server is busy right now. Try again in a moment.",
+        Key::ErrorBanned => "Your account has been suspended.",
+        Key::ErrorBannedAppeal => "To appeal, contact the server owner: {contact}",
+        Key::ErrorAccountLocked => {
+            "Your account is temporarily locked after too many failed sign-in attempts. Try again later."
+        }
+        Key::ErrorRecoveryLocked => {
+            "Account recovery is temporarily locked after too many failed attempts. Try again later."
+        }
+        Key::ErrorTooManyAttempts => "Too many failed attempts. Try again later.",
+        Key::ErrorRegistrationQueueFull => {
+            "This server is not accepting new applications right now. Try again later."
+        }
+        Key::ErrorRegistrationRateLimited => {
+            "Too many accounts have been created from this network. Try again later."
+        }
+        Key::ErrorRegistrationFailed => "Registration failed. Please try again.",
+        Key::ErrorRegistrationPaused => {
+            "This server isn't taking new members right now. Try again later."
+        }
+        Key::ErrorRegisteredSignInFailed => {
+            "Your account was created, but signing in failed. Sign in to continue."
+        }
+        Key::ErrorRecoveredSignInFailed => {
+            "Your new password is set, but signing in failed. Sign in with the new password."
+        }
+        Key::ErrorRegisterUnconfirmed => {
+            "The server's answer did not arrive, so it is not sure that your account was created. Try signing in. If that fails, register again."
+        }
+        Key::ErrorRecoverUnconfirmed => {
+            "The server's answer did not arrive, so it is not sure that your new password is set. Try signing in with it. If that fails, recover again."
+        }
         Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
         Key::MembersHeading => "MEMBERS",
         Key::MembersRoleGroup => "{role} \u{2014} {count}",
@@ -2191,6 +2697,17 @@ fn english(key: Key) -> &'static str {
         Key::AppearanceZoomReset => "Reset",
         Key::AppearanceDensity => "Chat density",
         Key::AppearanceDensityDesc => "Log puts the time, name and message on one line",
+        Key::AppearanceTime => "Date & time",
+        Key::AppearanceClock => "Time format",
+        Key::AppearanceClockDesc => "Choose 12-hour or 24-hour clocks for timestamps",
+        Key::AppearanceClock12 => "12-hour",
+        Key::AppearanceClock24 => "24-hour",
+        Key::AppearanceDate => "Date format",
+        Key::AppearanceDateDesc => "Auto follows your region",
+        Key::AppearanceDateMdy => "MM/DD/YYYY",
+        Key::AppearanceDateDmy => "DD/MM/YYYY",
+        Key::AppearanceDateYmd => "YYYY-MM-DD",
+        Key::AppearanceAuto => "Auto",
         Key::AppearanceCosy => "Cosy",
         Key::AppearanceCompact => "Compact",
         Key::AppearanceLog => "Log",
@@ -2464,6 +2981,14 @@ fn english(key: Key) -> &'static str {
         Key::SettingsDesktopNotificationsDesc => {
             "A popup for messages and mentions while the app is not in front"
         }
+        Key::SettingsPermission => "System notification permission",
+        Key::SettingsPermissionAllowed => "Allowed",
+        Key::SettingsPermissionBlocked => "Blocked",
+        Key::SettingsPermissionBlockedDesc => "Allow OwnCord in your system settings.",
+        Key::SettingsPermissionAllow => "Allow notifications",
+        Key::SettingsDesktopNotificationsBlocked => {
+            "Blocked by your system. Allow notifications above."
+        }
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
         Key::SettingsFlashTaskbar => "Flash taskbar",
@@ -2676,7 +3201,6 @@ fn english(key: Key) -> &'static str {
         Key::SettingsOutputVolume => "Output volume",
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
-        Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
         Key::KeybindsNavigation => "Navigation",
         Key::KeybindsMessages => "Messages",
         Key::KeybindsQuickSwitcher => "Quick switcher",
@@ -2693,6 +3217,45 @@ fn english(key: Key) -> &'static str {
         Key::Undeafen => "Undeafen",
         Key::MutedByModerator => "You were muted by a moderator",
         Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::MicSensitivityHeading => "Input sensitivity",
+        Key::MicSensitivity => "Sensitivity",
+        Key::MicSensitivityDesc => "Automatic learns your room, Manual uses the handle",
+        Key::MicAutomatic => "Automatic",
+        Key::MicManual => "Manual",
+        Key::MicDecibels => "{db} dB",
+        Key::MicDecibelsUnknown => "\u{2013} dB",
+        Key::MicLevelMuted => "Your microphone is muted in the call. Unmute to see its level.",
+        Key::MicLevelNone => "No sound from this microphone.",
+        Key::MicProcessingHeading => "Microphone processing",
+        Key::MicNoise => "Noise suppression",
+        Key::MicNoiseDesc => {
+            "Strong also removes keyboard, pets and other sounds that are not speech"
+        }
+        Key::MicNoiseNormal => "Normal",
+        Key::MicNoiseStrong => "Strong",
+        Key::MicEcho => "Echo cancellation",
+        Key::MicEchoDesc => "Reduce echo from speakers feeding back into microphone",
+        Key::MicAutoGain => "Automatic gain control",
+        Key::MicAutoGainDesc => "Automatically adjust microphone volume",
+        Key::VolumeReset => "Reset to 100%",
+        Key::VolumeMuteForMe => "Mute for me",
+        Key::ParticipantMutedForYou => "Muted for you",
+        Key::VoicePasswordTitle => "Password required",
+        Key::VoicePasswordHelp => "{channel} is protected by a password. Enter it to join.",
+        Key::VoicePasswordField => "Password",
+        Key::VoicePasswordJoin => "Join",
+        Key::VoicePasswordWrong => "Wrong password",
+        Key::VoicePasswordTooMany => "Too many tries, wait a minute",
+        Key::VoiceChannelUnnamed => "another voice channel",
+        Key::VoiceJoinNoAnswer => "Could not join voice: the server did not answer. Try again.",
+        Key::CallPingQuality => "Ping {ms} ms. Quality: {quality}",
+        Key::QualityGood => "Good",
+        Key::QualityFair => "Fair",
+        Key::QualityPoor => "Poor",
+        Key::QualityBad => "Bad",
+        Key::ParticipantMutedByModerator => "Muted by a moderator",
+        Key::ParticipantDeafenedByModerator => "Deafened by a moderator",
+        Key::ParticipantDeafened => "Deafened",
         Key::VoiceConnected => "Voice connected",
         Key::VoiceConnecting => "Connecting\u{2026}",
         Key::VoiceSecuring => "Securing\u{2026}",
@@ -2703,6 +3266,22 @@ fn english(key: Key) -> &'static str {
             "Couldn't secure the voice call \u{2014} no encryption key arrived. Try joining again."
         }
         Key::VoiceDisconnected => "Voice connection lost \u{2014} disconnected",
+        Key::VoiceChannelFull => "That voice channel is full",
+        Key::VoiceJoinForbidden => "You don't have permission to join that voice channel",
+        Key::VoiceJoinRefused => "Could not join voice. Try again.",
+        Key::VoiceKicked => "You were disconnected from voice",
+        Key::VoiceElsewhere => "Your call goes on on another device",
+        Key::VoiceMovedAfk => "Moved to {channel} because you were idle",
+        Key::VoiceMovedBy => "{name} moved you to {channel}",
+        Key::VoiceMoved => "You were moved to {channel}",
+        Key::VoiceAfkUnnamed => "the AFK channel",
+        Key::VoiceInputSwitched => "Audio device disconnected \u{2014} switched to default",
+        Key::VoiceOutputSwitched => "Audio output device disconnected \u{2014} switched to default",
+        Key::VoiceNoInput => "No audio input device available",
+        Key::VoiceNoOutput => "No audio output device available",
+        Key::VoiceInputFailed => "The microphone could not be opened",
+        Key::VoiceOutputFailed => "The audio output could not be opened",
+        Key::VoiceMicNotSent => "Your microphone could not be sent to the call. Trying again.",
         Key::VoiceSecured => "Secured",
         Key::VoiceSecuredTooltip => "End-to-end encrypted",
         Key::VoicePing => "{ms} ms",
@@ -2811,6 +3390,35 @@ fn english(key: Key) -> &'static str {
         Key::ServersHeading => "Servers",
         Key::ServersEmpty => "No saved servers yet — add one below.",
         Key::ServersAdd => "Add Server",
+        Key::BackToServer => "Back to {server}",
+        Key::AddMenu => "Add or join a server",
+        Key::AddMenuAdd => "Add a server",
+        Key::AddMenuJoin => "Join with an invite link",
+        Key::JoinLabel => "Paste an invite link or code",
+        Key::JoinPlaceholder => "owncord://invite/…",
+        Key::JoinContinue => "Continue",
+        Key::JoinInvalid => "That isn't a valid invite link.",
+        Key::InviteJoin => "Join with an invite",
+        Key::InviteJoinServer => "Join {server}",
+        Key::InviteAlreadyIn => "You're already in this server",
+        Key::ErrorTotpExpired => {
+            "This sign-in took too long or had too many wrong codes. Sign in again."
+        }
+        Key::RecoveryCodesNone => {
+            "That was your last recovery code for {server}. Make new ones in Settings > Account."
+        }
+        Key::RecoveryCodesLeft => {
+            "Recovery codes left for {server}: {count}. Make new ones in Settings > Account."
+        }
+        Key::PasswordNotSaved => {
+            "Your password for {server} could not be saved on this PC. You will need it at the next sign-in."
+        }
+        Key::ServerLastUser => "{user} \u{b7} {when}",
+        Key::ServerNever => "Never",
+        Key::ServerNotifications => "Notification settings",
+        Key::ServerMarkRead => "Mark as read",
+        Key::ServerCopyAddress => "Copy server address",
+        Key::ServerRemoveAsk => "Remove server…",
         Key::ImportTitle => "Bring over your servers?",
         Key::ImportFound => "We found the OwnCord app on this PC with {count} servers.",
         Key::ImportFoundOne => "We found the OwnCord app on this PC with 1 server.",
@@ -2901,6 +3509,8 @@ fn english(key: Key) -> &'static str {
         Key::SendFailUnconfirmed => "Connection problem: delivery not confirmed",
         Key::SendFailRecovered => "Kept from last time: retry when you're ready",
         Key::SendFailExpired => "Too old to send again: copy the text to a new message",
+        Key::UploadFailed => "Upload failed",
+        Key::UploadCancelled => "Upload cancelled",
         Key::SendRetry => "Retry",
         Key::TagWebhook => "BOT",
         Key::TagWebhookTitle => "Posted by a webhook",
@@ -3127,6 +3737,43 @@ fn english(key: Key) -> &'static str {
             "{name} can no longer message you on this server, and this request is removed. They are not told now, but if they message you again they will see it wasn't sent. You can unblock them later."
         }
         Key::RequestBlockConfirm => "Block",
+        Key::AttachFile => "Attach file",
+        Key::AttachUnavailable => "File uploads not available",
+        Key::AttachServerDisabled => "Uploads are disabled on this server",
+        Key::AttachNotAllowed => "You can't attach files in this channel",
+        Key::AttachRemove => "Remove attachment {filename}",
+        Key::AttachMarkSpoiler => "Mark as spoiler",
+        Key::AttachDismiss => "Dismiss",
+        Key::AttachRemoveFile => "Remove",
+        Key::ComposerWithFiles => "Add a message (Enter sends when uploads finish)",
+        Key::DropToUpload => "Drop to upload to {target}",
+        Key::DropLimits => "Up to {max} files, {limit} MB each on this server",
+        Key::UploadTooLarge => "File too large: {filename} exceeds {limit} MB limit",
+        Key::UploadTypeBlocked => {
+            "{filename} can't be uploaded: this server doesn't allow .{ext} files"
+        }
+        Key::UploadTypeNotAccepted => {
+            "{filename} can't be uploaded: this server only accepts certain file types"
+        }
+        Key::UploadTooMany => "You can attach at most {max} files to a message",
+        Key::UploadFailedDetail => "Upload failed: {detail}",
+        Key::UploadNotAttached => {
+            "Some files weren't sent \u{2014} send again to attach them, or remove them"
+        }
+        Key::UploadQuotaFull => "Your storage is full \u{2014} delete files or ask a server admin.",
+        Key::UploadLowDisk => "The server is low on disk space \u{2014} try again later.",
+        Key::UploadNotStored => "The server could not store that. Try again.",
+        Key::UploadTimedOut => {
+            "The upload took too long for this connection. Try a smaller file or a faster network."
+        }
+        Key::UploadServerUnavailable => "The server is temporarily unavailable. Try again.",
+        Key::UploadSessionExpired => "Your session has expired \u{2014} sign in again.",
+        Key::UploadNoConnection => "Connection problem",
+        Key::UploadUnreadable => "The file could not be read.",
+        Key::UploadCancel => "Cancel upload",
+        Key::UploadRetry => "Retry",
+        Key::UploadingOne => "Uploading 1 file",
+        Key::UploadingMany => "Uploading {count} files",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
@@ -3136,6 +3783,16 @@ fn english(key: Key) -> &'static str {
 pub struct Text {
     key: Key,
     args: Vec<(&'static str, SharedString)>,
+}
+
+/// How long a server keeps messages: `0` days is until they are deleted.
+#[must_use]
+pub fn retention_text(days: u32) -> Text {
+    match days {
+        0 => Text::new(Key::RetentionKept),
+        1 => Text::new(Key::RetentionDay),
+        n => Text::new(Key::RetentionDays).arg("days", n.to_string()),
+    }
 }
 
 /// A time label in words ("Today at 14:34").

@@ -575,6 +575,25 @@ the engine's, as it needs state.
   decision, `docs/design.md` UI-11), behind one constant
   (`UNBUILT_BUTTONS`). The panel redraws only when what it shows changes;
   the timer ticks it once a second.
+- Narrow layout (UI-10): below 900 px the panel's place is a strip in the
+  bottom bar: a dot in the phase's colour, the channel, the lock, the timer
+  and leave. The phase in words is its tooltip.
+- People's icons (UI-56): the tree's rows carry one mark each, deafened
+  before muted, red when a moderator did it.
+- Ping (UI-58, `views/ping.rs`): its own view, so a measurement redraws only
+  the bars. Quality is the worse of the round trip (100, 200, 400 ms) and the
+  packet loss (1, 5, 10 %), as the current client.
+- Password (UI-59, `views/voice_password.rs`): a refused join with the
+  server's password codes opens the dialog instead of a message; Join sends
+  the join again with the password, which is not kept anywhere. A join for
+  another channel closes it.
+- Volume menu (UI-57, `views/volume_menu.rs`, D-394): the slider and the mute
+  go through `ChatActions` to the client, which saves them per server and
+  tells the engine at once.
+- Microphone settings (UI-60, `feat-settings` `microphone.rs`, D-391,
+  D-392): the page holds a `MicMeter` while it shows.
+- Notices (D-393, `owncord-app` `voice_notices.rs`): refused joins, ended and
+  moved calls and device trouble as toasts, with the current client's words.
 - User bar (UI-14): mic and deafen follow the current client's
   `VoiceCallbacks.ts`: deafening mutes too, undeafening unmutes unless the
   user had muted before, unmuting while deafened undeafens, and at most

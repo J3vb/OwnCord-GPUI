@@ -64,6 +64,27 @@ pub struct VoiceParticipant {
     pub name: Arc<str>,
     /// Speaking now (the speaking ring).
     pub speaking: bool,
+    /// Muted or deafened; `None` for neither.
+    pub silence: Option<Silence>,
+}
+
+/// A participant's mute or deafen as their row shows it (UI-56): one icon,
+/// a deafen before a mute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Silence {
+    /// The deafen icon, not the mute one.
+    pub deafened: bool,
+    /// What a moderator did: the icon is red and says so.
+    pub by_moderator: Option<ModeratorAct>,
+}
+
+/// What a moderator took from a participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeratorAct {
+    /// Their microphone.
+    Muted,
+    /// Their hearing too.
+    Deafened,
 }
 
 /// The channel tree of one session.
@@ -239,6 +260,12 @@ impl ChannelTree {
         self.voice.get(&channel).map_or(&[], |v| v)
     }
 
+    /// The name of `user` as the tree lists them in voice.
+    pub fn participant_name(&self, user: UserId) -> Option<&Arc<str>> {
+        let mut everyone = self.voice.values().flat_map(|v| v.iter());
+        everyone.find(|p| p.user == user).map(|p| &p.name)
+    }
+
     /// Everyone in a voice channel (the member list's speaker).
     pub fn voice_users(&self) -> std::collections::HashSet<UserId> {
         self.voice
@@ -347,6 +374,7 @@ mod tests {
             position: pos,
             topic: None,
             can_send: None,
+            can_attach: None,
             can_bypass_slow_mode: None,
             slow_mode: 0,
             text_chat: None,
@@ -436,7 +464,8 @@ mod tests {
             vec![VoiceParticipant {
                 user: UserId::new(3).unwrap(),
                 name: Arc::from("Mira"),
-                speaking: false
+                speaking: false,
+                silence: None,
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);

@@ -477,6 +477,12 @@ impl DomainState {
         self.read_sync()
     }
 
+    /// Marks every channel of the server as read; DMs keep their counters.
+    pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
+        let read = &mut self.read;
+        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+    }
+
     /// Reads each conversation being read up to the newest row its window
     /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
@@ -1118,6 +1124,12 @@ impl DomainState {
         }
     }
 
+    /// Drops every window with its rows: another server is on screen. The
+    /// view dropped them too, so there is nothing to tell it.
+    pub fn close_windows(&mut self) {
+        self.windows.clear();
+    }
+
     /// Marks a window stale (it lost its subscription) and trims the recent
     /// cache. Returns the deltas.
     pub fn mark_stale(&mut self, w: WindowKey, visible: &[WindowKey]) -> Vec<DeltaKind> {
@@ -1746,6 +1758,7 @@ impl DomainState {
             content,
             rich,
             reply,
+            files,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1778,7 +1791,11 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: Default::default(),
+            attachments: files
+                .iter()
+                .filter(|f| !ok.skipped_attachment_ids.contains(&f.id))
+                .cloned()
+                .collect(),
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),

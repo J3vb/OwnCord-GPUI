@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::{SettingsActions, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, StepHeard};
 use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
@@ -21,7 +21,7 @@ use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
-    SettingsStore,
+    SettingsStore, platform,
 };
 use owncord_ui::import_card::{ImportDone, ImportServer};
 
@@ -50,6 +50,10 @@ impl SettingsActions for ClientSettings {
         let client = self.0.clone();
         cx.background_executor()
             .spawn(async move { client.audio_devices() })
+    }
+
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        Some(Box::new(self.0.watch_microphone()))
     }
 
     fn reset_external_content(&self, cx: &mut App) {
@@ -122,6 +126,15 @@ impl SettingsActions for ClientSettings {
     ) -> Task<Result<(), PrivacyError>> {
         let client = self.0.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>> {
+        cx.background_executor()
+            .spawn(async { platform::notifications_allowed() })
+    }
+
+    fn open_notification_settings(&self, cx: &mut App) {
+        cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {

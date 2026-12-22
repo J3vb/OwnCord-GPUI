@@ -31,7 +31,8 @@ pub use clock::ManualClock;
 pub use mem::{MemConnector, MemFrame, MemServerEnd};
 pub use owncord_transport::test_support::pending_cert;
 pub use server::{
-    AROUND_PAGE, FakeSearch, FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, VirtualDevice,
+    AROUND_PAGE, FakeSearch, FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, UploadFault,
+    VirtualDevice,
 };
 pub use shape::Shapes;
 

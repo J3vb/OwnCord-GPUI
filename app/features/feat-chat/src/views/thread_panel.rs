@@ -32,6 +32,7 @@ use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
+use super::upload_tray::{FileSend, Pane, UploadTray};
 use crate::ChatActions;
 
 /// The panel's width.
@@ -53,6 +54,8 @@ pub struct ThreadPanel {
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
     own_typing: OwnTyping,
+    /// Its box with its files (UI-23).
+    tray: Entity<UploadTray>,
     posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
@@ -76,11 +79,12 @@ impl ThreadPanel {
             cx,
         );
         let m = models.read(cx);
-        let (navigator, threads, members, tree) = (
+        let (navigator, threads, members, tree, times) = (
             m.navigator.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -103,9 +107,18 @@ impl ThreadPanel {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
             }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            cx.new(|cx| UploadTray::new(models, composer, Pane::Thread, window, cx))
+        };
         Self {
             models,
+            tray,
             chat,
             shell,
             composer,
@@ -126,6 +139,11 @@ impl ThreadPanel {
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
+    }
+
+    /// The thread's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -160,7 +178,8 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed.
+    /// Measures the rows again when a name they may show changed, or how
+    /// times are written.
     fn names_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
@@ -182,6 +201,7 @@ impl ThreadPanel {
         drafts.update(cx, |d, _| d.set(key, text.into()));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
@@ -268,6 +288,7 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        media.extend(crate::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -276,12 +297,12 @@ impl ThreadPanel {
             _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| {
-            d.take(DraftKey {
-                session,
-                channel: thread,
-            })
-        });
+        let key = DraftKey {
+            session,
+            channel: thread,
+        };
+        let draft = drafts.update(cx, |d, _| d.take(key));
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         if !draft.text.is_empty() {
             self.composer.insert(&draft.text, window, cx);
             self.own_typing.put(&draft.text);
@@ -308,11 +329,9 @@ impl ThreadPanel {
         let Some(row) = self.row(cx) else {
             return;
         };
-        self.composer.set_placeholder(
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string()),
-            window,
-            cx,
-        );
+        let text = Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string());
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text to the thread (Enter).
@@ -327,12 +346,22 @@ impl ThreadPanel {
         if self.posting.locked() {
             return;
         }
-        let (session, thread) = (open.session, open.thread);
         let text = self.composer.value(cx).to_string();
-        if text.trim().is_empty() || message_too_long(&text) {
+        let (session, thread) = (open.session, open.thread);
+        if message_too_long(&text) {
             return;
         }
-        if self.chat.send_message(session, thread, text, cx).is_ok() {
+        let files = self
+            .tray
+            .update(cx, |t, cx| t.send(&text, None, window, cx));
+        let sent = match files {
+            FileSend::Sent => true,
+            FileSend::NoFiles if !text.trim().is_empty() => {
+                self.chat.send_message(session, thread, text, cx).is_ok()
+            }
+            FileSend::NoFiles | FileSend::Kept => false,
+        };
+        if sent {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.chat
@@ -475,6 +504,7 @@ impl Render for ThreadPanel {
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
+            .relative()
             .w(px(PANEL_WIDTH))
             .h_full()
             .flex_none()
@@ -517,8 +547,9 @@ impl Render for ThreadPanel {
                     .px(t.space.s3)
                     .pb(t.space.s3)
                     .children(self.posting.line(&self.composer, cx))
-                    .child(self.composer.render("thread-composer".into())),
+                    .child(self.tray.clone()),
             )
+            .child(self.tray.read(cx).zone())
             .into_any_element()
     }
 }

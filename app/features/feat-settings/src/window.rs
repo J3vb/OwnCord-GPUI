@@ -26,7 +26,7 @@ use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
-    TextField, Theme, ThemeTokens, UserText,
+    TextField, Theme, ThemeTokens, UserText, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -36,6 +36,7 @@ use crate::actions::{CloseSettings, FindSetting, FocusNext, FocusPrev, SETTINGS_
 use crate::advanced::AdvancedState;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
+use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -162,6 +163,9 @@ pub struct SettingsWindow {
     banner_focus: Vec<FocusHandle>,
     /// The nav's Edit profile link.
     edit_profile_focus: FocusHandle,
+    /// The microphone part of Voice & video; there only while that page
+    /// shows, as it keeps the microphone open.
+    microphone: Option<Entity<MicrophoneSettings>>,
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -236,6 +240,7 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                this.follow_microphone(cx);
                 let shown = this.shown_tab(cx);
                 if this.scrolled != shown {
                     this.scrolled = shown;
@@ -363,6 +368,7 @@ impl SettingsWindow {
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
+            microphone: None,
             advanced: AdvancedState::default(),
             scroll,
             scrolled: None,
@@ -378,6 +384,7 @@ impl SettingsWindow {
             this.was_open = true;
             this.opened(window, cx);
             this.sync_pages(window, cx);
+            this.follow_microphone(cx);
         }
         this
     }
@@ -415,6 +422,16 @@ impl SettingsWindow {
         self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
+        }
+    }
+
+    /// Starts and stops the microphone part with its page.
+    fn follow_microphone(&mut self, cx: &mut Context<Self>) {
+        if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
+            self.microphone = None;
+        } else if self.microphone.is_none() {
+            let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+            self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
         }
     }
 
@@ -1233,6 +1250,27 @@ impl SettingsWindow {
         let note = Text::new(Key::StatusShowMeAsNote).resolve();
         let row = row(Key::StatusShowMeAs, Some(note), picker, cx);
         Some(section(Key::StatusHeading, [row], cx))
+    }
+
+    /// How long the server on screen keeps messages; `None` until it said
+    /// so.
+    fn retention_section(&self, cx: &App) -> Option<AnyElement> {
+        let days = self
+            .models
+            .read(cx)
+            .servers
+            .read(cx)
+            .active()?
+            .retention_days?;
+        let t = *Theme::of(cx);
+        let note = div()
+            .debug_selector(|| "settings-retention".into())
+            .py(px(10.))
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_muted)
+            .child(marked(retention_text(days).resolve(), cx))
+            .into_any_element();
+        Some(section(Key::RetentionHeading, [note], cx))
     }
 
     fn device_picker(&self, kind: DeviceKind, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2253,13 +2291,16 @@ impl SettingsWindow {
                 let mut account = self.account.update(cx, |a, cx| a.sections(cx));
                 // Deleting the account stays last.
                 let end = account.len().saturating_sub(1);
-                account.splice(end..end, self.status_section(cx));
+                let extra = self
+                    .status_section(cx)
+                    .into_iter()
+                    .chain(self.retention_section(cx));
+                account.splice(end..end, extra);
                 page.extend(account);
                 page
             }
             SettingsTab::Appearance => appearance::page(self, window, cx),
             SettingsTab::VoiceVideo => {
-                let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
                 let output = self.device_picker(DeviceKind::AudioOutput, cx);
                 let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
@@ -2269,15 +2310,18 @@ impl SettingsWindow {
                     section(
                         Key::SettingsDevices,
                         [
-                            row(Key::SettingsInputDevice, note.clone(), input, cx),
+                            row(Key::SettingsInputDevice, None, input, cx),
                             row(Key::SettingsInputVolume, None, input_volume, cx),
-                            row(Key::SettingsOutputDevice, note, output, cx),
+                            row(Key::SettingsOutputDevice, None, output, cx),
                             row(Key::SettingsOutputVolume, None, output_volume, cx),
                         ],
                         cx,
                     )
                     .into_any_element(),
                 ]
+                .into_iter()
+                .chain(self.microphone.clone().map(IntoElement::into_any_element))
+                .collect()
             }
             SettingsTab::About => {
                 let t = *Theme::of(cx);
@@ -2362,7 +2406,8 @@ impl Render for SettingsWindow {
         let mut page = self.page(tab, window, cx);
         // The sample chat stays in sight while the page scrolls, where there
         // is room for both.
-        let mut pinned = (tab == SettingsTab::Appearance).then(|| appearance::preview(window, cx));
+        let mut pinned = (tab == SettingsTab::Appearance)
+            .then(|| appearance::preview(self.models.read(cx), window, cx));
         if h < PIN_PREVIEW_MIN {
             page.splice(0..0, pinned.take());
         }

@@ -22,8 +22,7 @@ use owncord_ui::{
     link_to_open, time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, time_label,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, now_unix,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -221,15 +220,16 @@ fn row(
 ) -> AnyElement {
     let today = ctx.today.get();
     let look = ctx.look.get();
+    let times = ctx.models.read(cx).times.read(cx);
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, today)),
-        (false, Some(local)) => clock(local).into(),
+        (true, Some(local)) => time_text(times.time_label(local, today)),
+        (false, Some(local)) => times.clock(local).into(),
         (_, None) => SharedString::default(),
     };
     let day = r
         .local_time
         .filter(|_| r.starts_day)
-        .map(|local| day_text(day_label(local.date(), today)));
+        .map(|local| day_text(times.day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
         // The pins panel is the main channel's; a DM popup's row has no link.
         let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
@@ -243,7 +243,9 @@ fn row(
     }
     // Beside the name instead of after it: the clock time alone.
     let time = match r.local_time {
-        Some(local) if r.starts_group && look != RowLook::Cosy => clock(local).into(),
+        Some(local) if r.starts_group && look != RowLook::Cosy => {
+            ctx.models.read(cx).times.read(cx).clock(local).into()
+        }
         _ => time,
     };
     let key = r.row.key;
@@ -254,6 +256,7 @@ fn row(
         let resolve = ChatResolve {
             index: &index,
             tz: ctx.models.read(cx).tz(),
+            times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
         };
         let view = RichTextView::new(
@@ -307,9 +310,15 @@ fn row(
             key,
         )
     };
-    let pictures =
-        super::pictures::blocks(ctx.session, ix, &r.row.attachments, &opener, window, cx);
-    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
+    // The files of a message still on its way show their upload instead.
+    let uploads = super::upload_strip::strip(&r.row, ix, ctx.session, cx);
+    let stored = if uploads.is_some() {
+        Arc::default()
+    } else {
+        Arc::clone(&r.row.attachments)
+    };
+    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, window, cx);
+    let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
@@ -336,7 +345,8 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
-    let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
+    let failed =
+        super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
     let body = div()
         .flex()
         .flex_col()
@@ -344,6 +354,7 @@ fn row(
         .child(body)
         .when_some(pictures, ParentElement::child)
         .when_some(files, ParentElement::child)
+        .when_some(uploads, ParentElement::child)
         .when_some(links, ParentElement::child)
         .when_some(
             super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
@@ -390,7 +401,12 @@ fn row(
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
-                    full_date_time(local).into(),
+                    ctx.models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .full_date_time(local)
+                        .into(),
                 )
             }),
         );
@@ -427,8 +443,11 @@ fn on_action(
                     .update(cx, |shell, cx| shell.select_channel(channel, cx)),
             );
         }
-        // Profiles and invites are screens of later lanes.
-        RichAction::User(_) | RichAction::Invite { .. } => {}
+        RichAction::Invite(invite) => {
+            ViewModels::open_invite(&ctx.models, invite, cx);
+        }
+        // Profiles are a screen of a later lane.
+        RichAction::User(_) => {}
     }
 }
 
@@ -640,6 +659,7 @@ pub fn main_pane(
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
@@ -696,9 +716,10 @@ pub fn main_pane(
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
                 .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.composer.render("composer".into()))
+                .child(shell.tray.clone())
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
+        .child(shell.tray.read(cx).zone())
 }
 
 #[cfg(test)]

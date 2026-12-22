@@ -53,7 +53,8 @@ pub use identity_pins::{
 };
 pub use import_state::ImportStateFile;
 pub use layout::{
-    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, ServerLayout,
+    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, MAX_LAYOUT_TABS,
+    MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
 };
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use notify_choices::{
