@@ -20,8 +20,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId, UserId,
-    WindowKey,
+    Byline, Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId,
+    UserId, WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -117,7 +117,12 @@ fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
     }
     match (prev.ms, row.ms) {
         (Some(a), Some(b)) => {
-            prev.row.author == row.row.author && b.saturating_sub(a) < GROUP_THRESHOLD_MS
+            // Webhook posts and imported messages of different names can
+            // share an account.
+            prev.row.author == row.row.author
+                && prev.row.byline == row.row.byline
+                && (row.row.byline == Byline::Member || prev.row.author_name == row.row.author_name)
+                && b.saturating_sub(a) < GROUP_THRESHOLD_MS
         }
         _ => false,
     }

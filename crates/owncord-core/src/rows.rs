@@ -112,6 +112,8 @@ pub enum FailReason {
     /// The server refused it with this code (`None`: a code this build does
     /// not know).
     Refused(Option<WsErrorCode>),
+    /// Left from the last run of the app: never sent again by itself.
+    Recovered,
     /// The id is older than the retry window: it is never re-minted, so the
     /// text can only be copied or discarded.
     Expired,

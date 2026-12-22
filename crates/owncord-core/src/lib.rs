@@ -53,7 +53,7 @@ pub use dm_requests::{
 };
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
-pub use outbox::{Outbox, OutboxError, ReplyTo};
+pub use outbox::{Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
