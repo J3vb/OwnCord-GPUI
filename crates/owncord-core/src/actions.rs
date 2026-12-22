@@ -107,7 +107,9 @@ pub struct Affordances {
     pub create_thread: bool,
 }
 
-/// The actions `row` offers `me`. `channel` is `None` for a DM, which
+/// The actions `row` offers `me`. `channel` is the row's channel, or for a
+/// thread's row the thread's parent, whose verdicts hold in the thread (a
+/// thread has none of its own); `None` for a DM, which
 /// carries no verdicts: a participant may react and pin, and deletes only
 /// their own messages.
 pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
@@ -131,7 +133,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
-            edit: own,
+            edit: own && allowed(c.can_send),
             delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
@@ -476,7 +478,10 @@ mod tests {
         voice.kind = ChannelKind::Voice;
         assert!(!affordances(&theirs, Some(&voice), me).create_thread);
         let own = affordances(&row(1, ""), Some(&channel(Some(false))), me);
-        assert!(own.edit && own.delete && !own.react && !own.pin);
+        assert!(!own.edit, "no edit where the viewer may not post");
+        assert!(own.delete && !own.react && !own.pin);
+        let open = affordances(&row(1, ""), Some(&channel(None)), me);
+        assert!(open.edit && open.delete);
         let dm = affordances(&theirs, None, me);
         assert!(dm.react && dm.pin && !dm.delete && !dm.edit && !dm.create_thread);
         let server_row = affordances(&row(1, r#","kind":"group_rename""#), None, me);

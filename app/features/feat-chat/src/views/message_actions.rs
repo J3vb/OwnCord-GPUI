@@ -70,8 +70,15 @@ impl ServerShell {
         let Some(me) = m.servers.read(cx).user(open.session) else {
             return Affordances::default();
         };
-        let channel = m.tree.read(cx).channel(row.channel).cloned();
+        // A thread has no verdicts of its own: its parent's hold in it.
+        let threads = m.threads.read(cx);
+        let authority = threads
+            .get(open.session, row.channel)
+            .map_or(row.channel, |t| t.parent);
+        let channel = m.tree.read(cx).channel(authority).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
+        // Only a DM lets everyone pin; a channel nobody knows does not.
+        gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(open.session, row.channel);
         // Replies and edits are written in the main pane.
         let main = row.channel == open.channel;
         gates.reply &= main;

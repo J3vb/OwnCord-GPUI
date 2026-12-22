@@ -3068,6 +3068,63 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     assert!(menu.is_empty(), "no menu on other server rows");
 }
 
+/// A message in a thread follows the parent channel's verdicts: Pin and
+/// Delete of another's message as the parent allows them, never the rules
+/// of a DM. Edit goes where the viewer may not post.
+#[gpui::test]
+fn thread_messages_follow_the_parent_channels_rules(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    let theirs = |vcx: &mut VisualTestContext, channel: i64| {
+        let me = vcx.update(|_, cx| models.read(cx).servers.read(cx).user(session()));
+        let rows = fixtures::messages(channel, 12);
+        let row = rows.iter().find(|r| Some(r.author) != me).unwrap();
+        vcx.read_entity(&shell, |s, cx| s.affordances_for(row, cx))
+    };
+    let set = |vcx: &mut VisualTestContext, rev: u64, pin: bool, delete: bool| {
+        let channels = fixtures::channels()
+            .iter()
+            .map(|c| {
+                let mut c = (**c).clone();
+                (c.can_pin, c.can_delete_others) = (Some(pin), Some(delete));
+                c.can_send = Some(false);
+                Arc::new(c)
+            })
+            .collect();
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(
+                        session(),
+                        Rev(rev),
+                        vec![DeltaKind::ChannelTreeChanged { channels }],
+                    ),
+                    cx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+    };
+    set(&mut vcx, 3, false, true);
+    let moderator = theirs(&mut vcx, 50);
+    assert!(moderator.delete && !moderator.pin);
+    set(&mut vcx, 4, false, false);
+    let member = theirs(&mut vcx, 50);
+    assert!(!member.delete && !member.pin && !member.create_thread);
+    // A thread this client does not know offers no moderation either.
+    let unknown = theirs(&mut vcx, 51);
+    assert!(!unknown.delete && !unknown.pin);
+
+    let own = vcx.update(|_, cx| {
+        let me = models.read(cx).servers.read(cx).user(session());
+        let rows = fixtures::messages(fixtures::GENERAL, 12);
+        rows.iter().find(|r| Some(r.author) == me).cloned().unwrap()
+    });
+    let own = vcx.read_entity(&shell, |s, cx| s.affordances_for(&own, cx));
+    assert!(!own.edit && own.delete, "no edit where posting is refused");
+}
+
 fn msg(n: i64) -> MessageId {
     MessageId::new(n).unwrap()
 }

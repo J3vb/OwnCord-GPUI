@@ -25,7 +25,8 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, Mentions, MessageKey, MessageRow, ReplyRef, RowState,
+    UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -276,7 +277,12 @@ impl RecentChange {
 /// Applies `chat_edited` to a row.
 fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.set_content(&e.content);
-    row.mentions.users = e.mentions.as_slice().into();
+    row.mentions = Mentions {
+        everyone: e.mentions_everyone,
+        here: e.mentions_here,
+        users: e.mentions.as_slice().into(),
+        roles: e.mention_roles.as_slice().into(),
+    };
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
         row.attachments = list.as_slice().into();
@@ -2011,6 +2017,36 @@ mod tests {
             s.apply_chat_edited(&e).as_slice(),
             [DeltaKind::MessageReplaced { .. }]
         ));
+    }
+
+    #[test]
+    fn an_edit_replaces_every_mention_the_message_had() {
+        let mut s = state();
+        s.apply_chat_message(&msg(10, 5, 2, "a", None), Rev(1));
+        let edit = |body: serde_json::Value| -> ChatEdited {
+            let mut e = serde_json::json!({"message_id": 10, "channel_id": 5, "content": "b"});
+            for (k, v) in body.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            serde_json::from_value(e).unwrap()
+        };
+        let mentions = |d: &[DeltaKind]| match d {
+            [DeltaKind::MessageReplaced { row, .. }] => row.mentions.clone(),
+            other => panic!("{other:?}"),
+        };
+        let d = s.apply_chat_edited(&edit(serde_json::json!({
+            "mentions": [3], "mention_roles": [4],
+            "mentions_everyone": true, "mentions_here": true
+        })));
+        let m = mentions(&d);
+        assert!(m.everyone && m.here);
+        assert_eq!((m.users.len(), m.roles.len()), (1, 1));
+        // The next edit takes them all out again.
+        let d = s.apply_chat_edited(&edit(serde_json::json!({
+            "mentions": [], "mention_roles": [],
+            "mentions_everyone": false, "mentions_here": false
+        })));
+        assert_eq!(mentions(&d), Mentions::default());
     }
 
     #[test]
