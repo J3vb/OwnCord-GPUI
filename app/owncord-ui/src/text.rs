@@ -570,6 +570,32 @@ pub enum Key {
     /// "Load external content from {host}" (an item from another site that
     /// has not loaded, UI-21).
     ExternalLoad,
+    /// "Zoom in" (image viewer, UI-22).
+    ViewerZoomIn,
+    /// "Zoom out".
+    ViewerZoomOut,
+    /// "{percent}%": the viewer's zoom.
+    ViewerZoom,
+    /// "Fit to window".
+    ViewerFit,
+    /// "Copy image".
+    ViewerCopy,
+    /// "Copy link": the viewer's Copy where the clipboard takes no images.
+    ViewerCopyLink,
+    /// "Save".
+    ViewerSave,
+    /// "Open original in browser".
+    ViewerOpen,
+    /// "Previous image".
+    ViewerPrevious,
+    /// "Next image".
+    ViewerNext,
+    /// "{index} of {total}".
+    ViewerPosition,
+    /// "{width} × {height}": a picture's size in pixels.
+    ViewerDimensions,
+    /// "Full-size image unavailable".
+    ViewerFullFailed,
     /// "Load external content on this server?"
     ExternalConsentTitle,
     /// The consent dialog's line about the IP address.
@@ -1431,6 +1457,19 @@ fn english(key: Key) -> &'static str {
         Key::PreviewFailed => "Preview unavailable",
         Key::PreviewRetry => "Retry preview",
         Key::ExternalLoad => "Load external content from {host}",
+        Key::ViewerZoomIn => "Zoom in",
+        Key::ViewerZoomOut => "Zoom out",
+        Key::ViewerZoom => "{percent}%",
+        Key::ViewerFit => "Fit to window",
+        Key::ViewerCopy => "Copy image",
+        Key::ViewerCopyLink => "Copy link",
+        Key::ViewerSave => "Save",
+        Key::ViewerOpen => "Open original in browser",
+        Key::ViewerPrevious => "Previous image",
+        Key::ViewerNext => "Next image",
+        Key::ViewerPosition => "{index} of {total}",
+        Key::ViewerDimensions => "{width} \u{d7} {height}",
+        Key::ViewerFullFailed => "Full-size image unavailable",
         Key::ExternalConsentTitle => "Load external content on this server?",
         Key::ExternalConsentBody => {
             "This content is fetched from your computer, so the site it comes from can see your IP address. Link previews built by your server never need this."

@@ -76,7 +76,9 @@ gpui_kit::assets::icon_assets!(
         Pause,
         VolumeX,
         AtSign,
-        Megaphone
+        Megaphone,
+        ZoomIn,
+        ZoomOut
     ]
 );
 
