@@ -1276,7 +1276,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use owncord_bridge::{RuntimeSlot, Tokio};
     use owncord_client::test_support::FakeSignIn;
-    use owncord_client::types::SessionId;
+    use owncord_client::types::{ServerRetention, SessionId};
     use owncord_client::{Client, ClientTimings};
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
@@ -1812,8 +1812,12 @@ mod tests {
             *s.steps.info.lock().unwrap() = Some(ServerInfo {
                 name: "Friends".into(),
                 icon: icon.into(),
+                retention: (!icon.is_empty()).then_some(ServerRetention { messages_days: 30 }),
                 ..ServerInfo::default()
             });
+        };
+        let kept = |cx: &mut TestAppContext| {
+            cx.read_entity(&servers, |l, _| l.active().unwrap().retention_days)
         };
         let check = |cx: &mut TestAppContext| {
             cx.update(|cx| backend.check_health("chat.example", cx).detach());
@@ -1825,6 +1829,7 @@ mod tests {
         wait_for(cx, has);
         let tab = cx.read_entity(&servers, |l, _| l.active().unwrap().name.to_string());
         assert_eq!(tab, "Friends");
+        assert_eq!(kept(cx), Some(30), "how long it keeps messages");
         let row = backend.saved_servers().remove(0);
         assert_eq!(
             (row.shown_name(), row.icon.as_deref()),
@@ -1835,6 +1840,7 @@ mod tests {
         check(cx);
         wait_for(cx, |cx| !has(cx));
         assert_eq!(backend.saved_servers()[0].icon, None);
+        assert_eq!(kept(cx), None, "it no longer says");
 
         says(HASH);
         let info = s.steps.info.lock().unwrap().clone().unwrap();

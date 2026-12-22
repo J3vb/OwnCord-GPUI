@@ -321,6 +321,8 @@ pub enum Key {
     RegistrationReceived,
     /// How long the server keeps messages: for good.
     RetentionKept,
+    /// The heading over it on the Account page.
+    RetentionHeading,
     /// How long the server keeps messages: one day.
     RetentionDay,
     /// How long the server keeps messages (`{days}`).
@@ -413,6 +415,12 @@ pub enum Key {
     StatusDnd,
     /// "Invisible".
     StatusInvisible,
+    /// Settings > Account: heading of the status section.
+    StatusHeading,
+    /// Row: the status others see.
+    StatusShowMeAs,
+    /// Note under it.
+    StatusShowMeAsNote,
     /// The note under Do Not Disturb.
     StatusDndNote,
     /// The note under Invisible.
@@ -545,6 +553,28 @@ pub enum Key {
     AppearanceDensity,
     /// Appearance settings.
     AppearanceDensityDesc,
+    /// Appearance settings.
+    AppearanceTime,
+    /// Appearance settings.
+    AppearanceClock,
+    /// Appearance settings.
+    AppearanceClockDesc,
+    /// Appearance settings.
+    AppearanceClock12,
+    /// Appearance settings.
+    AppearanceClock24,
+    /// Appearance settings.
+    AppearanceDate,
+    /// Appearance settings.
+    AppearanceDateDesc,
+    /// Appearance settings.
+    AppearanceDateMdy,
+    /// Appearance settings.
+    AppearanceDateDmy,
+    /// Appearance settings.
+    AppearanceDateYmd,
+    /// The clock or the date as the region writes it.
+    AppearanceAuto,
     /// Appearance settings.
     AppearanceCosy,
     /// Appearance settings.
@@ -2603,6 +2633,7 @@ fn english(key: Key) -> &'static str {
         Key::RetentionKept => {
             "By default this server keeps messages until they are deleted; attachments are removed with their messages."
         }
+        Key::RetentionHeading => "Message retention",
         Key::RetentionDay => {
             "By default this server deletes messages after 1 day; attachments are removed with their messages."
         }
@@ -2675,6 +2706,9 @@ fn english(key: Key) -> &'static str {
         Key::StatusIdle => "Idle",
         Key::StatusDnd => "Do Not Disturb",
         Key::StatusInvisible => "Invisible",
+        Key::StatusHeading => "Status",
+        Key::StatusShowMeAs => "Show me as",
+        Key::StatusShowMeAsNote => "Do Not Disturb also silences desktop notifications",
         Key::StatusDndNote => "You will not receive desktop notifications",
         Key::StatusInvisibleNote => "You will appear offline",
         Key::StatusCustomPlaceholder => "Set a custom status",
@@ -2719,6 +2753,17 @@ fn english(key: Key) -> &'static str {
         Key::AppearanceZoomReset => "Reset",
         Key::AppearanceDensity => "Chat density",
         Key::AppearanceDensityDesc => "Log puts the time, name and message on one line",
+        Key::AppearanceTime => "Date & time",
+        Key::AppearanceClock => "Time format",
+        Key::AppearanceClockDesc => "Choose 12-hour or 24-hour clocks for timestamps",
+        Key::AppearanceClock12 => "12-hour",
+        Key::AppearanceClock24 => "24-hour",
+        Key::AppearanceDate => "Date format",
+        Key::AppearanceDateDesc => "Auto follows your region",
+        Key::AppearanceDateMdy => "MM/DD/YYYY",
+        Key::AppearanceDateDmy => "DD/MM/YYYY",
+        Key::AppearanceDateYmd => "YYYY-MM-DD",
+        Key::AppearanceAuto => "Auto",
         Key::AppearanceCosy => "Cosy",
         Key::AppearanceCompact => "Compact",
         Key::AppearanceLog => "Log",
@@ -3824,6 +3869,16 @@ fn english(key: Key) -> &'static str {
 pub struct Text {
     key: Key,
     args: Vec<(&'static str, SharedString)>,
+}
+
+/// How long a server keeps messages: `0` days is until they are deleted.
+#[must_use]
+pub fn retention_text(days: u32) -> Text {
+    match days {
+        0 => Text::new(Key::RetentionKept),
+        1 => Text::new(Key::RetentionDay),
+        n => Text::new(Key::RetentionDays).arg("days", n.to_string()),
+    }
 }
 
 /// A time label in words ("Today at 14:34").

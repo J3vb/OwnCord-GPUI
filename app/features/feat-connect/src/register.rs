@@ -18,7 +18,7 @@ use owncord_client::username_input::{
     MAX_USERNAME_CHARS, MAX_USERNAME_MARKS, MIN_USERNAME_CHARS, UsernameError, check_new_username,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, retention_text};
 
 use crate::backend::{RegisterForm, Registrations};
 use crate::flow::{Job, Stage};
@@ -43,15 +43,6 @@ pub fn username_error_text(e: UsernameError) -> Text {
         _ => {
             max(Key::UsernameLength, MAX_USERNAME_CHARS).arg("min", MIN_USERNAME_CHARS.to_string())
         }
-    }
-}
-
-/// How long the server keeps messages, told before the account exists.
-pub fn retention_text(days: u32) -> Text {
-    match days {
-        0 => Text::new(Key::RetentionKept),
-        1 => Text::new(Key::RetentionDay),
-        n => Text::new(Key::RetentionDays).arg("days", n.to_string()),
     }
 }
 

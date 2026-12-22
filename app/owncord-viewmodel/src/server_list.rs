@@ -153,6 +153,9 @@ pub struct ServerEntry {
     /// The server shows another certificate than the pinned one: the
     /// session waits for the user's decision.
     pub certificate: Option<PendingCert>,
+    /// How many days it keeps messages (`0`: until they are deleted), once
+    /// it said so.
+    pub retention_days: Option<u32>,
     connected_once: bool,
 }
 
@@ -171,6 +174,7 @@ impl ServerEntry {
             lost: None,
             ended: None,
             certificate: None,
+            retention_days: None,
             connected_once: false,
         }
     }
@@ -230,6 +234,18 @@ impl ServerList {
         match self.entries.iter_mut().find(|e| &*e.key == key) {
             Some(e) if &*e.name != name => {
                 e.name = Arc::from(name);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records how many days the server `key` keeps messages. Returns
+    /// whether it changed.
+    pub fn set_retention(&mut self, key: &str, days: Option<u32>) -> bool {
+        match self.entries.iter_mut().find(|e| &*e.key == key) {
+            Some(e) if e.retention_days != days => {
+                e.retention_days = days;
                 true
             }
             _ => false,

@@ -13,7 +13,7 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
-use owncord_ui::components::status_color;
+use owncord_ui::components::{status_color, status_label};
 use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
@@ -92,14 +92,7 @@ pub struct OwnPresence {
 
 /// The status name the user bar shows.
 pub fn status_name(status: UserStatus) -> SharedString {
-    Text::new(match status {
-        UserStatus::Online => Key::Online,
-        UserStatus::Idle => Key::StatusIdle,
-        UserStatus::Dnd => Key::StatusDnd,
-        UserStatus::Invisible => Key::StatusInvisible,
-        UserStatus::Offline => Key::Offline,
-    })
-    .resolve()
+    Text::new(status_label(status)).resolve()
 }
 
 impl ServerShell {
@@ -108,14 +101,7 @@ impl ServerShell {
         let m = self.models.read(cx);
         let entry = m.servers.read(cx).active().cloned();
         let (session, user) = entry.map_or((None, None), |e| (e.session, e.user));
-        let me = user.and_then(|u| {
-            m.members
-                .read(cx)
-                .members()
-                .iter()
-                .find(|x| x.user == u)
-                .map(|x| Arc::clone(&x.presence))
-        });
+        let me = m.own_member(cx).map(|x| Arc::clone(&x.presence));
         let status = me
             .as_ref()
             .map(|p| p.status)

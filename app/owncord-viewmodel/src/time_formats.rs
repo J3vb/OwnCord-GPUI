@@ -132,6 +132,14 @@ impl TimeFormats {
         TimeLabel::Other(format!("{} {clock}", self.date(date)))
     }
 
+    /// The label of a message sent at `hour:minute`, `days` days before
+    /// `today` (the sample chat of the settings).
+    #[must_use]
+    pub fn sample(&self, days: i32, hour: i8, minute: i8, today: Date) -> TimeLabel {
+        let day = today.saturating_sub(jiff::Span::new().days(days));
+        self.time_label(day.at(hour, minute, 0, 0), today)
+    }
+
     /// The clock time at `unix_ms` in `tz`, and its date unless that is
     /// today (the end of a mute).
     #[must_use]
@@ -356,6 +364,9 @@ mod tests {
             f.time_label(date(2026, 2, 27).at(0, 0, 0, 0), today),
             TimeLabel::Other("27/02/2026 00:00".into())
         );
+        let sample = |days| f.sample(days, 18, 2, today);
+        assert_eq!(sample(0), TimeLabel::Today("18:02".into()));
+        assert_eq!(sample(8), TimeLabel::Other("21/02/2026 18:02".into()));
         assert_eq!(f.day_label(today, today), DayLabel::Today);
         assert_eq!(f.day_label(date(2026, 2, 28), today), DayLabel::Yesterday);
         assert_eq!(

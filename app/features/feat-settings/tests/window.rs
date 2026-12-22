@@ -22,8 +22,8 @@ use owncord_client::notify::Level;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel, Rev,
-    ServerPolicies, UserId,
+    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel,
+    PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
@@ -224,6 +224,20 @@ fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
         "log",
         "left of the first is the last"
     );
+
+    for (name, key, picked) in [
+        ("settings-time_format-12h", registry::TIME_FORMAT, "12h"),
+        ("settings-time_format-24h", registry::TIME_FORMAT, "24h"),
+        ("settings-time_format-auto", registry::TIME_FORMAT, "auto"),
+        ("settings-date_order-mdy", registry::DATE_ORDER, "mdy"),
+        ("settings-date_order-dmy", registry::DATE_ORDER, "dmy"),
+        ("settings-date_order-ymd", registry::DATE_ORDER, "ymd"),
+    ] {
+        click(&mut vcx, name);
+        assert_eq!(text(key), picked);
+    }
+    vcx.simulate_keystrokes("right");
+    assert_eq!(text(registry::DATE_ORDER), "auto", "round again");
 
     let b = bounds(&mut vcx, "settings-font_size-slider");
     vcx.simulate_click(
@@ -805,6 +819,54 @@ fn accessibility_settings_save_at_once(cx: &mut TestAppContext) {
         fake.store.get(registry::SATURATION),
         Some(SettingValue::Int(100))
     );
+}
+
+/// The row sends a pick for the server on screen and shows what the member
+/// list says, also when another device changes it while the page is open.
+#[gpui::test]
+fn show_me_as_picks_a_status_and_follows_the_member_list(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).status_shown(cx))
+    };
+    click(&mut vcx, "settings-status");
+    vcx.simulate_keystrokes("down down down enter");
+    vcx.run_until_parked();
+    assert_eq!(*fake.statuses.borrow(), [(session(), UserStatus::Dnd)]);
+
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let kind = DeltaKind::PresenceChanged {
+                user: UserId::new(1).unwrap(),
+                presence: Arc::new(PresenceRow::new(UserStatus::Invisible)),
+            };
+            m.apply_group(DeltaGroup::new(session(), Rev(60), vec![kind]), cx);
+        });
+    });
+    assert_eq!(shown(&mut vcx), UserStatus::Invisible);
+}
+
+/// The page says how long the server on screen keeps messages, and nothing
+/// for a server that did not say.
+#[gpui::test]
+fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    bounds(&mut vcx, "settings-retention");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |list, cx| {
+            let key = list.active().unwrap().key.clone();
+            assert!(list.set_retention(&key, None));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-retention").is_none());
 }
 
 /// The call volumes save while the thumb moves, up to 200 %.

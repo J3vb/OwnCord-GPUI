@@ -1,5 +1,5 @@
-//! What a server says about itself, kept for the next start: its own name
-//! and its icon (`docs/decisions/D-246.md`). Asked with every health
+//! What a server says about itself: its own name and its icon, kept for the
+//! next start (`docs/decisions/D-246.md`), and how long it keeps messages. Asked with every health
 //! check of the sign-in screen and once for each session. No token is sent.
 
 use std::sync::Arc;
@@ -71,11 +71,21 @@ impl ClientConnect {
 
     /// Keeps what the server at `address` says about itself: the name for
     /// its tab and its row, and the icon when its hash is another one than
-    /// the one shown. A server that is not saved changes nothing.
+    /// the one shown. A server that is not saved gets neither.
     pub(crate) fn learn(&self, address: &str, info: &ServerInfo, cx: &mut AsyncApp) {
         let Some(key) = server_key_of(address).map(|k| k.as_str().to_owned()) else {
             return;
         };
+        if let Some(servers) = &self.servers {
+            let days = info.retention.map(|r| r.messages_days);
+            servers
+                .update(cx, |list, cx| {
+                    if list.set_retention(&key, days) {
+                        cx.notify();
+                    }
+                })
+                .ok();
+        }
         let hash = info.icon_hash().map(str::to_owned);
         let before = self.profiles.list().into_iter().find(|s| s.key == key);
         let Some(before) = before else { return };
