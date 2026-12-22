@@ -5458,6 +5458,28 @@ fn a_failed_search_offers_retry(cx: &mut TestAppContext) {
     assert_eq!(searches(&sent)[0], searches(&sent)[1], "the same search");
 }
 
+/// A hit written by a webhook or brought over from elsewhere carries the
+/// label its message has; a member's carries none.
+#[gpui::test]
+fn a_hit_without_a_member_author_is_labelled(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let mut page = three_hits();
+    page.results[0].webhook_author = Some(owncord_client::types::WebhookAuthor {
+        webhook_id: None,
+        name: "CI".into(),
+        avatar_id: None,
+    });
+    page.results[1].imported_author = Some(owncord_client::types::ImportedAuthor {
+        name: "Ann".into(),
+        color: None,
+    });
+    script(&sent, 0, Ok(page));
+    search_for(&mut vcx, "lobby");
+    let tags = ["search-hit-tag-0", "search-hit-tag-1", "search-hit-tag-2"]
+        .map(|s| vcx.debug_bounds(s).is_some());
+    assert_eq!(tags.iter().filter(|t| **t).count(), 2);
+}
+
 /// The words of a hit from a blocked user are replaced, and come back when
 /// the user is unblocked while the results are open.
 #[gpui::test]

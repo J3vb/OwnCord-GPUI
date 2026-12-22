@@ -16,7 +16,7 @@ use owncord_client::types::{
     ChannelId, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage, SearchSort, SessionId,
     UserId, WindowKey,
 };
-use owncord_ui::components::Avatar;
+use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Text, Theme, UserText};
@@ -520,6 +520,19 @@ fn author_of(hit: &SearchHit, known: &HashMap<UserId, Author>) -> (SharedString,
     }
 }
 
+/// The label of a hit whose author is no member, by the same choice as
+/// [`author_of`].
+fn tag_of(hit: &SearchHit, index: usize) -> Option<AuthorTag> {
+    let id = ("search-hit-tag", index);
+    if hit.webhook_author.is_some() {
+        Some(AuthorTag::webhook(id))
+    } else {
+        hit.imported_author
+            .is_some()
+            .then(|| AuthorTag::imported(id))
+    }
+}
+
 /// The results panel (UI-32).
 pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     let Some(panel) = shell.search_panel.as_ref() else {
@@ -961,6 +974,12 @@ fn hit_list(
                                             .text_color(color.unwrap_or(c.header_primary))
                                             .child(UserText::new(name).0),
                                     )
+                                    .children(tag_of(hit, i).map(|tag| {
+                                        div()
+                                            .debug_selector(move || format!("search-hit-tag-{i}"))
+                                            .flex_none()
+                                            .child(tag)
+                                    }))
                                     .children(when.map(|w| {
                                         div()
                                             .flex_none()

@@ -22,10 +22,10 @@ pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, pos
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
+    Attachment, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, MessageSticker, NotificationLevel,
     ReactionAction, ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo,
-    ServerRetention, ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow,
+    ServerRetention, ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow, WebhookAuthor,
     message_too_long,
 };
 pub use owncord_proto::{
