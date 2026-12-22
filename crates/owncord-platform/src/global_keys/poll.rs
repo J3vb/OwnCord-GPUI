@@ -37,11 +37,19 @@ struct Edges {
     talking: bool,
     mute: bool,
     deafen: bool,
+    /// The keys changed since the last reading: a shortcut that is down
+    /// already was not pressed for them.
+    fresh: bool,
 }
 
 const MODIFIERS: [KeyCode; 4] = [KeyCode(CTRL), KeyCode(SHIFT), KeyCode(ALT), KeyCode(SUPER)];
 
 impl Edges {
+    fn watch(&mut self, keys: Watched) {
+        self.fresh |= keys != self.watched;
+        self.watched = keys;
+    }
+
     fn idle(&self) -> bool {
         self.watched == Watched::default() && self.capture.is_none() && !self.talking
     }
@@ -80,16 +88,16 @@ impl Edges {
         // Exactly Ctrl+Shift: with Alt or Super too it is another app's.
         let [ctrl, shift, alt, sup] = MODIFIERS.map(|m| down.contains(&m));
         let combo = ctrl && shift && !alt && !sup;
+        let fresh = std::mem::take(&mut self.fresh);
         let mute = combo && is(self.watched.mute);
-        if mute && !std::mem::replace(&mut self.mute, mute) {
+        if mute && !std::mem::replace(&mut self.mute, mute) && !fresh {
             out.push(KeyEvent::Mute);
         }
-        self.mute = mute;
         let deafen = combo && is(self.watched.deafen);
-        if deafen && !std::mem::replace(&mut self.deafen, deafen) {
+        if deafen && !std::mem::replace(&mut self.deafen, deafen) && !fresh {
             out.push(KeyEvent::Deafen);
         }
-        self.deafen = deafen;
+        (self.mute, self.deafen) = (mute, deafen);
         out
     }
 
@@ -213,7 +221,7 @@ fn run(
             Ok(()) => {
                 let Asked { watch, capture } = std::mem::take(&mut *lock(asked));
                 if let Some(keys) = watch {
-                    edges.watched = keys;
+                    edges.watch(keys);
                 }
                 if let Some(reply) = capture {
                     edges.capture = Some(Capture { reply, held: None });
@@ -295,6 +303,22 @@ mod tests {
         assert_eq!(e.read(&[C, S, M]), [], "held");
         assert_eq!(e.read(&[C, S]), []);
         assert_eq!(e.read(&[C, S, D]), [KeyEvent::Deafen]);
+    }
+
+    /// Edge case: the shortcut muted in our own window and is still down
+    /// when a call starts and the keys are watched.
+    #[test]
+    fn a_shortcut_already_down_when_watching_starts_is_not_a_press() {
+        let mut e = Edges::default();
+        let keys = Watched {
+            mute: Some(M),
+            ..Watched::default()
+        };
+        e.watch(keys);
+        assert_eq!(e.read(&[C, S, M]), []);
+        e.watch(keys);
+        assert_eq!(e.read(&[C, S]), []);
+        assert_eq!(e.read(&[C, S, M]), [KeyEvent::Mute], "pressed again");
     }
 
     #[test]

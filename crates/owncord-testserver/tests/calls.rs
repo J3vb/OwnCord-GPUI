@@ -515,10 +515,23 @@ async fn moderation_is_done_when_the_roster_shows_it_and_a_refusal_is_told() {
         user: uid(ALICE),
         to: ch(11),
     };
-    assert_eq!(h.act(to).await, Ok(ActionOutcome::Done));
+    // Done once they are in the other channel, not when they left this one.
+    let moved = h.act(to.clone());
+    h.until("left", |h| h.voice_row(ALICE).is_none()).await;
     assert_eq!(kinds(&mut alice, "voice_moved").len(), 1);
+    alice.send("voice_join", json!({"channel_id": 11}));
+    assert_eq!(moved.await, Ok(ActionOutcome::Done));
     alice.send("voice_join", json!({"channel_id": VOICE}));
     h.until("back", |h| h.voice_row(ALICE).is_some()).await;
+    // Somebody who is reconnecting is taken out, and the move is refused.
+    server.script(|s| s.movers_reconnect = true);
+    assert_eq!(
+        h.act(to).await,
+        Ok(ActionOutcome::Refused(Some(WsErrorCode::VoiceError)))
+    );
+    alice.send("voice_join", json!({"channel_id": VOICE}));
+    h.until("back again", |h| h.voice_row(ALICE).is_some())
+        .await;
     assert_eq!(
         h.act(CallAction::Disconnect { user: uid(ALICE) }).await,
         Ok(ActionOutcome::Done)

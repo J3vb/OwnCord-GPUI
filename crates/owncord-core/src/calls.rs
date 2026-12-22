@@ -36,8 +36,8 @@ pub const RING_SPACING: Duration = Duration::from_millis(3_250);
 /// DMs remembered as waiting for the other person's acceptance.
 const MAX_WAITING: usize = 256;
 
-/// A DM call that rings here.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A DM call that rings here. Its `Debug` leaves the name out (LOG-1).
+#[derive(Clone, PartialEq, Eq)]
 pub struct IncomingCall {
     /// The DM.
     pub channel: ChannelId,
@@ -47,6 +47,16 @@ pub struct IncomingCall {
     pub username: Arc<str>,
     /// When it stops ringing.
     pub until: std::time::Instant,
+}
+
+impl std::fmt::Debug for IncomingCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IncomingCall")
+            .field("channel", &self.channel)
+            .field("from", &self.from)
+            .field("until", &self.until)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where the user's own ring is.

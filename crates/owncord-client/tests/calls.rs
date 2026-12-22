@@ -18,7 +18,7 @@ use std::time::Duration;
 use owncord_client::{
     CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, DmCallOutcome,
 };
-use owncord_core::{ConnectionState, SessionConfig};
+use owncord_core::{ConnectionState, DeltaView, SessionConfig};
 use owncord_proto::{ChannelId, PROTOCOL_EPOCH, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
 use owncord_voice_api::{
@@ -115,13 +115,17 @@ impl Harness {
     }
 
     async fn media_connects(&self) {
+        self.media(true).await;
+    }
+
+    async fn media(&self, secured: bool) {
         let CallStatus::Held { owner, .. } = self.handle.call_status().borrow().clone() else {
             panic!("held")
         };
         self.engine
             .emit(VoiceOutput {
                 owner,
-                kind: VoiceOutputKind::State(EngineState::Connected { secured: true }),
+                kind: VoiceOutputKind::State(EngineState::Connected { secured }),
             })
             .await
             .unwrap();
@@ -144,11 +148,15 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
 async fn the_ring_waits_for_the_media_and_a_second_click_rings_once() {
     let h = Harness::connected().await;
     let first = h.call();
+    // A double click: the server has not answered the join yet.
+    assert_eq!(h.call().await.unwrap(), DmCallOutcome::AlreadyCalling);
     h.held().await;
-    let second = h.call();
-    assert_eq!(second.await.unwrap(), DmCallOutcome::AlreadyCalling);
+    assert_eq!(h.call().await.unwrap(), DmCallOutcome::AlreadyCalling);
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(h.rings(), 0, "still connecting");
+    h.media(false).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(h.rings(), 0, "still securing");
     h.media_connects().await;
     assert_eq!(first.await.unwrap(), DmCallOutcome::Rang);
     assert_eq!(h.rings(), 1);
@@ -214,7 +222,15 @@ async fn answering_joins_the_call_and_stops_the_ring() {
     let mut h = Harness::connected().await;
     h.alice.send("voice_join", json!({"channel_id": h.dm}));
     h.alice.send("call_ring", json!({"channel_id": h.dm}));
+    let deltas = h.handle.deltas();
+    let mut view = DeltaView::default();
+    let mut ringing = || {
+        view.apply_all(deltas.take_all().iter());
+        view.calls.incoming.is_some()
+    };
+    until("ringing", &mut ringing).await;
     h.handle.answer_dm_call(h.session, ch(h.dm)).unwrap();
+    until("the ring stopped", || !ringing()).await;
     h.held().await;
     assert_eq!(h.server.call_of_token(TOKEN), Some(h.dm));
     assert!(

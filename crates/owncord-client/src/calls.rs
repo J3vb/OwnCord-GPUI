@@ -44,12 +44,12 @@ pub enum DmCallOutcome {
 }
 
 /// Marks a call as being started until dropped.
-struct Calling<'a>(&'a ClientHandle, RequestId);
+struct Calling<'a>(&'a ClientHandle, (SessionId, ChannelId));
 
 impl<'a> Calling<'a> {
-    fn begin(handle: &'a ClientHandle, request: RequestId) -> Option<Self> {
-        let fresh = handle.calling().insert(request);
-        fresh.then(|| Self(handle, request))
+    fn begin(handle: &'a ClientHandle, call: (SessionId, ChannelId)) -> Option<Self> {
+        let fresh = handle.calling().insert(call);
+        fresh.then(|| Self(handle, call))
     }
 }
 
@@ -72,10 +72,12 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<DmCallOutcome, ClientError> {
-        let join = self.join_voice(session, channel)?;
-        let Some(_calling) = Calling::begin(self, join) else {
+        // Before the join: until the server answers, a second one would
+        // replace the first.
+        let Some(_calling) = Calling::begin(self, (session, channel)) else {
             return Ok(DmCallOutcome::AlreadyCalling);
         };
+        let join = self.join_voice(session, channel)?;
         if !self.media_connected(join).await {
             return Ok(DmCallOutcome::NotJoined);
         }
@@ -92,8 +94,8 @@ impl ClientHandle {
         })
     }
 
-    /// Waits until the call `join` asked for has its media; `false` when it
-    /// will not get any.
+    /// Waits until the call `join` asked for has its media, secured;
+    /// `false` when it will not get any.
     async fn media_connected(&self, join: RequestId) -> bool {
         let mut status = self.call_status();
         // A refused switch leaves the held call as it is, so nothing says
@@ -108,7 +110,7 @@ impl ClientHandle {
                     if media.error.is_some() {
                         return false;
                     }
-                    if matches!(media.state, Some(EngineState::Connected { .. })) {
+                    if matches!(media.state, Some(EngineState::Connected { secured: true })) {
                         return true;
                     }
                 }

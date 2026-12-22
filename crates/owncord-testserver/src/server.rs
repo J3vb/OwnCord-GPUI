@@ -120,6 +120,9 @@ pub struct Script {
     pub refuse_rings: Vec<(i64, &'static str)>,
     /// Refuse every voice moderation command with this error code.
     pub refuse_moderation: Option<&'static str>,
+    /// The person to move is reconnecting: they are taken out of voice and
+    /// the move is refused.
+    pub movers_reconnect: bool,
     /// Keep a session per server voice channel in use, started at this
     /// server time (`None`: a server without them).
     pub voice_sessions_from_ms: Option<i64>,
@@ -1321,13 +1324,14 @@ impl State {
         if let Some(c) = self.conns.get_mut(&conn) {
             c.call = Some(channel);
         }
+        // Like the real one, it does not name the join it answers.
         let token = frame(
             "voice_token",
             json!({"channel_id": channel, "token": "lk-token", "url": "/livekit",
                 "direct_url": "", "is_key_holder": true}),
             None,
             None,
-            id,
+            None,
         );
         if self.script.hold_voice_tokens {
             self.held_tokens.push((conn, token));

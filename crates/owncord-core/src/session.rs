@@ -1856,12 +1856,16 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
-            // Cancel safety: every arm is cancel-safe (token, mpsc/watch
-            // receive, `Sender::reserve`, which only loses its place in the
-            // queue); sends happen in the arm bodies only.
+            let calls_at = self.calls_due();
+            // Cancel safety: every arm is cancel-safe (token, sleep,
+            // mpsc/watch receive, `Sender::reserve`, which only loses its
+            // place in the queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
+                () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::ResumeAfterCert) => return true,
                     Some(c) => self.handle_command(c, None),

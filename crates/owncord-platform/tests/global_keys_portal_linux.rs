@@ -41,6 +41,8 @@ struct Stub {
     /// The preferred triggers of every bind.
     asked: Vec<Vec<(String, Option<String>)>>,
     cancel: bool,
+    /// The session of the last bind: a second one on it is refused.
+    bound_on: Option<String>,
 }
 
 struct PortalStub {
@@ -141,7 +143,7 @@ impl PortalStub {
 
     async fn bind_shortcuts(
         &self,
-        _session: ObjectPath<'_>,
+        session: ObjectPath<'_>,
         shortcuts: Vec<(String, Dict)>,
         _parent: String,
         options: Dict,
@@ -159,7 +161,10 @@ impl PortalStub {
                     })
                     .collect(),
             );
-            if stub.cancel {
+            let again = stub.bound_on.replace(session.to_string()) == Some(session.to_string());
+            if again {
+                (2, Vec::new())
+            } else if stub.cancel {
                 (1, Vec::new())
             } else {
                 stub.bound = [
@@ -309,7 +314,7 @@ fn the_portal_binds_reports_keys_and_may_come_back() {
         assert_eq!(keys.bind(watched).await, Err(BindError::Cancelled));
         stub.lock().unwrap().cancel = false;
         assert_eq!(keys.bind(watched).await, Ok(()));
-        assert!(status.borrow().push_to_talk_works() && status.borrow().shortcuts_work());
+        assert!(status.borrow().push_to_talk_works());
         assert_eq!(
             stub.lock().unwrap().asked[1],
             [
@@ -343,6 +348,20 @@ fn the_portal_binds_reports_keys_and_may_come_back() {
         until("press again", || seen.lock().unwrap().len() == 4).await;
         press(&conn, &stub, "push-to-talk", false).await;
         until("release again", || seen.lock().unwrap().len() == 5).await;
+
+        // Turned down with shortcuts bound: those are asked for once more,
+        // and turned down again they are not, also not by a new portal.
+        let asked = || stub.lock().unwrap().asked.len();
+        let before = asked();
+        stub.lock().unwrap().cancel = true;
+        assert_eq!(keys.bind(watched).await, Err(BindError::Cancelled));
+        until("the earlier ones", || asked() == before + 2).await;
+        conn.close().await.unwrap();
+        until("gone again", || status.borrow().backend == Backend::None).await;
+        let _conn = serve(&stub).await;
+        until("back", || status.borrow().backend == Backend::Portal).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(asked(), before + 2);
         drop(keys);
     });
 }

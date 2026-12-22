@@ -170,6 +170,9 @@ impl State {
             }
             _ => {
                 self.voice_leave(target);
+                if kind == "voice_mod_move" && self.script.movers_reconnect {
+                    return self.refuse(conn, id, "VOICE_ERROR");
+                }
                 let (kind, payload) = if kind == "voice_mod_move" {
                     let mover = self.author(conn);
                     (

@@ -351,8 +351,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
-    /// The joins of DM calls that have not rung yet.
-    calling: Mutex<std::collections::HashSet<RequestId>>,
+    /// The DM calls being started, that have not rung yet.
+    calling: Mutex<std::collections::HashSet<(SessionId, ChannelId)>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The server of every session in `registry`, for the voice engine.
@@ -947,7 +947,9 @@ impl ClientHandle {
     }
 
     /// The joins of DM calls being started (see `calls`).
-    pub(crate) fn calling(&self) -> MutexGuard<'_, std::collections::HashSet<RequestId>> {
+    pub(crate) fn calling(
+        &self,
+    ) -> MutexGuard<'_, std::collections::HashSet<(SessionId, ChannelId)>> {
         lock(&self.inner.calling)
     }
 

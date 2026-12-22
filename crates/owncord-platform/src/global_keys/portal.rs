@@ -234,6 +234,8 @@ struct Worker {
 enum End {
     /// The app no longer wants global keys.
     Stop,
+    /// A session takes one bind only, and another one is due.
+    Renew,
     /// The portal or the bus went away, or refused.
     Lost,
 }
@@ -269,6 +271,10 @@ impl Worker {
             let started = tokio::time::Instant::now();
             match self.serve().await {
                 Ok(End::Stop) => return,
+                Ok(End::Renew) => {
+                    wait = RETRY_FIRST;
+                    continue;
+                }
                 Ok(End::Lost) => tracing::info!("global keys: the portal session ended"),
                 Err(e) => tracing::info!(error = %e, "global keys: no portal session"),
             }
@@ -321,7 +327,7 @@ impl Worker {
         // No key can arrive any more.
         let refused = self.keys.status.refused;
         self.keys.show(KeysStatus {
-            backend: if refused {
+            backend: if refused || matches!(end, Ok(End::Renew)) {
                 Backend::Portal
             } else {
                 Backend::None
@@ -405,6 +411,8 @@ impl Worker {
             Some((keys, answer)) => Some((bind(&self.names, keys), keys, Some(answer))),
             None => self.bound.map(|keys| (bind(&self.names, keys), keys, None)),
         };
+        // The portal's rule: one bind for each session, whatever came of it.
+        let mut tried = binding.is_some();
         let end = loop {
             // Cancel safety: every arm is a stream's `next`, a receiver
             // or the bind future, which is kept across rounds.
@@ -436,8 +444,19 @@ impl Worker {
                         self.keys.bound(&list);
                         self.bound = Some(keys);
                     });
-                    if let Some(answer) = answer {
-                        let _ = answer.send(done);
+                    let failed = done.is_err();
+                    match answer {
+                        Some(answer) => {
+                            let _ = answer.send(done);
+                            // The earlier shortcuts went with their session.
+                            if failed && self.bound.is_some() {
+                                break End::Renew;
+                            }
+                        }
+                        // The user turned down what they did not ask for
+                        // now: never again by itself.
+                        None if done == Err(BindError::Cancelled) => self.bound = None,
+                        None => {}
                     }
                 }
                 Ok(()) = self.wanted.changed() => {
@@ -445,8 +464,13 @@ impl Worker {
                 }
                 command = self.commands.recv() => match command {
                     None => break End::Stop,
-                    Some(Command::Bind(keys, answer)) if binding.is_none() => {
+                    Some(Command::Bind(keys, answer)) if !tried => {
+                        tried = true;
                         binding = Some((bind(&self.names, keys), keys, Some(answer)));
+                    }
+                    Some(Command::Bind(keys, answer)) if binding.is_none() => {
+                        self.waiting = Some((keys, answer));
+                        break End::Renew;
                     }
                     // One dialog is open already.
                     Some(Command::Bind(_, answer)) => {
@@ -465,7 +489,7 @@ impl Worker {
         if let Some((_, _, Some(answer))) = binding.take() {
             let _ = answer.send(Err(BindError::Failed));
         }
-        if matches!(end, End::Stop) {
+        if matches!(end, End::Stop | End::Renew) {
             let _ = in_time(session.close()).await;
         }
         Ok(end)
@@ -551,7 +575,6 @@ mod tests {
         let (mut k, _) = keys();
         k.bound(&list("", "", ""));
         assert!(k.status.unnamed && k.status.push_to_talk_works());
-        assert!(!k.status.shortcuts_work());
         k.bound(&list("", "", "")[..1]);
         assert!(!k.status.unnamed, "not all three are there");
     }

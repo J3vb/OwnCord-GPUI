@@ -371,8 +371,8 @@ impl PendingActions {
         self.finish_all(ActionOutcome::Done, |w| *w == Waits::ThreadDelete(id));
     }
 
-    /// A `voice_state` of `row.user_id` arrived: the mute and deafen it
-    /// shows are done.
+    /// A `voice_state` of `row.user_id` arrived: the mute, deafen or move it
+    /// shows is done.
     pub(crate) fn voice_state_shown(&mut self, row: &VoiceStateRow) {
         self.finish_all(ActionOutcome::Done, |w| match w {
             Waits::Call(CallAction::Mute { user, muted, .. }) => {
@@ -381,15 +381,21 @@ impl PendingActions {
             Waits::Call(CallAction::Deafen { user, deafened, .. }) => {
                 *user == row.user_id && *deafened == row.server_deafened
             }
+            // Not when they leave the old channel: somebody who is
+            // reconnecting is taken out, and then the move is refused.
+            Waits::Call(CallAction::Move { user, to }) => {
+                *user == row.user_id && *to == row.channel_id
+            }
             _ => false,
         });
     }
 
-    /// `user` left a voice channel: a move or disconnect of them is done.
+    /// `user` left a voice channel: a disconnect of them is done.
     pub(crate) fn voice_left(&mut self, user: UserId) {
-        self.finish_all(ActionOutcome::Done, |w| {
-            matches!(w, Waits::Call(CallAction::Move { user: u, .. } | CallAction::Disconnect { user: u }) if *u == user)
-        });
+        self.finish_all(
+            ActionOutcome::Done,
+            |w| matches!(w, Waits::Call(CallAction::Disconnect { user: u }) if *u == user),
+        );
     }
 
     /// A `voice_channel_session` of `channel` arrived.

@@ -187,18 +187,6 @@ impl KeysStatus {
             Backend::None => false,
         }
     }
-
-    /// Whether the mute and deafen shortcuts work while another app is in
-    /// front. While they do, the window's own shortcuts on the same keys
-    /// stand down, so one press toggles once; the portal counts only with
-    /// both bound, or the unbound one would do nothing.
-    pub fn shortcuts_work(&self) -> bool {
-        match self.backend {
-            Backend::Polling => true,
-            Backend::Portal => self.triggers.mute.is_some() && self.triggers.deafen.is_some(),
-            Backend::None => false,
-        }
-    }
 }
 
 /// Why the portal did not bind.
@@ -392,6 +380,7 @@ mod tests {
     fn a_key_press_in_our_window_names_the_same_key() {
         for (name, vk) in [
             ("m", 0x4D),
+            ("f", 0x46),
             ("5", 0x35),
             ("f1", 0x70),
             ("f12", 0x7B),
@@ -400,22 +389,22 @@ mod tests {
         ] {
             assert_eq!(KeyCode::from_key_name(name).map(KeyCode::vk), Some(vk));
         }
-        for name in ["f0", "f13", "f", "é", "+", "shift", "enter", ""] {
+        for name in ["f0", "f13", "é", "+", "shift", "enter", ""] {
             assert_eq!(KeyCode::from_key_name(name), None, "{name}");
         }
     }
 
     #[test]
-    fn the_portal_counts_only_with_its_keys_bound() {
+    fn the_portal_counts_only_with_its_key_bound() {
         let mut s = KeysStatus {
             backend: Backend::Portal,
             ..KeysStatus::default()
         };
-        assert!(!s.push_to_talk_works() && !s.shortcuts_work());
-        s.triggers.push_to_talk = Some("F9".into());
+        assert!(!s.push_to_talk_works());
         s.triggers.mute = Some("Ctrl+Shift+M".into());
+        assert!(!s.push_to_talk_works());
+        s.triggers.push_to_talk = Some("F9".into());
         assert!(s.push_to_talk_works());
-        assert!(!s.shortcuts_work(), "deafen is not bound");
     }
 
     #[cfg(target_os = "linux")]

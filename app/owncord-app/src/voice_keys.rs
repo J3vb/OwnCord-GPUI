@@ -3,19 +3,20 @@
 //!
 //! In our own window the shell passes its key presses to [`key_down`].
 //! While a call runs, the operating system's side (`global_keys`, D-303)
-//! sees the Ctrl+Shift keys too, whatever app is in front; then the window
-//! leaves those to it, so one press toggles once. Outside a call nothing is
-//! watched. After J3vb/OwnCord (AGPL-3.0)
+//! sees the Ctrl+Shift keys too, whatever app is in front. Where it looks at
+//! the keyboard, the window leaves those to it, so one press toggles once; a
+//! portal keeps the keys it bound from us, so a press that comes here is
+//! ours. Outside a call nothing is watched. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/pages/main-page/globalVoiceKeys.ts` and
 //! `Client/src/features/settings/GlobalKeybinds.ts`.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, Entity, Global, KeyDownEvent, Subscription, Task};
+use gpui::{App, Entity, Global, KeyDownEvent, Modifiers, Subscription, Task};
 use owncord_client::platform::APP_ID;
 use owncord_client::platform::global_keys::{
-    GlobalKeys, KeyCode, KeyEvent, ShortcutNames, Watched,
+    Backend, GlobalKeys, KeyCode, KeyEvent, ShortcutNames, Watched,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::CallStatus;
@@ -35,7 +36,7 @@ enum Toggle {
 }
 
 /// Where the user's own mute and deafen go; the client outside tests.
-type Send = Box<dyn Fn(VoiceControl)>;
+pub(crate) type Send = Box<dyn Fn(VoiceControl)>;
 
 struct VoiceKeys {
     settings: Arc<SettingsStore>,
@@ -45,6 +46,9 @@ struct VoiceKeys {
     global: Option<GlobalKeys>,
     /// What it was last told to watch.
     watched: Watched,
+    /// The key of the last shortcut, while it is down in our window: X11
+    /// sends a held key as new presses (G-661).
+    down: Option<String>,
 }
 
 impl Global for VoiceKeys {}
@@ -59,7 +63,10 @@ impl VoiceKeys {
                 .ok()
                 .and_then(KeyCode::shortcut)
         };
-        (key(registry::MUTE_KEY), key(registry::DEAFEN_KEY))
+        let mute = key(registry::MUTE_KEY);
+        // The same key for both only mutes: doing both would undo itself.
+        let deafen = key(registry::DEAFEN_KEY).filter(|k| Some(*k) != mute);
+        (mute, deafen)
     }
 
     /// Watches the picked keys during a call and nothing outside one.
@@ -82,13 +89,14 @@ impl VoiceKeys {
         }
     }
 
-    /// Whether the operating system's side reports the Ctrl+Shift keys now.
-    fn global_works(&self) -> bool {
+    /// Whether the operating system's side sees the same Ctrl+Shift presses
+    /// as our window does.
+    fn seen_twice(&self) -> bool {
         self.watched != Watched::default()
             && self
                 .global
                 .as_ref()
-                .is_some_and(|g| g.status().borrow().shortcuts_work())
+                .is_some_and(|g| g.status().borrow().backend == Backend::Polling)
     }
 }
 
@@ -135,7 +143,7 @@ pub fn start(
     )
 }
 
-fn start_with(
+pub(crate) fn start_with(
     settings: Arc<SettingsStore>,
     models: &Entity<ViewModels>,
     send: Send,
@@ -148,6 +156,7 @@ fn start_with(
         send,
         global: None,
         watched: Watched::default(),
+        down: None,
     });
     let voice = models.read(cx).voice.clone();
     let calls = cx.observe(&voice, |_, cx| follow(cx));
@@ -211,7 +220,7 @@ pub fn key_down(event: &KeyDownEvent, cx: &mut App) -> bool {
             (_, Some(deafen)) if key == deafen => Toggle::Deafen,
             _ => return false,
         };
-        (what, keys.global_works())
+        (what, keys.seen_twice())
     } else {
         match name {
             "m" => (Toggle::Mute, false),
@@ -219,10 +228,32 @@ pub fn key_down(event: &KeyDownEvent, cx: &mut App) -> bool {
             _ => return false,
         }
     };
-    if !leave && !event.is_held {
+    let keys = cx.global_mut::<VoiceKeys>();
+    let held = keys.down.as_deref() == Some(name) || event.is_held;
+    keys.down = Some(name.to_owned());
+    if !leave && !held {
         toggle(what, cx);
     }
     true
+}
+
+/// A key went up in our window, or `None`: whatever was down may have gone
+/// up unseen (the window lost the focus).
+pub fn key_up(key: Option<&str>, cx: &mut App) {
+    if cx
+        .try_global::<VoiceKeys>()
+        .is_some_and(|k| k.down.is_some() && key.is_none_or(|key| k.down.as_deref() == Some(key)))
+    {
+        cx.global_mut::<VoiceKeys>().down = None;
+    }
+}
+
+/// The modifiers changed: every shortcut needs Ctrl, so without it none is
+/// down.
+pub fn modifiers_changed(now: Modifiers, cx: &mut App) {
+    if !now.control {
+        key_up(None, cx);
+    }
 }
 
 #[cfg(test)]
@@ -268,7 +299,10 @@ mod tests {
         let (_, store, sent) = started(cx);
         assert!(press("ctrl-shift-m", false, cx));
         assert!(press("ctrl-shift-m", true, cx), "held: taken, not toggled");
+        // X11 does not say that it is held.
+        assert!(press("ctrl-shift-m", false, cx));
         assert_eq!(*sent.borrow(), [VoiceControl::Mute(true)]);
+        cx.update(|cx| key_up(Some("m"), cx));
         assert!(press("ctrl-m", false, cx));
         assert_eq!(sent.borrow().last(), Some(&VoiceControl::Mute(false)));
         sent.borrow_mut().clear();
@@ -292,6 +326,32 @@ mod tests {
             .unwrap();
         assert!(!press("ctrl-shift-m", false, cx));
         assert!(press("ctrl-shift-d", false, cx));
+    }
+
+    /// Edge case: both shortcuts on one key.
+    #[gpui::test]
+    fn one_key_for_both_only_mutes(cx: &mut TestAppContext) {
+        let (_, store, sent) = started(cx);
+        store
+            .set(registry::DEAFEN_KEY, SettingValue::Int(0x4D))
+            .unwrap();
+        let picked = cx.update(|cx| cx.global::<VoiceKeys>().picked());
+        assert_eq!(picked, (KeyCode::shortcut(0x4D), None));
+        assert!(press("ctrl-shift-m", false, cx));
+        assert_eq!(*sent.borrow(), [VoiceControl::Mute(true)]);
+    }
+
+    /// Edge case: the key goes up where our window cannot see it.
+    #[gpui::test]
+    fn a_missed_key_up_does_not_block_the_next_press(cx: &mut TestAppContext) {
+        let (_, _, sent) = started(cx);
+        press("ctrl-m", false, cx);
+        cx.update(|cx| modifiers_changed(Modifiers::control(), cx));
+        press("ctrl-m", false, cx);
+        assert_eq!(sent.borrow().len(), 1, "still down");
+        cx.update(|cx| modifiers_changed(Modifiers::none(), cx));
+        press("ctrl-m", false, cx);
+        assert_eq!(sent.borrow().len(), 2);
     }
 
     #[gpui::test]
