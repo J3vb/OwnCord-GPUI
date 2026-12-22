@@ -211,7 +211,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             &models,
             cx,
         ));
-        watchers.extend(crate::call_alerts::install(&handle.settings(), &models, cx));
+        watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),

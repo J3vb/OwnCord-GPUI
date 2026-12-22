@@ -19,8 +19,8 @@ use owncord_app::{alerts, notifications, sounds};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
-    AlertSink as _, CallStatus, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev, SessionId,
-    UserId, UserStatus,
+    AlertSink as _, CallStatus, CallsView, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev,
+    SessionId, UserId, UserStatus,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
@@ -152,14 +152,22 @@ impl Rig {
         cx.run_until_parked();
     }
 
+    /// The user's own status, in both places the session puts it.
     fn status(&self, status: UserStatus, cx: &mut TestAppContext) {
+        let calls = Arc::new(CallsView {
+            dnd: status == UserStatus::Dnd,
+            ..CallsView::default()
+        });
         let group = DeltaGroup::new(
             session(),
             Rev(90),
-            vec![DeltaKind::PresenceChanged {
-                user: UserId::new(1).unwrap(),
-                presence: Arc::new(PresenceRow::new(status)),
-            }],
+            vec![
+                DeltaKind::PresenceChanged {
+                    user: UserId::new(1).unwrap(),
+                    presence: Arc::new(PresenceRow::new(status)),
+                },
+                DeltaKind::CallsChanged { calls },
+            ],
         );
         self.models.update(cx, |m, cx| {
             m.apply_group(group, cx);

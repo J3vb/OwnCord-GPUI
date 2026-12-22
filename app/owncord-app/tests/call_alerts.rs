@@ -7,6 +7,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut};
 use owncord_client::types::{
     AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, IncomingCall,
-    LiveAlert, OutgoingCall, PresenceRow, Rev, RingPhase, SessionId, UserId, UserStatus,
+    LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId, UserStatus,
     VoiceRoomWarning,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
@@ -66,6 +67,7 @@ struct Rig {
     out: Arc<Recorder>,
     store: Arc<SettingsStore>,
     queue: AlertQueue,
+    dnd: Cell<bool>,
     _follows: Vec<Subscription>,
 }
 
@@ -135,7 +137,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
             &m,
             cx,
         )];
-        follows.extend(call_alerts::install(&store, &m, cx));
+        follows.push(call_alerts::install(&store, &m, cx));
         (m, follows)
     });
     cx.run_until_parked();
@@ -144,6 +146,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         out,
         store,
         queue: AlertQueue::new(|| {}),
+        dnd: Cell::new(false),
         _follows: follows,
     };
     rig.look(false, None, cx);
@@ -153,7 +156,8 @@ fn rig(cx: &mut TestAppContext) -> Rig {
 impl Rig {
     /// The calls changed and `events` came with it, as the pump hands them
     /// over.
-    fn turn(&self, calls: CallsView, events: Vec<CallEvent>, cx: &mut TestAppContext) {
+    fn turn(&self, mut calls: CallsView, events: Vec<CallEvent>, cx: &mut TestAppContext) {
+        calls.dnd = self.dnd.get();
         for e in events {
             self.queue.offer(session(), LiveAlert::Call(e));
         }
@@ -189,13 +193,11 @@ impl Rig {
     }
 
     fn status(&self, status: UserStatus, cx: &mut TestAppContext) {
-        let presence = DeltaKind::PresenceChanged {
-            user: UserId::new(1).unwrap(),
-            presence: Arc::new(PresenceRow::new(status)),
-        };
-        let group = DeltaGroup::new(session(), Rev(90), vec![presence]);
-        self.models.update(cx, |m, cx| m.apply_group(group, cx));
-        cx.run_until_parked();
+        self.dnd.set(status == UserStatus::Dnd);
+        let calls = self.models.read_with(cx, |m, cx| {
+            m.calls.read(cx).of(session()).cloned().unwrap_or_default()
+        });
+        self.turn(calls, vec![], cx);
     }
 
     fn heard(&self) -> Vec<AppSound> {
@@ -321,6 +323,11 @@ fn do_not_disturb_counts_where_the_call_is(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let dnd = |dnd| CallsView { dnd, ..rings(DM) };
+    // The member list turns to that server, with one row in it.
+    let row = Arc::new(MemberRow::new(UserId::new(9).unwrap(), "bob"));
+    let member = DeltaKind::MemberChanged { row };
+    let group = DeltaGroup::new(SessionId::new(2).unwrap(), Rev(91), vec![member]);
+    rig.models.update(cx, |m, cx| m.apply_group(group, cx));
     there(dnd(true), cx);
     assert!(rig.heard().is_empty());
     there(dnd(false), cx);
@@ -333,28 +340,44 @@ fn do_not_disturb_counts_where_the_call_is(cx: &mut TestAppContext) {
     assert_eq!(rig.cut(), [AppSound::Ring]);
 }
 
-/// Edge case: the ring fails after the user left the call.
+/// Edge cases: the ring fails after the user left the call, and somebody
+/// comes after it failed.
 #[gpui::test]
 fn a_ring_that_never_went_out_is_said_away_from_its_panel(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let fail = |dm, cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let calls = rig.models.read(cx).calls.clone();
-            let attempt = calls.update(cx, |c, _| c.try_ring(session(), channel(dm)));
-            let call = (session(), channel(dm));
-            call_alerts::not_rung(&rig.models, call, attempt, true, cx);
-            call_alerts::not_rung(&rig.models, call, attempt, true, cx);
-        });
+        cx.update(|cx| call_alerts::not_rung(&rig.models, session(), channel(dm), true, cx));
         said(cx)
     };
-    assert!(fail(DM, cx).is_empty(), "not in that call");
-    cx.update(|cx| {
-        fixtures::set_voice(&rig.models, session(), DM, &[1], cx);
-        fixtures::call_in(&rig.models, session(), DM, Duration::ZERO, cx);
-    });
-    assert_eq!(fail(DM, cx), ["Your call did not go out"], "once");
+    let people = |dm, users: &[i64], cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            fixtures::set_voice(&rig.models, session(), dm, users, cx);
+            fixtures::call_in(&rig.models, session(), dm, Duration::ZERO, cx);
+        });
+    };
+    let kept = |cx: &mut TestAppContext| {
+        rig.models
+            .read_with(cx, |m, cx| m.calls.read(cx).failed().is_some())
+    };
+    let text = "Your call did not go out";
+    assert!(fail(DM, cx).is_empty() && !kept(cx), "not in that call");
+    people(DM, &[1], cx);
+    assert_eq!(fail(DM, cx), [text]);
     rig.look(true, Some(DM), cx);
-    assert!(fail(DM, cx).is_empty(), "the panel says it");
+    assert!(fail(DM, cx).is_empty() && kept(cx), "the panel says it");
+    people(DM, &[1, 5], cx);
+    assert!(!kept(cx), "ann came");
+    assert!(fail(DM, cx).is_empty() && !kept(cx), "she is there");
+
+    // In a group the others were not rung.
+    people(GROUP, &[1, 5], cx);
+    assert_eq!(fail(GROUP, cx), [text]);
+    assert!(!kept(cx));
+    people(GROUP, &[1], cx);
+    fail(GROUP, cx);
+    assert!(kept(cx));
+    people(DM, &[1], cx);
+    assert!(!kept(cx), "another call");
 }
 
 #[gpui::test]

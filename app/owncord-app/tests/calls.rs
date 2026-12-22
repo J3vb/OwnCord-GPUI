@@ -408,8 +408,7 @@ fn a_call_that_never_went_out_can_ring_again(cx: &mut TestAppContext) {
     r.with(|m, cx| {
         let calls = m.read(cx).calls.clone();
         calls.update(cx, |c, cx| {
-            let attempt = c.try_ring(sid(1), ChannelId::new(DM).unwrap());
-            assert!(c.not_rung(attempt));
+            c.set_failed(sid(1), ChannelId::new(DM).unwrap());
             cx.notify();
         });
     });

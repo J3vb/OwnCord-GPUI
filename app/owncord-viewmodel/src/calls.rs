@@ -118,9 +118,12 @@ pub fn call_minutes(call: &CallLog) -> Option<i64> {
 #[derive(Debug, Default)]
 pub struct DmCalls {
     sessions: HashMap<SessionId, Arc<CallsView>>,
-    /// The user's last try to ring, and whether it is known to have failed.
-    tried: Option<(SessionId, ChannelId, bool)>,
-    tries: u64,
+    /// The tries to ring that go on, by number, and the last one that ended.
+    tries: Vec<u64>,
+    last_try: u64,
+    ended_try: u64,
+    /// Where the user's ring is known not to have gone out.
+    failed: Option<(SessionId, ChannelId)>,
 }
 
 impl DmCalls {
@@ -133,7 +136,6 @@ impl DmCalls {
     pub fn apply(&mut self, delta: &Delta) -> bool {
         match &delta.kind {
             DeltaKind::CallsChanged { calls } => {
-                self.settle(delta.session_id, calls);
                 let before = self
                     .sessions
                     .insert(delta.session_id, Arc::clone(calls))
@@ -145,21 +147,6 @@ impl DmCalls {
                 .remove(&delta.session_id)
                 .is_some_and(|c| *c != CallsView::default()),
             _ => false,
-        }
-    }
-
-    /// A ring that is out, or an answered call, ends what is known of a try
-    /// that failed before it.
-    fn settle(&mut self, session: SessionId, calls: &CallsView) {
-        if let Some((s, channel, true)) = self.tried
-            && s == session
-            && (calls
-                .outgoing
-                .as_ref()
-                .is_some_and(|o| o.channel == channel)
-                || (calls.answered).is_some_and(|a| a.channel == channel && !a.alone))
-        {
-            self.tried = None;
         }
     }
 
@@ -182,28 +169,43 @@ impl DmCalls {
         rings
     }
 
-    /// The user rings in `channel` now. Hand what this returns to
-    /// [`Self::not_rung`] if that fails.
-    pub fn try_ring(&mut self, session: SessionId, channel: ChannelId) -> u64 {
-        self.tries += 1;
-        self.tried = Some((session, channel, false));
-        self.tries
+    /// The user tries to ring now. Hand the number this returns to
+    /// [`Self::end_try`], or to [`Self::take_back`].
+    pub fn try_ring(&mut self) -> u64 {
+        self.last_try += 1;
+        self.tries.push(self.last_try);
+        self.failed = None;
+        self.last_try
     }
 
-    /// `attempt` was none: the one before it still goes on.
-    pub fn take_back(&mut self, attempt: u64) {
-        if attempt == self.tries {
-            self.tries -= 1;
-        }
+    /// The try `number` was none: the one before it still goes on.
+    pub fn take_back(&mut self, number: u64) {
+        self.tries.retain(|n| *n != number);
     }
 
-    /// The ring of `attempt` did not go out. Returns whether that is news: a
-    /// newer try speaks for itself.
-    pub fn not_rung(&mut self, attempt: u64) -> bool {
-        match &mut self.tried {
-            Some((.., failed)) if attempt == self.tries => !std::mem::replace(failed, true),
-            _ => false,
-        }
+    /// The try `number` ended. Returns whether it is the newest: a newer one
+    /// speaks for itself.
+    pub fn end_try(&mut self, number: u64) -> bool {
+        self.take_back(number);
+        let newest = number > self.ended_try && !self.tries.iter().any(|n| *n > number);
+        self.ended_try = self.ended_try.max(number);
+        newest
+    }
+
+    /// The user is alone in the call of `channel`, and their ring did not go
+    /// out.
+    pub fn set_failed(&mut self, session: SessionId, channel: ChannelId) {
+        self.failed = Some((session, channel));
+    }
+
+    /// Where the user's ring did not go out.
+    pub fn failed(&self) -> Option<(SessionId, ChannelId)> {
+        self.failed
+    }
+
+    /// The call is over, or somebody came.
+    pub fn forget_failed(&mut self) {
+        self.failed = None;
     }
 
     /// The user's own ring in each session that has one.
@@ -270,7 +272,7 @@ impl DmCalls {
                 RingPhase::Offline => DmCallView::Unanswered(Unanswered::Offline),
             };
         }
-        if others.is_empty() && self.tried == Some((session, dm.id, true)) {
+        if others.is_empty() && self.failed == Some((session, dm.id)) {
             return DmCallView::Unanswered(Unanswered::NotRung);
         }
         let peer_left = !dm.is_group
@@ -451,8 +453,7 @@ mod tests {
         );
     }
 
-    /// Edge case: two tries follow each other, and the first one's failure
-    /// comes last.
+    /// Edge case: tries overlap, and the first one's failure comes last.
     #[test]
     fn a_ring_that_never_went_out_can_be_tried_again() {
         let mut c = DmCalls::new();
@@ -461,20 +462,23 @@ mod tests {
             c.view(sid(1), &dm(&[2]), Some(uid(1)), Some(&r), &here(1, DM))
         };
         let failed = DmCallView::Unanswered(Unanswered::NotRung);
-        let first = c.try_ring(sid(1), ch(DM));
-        let second = c.try_ring(sid(1), ch(DM));
-        assert!(!c.not_rung(first));
-        assert_ne!(view(&c, &[1]), failed);
-        assert!(c.not_rung(second) && !c.not_rung(second));
+        c.set_failed(sid(1), ch(DM));
         assert_eq!(view(&c, &[1]), failed);
         assert_ne!(view(&c, &[1, 2]), failed, "they came by themselves");
-        let third = c.try_ring(sid(1), ch(DM));
+        let first = c.try_ring();
         assert_ne!(view(&c, &[1]), failed);
-        // A click while the third still starts.
-        let click = c.try_ring(sid(1), ch(DM));
-        c.take_back(click);
-        assert!(c.not_rung(third));
-        assert_eq!(view(&c, &[1]), failed);
+        let second = c.try_ring();
+        assert!(!c.end_try(first), "the second goes on");
+        assert!(c.end_try(second) && !c.end_try(second));
+        let (older, newer) = (c.try_ring(), c.try_ring());
+        assert!(c.end_try(newer) && !c.end_try(older));
+
+        // Two clicks while the first try goes on.
+        let going = c.try_ring();
+        for click in [c.try_ring(), c.try_ring()] {
+            c.take_back(click);
+        }
+        assert!(c.end_try(going));
     }
 
     /// Edge case: servers ring at the same time.

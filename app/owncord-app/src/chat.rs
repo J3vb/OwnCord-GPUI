@@ -63,28 +63,23 @@ fn ring_refused(
     }
 }
 
-/// Counts a try to ring in `channel`.
-fn try_ring(
-    models: &WeakEntity<ViewModels>,
-    session: SessionId,
-    channel: ChannelId,
-    cx: &mut App,
-) -> u64 {
+/// Counts a try to ring.
+fn try_ring(models: &WeakEntity<ViewModels>, cx: &mut App) -> u64 {
     let Some(models) = models.upgrade() else {
         return 0;
     };
     let calls = models.read(cx).calls.clone();
     calls.update(cx, |c, cx| {
         cx.notify();
-        c.try_ring(session, channel)
+        c.try_ring()
     })
 }
 
-/// Says what became of the ring of `attempt`, unless it went out.
+/// Says what became of the ring of the try `number`, unless it went out.
 fn rang(
     models: &WeakEntity<ViewModels>,
     (session, dm): (SessionId, ChannelId),
-    attempt: u64,
+    number: u64,
     outcome: DmCallOutcome,
     cx: &mut App,
 ) {
@@ -92,19 +87,23 @@ fn rang(
     let Some(entity) = models.upgrade() else {
         return;
     };
+    let calls = entity.read(cx).calls.clone();
+    if outcome == DmCallOutcome::AlreadyCalling {
+        calls.update(cx, |c, _| c.take_back(number));
+        return;
+    }
+    let newest = calls.update(cx, |c, _| c.end_try(number));
     match outcome {
-        DmCallOutcome::Rang | DmCallOutcome::NotJoined => {}
-        DmCallOutcome::AlreadyCalling => {
-            let calls = entity.read(cx).calls.clone();
-            calls.update(cx, |c, _| c.take_back(attempt));
+        DmCallOutcome::NotRung if newest => {
+            crate::call_alerts::not_rung(&entity, session, dm, true, cx);
         }
-        DmCallOutcome::NotRung => {
-            crate::call_alerts::not_rung(&entity, (session, dm), attempt, true, cx);
-        }
-        DmCallOutcome::Refused { code, .. } => {
-            crate::call_alerts::not_rung(&entity, (session, dm), attempt, false, cx);
+        DmCallOutcome::Refused { code, left } => {
+            if newest && !left {
+                crate::call_alerts::not_rung(&entity, session, dm, false, cx);
+            }
             ring_refused(models, session, dm, code, cx);
         }
+        _ => {}
     }
 }
 
@@ -453,10 +452,10 @@ impl ChatActions for ClientChat {
             async move { client.start_dm_call(session, channel).await },
         );
         let models = self.2.clone();
-        let attempt = try_ring(&models, session, channel, cx);
+        let number = try_ring(&models, cx);
         cx.spawn(async move |cx| match call.await {
             Ok(Ok(outcome)) => {
-                cx.update(|cx| rang(&models, (session, channel), attempt, outcome, cx));
+                cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
             }
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "DM call not started");
@@ -474,7 +473,7 @@ impl ChatActions for ClientChat {
             async move { client.ring_dm_call(session, channel).await },
         );
         let models = self.2.clone();
-        let attempt = try_ring(&models, session, channel, cx);
+        let number = try_ring(&models, cx);
         // Waiting also keeps a ring that is held back for the server's limit.
         cx.spawn(async move |cx| {
             let outcome = match ring.await {
@@ -485,7 +484,7 @@ impl ChatActions for ClientChat {
                 }
                 Err(_) => return,
             };
-            cx.update(|cx| rang(&models, (session, channel), attempt, outcome, cx));
+            cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
         })
         .detach();
     }

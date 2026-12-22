@@ -20,7 +20,7 @@ use owncord_client::types::{
 };
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{DmCallView, Unanswered, ViewModels, call_channel, title_of};
+use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
 
 use crate::alerts::ModelView;
 use crate::sounds;
@@ -60,13 +60,9 @@ struct Rings {
 
 impl Global for Rings {}
 
-/// Rings for the calls of `models` while the returned subscriptions live;
+/// Rings for the calls of `models` while the returned subscription lives;
 /// `sounds` plays them.
-pub fn install(
-    store: &SettingsStore,
-    models: &Entity<ViewModels>,
-    cx: &mut App,
-) -> [Subscription; 2] {
+pub fn install(store: &SettingsStore, models: &Entity<ViewModels>, cx: &mut App) -> Subscription {
     cx.set_global(Rings {
         now: None,
         ended: None,
@@ -83,26 +79,15 @@ pub fn install(
         }
     })
     .detach();
-    let (calls, members) = {
-        let m = models.read(cx);
-        (m.calls.clone(), m.members.clone())
-    };
+    let calls = models.read(cx).calls.clone();
     let weak = models.downgrade();
-    let on_calls = cx.observe(&calls, move |_, cx| {
+    cx.observe(&calls, move |_, cx| {
         if let Some(models) = weak.upgrade() {
             // First, so the ringback is cut before the end tone.
             ring(&models, cx);
             outcomes(&models, cx);
         }
-    });
-    // Do Not Disturb is in the member list.
-    let weak = models.downgrade();
-    let on_members = cx.observe(&members, move |_, cx| {
-        if let Some(models) = weak.upgrade() {
-            ring(&models, cx);
-        }
-    });
-    [on_calls, on_members]
+    })
 }
 
 /// What should ring now. A ring that is not heard leaves the ringback on.
@@ -274,28 +259,36 @@ pub fn needs_acceptance(
     .show(cx);
 }
 
-/// The ring of `attempt` in `dm` did not go out. Says so with `say`, unless
-/// the call's panel does or the user is no longer in that call.
+/// The user's ring in `dm` did not go out. The panel of the call says it to
+/// a user who is alone there. Says it in a toast with `say`, unless that
+/// panel is on screen, the user left the call, or a 1:1 is up already.
 pub fn not_rung(
     models: &Entity<ViewModels>,
-    (session, dm): (SessionId, ChannelId),
-    attempt: u64,
+    session: SessionId,
+    dm: ChannelId,
     say: bool,
     cx: &mut App,
 ) {
-    let calls = models.read(cx).calls.clone();
-    let news = calls.update(cx, |c, cx| {
-        let news = c.not_rung(attempt);
-        if news {
-            cx.notify();
-        }
-        news
-    });
     let m = models.read(cx);
-    let there = call_channel(m.voice.read(cx).status()) == Some((session, dm));
-    let panel = on_screen(m, session, dm, cx)
-        && m.dm_call(session, dm, cx) == DmCallView::Unanswered(Unanswered::NotRung);
-    if say && news && there && !panel {
+    if call_channel(m.voice.read(cx).status()) != Some((session, dm)) {
+        return;
+    }
+    let group = (m.direct.read(cx).entry(session, dm)).is_some_and(|e| e.row.is_group);
+    let up = matches!(m.dm_call(session, dm, cx),
+        DmCallView::Connected { others, .. } if !others.is_empty());
+    if !up {
+        let calls = m.calls.clone();
+        calls.update(cx, |c, cx| {
+            c.set_failed(session, dm);
+            cx.notify();
+        });
+    }
+    let quiet = if up {
+        !group
+    } else {
+        on_screen(models.read(cx), session, dm, cx)
+    };
+    if say && !quiet {
         Toast::new(ToastKind::Error, Text::new(Key::CallNotRung)).show(cx);
     }
 }

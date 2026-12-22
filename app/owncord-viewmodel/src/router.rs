@@ -477,6 +477,7 @@ impl ViewModels {
             self.refresh_channel_names(cx);
         }
         if calls {
+            self.check_failed_ring(cx);
             self.calls.update(cx, |_, cx| cx.notify());
         }
         if pins {
@@ -678,10 +679,26 @@ impl ViewModels {
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
             self.voice.update(cx, |_, cx| cx.notify());
         }
+        self.check_failed_ring(cx);
         if marks(self, cx) != before && self.refresh_voice(cx) {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
+    }
+
+    /// Forgets a ring that never went out once the user left that call or
+    /// somebody came.
+    fn check_failed_ring(&self, cx: &mut App) {
+        let Some((session, dm)) = self.calls.read(cx).failed() else {
+            return;
+        };
+        let alone = matches!(
+            self.dm_call(session, dm, cx),
+            DmCallView::Unanswered(_) | DmCallView::Outgoing { .. }
+        );
+        if !alone {
+            self.calls.update(cx, |c, _| c.forget_failed());
+        }
     }
 
     /// What the DM `channel` of `session` shows of its call.

@@ -203,14 +203,10 @@ pub fn stop(id: u64, cx: &App) {
     }
 }
 
-/// The user is on Do Not Disturb at `session`: by its member list where
-/// that is loaded, else by what the session last said.
+/// The user is on Do Not Disturb at `session`, by what the session itself
+/// says: the member list can hold another session's rows, or a few only.
 pub fn dnd_at(models: &ViewModels, session: SessionId, cx: &App) -> bool {
-    if models.members.read(cx).session() == Some(session) {
-        own_dnd(models, cx)
-    } else {
-        (models.calls.read(cx).of(session)).is_some_and(|c| c.dnd)
-    }
+    (models.calls.read(cx).of(session)).is_some_and(|c| c.dnd)
 }
 
 /// The user is on Do Not Disturb, by the member list on screen.
