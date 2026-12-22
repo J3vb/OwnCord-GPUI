@@ -136,8 +136,9 @@ impl ChatActions for Chat {
         message: MessageId,
         action: MessageAction,
         _: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.1.borrow_mut().push((channel, message, action));
+        gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
     }
     fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
         self.0.2.borrow_mut().push((session, user));

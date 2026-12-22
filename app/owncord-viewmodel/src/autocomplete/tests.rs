@@ -227,3 +227,22 @@ fn a_spelling_two_picks_share_stays_text() {
     let same = [pick("@sam", "<@1>"), pick("@sam", "<@1>")];
     assert_eq!(apply_picked_mentions("hey @sam", &same), "hey <@1>");
 }
+
+#[test]
+fn stored_tokens_read_as_names_and_turn_back() {
+    let name = |token: &str| match token {
+        "<@7>" => Some("Alice B".to_owned()),
+        "<@8>" | "<@9>" => Some("Sam".to_owned()),
+        "<@&3>" => Some("Night Owls".to_owned()),
+        _ => None,
+    };
+    let text = "hi <@7> and <@&3>, not <@55>, <@ or <@x>";
+    let (shown, picks) = readable_mentions(text, name);
+    assert_eq!(shown, "hi @Alice B and @Night Owls, not <@55>, <@ or <@x>");
+    assert_eq!(apply_picked_mentions(&shown, &picks), text);
+    // Two people with one name, a name glued to a word, and a name typed
+    // as text beside the mention: none can be told apart again.
+    for text in ["<@8> <@9>", "<@7>s", "@Sam <@8>"] {
+        assert_eq!(readable_mentions(text, name), (text.to_owned(), vec![]));
+    }
+}

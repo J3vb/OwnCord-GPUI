@@ -185,13 +185,15 @@ impl ServerShell {
         let (Some(p), Some(message)) = (self.pins.as_ref(), row.server_id()) else {
             return;
         };
-        self.chat.message_action(
-            p.session,
-            row.channel,
-            message,
-            MessageAction::Pin { pinned: false },
-            cx,
-        );
+        self.chat
+            .message_action(
+                p.session,
+                row.channel,
+                message,
+                MessageAction::Pin { pinned: false },
+                cx,
+            )
+            .detach();
     }
 }
 

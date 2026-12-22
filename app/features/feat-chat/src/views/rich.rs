@@ -63,6 +63,16 @@ impl NameIndex {
         self.users.get(&id).map(|(name, _)| name.clone())
     }
 
+    /// The name an id token (`<@7>`, `<@&3>`) shows.
+    pub(crate) fn token_name(&self, token: &str) -> Option<String> {
+        let id = token.strip_prefix("<@")?.strip_suffix('>')?;
+        let name = match id.strip_prefix('&') {
+            Some(role) => &self.roles.get(&RoleId::new(role.parse().ok()?)?)?.0,
+            None => &self.users.get(&UserId::new(id.parse().ok()?)?)?.0,
+        };
+        Some(name.to_string())
+    }
+
     /// The picture of the server emoji `shortcode` (without colons), decoded
     /// for `side` physical pixels; `None` when the server has no such emoji
     /// or its picture did not load.

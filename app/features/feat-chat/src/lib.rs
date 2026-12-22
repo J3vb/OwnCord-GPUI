@@ -142,7 +142,8 @@ pub trait ChatActions: 'static {
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
-    /// leaves the row as the server has it.
+    /// leaves the row as the server has it. The task answers how it ended,
+    /// `None` when the session is gone; dropping it cancels nothing.
     fn message_action(
         &self,
         session: SessionId,
@@ -150,7 +151,7 @@ pub trait ChatActions: 'static {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    );
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
     /// Reads the pinned messages of `channel`, most recently pinned first
     /// (the pins panel, UI-29). `None` when the read failed.

@@ -81,11 +81,14 @@ impl ChatActions for ClientChat {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::idle::note_activity(&self.0, cx);
-        // The outcome shows through the deltas (a refusal puts the row back).
-        if let Err(e) = self.0.message_action(session, channel, message, action) {
-            tracing::warn!(error = %e, "message action not sent");
+        match self.0.message_action(session, channel, message, action) {
+            Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+            Err(e) => {
+                tracing::warn!(error = %e, "message action not sent");
+                gpui::Task::ready(Some(owncord_client::types::ActionOutcome::NotSent))
+            }
         }
     }
 

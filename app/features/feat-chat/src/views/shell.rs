@@ -855,13 +855,15 @@ impl ServerShell {
         } else {
             ReactionAction::Add
         };
-        self.chat.message_action(
-            session,
-            channel,
-            message,
-            MessageAction::React { emoji, action },
-            cx,
-        );
+        self.chat
+            .message_action(
+                session,
+                channel,
+                message,
+                MessageAction::React { emoji, action },
+                cx,
+            )
+            .detach();
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -1274,7 +1276,8 @@ mod tests {
             _: owncord_client::types::MessageId,
             _: owncord_client::types::MessageAction,
             _: &mut gpui::App,
-        ) {
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
         }
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}

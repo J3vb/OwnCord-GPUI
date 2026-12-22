@@ -139,8 +139,14 @@ impl ChatActions for Chat {
         message: MessageId,
         action: MessageAction,
         _: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.7.borrow_mut().push((channel, message, action));
+        gpui::Task::ready(Some(
+            self.0
+                .15
+                .get()
+                .unwrap_or(owncord_client::types::ActionOutcome::Done),
+        ))
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("older", w.0));
@@ -980,6 +986,74 @@ fn up_in_the_empty_composer_edits_the_last_own_message(cx: &mut TestAppContext) 
     vcx.simulate_input("x");
     vcx.simulate_keystrokes("up");
     assert_eq!(editing(&mut vcx), None, "Up with text moves the caret");
+}
+
+/// An edit the server refuses opens again with the text and says so; when
+/// the channel was left meanwhile nothing opens there.
+#[gpui::test]
+fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
+    use owncord_client::types::ActionOutcome;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    sent.15.set(Some(ActionOutcome::Refused(None)));
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" again");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let text = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| {
+            s.edit_field().map(|f| f.value(cx).to_string())
+        })
+    };
+    assert!(text(&mut vcx).unwrap().ends_with(" again"));
+    assert!(vcx.debug_bounds("edit-error").is_some());
+    vcx.simulate_input("!");
+    vcx.run_until_parked();
+    assert!(text(&mut vcx).unwrap().ends_with(" again!"));
+    assert!(vcx.debug_bounds("edit-error").is_none(), "typing clears it");
+
+    // Saved and left before the answer is read.
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.save_edit(window, cx);
+            s.select_channel(ch(2), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(text(&mut vcx), None);
+}
+
+/// The edit field shows a mention by its name, and saving stores the id
+/// again; saving it untouched sends nothing.
+#[gpui::test]
+fn the_edit_field_shows_names_and_saves_ids(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (id, name) = vcx.read_entity(&models, |m, cx| {
+        let member = &m.members.read(cx).members()[1];
+        (member.user, member.name.to_string())
+    });
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.content = Arc::from(format!("hi <@{id}>"));
+    let row = Arc::new(row);
+    let edit = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+        vcx.run_until_parked();
+    };
+    edit(&mut vcx);
+    let shown = vcx.read_entity(&shell, |s, cx| {
+        s.edit_field().unwrap().value(cx).to_string()
+    });
+    assert_eq!(shown, format!("hi @{name}"));
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.7.borrow().is_empty());
+    edit(&mut vcx);
+    vcx.simulate_input(" yo");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.7.borrow().last().unwrap().2,
+        MessageAction::Edit {
+            content: format!("hi <@{id}> yo")
+        }
+    );
 }
 
 /// Up edits the last own message even when newer messages from others

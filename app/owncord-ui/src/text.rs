@@ -909,6 +909,8 @@ pub enum Key {
     EditSave,
     /// An edit over the length limit: "{max}".
     EditTooLong,
+    /// Under the edit field: the server did not take the edit.
+    EditFailed,
     /// The hover bar's Pin.
     ActionPin,
     /// The hover bar's Unpin.
@@ -1649,6 +1651,7 @@ fn english(key: Key) -> &'static str {
         Key::EditSeparator => "\u{2022}",
         Key::EditEnterTo => "enter to",
         Key::EditSave => "save",
+        Key::EditFailed => "Couldn't edit the message. Your text is still here.",
         Key::EditTooLong => "Messages are limited to {max} characters",
         Key::ActionPin => "Pin",
         Key::ActionUnpin => "Unpin",

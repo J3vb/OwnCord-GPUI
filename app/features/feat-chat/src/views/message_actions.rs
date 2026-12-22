@@ -11,14 +11,15 @@ use gpui::{
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
-    Affordances, Byline, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
-    ReplyTo, SessionId, WindowKey, affordances, message_too_long,
+    ActionOutcome, Affordances, Byline, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId,
+    MessageRow, ReplyTo, SessionId, WindowKey, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme,
 };
+use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
 
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
@@ -46,7 +47,9 @@ pub(crate) struct Editing {
     /// The row as it was when the edit began.
     row: Arc<MessageRow>,
     field: ComposerEditor,
-    /// The line under the field (too long).
+    /// The mentions shown by name, turned back into ids when saved.
+    picks: Vec<PickedMention>,
+    /// The line under the field (too long, or not taken by the server).
     error: Option<Text>,
     _events: Subscription,
 }
@@ -152,11 +155,21 @@ impl ServerShell {
         self.editing.as_ref().map(|e| &e.field)
     }
 
-    /// Opens the edit field in place of `row`'s text, holding its text,
-    /// with the focus (Edit, or Up in an empty composer).
+    /// Opens the edit field in place of `row`'s text, holding its text with
+    /// mentions by name, with the focus (Edit, or Up in an empty composer).
     pub fn start_edit(
         &mut self,
         row: &Arc<MessageRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_edit(row, &row.content, window, cx);
+    }
+
+    fn open_edit(
+        &mut self,
+        row: &Arc<MessageRow>,
+        content: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -166,7 +179,11 @@ impl ServerShell {
         let old = self.editing.take().map(|e| e.row.key);
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
-        field.insert(&row.content, window, cx);
+        let (shown, picks) = {
+            let names = self.names.borrow();
+            readable_mentions(content, |token| names.token_name(token))
+        };
+        field.insert(&shown, window, cx);
         let events = field.subscribe(window, cx, |this, ev, window, cx| match ev {
             ComposerEvent::Submit => this.save_edit(window, cx),
             ComposerEvent::Changed => {
@@ -179,6 +196,7 @@ impl ServerShell {
         self.editing = Some(Editing {
             row: Arc::clone(row),
             field,
+            picks,
             error: None,
             _events: events,
         });
@@ -216,7 +234,7 @@ impl ServerShell {
             e.field.end_composition(window, cx);
             return;
         }
-        let text = e.field.value(cx).trim().to_string();
+        let text = apply_picked_mentions(e.field.value(cx).trim(), &e.picks);
         if message_too_long(&text) {
             e.error = Some(Text::new(Key::EditTooLong).arg("max", MAX_MESSAGE_CHARS.to_string()));
             self.remeasure_edited(cx);
@@ -231,13 +249,70 @@ impl ServerShell {
         if text.is_empty() {
             self.ask_delete(&row, window, cx);
         } else if text != *row.content {
-            self.act(
-                row.channel,
-                message,
-                MessageAction::Edit { content: text },
-                cx,
-            );
+            self.send_edit(row, message, text, window, cx);
         }
+    }
+
+    /// Sends an edit. When the server does not take it, the field opens
+    /// again with the text, unless the reader has moved on (another
+    /// channel, another edit, the message is gone).
+    fn send_edit(
+        &mut self,
+        row: Arc<MessageRow>,
+        message: MessageId,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let place = (open.session, open.channel);
+        let answer = self.chat.message_action(
+            open.session,
+            row.channel,
+            message,
+            MessageAction::Edit {
+                content: content.clone(),
+            },
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = matches!(
+                answer.await,
+                Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent)
+            );
+            if !failed {
+                return;
+            }
+            let done = this.update_in(cx, |s, window, cx| {
+                let here = s.open.as_ref().is_some_and(|o| {
+                    (o.session, o.channel) == place
+                        && o.list
+                            .read(cx)
+                            .window()
+                            .read(cx)
+                            .row_by_id(message)
+                            .is_some()
+                });
+                if !here || s.editing.is_some() {
+                    return;
+                }
+                // Text being written keeps the focus.
+                let writing = !s.composer.value(cx).is_empty();
+                s.open_edit(&row, &content, window, cx);
+                if let Some(e) = s.editing.as_mut() {
+                    e.error = Some(Text::new(Key::EditFailed));
+                }
+                if writing {
+                    s.composer.focus(window, cx);
+                }
+                s.remeasure_edited(cx);
+                cx.notify();
+            });
+            drop(done);
+        })
+        .detach();
     }
 
     /// Up in the empty main composer: edits the viewer's newest message
@@ -415,7 +490,8 @@ impl ServerShell {
             return;
         };
         self.chat
-            .message_action(open.session, channel, message, action, cx);
+            .message_action(open.session, channel, message, action, cx)
+            .detach();
     }
 
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
