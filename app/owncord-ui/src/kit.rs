@@ -76,6 +76,12 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         AtSign,
         Megaphone,
+        Ban,
+        MonitorSmartphone,
+        ServerCog,
+        Plus,
+        Link,
+        CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
@@ -613,6 +619,26 @@ impl Button {
         )
     }
 
+    /// A quiet button as wide as its parent and `height` high, its top
+    /// corners rounded by `top`, that shows `content` (the server's name over
+    /// the channels).
+    pub fn filled_by(
+        id: impl Into<ElementId>,
+        height: gpui::Pixels,
+        top: gpui::Pixels,
+        content: impl IntoElement,
+    ) -> Self {
+        Self::styled(
+            KitButton::new(id)
+                .w_full()
+                .h(height)
+                .rounded(gpui::px(0.))
+                .rounded_t(top)
+                .child(gpui::div().w_full().child(content)),
+            ButtonKind::Ghost,
+        )
+    }
+
     fn styled(b: KitButton, kind: ButtonKind) -> Self {
         let inner = match kind {
             ButtonKind::Primary => b.primary(),
@@ -696,6 +722,7 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct MenuItem {
     label: SharedString,
+    icon: Option<IconName>,
     danger: bool,
     separator: bool,
     on_click: MenuHandler,
@@ -715,6 +742,7 @@ impl MenuItem {
     fn labelled(label: SharedString, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
             label,
+            icon: None,
             danger: false,
             separator: false,
             on_click: Rc::new(on_click),
@@ -727,6 +755,13 @@ impl MenuItem {
             separator: true,
             ..Self::labelled(SharedString::default(), |_, _| {})
         }
+    }
+
+    /// Draws `icon` before the label.
+    #[must_use]
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// Draws the entry in the danger colour (remove, delete).
@@ -761,6 +796,9 @@ fn fill_menu(mut menu: PopupMenu, items: &[MenuItem]) -> PopupMenu {
         }
         let f = Rc::clone(&item.on_click);
         let mut entry = PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
+        if let Some(icon) = item.icon {
+            entry = entry.icon(icon);
+        }
         if item.danger {
             entry = entry.danger();
         }

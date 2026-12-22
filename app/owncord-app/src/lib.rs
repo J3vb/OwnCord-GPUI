@@ -19,6 +19,7 @@ pub mod logging;
 pub mod metrics;
 pub mod notifications;
 pub mod platform;
+mod server_faces;
 pub mod settings;
 pub mod shell;
 pub mod voice;

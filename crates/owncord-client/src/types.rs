@@ -15,8 +15,8 @@ pub use owncord_core::{
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
     ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
-    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
-    VisiblePanes, WindowKey, rich_of,
+    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, TerminalReason,
+    UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_core::{LinkCards, ServerPolicies};
 pub use owncord_persist::AppPaths;

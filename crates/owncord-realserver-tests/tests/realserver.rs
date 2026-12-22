@@ -31,7 +31,7 @@ use owncord_client::{
     KeptSession, RegisterStep, Registration, SignInError, SignInStep, TeardownKind,
     check_kept_session, recover, register, sign_in,
 };
-use owncord_core::{ConnectionState, DeltaKind, WindowKey};
+use owncord_core::{ConnectionState, DeltaKind, TerminalReason, WindowKey};
 use owncord_proto::RestErrorCode;
 use owncord_proto::payloads::RegistrationMode;
 use owncord_testserver::Shapes;
@@ -601,6 +601,83 @@ async fn message_search() {
 
     alice.assert_protocol_clean();
     alice.shutdown().await;
+}
+
+/// Why a session ends for good reaches the client (UI-46): the same session
+/// in another window, which the first can take back with its kept token; a
+/// sign-out of that session elsewhere; and a ban.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn an_ended_session_says_why() {
+    let server = Server::start().await;
+    let t = server.transport(server.port).await;
+    let (owner, invite) = server.set_up_owner(&t).await;
+    let account = serde_json::json!({
+        "username": "alice", "password": PASSWORD, "invite_code": invite,
+    });
+    post(&t, "/api/v1/auth/register", &account, None).await;
+    let general = {
+        let list = t.get("/api/v1/channels", Some(&owner), None).await.unwrap();
+        let list: serde_json::Value = serde_json::from_slice(&list).unwrap();
+        let mut all = list.as_array().unwrap().iter();
+        let text = all.find(|c| c["type"] == "text").unwrap();
+        owncord_proto::ChannelId::new(text["id"].as_i64().unwrap()).unwrap()
+    };
+    // Close tab, with the end applied as the app's pump does.
+    let close = async |d: &mut Device| {
+        d.h().teardown(d.sid(), TeardownKind::SwitchServer).await;
+        d.pump();
+        d.h().ack_session_ended(d.sid());
+    };
+    let ended = |d: &Device, why: TerminalReason| d.state() == ConnectionState::Terminal(why);
+
+    let token = password_sign_in(&t, "alice").await;
+    let mut one = Device::new("alice-1");
+    let mut two = Device::new("alice-2");
+    one.connect(t.clone(), token.clone(), general).await;
+    two.connect(t.clone(), token.clone(), general).await;
+    until("one was replaced", || {
+        ended(&one, TerminalReason::SessionReplaced)
+    })
+    .await;
+
+    // "Use here": the ended session closes, the same token connects again.
+    close(&mut one).await;
+    one.connect(t.clone(), token.clone(), general).await;
+    until("two was replaced", || {
+        ended(&two, TerminalReason::SessionReplaced)
+    })
+    .await;
+
+    post(
+        &t,
+        "/api/v1/auth/logout",
+        &serde_json::json!({}),
+        Some(&token),
+    )
+    .await;
+    until("one was signed out", || {
+        ended(&one, TerminalReason::AuthFailed)
+    })
+    .await;
+
+    let token = password_sign_in(&t, "alice").await;
+    let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
+    let me: serde_json::Value = serde_json::from_slice(&me).unwrap();
+    close(&mut two).await;
+    two.connect(t.clone(), token, general).await;
+    let ban = serde_json::json!({ "banned": true, "ban_reason": "test" });
+    t.patch_json(
+        &format!("/admin/api/users/{}", me["id"]),
+        &ban,
+        Some(&owner),
+        None,
+    )
+    .await
+    .unwrap();
+    until("two was banned", || ended(&two, TerminalReason::Banned)).await;
+    one.shutdown().await;
+    two.shutdown().await;
 }
 
 /// A WAV file of eight silent samples.

@@ -24,6 +24,7 @@ pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
 pub mod profiles;
+pub mod server_icons;
 pub mod servers;
 pub mod settings;
 pub mod signin;

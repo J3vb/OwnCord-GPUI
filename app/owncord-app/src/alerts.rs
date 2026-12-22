@@ -246,11 +246,10 @@ struct ModelView<'a> {
     me: UserId,
     key: Arc<str>,
     label: Option<String>,
-    /// The channel tree belongs to this session.
-    live: bool,
-    /// The member list belongs to this session (it follows member deltas
-    /// on its own, so it can hold another session than the tree).
-    members_live: bool,
+    /// The session's channels, whether or not it is shown.
+    tree: Option<&'a owncord_viewmodel::ChannelTree>,
+    /// Its members.
+    members: Option<&'a owncord_viewmodel::MemberList>,
 }
 
 impl<'a> ModelView<'a> {
@@ -272,21 +271,13 @@ impl<'a> ModelView<'a> {
             me,
             key: Arc::clone(&entry.key),
             label: (signed_in > 1).then(|| entry.name.to_string()),
-            live: models.tree.read(cx).session() == Some(session),
-            members_live: models.members.read(cx).session() == Some(session),
+            tree: models.tree_of(session, cx),
+            members: models.members_of(session, cx),
         })
     }
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
-        if !self.members_live {
-            return None;
-        }
-        self.models
-            .members
-            .read(self.cx)
-            .members()
-            .iter()
-            .find(|m| m.user == user)
+        self.members?.members().iter().find(|m| m.user == user)
     }
 
     fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
@@ -305,10 +296,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn place(&self, channel: ChannelId) -> Option<PlaceInfo> {
-        if !self.live {
-            return None;
-        }
-        let row = self.models.tree.read(self.cx).channel(channel)?;
+        let row = self.tree?.channel(channel)?;
         Some(PlaceInfo::Channel {
             name: row.name.to_string(),
         })
@@ -358,9 +346,6 @@ impl AlertView for ModelView<'_> {
     }
 
     fn watermark(&self, channel: ChannelId) -> Option<MessageId> {
-        if !self.live {
-            return None;
-        }
         let window = self.models.open_window(WindowKey(channel))?.read(self.cx);
         if window.session() != Some(self.session) {
             return None;

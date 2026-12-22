@@ -278,3 +278,16 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     assert_eq!(row(&t, 2).unread, 1);
     assert!(t.sync(c(2), mid(9)).is_none());
 }
+
+/// Marking as read clears counts that stayed behind too, and tells the
+/// server only about channels with something newer than what was read.
+#[test]
+fn marking_as_read_clears_what_was_read_already() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 1, 5, 5), channel(2, 3, 0, 5, 8)]);
+    assert_eq!(t.mark([c(1), c(2)].into_iter()).len(), 2);
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (0, 0));
+    assert_eq!(row(&t, 2).unread, 0);
+    let marks = t.take_marks(Instant::now());
+    assert_eq!(marks.len(), 1);
+}

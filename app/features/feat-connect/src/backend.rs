@@ -10,7 +10,9 @@ use owncord_client::types::{
     ChannelId, FailureKind, RegistrationMode, SavedDraft, SecretString, SessionId, UserId,
 };
 use owncord_client::{ProfileError, RefusalText, SavedServer, ServerHealth};
+use owncord_ui::CertPrompt;
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
+use owncord_viewmodel::SignInNote;
 
 /// What the form submits.
 #[derive(Debug)]
@@ -81,17 +83,6 @@ impl From<FailureKind> for StepFailure {
     }
 }
 
-/// A certificate waiting for the user's decision (TLS-2, TLS-5).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertPrompt {
-    /// The server (`host:port`).
-    pub host: SharedString,
-    /// The presented certificate's fingerprint.
-    pub fingerprint: SharedString,
-    /// The pinned fingerprint it replaces, for a changed certificate.
-    pub previous: Option<SharedString>,
-}
-
 /// A session that started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedInfo {
@@ -106,6 +97,8 @@ pub struct SignedInfo {
     /// The channel the last session of this account showed (warm start),
     /// opened instead of the first channel.
     pub last_channel: Option<ChannelId>,
+    /// What the user should know now that they are in.
+    pub notes: Vec<SignInNote>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
@@ -169,6 +162,10 @@ pub type StepTask = Task<Result<BackendStep, StepFailure>>;
 pub trait ConnectBackend: 'static {
     /// The password step (then connect when no code is needed).
     fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask;
+    /// Back to the saved server `key` as `user` (`None`: the account signed
+    /// in with last): with the kept sign-in while the server accepts it,
+    /// otherwise with the saved password. What is remembered stays as it was.
+    fn come_back(&self, key: &str, user: Option<UserId>, cx: &mut App) -> StepTask;
     /// The TOTP step (then connect).
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask;
     /// Asks the server at `address` how it takes registrations, with a

@@ -26,6 +26,8 @@ pub const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Cap for an error body read only for its `error` code.
 const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
+/// The server caps its icon at this.
+const MAX_ICON_BYTES: u64 = 64 * 1024;
 
 /// How the server and its device lists name this client. The product token is
 /// the current client's, which those lists show as the desktop app.
@@ -334,6 +336,17 @@ impl Transport {
             .get("/api/v1/server-info", None, Some(MAX_ERROR_BODY_BYTES))
             .await?;
         Ok(decode_json("server info", utf8("server info", &body)?)?)
+    }
+
+    /// `GET /api/v1/server-icon`: the owner's PNG, at most 64 KiB, sent
+    /// without a token. A server without one answers 404.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn server_icon(&self) -> Result<Vec<u8>, TransportError> {
+        self.get("/api/v1/server-icon", None, Some(MAX_ICON_BYTES))
+            .await
     }
 
     /// `POST /api/v1/auth/logout`: the server invalidates `token`.

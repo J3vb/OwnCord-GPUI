@@ -475,6 +475,11 @@ impl DomainState {
         self.read_sync()
     }
 
+    /// Marks every channel of the server as read; DMs keep their counters.
+    pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
+        self.read.mark(self.channels.keys().copied())
+    }
+
     /// Reads each conversation being read up to the newest row its window
     /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
@@ -1098,6 +1103,12 @@ impl DomainState {
             win.anchor = Some(id);
             win.jump_owed = true;
         }
+    }
+
+    /// Drops every window with its rows: another server is on screen. The
+    /// view dropped them too, so there is nothing to tell it.
+    pub fn close_windows(&mut self) {
+        self.windows.clear();
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent

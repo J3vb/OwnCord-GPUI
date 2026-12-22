@@ -9,6 +9,7 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod certificate;
 pub mod chrome;
 pub mod components;
 pub mod confirm;
@@ -19,12 +20,14 @@ pub mod logo;
 pub mod message_list;
 pub mod overlay;
 pub mod rich_text;
+pub mod server_icon;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod text;
 pub mod theme;
 
-pub use confirm::ConfirmDialog;
+pub use certificate::{CertPrompt, CertificateCard};
+pub use confirm::{ConfirmDialog, OnChoice};
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
@@ -39,6 +42,7 @@ pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
     LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
 };
+pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens, parse_hex};
 

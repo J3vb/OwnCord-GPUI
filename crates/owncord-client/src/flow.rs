@@ -9,6 +9,7 @@
 //! gets its [`SignedIn`] back and may try again (the UI shows "Signing
 //! out").
 
+use std::cmp::Ordering;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +19,7 @@ use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
 use owncord_proto::payloads::{HealthReply, ServerInfo};
-use owncord_proto::{ChannelId, RestErrorCode, SessionId, UserId};
+use owncord_proto::{ChannelId, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId};
 use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
@@ -137,6 +138,10 @@ pub enum ServerHealth {
     Unreachable,
     /// Its certificate is not pinned yet (or changed): nothing was asked.
     Untrusted,
+    /// It is up and speaks a newer protocol than this client.
+    NeedsAppUpdate,
+    /// It is up and speaks an older protocol than this client.
+    NeedsServerUpdate,
 }
 
 /// What the sign-in screen tells the user about a [`FlowError`].
@@ -180,6 +185,8 @@ pub enum FailureKind {
     Session,
     /// The saved password is no longer in the keychain.
     SavedPasswordGone,
+    /// The session to come back to is over and no password is saved.
+    SignInAgain,
     /// The keychain did not answer (locked, or no Secret Service).
     Keychain,
 }
@@ -522,13 +529,14 @@ impl SignInFlow {
     }
 
     /// Asks the server at `address` how it is, timing the answer. No token
-    /// is sent; an unpinned certificate is not offered for trust here.
-    pub async fn health(&self, address: &str) -> ServerHealth {
+    /// is sent; an unpinned certificate is not offered for trust here. With
+    /// what the server says about itself, when it answered that too.
+    pub async fn health(&self, address: &str) -> (ServerHealth, Option<ServerInfo>) {
         let Ok(target) = self.target(address) else {
-            return ServerHealth::Unreachable;
+            return (ServerHealth::Unreachable, None);
         };
         let started = std::time::Instant::now();
-        match target
+        let health = match target
             .transport
             .get("/api/v1/health", None, Some(4096))
             .await
@@ -538,16 +546,24 @@ impl SignInFlow {
                 .and_then(|text| decode_json::<HealthReply>("health", text).ok())
             {
                 None => ServerHealth::Unreachable,
-                Some(reply) if reply.status == "ok" => ServerHealth::Up {
-                    online: reply.online_users,
-                    latency: started.elapsed(),
-                },
+                Some(reply) if reply.status == "ok" => {
+                    let latency = started.elapsed();
+                    // Advisory: the refusal at the WebSocket is what counts.
+                    let info = self.server_info(&target).await.ok();
+                    let epoch = info.as_ref().and_then(|i| i.protocol_epoch);
+                    let up = ServerHealth::Up {
+                        online: reply.online_users,
+                        latency,
+                    };
+                    return (needs_update(epoch).unwrap_or(up), info);
+                }
                 Some(_) => ServerHealth::Degraded,
             },
             Err(TransportError::Http { status: 503, .. }) => ServerHealth::Degraded,
             Err(TransportError::PinRejected(_)) => ServerHealth::Untrusted,
             Err(_) => ServerHealth::Unreachable,
-        }
+        };
+        (health, None)
     }
 
     /// Parses `address` and builds its transport.
@@ -626,6 +642,15 @@ impl SignInFlow {
         let mut info = target.transport.server_info().await?;
         info.name = sanitize_plain(info.name.trim(), PlainTextLimits::NAME).into_owned();
         Ok(info)
+    }
+
+    /// The icon of `target`. No token is sent.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::server_info`].
+    pub async fn server_icon(&self, target: &Target) -> Result<Vec<u8>, FlowError> {
+        Ok(target.transport.server_icon().await?)
     }
 
     /// The TOTP step. A refused code keeps the challenge for another try.
@@ -816,6 +841,16 @@ pub async fn connect_then_remember(
     Ok((session, saved))
 }
 
+/// Which side is too old, from the epoch the server says it speaks. Servers
+/// that do not say it pass.
+fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
+    match server?.cmp(&PROTOCOL_EPOCH) {
+        Ordering::Greater => Some(ServerHealth::NeedsAppUpdate),
+        Ordering::Less => Some(ServerHealth::NeedsServerUpdate),
+        Ordering::Equal => None,
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -826,6 +861,16 @@ mod tests {
 
     use super::*;
     use crate::test_support::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
+
+    #[test]
+    fn a_saved_server_says_which_side_is_too_old() {
+        assert_eq!(needs_update(None), None);
+        assert_eq!(needs_update(Some(PROTOCOL_EPOCH)), None);
+        let older = needs_update(Some(PROTOCOL_EPOCH - 1));
+        assert_eq!(older, Some(ServerHealth::NeedsServerUpdate));
+        let newer = needs_update(Some(PROTOCOL_EPOCH + 1));
+        assert_eq!(newer, Some(ServerHealth::NeedsAppUpdate));
+    }
 
     #[tokio::test]
     async fn a_remembered_password_reads_back_until_dropped() {

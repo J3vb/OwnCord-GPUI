@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::SharedString;
 use owncord_client::RefusalText;
 use owncord_client::types::FailureKind;
-use owncord_ui::{Key, Text};
+use owncord_ui::{CertPrompt, Key, Text};
 
-use crate::backend::{BackendStep, CertPrompt, Registrations, SignedInfo, StepFailure};
+use crate::backend::{BackendStep, Registrations, SignedInfo, StepFailure};
 
 /// What the running step is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -132,6 +132,7 @@ fn known_words(words: &str) -> Option<Key> {
         "your account has been suspended" => Key::ErrorBanned,
         "account temporarily locked due to too many failed attempts" => Key::ErrorAccountLocked,
         "recovery temporarily locked due to too many failed attempts" => Key::ErrorRecoveryLocked,
+        "invalid or expired two-factor challenge" => Key::ErrorTotpExpired,
         "too many failed attempts, try again later" => Key::ErrorTooManyAttempts,
         "registration queue is full, try again later" => Key::ErrorRegistrationQueueFull,
         "too many registrations from this address, try again later" => {
@@ -185,6 +186,7 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
         FailureKind::Unreachable => Key::ErrorUnreachable,
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
+        FailureKind::SignInAgain => Key::ErrorSignInAgain,
         FailureKind::Keychain => Key::ErrorKeychain,
         _ => Key::ErrorServer,
     }
@@ -446,6 +448,11 @@ impl ConnectFlow {
                 let kind = failure.kind;
                 self.stage = if in_totp { Stage::Totp } else { Stage::Form };
                 self.fail(failure, in_totp);
+                // The server dropped the sign-in the code belongs to: no code
+                // can finish it any more.
+                if self.error == Some(Key::ErrorTotpExpired) {
+                    return self.give_up(Key::ErrorTotpExpired);
+                }
                 match kind {
                     FailureKind::Unconfirmed | FailureKind::RecoveredSignInRequired => {
                         Next::SignInInstead
@@ -475,6 +482,7 @@ mod tests {
 
     fn info() -> SignedInfo {
         SignedInfo {
+            notes: Vec::new(),
             session: SessionId::new(1).unwrap(),
             server: "chat.example:443".into(),
             user_name: None,
@@ -606,6 +614,28 @@ mod tests {
                 retry_after: None,
             }),
         }
+    }
+
+    /// A code for a sign-in the server dropped starts over; a wrong code
+    /// keeps the code form.
+    #[test]
+    fn an_expired_code_step_starts_over() {
+        let mut f = ConnectFlow::new();
+        f.submit("h", "u", "p");
+        f.finish(Ok(BackendStep::NeedsTotp));
+        let mut refuse = |words| {
+            assert!(f.submit_totp("123456"));
+            let next = f.finish(Err(said(FailureKind::InvalidCredentials, words, None)));
+            (next, f.stage().clone(), f.error())
+        };
+        assert_eq!(
+            refuse("invalid two-factor code"),
+            (Next::Show, Stage::Totp, Some(Key::TotpFailed))
+        );
+        assert_eq!(
+            refuse("invalid or expired two-factor challenge"),
+            (Next::GaveUp, Stage::Form, Some(Key::ErrorTotpExpired))
+        );
     }
 
     /// A ban names where to appeal; a refusal this build does not know shows

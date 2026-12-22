@@ -18,7 +18,7 @@ use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{SignInNote, ViewModels};
 
 use super::group_dialogs::{AddPeopleDialog, RenameDialog};
 use super::panels::member_line;
@@ -775,52 +775,101 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
         .into_any_element()
 }
 
-/// The line of a refusal that had no dialog to show it in (a removal, a
-/// hand-on or a leave the server refused), above the bottom bar; its x
-/// closes it.
-pub(crate) fn notice(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
-    let text = shell.group.notice.clone()?;
+/// The lines above the bottom bar: a refusal that had no dialog to show it in
+/// (a removal, a hand-on or a leave the server refused), and what the sign-in
+/// left to say. The x of a line closes it.
+pub(crate) fn notices(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let me = cx.entity().downgrade();
-    Some(
+    let mut lines = Vec::new();
+    if let Some(text) = shell.group.notice.clone() {
+        let me = cx.entity().downgrade();
+        let close = move |cx: &mut App| {
+            drop(me.update(cx, |s, cx| s.dismiss_group_notice(cx)));
+        };
+        lines.push(notice_line("group-notice", text, c.text_danger, close, cx));
+    }
+    let servers = shell.models.read(cx).servers.clone();
+    let shown = servers.read(cx).active().cloned();
+    if let Some((entry, session)) = shown.and_then(|e| e.session.map(|s| (e, s))) {
+        for note in entry.notes {
+            let (id, text) = match note {
+                SignInNote::RecoveryCodesLeft(0) => {
+                    ("note-codes", Text::new(Key::RecoveryCodesNone))
+                }
+                SignInNote::RecoveryCodesLeft(n) => (
+                    "note-codes",
+                    Text::new(Key::RecoveryCodesLeft).arg("count", n.to_string()),
+                ),
+                SignInNote::PasswordNotSaved => ("note-password", Text::new(Key::PasswordNotSaved)),
+            };
+            let servers = servers.clone();
+            let close = move |cx: &mut App| {
+                servers.update(cx, |s, cx| {
+                    if s.dismiss_note(session, note) {
+                        cx.notify();
+                    }
+                });
+            };
+            lines.push(notice_line(id, text.resolve(), c.text_normal, close, cx));
+        }
+    }
+    (!lines.is_empty()).then(|| {
         div()
             .absolute()
             .left_0()
             .right_0()
             .bottom(t.layout.bottom_bar_height + t.space.s4)
+            .px(t.space.s4)
             .flex()
-            .justify_center()
-            .child(
-                div()
-                    .debug_selector(|| "group-notice".into())
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .pl(t.space.s4)
-                    .pr(t.space.s2)
-                    .py(t.space.s2)
-                    .rounded(t.radius.lg)
-                    .bg(c.bg_primary)
-                    .border_1()
-                    .border_color(c.text_danger)
-                    .shadow_lg()
-                    .text_size(t.text.md)
-                    .text_color(c.text_danger)
-                    .child(text)
-                    .child(
-                        div().debug_selector(|| "group-notice-close".into()).child(
-                            Button::icon("group-notice-close", IconName::X, Text::new(Key::Close))
-                                .small()
-                                .on_click(move |_, cx| {
-                                    drop(me.update(cx, |s, cx| s.dismiss_group_notice(cx)));
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element(),
-    )
+            .flex_col()
+            .items_center()
+            .gap(t.space.s2)
+            .children(lines)
+            .into_any_element()
+    })
+}
+
+fn notice_line(
+    id: &'static str,
+    text: SharedString,
+    color: gpui::Hsla,
+    close: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let t = Theme::of(cx);
+    let button = SharedString::from(format!("{id}-close"));
+    let selector = button.to_string();
+    div()
+        .debug_selector(move || id.into())
+        .occlude()
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap(t.space.s3)
+        .pl(t.space.s4)
+        .pr(t.space.s2)
+        .py(t.space.s2)
+        .rounded(t.radius.lg)
+        .bg(t.colors.bg_primary)
+        .border_1()
+        .border_color(color)
+        .shadow_lg()
+        .text_size(t.text.md)
+        .text_color(color)
+        .child(div().min_w_0().child(text))
+        .child(
+            div().flex_none().debug_selector(move || selector).child(
+                Button::icon(
+                    gpui::ElementId::Name(button),
+                    IconName::X,
+                    Text::new(Key::Close),
+                )
+                .small()
+                .on_click(move |_, cx| close(cx)),
+            ),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

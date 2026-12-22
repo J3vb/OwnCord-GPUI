@@ -140,10 +140,12 @@ pub struct RegisterDialog {
 }
 
 impl RegisterDialog {
-    /// A dialog answering to `screen`, starting with the address `host`.
+    /// A dialog answering to `screen`, starting with the address `host` and
+    /// the invite code `invite`.
     pub fn new(
         screen: &gpui::Entity<ConnectView>,
         host: &str,
+        invite_code: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -160,6 +162,7 @@ impl RegisterDialog {
         subscriptions.push(cx.observe(screen, |_, _, cx| cx.notify()));
         let [host_field, username, password, invite] = fields;
         host_field.set_value(host.to_owned(), window, cx);
+        invite.set_value(invite_code.to_owned(), window, cx);
         let mut this = Self {
             screen: screen.downgrade(),
             host: host_field,
@@ -176,7 +179,11 @@ impl RegisterDialog {
             received: false,
             _subscriptions: subscriptions,
         };
-        this.ask_server(Duration::ZERO, window, cx);
+        // A link chose the server of an invite: it is asked once the user
+        // goes on.
+        if invite_code.is_empty() {
+            this.ask_server(Duration::ZERO, window, cx);
+        }
         this
     }
 

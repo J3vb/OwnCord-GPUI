@@ -65,6 +65,10 @@ struct Sent(
     RefCell<Vec<(&'static str, ClientMessageId)>>,
     /// Drafts handed over to keep, in order.
     RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
+    /// Sessions closed, removed or read, and certificates trusted, in order.
+    RefCell<Vec<String>>,
+    /// The saved servers.
+    RefCell<Vec<owncord_client::SavedServer>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +198,30 @@ impl ChatActions for Chat {
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.6.borrow_mut().push(session);
+    }
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        self.0.23.borrow().clone()
+    }
+    fn mark_server_read(&self, session: SessionId, _: &mut App) {
+        let done = format!("read {}", session.get());
+        self.0.22.borrow_mut().push(done);
+    }
+    fn close_server(&self, session: SessionId, _: &mut App) {
+        let done = format!("close {}", session.get());
+        self.0.22.borrow_mut().push(done);
+    }
+    fn remove_server(&self, session: SessionId, _: &mut App) {
+        let done = format!("remove {}", session.get());
+        self.0.22.borrow_mut().push(done);
+    }
+    fn trust_certificate(
+        &self,
+        session: SessionId,
+        pending: owncord_client::types::PendingCert,
+        _: &mut App,
+    ) {
+        let done = format!("trust {} {}", session.get(), pending.fingerprint());
+        self.0.22.borrow_mut().push(done);
     }
     fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
         self.0.8.borrow_mut().push((session, user));
@@ -1243,6 +1271,17 @@ fn folded_pins_and_members_take_turns(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("member-overlay").is_some());
 
+    for n in [
+        "toggle-pins",
+        "server-tabs",
+        "server-add",
+        "server-tab-0",
+        "toggle-members",
+    ] {
+        eprintln!("{n} {:?}", vcx.debug_bounds(n));
+    }
+    let last = bounds(&mut vcx, "toggle-members").right();
+    assert!(last <= px(640.), "the bar fits the window");
     click(&mut vcx, "toggle-pins");
     assert!(vcx.debug_bounds("pins-overlay").is_some());
     assert!(
@@ -4092,5 +4131,9 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
 
+#[path = "shell/ended.rs"]
+mod ended;
 #[path = "shell/rows.rs"]
 mod rows;
+#[path = "shell/server_menu.rs"]
+mod server_menu;

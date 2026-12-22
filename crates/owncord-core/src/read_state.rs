@@ -133,6 +133,28 @@ impl ReadTracker {
         self.set(channel, next)
     }
 
+    /// The user marked these channels as read without opening them: each is
+    /// read up to its newest message known.
+    pub fn mark(&mut self, channels: impl Iterator<Item = ChannelId>) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        for c in channels {
+            let Some(row) = self.rows.get(&c).copied() else {
+                continue;
+            };
+            if let Some(last) = row.last_message.filter(|l| row.last_read < Some(*l)) {
+                self.queue(c, last);
+            }
+            let read = UnreadRow {
+                unread: 0,
+                mentions: 0,
+                last_read: newer(row.last_read, row.last_message),
+                ..row
+            };
+            out.extend(self.set(c, read));
+        }
+        out
+    }
+
     /// `ready`: the server's counters for every channel that has them. A
     /// channel without them (forum, older server) has no row.
     pub fn ready(&mut self, channels: &[ReadyChannel]) -> Vec<DeltaKind> {

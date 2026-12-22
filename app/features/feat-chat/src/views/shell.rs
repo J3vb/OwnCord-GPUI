@@ -132,8 +132,9 @@ pub struct ServerShell {
     pub(crate) autocomplete: super::autocomplete::Autocomplete,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
-    /// The session the open confirm dialog is about.
-    pub(crate) confirm_session: Option<SessionId>,
+    /// The session the open confirm dialog is about, and the one shown
+    /// when it opened.
+    pub(crate) confirm_about: Option<(SessionId, Option<SessionId>)>,
     /// The external-content dialog last opened (UI-21).
     pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
     /// The image viewer, while it is open (UI-22).
@@ -162,7 +163,10 @@ pub struct ServerShell {
     /// The unread revision drawn last: only a counter change redraws the
     /// shell, never a typing change.
     unread_rev: u64,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
+    /// The page of a session that ended, and the certificate question of a
+    /// waiting one (UI-46, UI-03).
+    pub(crate) halted: super::ended::Halted,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
 }
@@ -196,6 +200,7 @@ impl ServerShell {
         let threads = m.threads.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
+        let overlay = cx.new(OverlayHost::new);
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
@@ -221,7 +226,8 @@ impl ServerShell {
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
-                this.sync(window, cx)
+                this.sync(window, cx);
+                this.sync_halted(window, cx);
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| {
                 this.sync(window, cx);
@@ -320,7 +326,12 @@ impl ServerShell {
             this.drop_stale_group_dialog(cx);
             this.update_placeholder(window, cx);
             this.sync_pins(cx);
+            this.sync_halted(window, cx);
             cx.notify();
+        }));
+        // A dialog that closed uncovers what waited under it.
+        subs.push(cx.observe_in(&overlay, window, |this, _, window, cx| {
+            this.sync_halted(window, cx);
         }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
             let rev = activity.read(cx).unread_rev();
@@ -418,11 +429,11 @@ impl ServerShell {
             status_menu: false,
             chosen_status: std::collections::HashMap::new(),
             custom_status,
-            overlay: cx.new(OverlayHost::new),
+            overlay,
             confirm: None,
             consent: None,
             viewer: None,
-            confirm_session: None,
+            confirm_about: None,
             typing,
             offline,
             flash_seq: HashMap::new(),
@@ -434,10 +445,12 @@ impl ServerShell {
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
             focus: cx.focus_handle(),
+            halted: super::ended::Halted::new(cx),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
         shell.sync(window, cx);
+        cx.defer_in(window, Self::sync_halted);
         shell
     }
 
@@ -1122,6 +1135,20 @@ impl Render for ServerShell {
                 .shadow_lg()
                 .rounded(t.radius.lg)
         };
+        if let Some(page) = super::ended::page(self, cx) {
+            return div()
+                .id("server-shell")
+                .track_focus(&self.focus)
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(t.colors.bg_tertiary)
+                .text_color(t.colors.text_normal)
+                .child(super::chrome::top_bar(self, window, cx))
+                .child(page)
+                .child(self.overlay.clone());
+        }
         div()
             .id("server-shell")
             .key_context(SHELL_CONTEXT)
@@ -1196,7 +1223,7 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
-            .children(super::group_dm::notice(self, cx))
+            .children(super::group_dm::notices(self, cx))
             .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }
@@ -1306,6 +1333,19 @@ mod tests {
         fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
         fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
         fn log_out(&self, _: SessionId, _: &mut gpui::App) {}
+        fn close_server(&self, _: SessionId, _: &mut gpui::App) {}
+        fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+            Vec::new()
+        }
+        fn mark_server_read(&self, _: SessionId, _: &mut gpui::App) {}
+        fn remove_server(&self, _: SessionId, _: &mut gpui::App) {}
+        fn trust_certificate(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::PendingCert,
+            _: &mut gpui::App,
+        ) {
+        }
         fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut gpui::App) {}
         fn dm_action(&self, _: SessionId, _: crate::DmAction, _: crate::DmDone, _: &mut gpui::App) {
         }

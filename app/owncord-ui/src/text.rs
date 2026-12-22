@@ -85,6 +85,56 @@ pub enum Key {
     ErrorSavedPasswordGone,
     /// The system keyring did not answer.
     ErrorKeychain,
+    /// A session to come back to is over and no password is saved.
+    ErrorSignInAgain,
+    /// A saved server that speaks a newer protocol.
+    ServerNeedsAppUpdate,
+    /// A saved server that speaks an older protocol.
+    ServerNeedsServerUpdate,
+    /// "Signed out", the connection state of a session that ended for good.
+    SignedOut,
+    /// The page of a session that ended (UI-46): a ban; `{server}`.
+    EndedBannedTitle,
+    /// What a ban did.
+    EndedBannedBody,
+    /// Before the way to appeal a ban.
+    EndedAppealLabel,
+    /// How to appeal a ban when the server named no contact.
+    EndedAppealBody,
+    /// The same sign-in is in use somewhere else.
+    EndedElsewhereTitle,
+    /// Its explanation.
+    EndedElsewhereBody,
+    /// The server no longer accepts the sign-in.
+    EndedSignedOutTitle,
+    /// Its explanation; `{server}`.
+    EndedSignedOutBody,
+    /// The server needs a newer app.
+    EndedAppTooOldTitle,
+    /// Its explanation; `{server}`.
+    EndedAppTooOldBody,
+    /// The app needs a newer server.
+    EndedServerTooOldTitle,
+    /// Its explanation; `{server}`.
+    EndedServerTooOldBody,
+    /// Versions differ and the server did not say which is older.
+    EndedIncompatibleTitle,
+    /// Its explanation; `{server}`.
+    EndedIncompatibleBody,
+    /// The first sign-in did not finish.
+    EndedNoAnswerTitle,
+    /// Its explanation; `{server}`.
+    EndedNoAnswerBody,
+    /// Closes the server's tab; it stays saved.
+    EndedCloseTab,
+    /// Removes the server from this app.
+    EndedRemoveServer,
+    /// Takes the sign-in back from the other place.
+    EndedUseHere,
+    /// Signs in again.
+    EndedSignInAgain,
+    /// Tries the server again.
+    EndedTryAgain,
     /// "Too many requests. Try again later.".
     ErrorRateLimited,
     /// "Message #{channel}".
@@ -797,6 +847,48 @@ pub enum Key {
     ServersEmpty,
     /// "Add Server".
     ServersAdd,
+    /// The sign-in screen's button to the server shown before; `{server}`.
+    BackToServer,
+    /// The + button after the server tabs (UI-47).
+    AddMenu,
+    /// Its row for a new server.
+    AddMenuAdd,
+    /// Its row for an invite, and that dialog's title.
+    AddMenuJoin,
+    /// The join dialog's field.
+    JoinLabel,
+    /// The join dialog's example.
+    JoinPlaceholder,
+    /// The join dialog's button.
+    JoinContinue,
+    /// What was pasted is no invite.
+    JoinInvalid,
+    /// A pasted invite whose server is not known.
+    InviteJoin,
+    /// A pasted invite: "Join {server}".
+    InviteJoinServer,
+    /// A pasted invite for a server the user is signed in to.
+    InviteAlreadyIn,
+    /// The code step took too long, or had too many wrong codes.
+    ErrorTotpExpired,
+    /// The last recovery code was used.
+    RecoveryCodesNone,
+    /// "Recovery codes left: {count}..."
+    RecoveryCodesLeft,
+    /// Remember password was ticked and nothing could be saved.
+    PasswordNotSaved,
+    /// A saved server's row: "{user} \u{b7} {when}".
+    ServerLastUser,
+    /// A saved server never connected to.
+    ServerNever,
+    /// Server menu (UI-48): opens Settings on Notifications.
+    ServerNotifications,
+    /// Server tab menu (UI-49).
+    ServerMarkRead,
+    /// Server tab menu.
+    ServerCopyAddress,
+    /// Server tab menu; asks first.
+    ServerRemoveAsk,
     /// The first-run import card's title (UI-34).
     ImportTitle,
     /// "We found the OwnCord app on this PC with {count} servers."
@@ -1395,6 +1487,37 @@ fn english(key: Key) -> &'static str {
         Key::ErrorServer => "Server error",
         Key::ErrorSessionFailed => "Could not start your session. Try signing in again.",
         Key::ErrorSavedPasswordGone => "The saved password no longer works. Type your password.",
+        Key::ErrorSignInAgain => "Type your password to sign in again.",
+        Key::ServerNeedsAppUpdate => "App update needed",
+        Key::ServerNeedsServerUpdate => "Server update needed",
+        Key::SignedOut => "Signed out",
+        Key::EndedBannedTitle => "You have been banned from {server}",
+        Key::EndedBannedBody => {
+            "The server closed your session. Your other servers are not affected."
+        }
+        Key::EndedAppealLabel => "To appeal:",
+        Key::EndedAppealBody => "contact the person who runs this server.",
+        Key::EndedElsewhereTitle => "Signed in elsewhere",
+        Key::EndedElsewhereBody => "This sign-in is in use in another window or app.",
+        Key::EndedSignedOutTitle => "You were signed out",
+        Key::EndedSignedOutBody => "Your session on {server} ended. Sign in again to go back.",
+        Key::EndedAppTooOldTitle => "Update this app to connect",
+        Key::EndedAppTooOldBody => "{server} runs a newer version of OwnCord than this app.",
+        Key::EndedServerTooOldTitle => "This server is too old",
+        Key::EndedServerTooOldBody => {
+            "{server} runs an older version of OwnCord than this app. Ask the server owner to update it."
+        }
+        Key::EndedIncompatibleTitle => "Different versions",
+        Key::EndedIncompatibleBody => {
+            "{server} runs a different version of OwnCord, so this app can't connect."
+        }
+        Key::EndedNoAnswerTitle => "The server did not answer",
+        Key::EndedNoAnswerBody => "{server} did not finish the sign-in in time.",
+        Key::EndedCloseTab => "Close tab",
+        Key::EndedRemoveServer => "Remove server",
+        Key::EndedUseHere => "Use here",
+        Key::EndedSignInAgain => "Sign in again",
+        Key::EndedTryAgain => "Try again",
         Key::ErrorKeychain => {
             "The system keyring did not answer. Unlock it and try again, or type your password."
         }
@@ -1785,6 +1908,35 @@ fn english(key: Key) -> &'static str {
         Key::ServersHeading => "Servers",
         Key::ServersEmpty => "No saved servers yet — add one below.",
         Key::ServersAdd => "Add Server",
+        Key::BackToServer => "Back to {server}",
+        Key::AddMenu => "Add or join a server",
+        Key::AddMenuAdd => "Add a server",
+        Key::AddMenuJoin => "Join with an invite link",
+        Key::JoinLabel => "Paste an invite link or code",
+        Key::JoinPlaceholder => "owncord://invite/…",
+        Key::JoinContinue => "Continue",
+        Key::JoinInvalid => "That isn't a valid invite link.",
+        Key::InviteJoin => "Join with an invite",
+        Key::InviteJoinServer => "Join {server}",
+        Key::InviteAlreadyIn => "You're already in this server",
+        Key::ErrorTotpExpired => {
+            "This sign-in took too long or had too many wrong codes. Sign in again."
+        }
+        Key::RecoveryCodesNone => {
+            "That was your last recovery code. Make new ones in Settings > Account."
+        }
+        Key::RecoveryCodesLeft => {
+            "Recovery codes left: {count}. Make new ones in Settings > Account."
+        }
+        Key::PasswordNotSaved => {
+            "Your password could not be saved on this PC. You will need it at the next sign-in."
+        }
+        Key::ServerLastUser => "{user} \u{b7} {when}",
+        Key::ServerNever => "Never",
+        Key::ServerNotifications => "Notification settings",
+        Key::ServerMarkRead => "Mark as read",
+        Key::ServerCopyAddress => "Copy server address",
+        Key::ServerRemoveAsk => "Remove server…",
         Key::ImportTitle => "Bring over your servers?",
         Key::ImportFound => "We found the OwnCord app on this PC with {count} servers.",
         Key::ImportFoundOne => "We found the OwnCord app on this PC with 1 server.",

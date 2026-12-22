@@ -246,8 +246,8 @@ fn a_rise_polled_early_alerts_at_the_next_poll(cx: &mut TestAppContext) {
     assert_eq!(rig.recorder.notices().len(), 1);
 }
 
-/// The member list follows another session's member delta while the tree
-/// stays: its names are not used for this session.
+/// Another session's members never name someone in this one, with the same
+/// user id or not.
 #[gpui::test]
 fn another_sessions_member_list_is_not_asked(cx: &mut TestAppContext) {
     let rig = rig(cx);
@@ -271,7 +271,7 @@ fn another_sessions_member_list_is_not_asked(cx: &mut TestAppContext) {
     rig.offer(1, chat(GAMES, 9, FOX), cx);
     let notices = rig.recorder.notices();
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].title, "fox_u in #games");
+    assert_eq!(notices[0].title, "fox in #games");
 }
 
 fn tracked_sessions_of(cx: &mut TestAppContext) -> usize {

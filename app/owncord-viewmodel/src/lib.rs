@@ -53,17 +53,17 @@ pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
-pub use navigator::{Navigator, Route, RouteKind, SidePanel};
+pub use navigator::{ComeBack, Navigator, OnConnect, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
-pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
+pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
     remove_filter,
 };
-pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
+pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd, SignInNote};
 pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use source::AccumulatorSource;
 pub use time::{

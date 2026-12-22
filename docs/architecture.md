@@ -786,9 +786,9 @@ reach participants whatever they focus.
 
 - Profiles are a list of `ServerProfile { key, display, last_user,
   last_known_epoch, order }`.
-- The structure supports several live `ServerSession`s; one is live at a
-  time (O-02). Inactive servers keep only channel tree, read state,
-  unread counters and voice roster; no message bodies.
+- Several `ServerSession`s are live at once (D-244); one is shown. A server
+  that is not shown keeps its channel tree, members, read state, unread
+  counters and voice roster, and no message bodies.
 - Per (server, account): secrets, caches, outbox, settings overrides. Per
   server: TLS pins. Per peer: identity pins.
 
