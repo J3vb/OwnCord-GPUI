@@ -41,6 +41,8 @@ struct Stub {
     /// The preferred triggers of every bind.
     asked: Vec<Vec<(String, Option<String>)>>,
     cancel: bool,
+    /// Binds asked for whose answer is not sent yet.
+    waiting: usize,
     /// The session of the last bind: a second one on it is refused.
     bound_on: Option<String>,
 }
@@ -68,7 +70,7 @@ fn token(options: &Dict, key: &str) -> String {
 }
 
 /// Answers the request `options` names, from a task (the reply to the call
-/// goes first), and returns its path.
+/// goes first), and returns its path. `sent` runs once the answer is out.
 fn answer(
     rt: &tokio::runtime::Handle,
     conn: &zbus::Connection,
@@ -76,6 +78,7 @@ fn answer(
     options: &Dict,
     code: u32,
     results: HashMap<&'static str, Value<'static>>,
+    sent: impl FnOnce() + Send + 'static,
 ) -> OwnedObjectPath {
     let sender = sender.trim_start_matches(':').replace('.', "_");
     let path = format!(
@@ -94,6 +97,7 @@ fn answer(
         )
         .await
         .unwrap();
+        sent();
     });
     path
 }
@@ -119,7 +123,7 @@ impl PortalStub {
         );
         self.stub.lock().unwrap().session = Some(session.clone().try_into().unwrap());
         let results = HashMap::from([("session_handle", Value::from(session))]);
-        answer(&self.rt, conn, &sender, &options, 0, results)
+        answer(&self.rt, conn, &sender, &options, 0, results, || {})
     }
 
     async fn list_shortcuts(
@@ -138,6 +142,7 @@ impl PortalStub {
             &options,
             0,
             results,
+            || {},
         )
     }
 
@@ -152,6 +157,7 @@ impl PortalStub {
     ) -> OwnedObjectPath {
         let (code, list) = {
             let mut stub = self.stub.lock().unwrap();
+            stub.waiting += 1;
             stub.asked.push(
                 shortcuts
                     .iter()
@@ -185,6 +191,10 @@ impl PortalStub {
             &options,
             code,
             results,
+            {
+                let stub = Arc::clone(&self.stub);
+                move || stub.lock().unwrap().waiting -= 1
+            },
         )
     }
 
@@ -356,6 +366,10 @@ fn the_portal_binds_reports_keys_and_may_come_back() {
         stub.lock().unwrap().cancel = true;
         assert_eq!(keys.bind(watched).await, Err(BindError::Cancelled));
         until("the earlier ones", || asked() == before + 2).await;
+        // A press sent after the last answer: once it is seen, so is that.
+        until("the answer", || stub.lock().unwrap().waiting == 0).await;
+        press(&conn, &stub, "toggle-mute", true).await;
+        until("mute again", || seen.lock().unwrap().len() == 6).await;
         conn.close().await.unwrap();
         until("gone again", || status.borrow().backend == Backend::None).await;
         let _conn = serve(&stub).await;
