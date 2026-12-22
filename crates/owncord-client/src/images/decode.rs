@@ -255,6 +255,30 @@ pub fn fit_size(w: u32, h: u32, fit: Fit) -> (u32, u32) {
     )
 }
 
+/// Encodes `width` x `height` BGRA pixels, row by row, as a PNG (the image
+/// viewer's Copy, UI-22); `None` when the bytes do not match the size or
+/// encoding fails.
+pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Option<Vec<u8>> {
+    let want = u64::from(width) * u64::from(height) * 4;
+    if want == 0 || u64::try_from(bgra.len()).ok()? != want {
+        return None;
+    }
+    let mut rgba = bgra.to_vec();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(
+        image::codecs::png::PngEncoder::new(&mut out),
+        &rgba,
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(out)
+}
+
 fn fail(e: image::ImageError) -> DecodeFailure {
     match e {
         image::ImageError::Limits(_) => DecodeFailure::TooLarge,
@@ -442,5 +466,19 @@ mod tests {
         assert!(format!("{d:?}").contains("DecodedImage"));
         let frame = d.into_frame();
         assert_eq!(frame.buffer().dimensions(), (2, 2));
+    }
+
+    #[test]
+    fn encode_png_round_trips_bgra_and_refuses_a_wrong_size() {
+        let mut bgra = Vec::new();
+        for _ in 0..6 {
+            bgra.extend_from_slice(&[0, 0, 255, 255]);
+        }
+        let png = encode_png(3, 2, &bgra).unwrap();
+        let back = decode(&png, None).unwrap();
+        assert_eq!((back.width(), back.height()), (3, 2));
+        assert_eq!(back.bgra(), bgra.as_slice());
+        assert_eq!(encode_png(3, 3, &bgra), None);
+        assert_eq!(encode_png(0, 0, &[]), None);
     }
 }
