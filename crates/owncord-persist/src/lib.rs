@@ -34,7 +34,10 @@ pub use atomic::{
     MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_account_dirs, remove_dir_if_present,
     remove_stale_temps, write_atomic,
 };
-pub use blobs::{BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, valid_blob_key};
+pub use blobs::{
+    BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, clear_blob_folders,
+    valid_blob_key,
+};
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
 pub use identity_pins::{

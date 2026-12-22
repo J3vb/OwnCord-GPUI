@@ -186,7 +186,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
 | Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use feat_connect::ConnectBackend as _;
 use feat_settings::SettingsActions;
 use gpui::{App, SharedString, Task};
 use owncord_bridge::spawn_tokio;
@@ -10,6 +11,7 @@ use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
     SettingsStore,
 };
+use owncord_ui::import_card::{ImportDone, ImportServer};
 
 use crate::connect_backend::ClientConnect;
 
@@ -88,6 +90,18 @@ impl SettingsActions for ClientSettings {
     ) -> Task<Result<(), PrivacyError>> {
         let client = self.0.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
+    fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>> {
+        self.1.import_offer(cx)
+    }
+
+    fn import_now(&self) -> Option<ImportDone> {
+        self.1.import_now()
+    }
+
+    fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
+        self.1.clear_image_cache(cx)
     }
 
     fn version(&self) -> SharedString {
