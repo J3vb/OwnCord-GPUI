@@ -599,4 +599,10 @@ fn a_hidden_window_trimmed_or_dropped_tells_the_view() {
     let dropped = s.mark_stale(w(), &[]);
     assert!(s.window(w()).is_none());
     assert_eq!(gone(&dropped), CACHED_ROWS);
+    let loading = DeltaKind::HistoryChanged {
+        window: w(),
+        older: HistoryEdge::More,
+        newer: HistoryEdge::End,
+    };
+    assert!(dropped.contains(&loading), "not an empty channel");
 }

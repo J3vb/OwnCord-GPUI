@@ -257,7 +257,8 @@ impl BlobCache {
         // and again when the folder had to be made anew.
         let made = !self.dir.is_dir();
         std::fs::create_dir_all(&self.dir).map_err(io_err(&self.dir))?;
-        if made || !writing.restricted {
+        writing.restricted &= !made;
+        if !writing.restricted {
             owncord_platform::restrict_to_owner(&self.dir).map_err(|source| {
                 PersistError::Permissions {
                     file: crate::error::file_name(&self.dir),

@@ -1,5 +1,5 @@
 //! Whether the window still answers, and how much memory the app uses
-//! (DIAG): a beat on the UI thread every second, and a thread that notes
+//! (DIAG): a beat on the UI thread every two seconds, and a thread that notes
 //! when it stops. Freezes, a computer that slept and the memory go into the
 //! log and the event log as numbers. The thread also keeps the file with
 //! other libraries' error output small.
@@ -18,8 +18,9 @@ use owncord_client::platform::{ErrorFile, memory_mib};
 const BEAT: Duration = Duration::from_secs(2);
 /// How often the watching thread looks.
 const LOOK: Duration = Duration::from_secs(2);
-/// Without a beat for this long, the window hangs.
-const FROZEN: Duration = Duration::from_secs(3);
+/// Without a beat for this long, the window hangs, as long as Windows waits
+/// before it says "Not responding". More than a beat and a look apart.
+const FROZEN: Duration = Duration::from_secs(5);
 /// When this much time of day passed between two looks, the computer slept.
 /// Not the steady clock: on Linux it stands still meanwhile. A clock that is
 /// set by hand reads as sleep too.
@@ -188,10 +189,10 @@ mod tests {
         let mut p = Pulse::default();
         let mut look = |now, beat| p.look(ms(now), ms(beat), ms(now));
         assert_eq!(look(1_500, 1_000), None);
-        for now in [2_000, 3_000, 3_900] {
+        for now in [3_000, 5_000, 5_900] {
             assert_eq!(look(now, 1_000), None);
         }
-        assert_eq!(look(4_100, 1_000), Some(Finding::Froze));
+        assert_eq!(look(6_100, 1_000), Some(Finding::Froze));
         assert_eq!(look(9_000, 1_000), None);
         assert_eq!(look(9_500, 9_200), Some(Finding::Answers(ms(8_200))));
         assert_eq!(look(10_000, 9_200), None);
@@ -217,7 +218,7 @@ mod tests {
             assert_eq!(look(woke + 500, 1), None, "the beat gets its time");
             assert_eq!(look(woke + 1_000, woke + 700), None);
             // It does hang after it woke up.
-            assert_eq!(look(woke + 3_800, woke + 700), Some(Finding::Froze));
+            assert_eq!(look(woke + 5_800, woke + 700), Some(Finding::Froze));
         }
     }
 }
