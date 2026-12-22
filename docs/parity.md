@@ -18,54 +18,54 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Connect page, saved server profiles | partial: saved server list with add, remove and pick (UI-01), online count and response time per server, Remember password and Auto connect |
 | Login form (password) | partial: server address, username and password; saved servers and Remember password (UI-01). Not yet: Cancel while signing in, showing the password, own texts for every refusal |
-| TOTP second step | partial: the six-digit code or a recovery code, Escape back to the form. Not yet: how many recovery codes are left |
-| Register by invite | not started |
-| Account recovery | not started |
-| Auto-login / saved credentials | partial: Remember password (OS keychain) and Auto connect per saved server (UI-01); a keychain error is shown. Not yet: signing in with the saved session, the opt-in file for a computer without a keychain (KEY-4) |
-| Certificate trust (TOFU) | partial: trust or refuse prompt for a new or changed certificate at sign-in; pins kept on disk and imported from the current client (UI-34). Not yet: the prompt from the server check and while signed in, and pins carried by an invite link |
+| TOTP second step | done (UI-02): one field for a code or a recovery code, the count of recovery codes left after one is used |
+| Register by invite | done: dialog over the sign-in screen (UI-44), opened by its link, by an invite link from outside or in a message, and by "Join with an invite link" (UI-47) |
+| Account recovery | done (UI-45) |
+| Auto-login / saved credentials | done: Remember password (OS keychain) and Auto connect per saved server (UI-01), signing in with the running session while the server accepts it; a toast says so when the password could not be saved |
+| Certificate trust (TOFU) | done: first use and change prompts at sign-in, and for a change while signed in (UI-03, D-243) |
 | Reopen the last channel | done: each account's warm start keeps the channel tree, unread counters and last channel, shown at sign-in before the server answers (D-194) |
 | Logout / session end | partial: Log out with its question (UI-17), and a "Signing out" wait while the previous sign-in tears down. Not yet: the screens for a session ended elsewhere |
-| Session revalidation / ban / kick | partial: core knows why the server ended a session; no screen says it yet |
-| Protocol compatibility check | partial: the client stops on a version it cannot speak; no screen says it yet |
-| Connection banner / reconnect UX | partial: a lost connection shows the UI-07 banner with the retry countdown and Retry now (not during an announced restart or busy wait), dims the messages and words the composer "Message waits until you are back online"; the top bar shows Reconnecting. Not yet: the warning before a planned restart, own texts for "you are offline" and "can't reach this server" |
-| Connection diagnostics | not started |
-| Server rail + tabs | partial: server tabs in the merged top bar (option D) with a "+N" menu for those that do not fit. Not yet: server names and icons, a tab per saved server, a menu, folders and order |
-| Server menu / header / banner | not started |
-| Server icon sync | not started |
-| Quick switcher (Ctrl+K) | partial: opens over the app and finds channels. Not yet: DMs and forums, the list before typing, unread marks and category |
-| Import from the current client | done: servers, certificate pins and settings, offered on the connect page (UI-34) |
-| Add a server while signed in | not started |
+| Session revalidation / ban / kick | done: the server's tab says why the session ended (signed out, banned, signed in elsewhere) with Use here or Sign in again (UI-46) |
+| Protocol compatibility check | done: the saved server list and the page of a refused session say which side needs the update (UI-46) |
+| Connection banner / reconnect UX | partial: a lost connection shows the UI-07 banner with the retry countdown and Retry now (not during an announced restart or busy wait), an announced restart counts down while everything still works, a lost connection dims the messages and words the composer "Message waits until you are back online"; the top bar shows Reconnecting. The waiting text also shows in the message box of the DM popup and the thread panel. Not yet: own texts for "you are offline" and "can't reach this server" |
+| Connection diagnostics | done: Settings > Diagnostics & logs runs six steps (Server, Sign-in, Messages, Microphone, Voice, Media), each with its result and what a failure means; Copy diagnostics (D-227) |
+| Server rail + tabs | done: server tabs in the merged top bar (option D) with icons and overflow, a + menu (UI-47), a right click menu (UI-49) and the server menu under the server's name (UI-48) with Mark as read and Notification settings; its rows for muted channels, invites and managing the server come with those features |
+| Server menu / header / banner | partial: the menu under the server's name (UI-48). Not yet: the banner, and the rows for managing the server |
+| Server icon sync | done: kept on disk, shown before connecting, asked again when the server's hash changes (D-246) |
+| Quick switcher (Ctrl+K) | done (UI-09, D-237): the search field's list holds the channels of the open server with their category, its DMs and the other servers, before the user types too, and people by name; unread dot and mention count (a muted one its mentions only); arrows, Enter and Escape; a voice channel is joined |
+| Import from the current client | done: servers, certificate pins, settings, and the volume and mute per person for each server, offered on the connect page (UI-34) and in Settings > Advanced |
+| Add a server while signed in | done (UI-47) |
 | Server folders and order | not started |
 | Waiting for a server that is down | not started |
-| Notice of a new sign-in | not started |
+| Notice of a new sign-in | done: Settings > Account names a sign-in that was not reviewed yet (D-223) |
 | Feedback card | not started |
 
 ## Messaging (text channels)
 
 | Feature | Status |
 | --- | --- |
-| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
-| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); pictures, files, clips and link cards are drawn. Not yet: region-aware dates and times, name colours in chat, selecting text with the mouse |
-| History fetch, windows, gap fill | partial: older and newer pages load while scrolling and a reconnect fills the gap. Not yet: Retry after a failed load |
-| Composer | partial: a box of several lines with CJK input, the @, # and : lists (UI-30), the reply bar, and a draft per channel for the app run. Not yet: attachments, the emoji button, posting locks with a reason, slow mode, the length counter, drafts across restarts |
-| Optimistic send + retry | partial: a sent message shows at once in grey, times out, and goes again after a reconnect without doubling. Not yet: the reason of a refusal, Retry and Delete on a failed message, waiting messages across restarts |
-| Edit / delete | partial (UI-28): edit in place from the hover bar's Edit, the menu's Edit Message or Up in the empty composer (the newest own message); Enter or the save link saves the trimmed text, Escape or the cancel link closes it, blank text asks to delete instead, text over the limit stays with a note; delete asks first with the message shown (Shift skips it); bulk deletes applied. An edited message ends with a muted "(edited)" (after its last plain line, else on a line of its own). Not yet: the "(edited)" mark's date tooltip, editing from a DM popup, Ctrl+B / I / U in the field |
-| Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips under the message (count, the user's own outlined in the accent; a click adds or takes off the user's reaction) built; the picker (UI-27: search, category bar, 8-column grid with headings, the hovered emoji's name; Shift keeps it open, Enter picks the first) from the + chip, the hover bar's React and the menu's Add Reaction; a new emoji past the server's 20 is not sent; hovering a chip names who reacted (UI-27: the viewer first as "(you)", up to four names, then three and "and N others" from the chip's count; read from the server once per count). Not yet: the server's own emoji in the picker (with their drawing in messages), the skin tone choice, and Recent kept across restarts (it lasts for the run) |
-| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line above a reply (connector, author, first line, "Original message was deleted"; a reply starts its own group) built, its jump to the original not yet; the reply bar (UI-26) built; the pins panel (UI-29): the top bar's pin button opens the channel's pins in place of the member list (an overlay in narrower windows), each card with author, date, text and Unpin where the viewer may pin; read again on every pin change in the channel and after a reconnect, closed by Escape, its close button or leaving the channel; its Jump waits for the history jump; the "pinned a message" line in chat (pin icon, who pinned, "pinned messages" opens the panel in the main chat; plain text in the DM popup), its "a message" jump and its delete not yet; forward is not built |
+| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); categories fold on a click and keep what needs the user in view, saved per server; right-click menus on channels (Mark as Read, Mute, Notification Settings, Copy Link) and categories (mark as read, fold, fold all) (UI-36, D-233). Pinned channels (D-239) and followed threads (UI-78). Not yet: the entries for managing channels, categories and invites |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times as the computer's region writes them (D-238); pictures, files, clips and link cards are drawn. A wheel while older history loads and "Couldn't load messages" with Retry (D-277); Page Up and Page Down scroll it, also from the message box (D-278); text can be selected with the mouse, also across messages, and copied (D-279); tooltips on named links, mentions, channels, times and authors; "in 5 minutes" counts on by itself; a rename shows on older rows too |
+| History fetch, windows, gap fill | done: older and newer pages load while scrolling and a reconnect fills the gap. A failed load offers Retry (D-277) |
+| Composer | done: a box of 1 to 10 lines with CJK input (Shift+Enter for a new line), the `@`, `#` and `:` lists (UI-30), the reply bar, a draft per conversation, the emoji button (the UI-27 picker: a pick is typed at the caret, Shift keeps it open), typed `:joy:` shortcodes sent as their emoji (not in code or links, and not one of the server's own), Ctrl+B, Ctrl+I and Ctrl+U put markdown markers around the selection or take them off; the emoji button and the keys work in the main, thread and DM boxes, shortcodes and the keys in the edit field too. Attachments with their tray (UI-23), posting locks with a reason and drafts across restarts work in all three. Slow mode counts down and the characters left show in a ring in the box (UI-52, D-275); typing with nothing selected goes to it (D-278); a message the client did not take says why in a red line over the box |
+| Optimistic send + retry | partial: a sent message shows at once, waits while offline and is sent again once after a reconnect; one that failed fades and says why, with Retry and Delete (UI-50, D-271); unsent messages are kept sealed on disk and come back after a restart as failed, sent only by Retry (D-272). Not yet: attachments |
+| Edit / delete | partial (UI-28): edit in place from the hover bar's Edit, the menu's Edit Message or Up in the empty composer (the newest own message); Enter or the save link saves the trimmed text, Escape or the cancel link closes it, blank text asks to delete instead, text over the limit stays with a note; the field shows mentions by name and saves them as ids; an edit the server refuses, or that was never sent, opens again with its text and a note; not offered where the viewer may not post; delete asks first with the message shown (Shift skips it); bulk deletes applied. An edited message ends with a muted "(edited)" (after its last plain line, else on a line of its own). The mark shows the edit's date on hover. Failures show as toasts; Delete is greyed out with the reason when it can't be used |
+| Reactions | done: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips under the message (count, the user's own outlined in the accent; a click adds or takes off the user's reaction) built; the picker (UI-27: search, category bar, 8-column grid with headings, the hovered emoji's name; Shift keeps it open, Enter picks the first) from the + chip, the hover bar's React and the menu's Add Reaction; a new emoji past the server's 20 is not sent; hovering a chip names who reacted (UI-27: the viewer first as "(you)", up to four names, then three and "and N others" from the chip's count; read from the server once per count). The server's own emoji are in the picker after Recent. The skin tone is chosen beside the search field (UI-77) and used by picks, the `:` list and typed shortcodes. The arrow keys move through the picker's grid, Enter picks the emoji they are on or else the first; greyed out with the reason when offline, timed out, locked by the channel or at the limit. Recent and the skin tone are kept across restarts |
+| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line above a reply (connector, author by the name of now with its BOT or IMPORTED label, the text as plain words on one line with "Spoiler" for hidden text, "Original message was deleted"; a reply starts its own group) built, a click on it shows the original (in place in the DM popup and the thread panel too); the reply bar (UI-26) built: it closes when its message is deleted, has no @ toggle for the viewer's own, a webhook's or an imported message, and the message replied to is marked while it shows; the pins panel (UI-29): the top bar's pin button opens the channel's pins in place of the member list (an overlay in narrower windows), each card with author, date, text and Unpin where the viewer may pin; read again on every pin change in the channel and after a reconnect, closed by Escape, its close button or leaving the channel; Jump on a card shows the message (and closes the panel where it covers the chat); the "pinned a message" line in chat (pin icon, who pinned, "pinned messages" opens the panel in the main chat; plain text in the DM popup), its right-click menu holds Delete (asks first) where the viewer may delete it, as for the welcome row; its "a message" shows the pinned message; forward is not built |
 | Polls | not started |
-| Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`) and drawn as chips with names. Not yet: highlighting the row of a message that mentions the viewer, the profile on a click |
+| Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`) and drawn as chips with names. A message that mentions the viewer (them, a role they hold, or an honoured `@everyone` or `@here`) is tinted with a yellow bar at its left (D-276). Not yet: the profile on a click |
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people"). The viewer's own typing goes out from the main message box, the DM popup and the thread panel, at most once per 3 s and channel (D-270) |
-| Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom, and an open DM; threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
-| Webhook, imported and server rows | partial: a webhook's or an import's name shows, group and pin events have their own lines. Not yet: BOT and Imported tags, the webhook's picture, the look of call, welcome and system lines |
-| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Delete Message), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Mark Unread, Report, Copy Message ID, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
-| Jump to message / permalinks | partial: `jump_to_message` opens a window around any message (`messages/around`), keeps the place across reconnects, scrolls to it and flashes it; the "message no longer exists" notice waits for in-app notices; reply quotes, pins and search results call it from their own screens |
+| Read state and unread | done: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom, and an open DM; Mark Unread in the message menu makes a message and every later one unread again, and the channel stays so while it is on screen, until the reader leaves it, sends in it, or comes back to it and a new message arrives; followed threads count too (D-383), are read while their panel is open at the bottom, and stand under their channel with their badge (UI-78, five, then "N more"); drawn in the sidebar and on the server tabs. Read as far as was seen, not on opening; the NEW line, the unread bar with Mark as read, the back-to-newest button with its count (red when a message below mentions the viewer); a conversation opens at the line or where the reader left it (UI-51, D-274) |
+| Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; a webhook's name with a BOT label and an imported author's with an IMPORTED label, never grouped with another name on the same account (D-276). The "joined" row with its greeting and Wave button, call rows in green or red, and an unknown kind's own sentence (D-277). Not yet: the webhook's picture |
+| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Mark Unread, Copy Message Link, Delete Message, and Copy Message ID with Developer mode on; icons, and R, T, P, U and Del run Reply, Create Thread, Pin, Mark Unread and Delete while the menu is open; a right click on a web link puts Copy Link and Open Link first), each shown only where the viewer may use it; Alt+click on a message marks it unread; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Report, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
+| Jump to message / permalinks | done: `jump_to_message` opens a window around any message (`messages/around`), keeps the place across reconnects, scrolls to it and flashes it; a jump that does not land says why in a toast; reply quotes, pin cards, the pinned-message line and message links in chat use it (a link into a thread opens the thread beside its parent; a channel the viewer does not see is left alone); search results use it too, in threads as well |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
-| Drafts and unsent messages across restarts | not started |
-| Posting locks with a reason, slow mode | not started |
+| Drafts and unsent messages across restarts | partial: drafts with their mentions and reply, and unsent messages, kept sealed on disk (D-272, D-273). Not yet: a draft's files |
+| Posting locks with a reason, slow mode | done: the composer is read-only and says why (no permission, announcement channel, timeout, new-member wait with a countdown, voice text chat off); slow mode counts down (UI-52, D-275) |
 | Long message as a text file | not started |
-| Emoji button in the composer, `:name:` typed in full | not started |
-| Unread marks in the list (NEW line, unread bar, jump to present, mark unread) | not started |
+| Emoji button in the composer, `:name:` typed in full | done |
+| Unread marks in the list (NEW line, unread bar, jump to present, mark unread) | done (UI-51, D-274) |
 | Built-in commands (/shrug, /tableflip, /unflip, /spoiler, /me) | not started |
 
 ## Rich content and rendering
@@ -73,48 +73,48 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
-| Custom emoji and stickers | partial: core reads both lists at each `ready` and keeps them from `emoji_update` / `sticker_update`, with a shortcode lookup; rendering not yet |
-| Image attachments, lightbox | partial: pictures in messages as the UI-18 mosaic (one fits 420 x 320 keeping its shape, 2 to 10 in a grid, ten per block) in the main chat and the DM popup, a placeholder while loading, "Image unavailable" with Retry when one fails, a retry by itself after a reconnect; bytes kept on disk per account. Links to images show as a picture after consent (UI-21, D-210). A click on a picture or an admitted image link opens the viewer over the window (UI-22, D-212): the message's pictures with arrows, a thumbnail strip and "n of m", wheel and +/- zoom (50 to 1000%), drag to pan, arrow keys, Escape; a decode for the window size with the row's picture shown until it arrives and Retry when it fails; Save for attachments, Open original for image links, Copy image (Windows) or Copy link for image links (Linux, G-455); it closes when the message or its session goes. Not yet: small previews from the server, GIF play rules, the image right-click menu (Copy Image, Save Image, Copy Link), touch pinch and swipe, Save for images from other sites, pictures of link cards in the viewer |
+| Custom emoji and stickers | partial: core reads both lists at each `ready` and keeps them from `emoji_update` / `sticker_update`, with a shortcode lookup; server emoji draw as pictures in messages, the pins panel and reaction chips (first frame only until GIF animation), a shortcode that names none or did not load stays text; a message of only emoji is drawn large; the name shows on hover; they are in the picker ("Server", after Recent), the quick reactions and the `:` list. A sticker message shows its image (160 px, name on hover), animated ones play (D-218), or "Deleted sticker: name", and a reply quotes it as "Sticker: name" (D-216). Not yet: the sticker picker |
+| Image attachments, lightbox | partial: pictures in messages as the UI-18 mosaic (one fits 420 x 320 keeping its shape, 2 to 10 in a grid, ten per block) in the main chat and the DM popup, a placeholder while loading, "Image unavailable" with Retry when one fails, a retry by itself after a reconnect; bytes kept on disk per account. Links to images show as a picture after consent (UI-21, D-210). A click on a picture or an admitted image link opens the viewer over the window (UI-22, D-212): the message's pictures with arrows, a thumbnail strip and "n of m", wheel and +/- zoom (50 to 1000%), drag to pan, arrow keys, Escape; a decode for the window size with the row's picture shown until it arrives and Retry when it fails; a click zooms to 300% and back, the neighbours load ahead; Save, Open original for image links, Copy image (Windows) or Copy link for image links (Linux, G-455); it closes when the message or its session goes. A right click has Copy Image (Windows), Copy Link, Open Link and Save Image; a picture marked as a spoiler is covered until clicked and left out of the viewer's steps (D-215). A big picture loads as the server's preview in the message and whole in the viewer; HEIC, HEIF and TIFF show through their preview (D-217). GIFs play while on screen and stop after ten seconds, with play and pause buttons (UI-24, D-218). Text & images > Animate GIFs off, or reduced motion, plays them only under the pointer. Not yet: touch pinch and swipe, pictures of link cards in the viewer |
 | Video / audio attachments | partial: audio clips the current client plays inline (MP3, Ogg, Opus, WAV, WebM) get a player row on their file card (UI-19, D-156): play or pause, time, seek bar and a mute toggle; one clip plays at a time on the default output. Videos show as a 16:9 poster with a round play button that opens them in the system's player after a download into the account's cache, a name and size label and a save button (D-157); no frame or length on the poster until phase 4 (O-05) |
 | Voice message playback | not started |
 | Generic file chips / download | partial: a 420 px card per file (UI-19): type icon, name, size and a download button; the name or the button opens a save dialog in Downloads with a cleaned name, the file streams to a part file and replaces the chosen path only when complete, the card shows the percent while it runs and "Download failed" after a failure; one download per file at a time |
-| Link previews (server-built cards) | partial: page cards and YouTube cards from the cards the server built (UI-20, D-158), in the main chat and the DM popup, at most five per message; not yet: the Text & images switches that hide them |
-| Link previews (legacy broker path) | partial: the checked fetcher (D-159) and the per-server consent (UI-21, D-210): an item from another site shows only "Load external content from <host>" until the user lets it; the first press on a server asks Cancel (focused), Ask each time, or Load automatically on this server, kept on the saved server; items let one by one last for the run. Links to images load this way and show as a picture (UI-18 rules); on a server without cards (or for a card holding only an image) page links show the UI-20 card filled from the site and YouTube links the video card with the oEmbed title (D-211); a page that gives nothing draws nothing, and one that fails shows its host, "Preview unavailable" and, when the site could not be reached, "Retry preview". Not yet: changing a server's choice later (a settings screen, waiting for a mockup and an owner pick; the client already takes a choice back with `set_external_content(key, None)`) |
+| Link previews (server-built cards) | partial: page cards and YouTube cards from the cards the server built (UI-20, D-158), in the main chat and the DM popup, at most five per message; Settings > Text & images hides page cards, video cards or linked pictures (D-222) |
+| Link previews (legacy broker path) | partial: the checked fetcher (D-159) and the per-server consent (UI-21, D-210): an item from another site shows only "Load external content from <host>" until the user lets it; the first press on a server asks Cancel (focused), Ask each time, or Load automatically on this server, kept on the saved server; items let one by one last for the run. Links to images load this way and show as a picture (UI-18 rules); on a server without cards (or for a card holding only an image) page links show the UI-20 card filled from the site and YouTube links the video card with the oEmbed title (D-211); a page that gives nothing draws nothing, and one that fails shows its host, "Preview unavailable" and, when the site could not be reached, "Retry preview". Settings > Text & images > Reset takes the choices back, so each server asks again (D-222) |
 | YouTube embed | partial: from the server's card, a title and 16:9 still whose play button opens the browser (O-06, D-158); on a server without cards, after consent, the same card with YouTube's still and its oEmbed title through the broker (D-211) |
 | GIF picker | not started |
 | Link-chip / trusted domains | partial: links to a channel or message open in the app. Not yet: the "Leaving OwnCord" question, trusted domains, the invite chip |
 | Syntax of timestamps, durations | partial: every timestamp style draws. Not yet: region formats, the tooltip, a relative time that keeps counting |
 | Colours in code blocks | not started |
 | Text and code file preview | not started |
-| HEIC, HEIF and TIFF pictures | not started |
-| Spoiler cover on pictures and videos | not started |
-| Picture menu (Copy Image, Save Image) | not started |
+| HEIC, HEIF and TIFF pictures | done: shown through the server's preview (D-217) |
+| Spoiler cover on pictures and videos | partial: pictures (D-215) |
+| Picture menu (Copy Image, Save Image) | done (UI-24): Copy Image on Windows, Copy Link, Open Link and Save Image |
 | Link text hidden under its picture | not started |
 
 ## Direct messages and groups
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, newest first, time, unread, "No direct messages yet"); the popup (380 x 470 by default; open in the main chat, minimise, close, message list and composer, typing line; Esc or a click away minimises; resizable from its top edge, left edge or top-left corner or with the arrow keys, Home resets, the size is kept per server for the app run) that marks read at the bottom; the panel's People tab (members but you, Online and All chips with counts, name search, "Message" opens or creates the DM); below 800 px no tabs or popup and a pick or "Message" opens the DM in the main chat; a DM in the main pane is titled and placeholdered as a DM. The Requests tab (D-136): the waiting requests (sender, held message, time) with Accept, Ignore, Delete… and Block… (the last two confirm), a refusal in the row, the count on the tab and in the Direct button. Not yet: a call button, avatar pictures (letters only), a group's own avatar, an error toast when "Message" is refused, tabs and the popup size saved across restarts |
-| Group DMs | partial: core has the routes (create, rename, add, remove, hand on, remove icon, leave) and the group rows' data. Screens (UI-12): the five group event rows as one line each with the current client's words; the member panel instead of the member list while the main pane shows a group (you first, a crown on the owner, presence, Add People, the owner's Remove From Group and Make Group Owner with their confirms); Rename Group and Leave Group (a confirm) and Close DM on a right click of a DM tab or Chats row; Add People picker (search, several picks, the group stays at 10); the new message picker (a "+" in the Direct panel: search, one pick opens the DM, up to eight create a group with an optional name, a refusal shows in the dialog and keeps the picks, D-134); a refusal shows in its dialog or as a notice. Not yet: removable chips for the picks, uploading or removing a group's icon in the UI, a member panel in the popup, a member's profile popup, mute, pin, call and block in the DM menu |
-| Message requests | built: core has the data half (D-135): the inbox read at every connection, `dm_request` frames, accept, ignore, delete and block, `DmError::Stale` for a request that already left; the screen is the Direct panel's Requests tab (D-136): sender, held message as plain text, time, Accept, Ignore, Delete… and Block… (the last two confirm with the current client's words), Accept opens the DM, a refusal shows in the row, the tab and the Direct button show the count. Not yet: the inbox's help and Retry lines, the sender's "request pending" notice and call-button hint |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, closed by a middle click, Delete or Backspace too, arrow keys move between them, kept per server across restarts (D-236), "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, UI-53: search, Pinned and Recent, time, unread, activity, member count, marks for the shown one and for a tab, an x on hover with Shift+click to skip the question, "No direct messages yet"); the popup (380 x 470 by default; open in the main chat, minimise, close, message list and composer, typing line; Esc or a click away minimises; resizable from its top edge, left edge or top-left corner or with the arrow keys, Home or a double click on an edge resets, the size is kept per server for the app run) that marks read at the bottom; the panel's People tab (members but you; Online, All, In voice and Playing chips with counts; search by name or username; the voice channel someone is in with Join; the row or "Message" opens or creates the DM); below 800 px no tabs or popup and a pick or "Message" opens the DM in the main chat; a DM in the main pane is placeholdered as a DM, and it and the popup have the two-line header (UI-54: picture, name, presence and activity, or a group's members; a click on a group's name renames it). The Requests tab (D-136): the waiting requests (sender, held message, time) with Accept, Ignore, Delete… and Block… (the last two confirm), a refusal in the row, the count on the tab and in the Direct button. A DM's menu also has Mark As Read (while unread), Mute and Pin or Unpin Conversation; a DM or group that goes away while it is open says why (D-234). A muted conversation is dimmed with a grey count, a mention brightens it; a group's message box says "Message {name}" without the "@"; a call button in the header. Not yet: avatar pictures (letters only), a group's own avatar, the popup size saved across restarts |
+| Group DMs | partial: core has the routes (create, rename, add, remove, hand on, remove icon, leave) and the group rows' data. Screens (UI-12): the five group event rows as one line each with the current client's words; the member panel instead of the member list while the main pane shows a group (you first, a crown on the owner, presence, Add People, the owner's Remove From Group and Make Group Owner with their confirms); Rename Group and Leave Group (a confirm) and Close DM on a right click of a DM tab or Chats row; Add People picker (the group stays at 10); the new message picker (a "+" in the Direct panel: one pick opens the DM, up to nine create a group with an optional name, a refusal shows in the dialog and keeps the picks, D-134); both with search by name or username, removable chips, the status in words and arrow keys (UI-55, D-372); a refusal shows in its dialog or as a toast. Not yet: uploading or removing a group's icon in the UI, a member panel in the popup, a member's profile popup, call and block in the DM menu |
+| Message requests | done: core has the data half (D-135): the inbox read at every connection, `dm_request` frames, accept, ignore, delete and block, `DmError::Stale` for a request that already left; the screen is the Direct panel's Requests tab (D-136): sender, held message as plain text, time, Accept, Ignore, Delete… and Block… (the last two confirm with the current client's words), Accept opens the DM, a refusal shows in the row, the tab and the Direct button show the count; the tab also has the help line, the line for a list that is being read, could not be read (with Retry) or may be old, and one for what the last decision did. The sender sees a notice above the composer and on the Call button |
 | DM privacy | done: Settings > Privacy & safety sets "Allow direct messages from server members" and "Message requests" on the server |
-| Blocking | partial: the blocked users list in Settings > Privacy & safety, with Unblock, and Block on a message request. Not yet: blocking from a profile, folding a blocked user's messages |
-| DM calls (ring) | not started |
-| People home | partial: the Direct panel's People tab (Online, All, search, Message). Not yet: the full page with who is in voice or playing |
+| Blocking | partial: the blocked users list in Settings > Privacy & safety, with Unblock; core keeps the list live and can block (D-174); a search hit from a blocked user reads "Blocked message"; blocking from a profile and hiding a blocked user's messages elsewhere not started |
+| DM calls (ring) | done: ring, answer, decline, missed and refused calls with the server's limits (D-300); the call card, the panel above the chat, ring sounds and notifications (UI-62, UI-63, D-307); a mark on the DM's row and tab; Call in the DM's header and the People tab |
+| People home | partial: the Direct panel's People tab (Online, All, In voice, Playing, search, Join, Message, Call). A full page is not planned (owner pick, 2026-12-22) |
 | User notes | not started |
 | Profile side panel | not started |
-| Pinned conversations | not started |
-| Search in the Chats list | not started |
+| Pinned conversations | done (UI-53) |
+| Search in the Chats list | done (UI-53) |
 
 ## Threads and forums
 
 | Feature | Status |
 | --- | --- |
-| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread. Drawn (UI-31): the starter's chip (name, reply count, last reply), which opens the thread in the right panel in place of the members (header with Follow or Following and close, the starter and its reply count above the replies, the thread's own composer with its own draft); leaving the channel, Escape or the thread's deletion closes it. The Create Thread dialog (UI-31): the name starts as the message's first line, a refusal shows in the dialog and keeps the name, and the new thread (or the one someone else started on the same message first) opens in the panel once it arrives. Not yet: the idle-period choice (the server's default of a day applies), the thread list, archived and locked marks |
+| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread. Drawn (UI-31): the starter's chip (name, reply count, last reply), which opens the thread in the right panel in place of the members (header with Follow or Following and close, the starter and its reply count above the replies, the thread's own composer with its own draft); leaving the channel, Escape or the thread's deletion closes it. The Create Thread dialog (UI-31): the name starts as the message's first line, a refusal shows in the dialog and keeps the name, and the new thread (or the one someone else started on the same message first) opens in the panel once it arrives. The panel's "…" menu holds Rename, Archive or Unarchive for the thread's starter (not while it is locked), and Lock or Unlock and Delete (asks first) too for whoever may delete others' messages in the channel; the header names the channel and says Archived or Locked, a locked thread has a line in place of its composer for everyone else, an archived one says that sending reopens it, and a deleted starter message says so. "Hide after inactivity" in that menu sets the idle period (UI-75), and the pin button drops the thread's pinned messages over it (UI-76). The panel's left edge can be dragged and its width is kept; a starter message outside the loaded window is read on its own. Not yet: the thread list |
 | Forums | not started |
-| Voice-channel status line | not started |
-| Followed threads in the sidebar | not started |
+| Voice-channel status line | done: shown as a quote under the channel, written there by whoever is in it (D-302, UI-65) |
+| Followed threads in the sidebar | done (UI-78) |
 
 ## Members, roles, moderation
 
@@ -122,7 +122,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); drawn with group counts, presence dots, the custom status or game line, a speaker for members in voice and offline rows dimmed; no profile popup or folding groups; not yet: a search box, a width that can be dragged and is kept |
 | Profile popup / card | not started |
-| Own profile edit | partial: Settings > Account (UI-16) edits display name (32, counter), about me (300, counter) and banner colour (five swatches or none) with a live preview card and one Save profile; checks as you type, sends only what changed, says why a save failed, and asks before leaving with unsaved changes; opened from the status menu and the settings nav's Edit profile link; avatar and banner image upload not started |
+| Own profile edit | partial: Settings > Account (UI-16) edits display name (32, counter), about me (300, counter) and banner colour (five swatches, none, or any colour as #rrggbb or with sliders, D-228) with a live preview card and one Save profile; checks as you type, sends only what changed, says why a save failed, and asks before leaving with unsaved changes; opened from the status menu and the settings nav's Edit profile link; avatar and banner image upload not started |
 | Permissions (client-side) | partial: message actions, Create Thread, `@everyone` and roles in the list follow the viewer's rights. Not yet: the locked composer, the rank check for member actions |
 | Moderation menus | not started |
 | Moderation queue (reports, appeals) | not started |
@@ -133,7 +133,7 @@ Settings rows are the settings tabs of the current client.
 | Profile pictures | not started: letters are drawn |
 | Role changes from a profile | not started |
 | Channel categories: create, rename, move, delete | not started |
-| Channel order, pinned channels | not started |
+| Channel order, pinned channels | partial: Pin to Top and Unpin in the menu of text and voice channels, the Pinned group at the top of the sidebar in pin order (D-239, UI-36); a refused pin shows a toast. Not yet: moving channels to another place. |
 | Purge messages | not started |
 | Join alarm | not started |
 | Ban list | not started |
@@ -143,7 +143,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and opens Edit profile, logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change and keeping the chosen status across launches not started |
-| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
+| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Speaking in a call counts as activity. Not yet: Wayland `ext-idle-notify-v1` |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
 | Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |
@@ -153,50 +153,51 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only; the Settings > Notifications switch turns popups off. Not yet: a silent Windows toast, notices for calls, the Suppress @everyone switch, the default of mentions only |
-| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). The Settings > Notifications switch turns the taskbar badge off (the tray keeps its count). Not yet: a muted DM counting its mentions only, a channel set to "nothing" dropping its mentions, followed threads |
-| Taskbar flash / attention | not started |
-| Per-channel notification settings | not started |
-| Server default notification level | not started |
-| Sounds | not started |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels, DMs and threads are known by name on every signed-in server, a DM passes every level and a thread notifies as its parent does; shown without the OS sound; on Wayland a click hands over the desktop's activation token, so the window comes to the front (D-235); the Settings > Notifications switches turn popups off and suppress @everyone and @here; incoming and missed calls |
+| In-app toasts | done (UI-35, D-230): cards with an icon in the bottom right corner; information, success and warning leave after 5 s, errors stay until closed, hover holds, repeats count, five at most, optional second line and button |
+| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers; a muted DM counts its mentions only, a channel set to "nothing" none, D-234) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the exact count in the tooltip). The Settings > Notifications switch turns both off. Not yet: followed threads |
+| Taskbar flash / attention | done: the taskbar button (Windows) or the window's urgency hint (X11) for what alerts you while the app is not in front; its own switch, which is not shown on Wayland because a window cannot ask for attention there |
+| Per-channel notification settings | partial (D-232): a level per channel, mutes for 15 minutes to 24 hours or until turned off that end by themselves, kept per server and taken over from the current client; set from the channel's menu (UI-36), a muted row is dimmed, and Settings > Notifications lists both and takes them back (UI-37) |
+| Server default notification level | done (D-232): the admin's default for the server or a channel makes the global level quieter, never louder; Settings names it in the server's row; an own level per server or channel goes over it |
+| Sounds | partial (UI-37, D-231): message and mention chimes; your own and others' joins and leaves, a moderator's move, mute and deafen, a call that drops and comes back; Modern and Classic style, one volume, a switch and a play button per sound, on the chosen output device; silent on Do Not Disturb and while deafened. Incoming call, ringback and push-to-talk ticks too. Not yet: stream sounds |
 | Web push (phone) | out: Android-only (non-goal) |
 
 ## Voice (text-less audio rooms)
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the current one does nothing), the voice panel's red button leaves; a join is given up after 15 s without an answer; channel passwords are sent, the prompt is not started |
-| LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
+| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the current one does nothing), the voice panel's red button leaves; a join is given up after 15 s without an answer; a channel with a password asks for it in a dialog (UI-59) |
+| LiveKit transport | partial: audio and camera video over the LiveKit Rust SDK with our pinned TLS; screen share is received, not sent |
 | Mute / deafen | partial (a microphone the server took away is sent again once allowed): the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
-| Input processing | not started |
-| Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
+| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); one mute or deafen icon per person, red by a moderator (UI-56) |
+| Input processing | done: echo cancellation, noise suppression, enhanced suppression (RNNoise), automatic gain, the input volume and the voice gate with manual or automatic sensitivity run, are saved and imported, and are set in Voice & video over a live level bar (UI-60). The current client's extra speech detector is not offered (D-258) |
+| Output processing | partial: volume per person 0 to 200 %, saved per server on the device, with a volume menu on each person that also mutes them for this user (UI-57); the output volume |
 | Device selection | partial: input and output pickers in Settings, the default followed, another device taken when the one in use goes away; what went wrong is reported to the app, not shown yet |
-| Push-to-talk, global mute/deafen keys | not started |
-| Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |
+| Push-to-talk, global mute/deafen keys | done: Windows, X11 and Wayland, with a release delay, tick sounds and a fallback when the key cannot be seen (D-303, D-304, D-308) |
+| Voice E2EE | done: room keys, verified announces, key switches and pinned peer keys as the current client; shields, safety numbers, trusted keys and the warning for a changed key (D-306, UI-67) |
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
 | Token refresh and reconnect (media) | done: the token is refreshed every four minutes; a lost room is joined again for five minutes; a call the server dropped while the connection was away, or for a restart, is joined again |
-| Connection stats / diagnostics | partial: ping, audio loss and audio bitrate measured every 2 s, the ping shown in the voice panel; the statistics screen not started |
-| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
-| Voice channel moderation | not started |
+| Connection stats / diagnostics | done: the connection card with ping, graph, traffic and totals, and Room Info (UI-66) |
+| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera button; screen share and music shown dimmed until each feature lands; the narrow layout's call strip in the bottom bar (UI-10); tiles in the call view (UI-68) |
+| Voice channel moderation | done: mute, deafen, move (also by dragging) and disconnect, each with its outcome (D-301, UI-64) |
 | Listen-only / watch subscriptions | not started |
 | Refused joins, moved and disconnected notices | not started |
-| Volume and mute per person | not started |
-| Voice channel password | not started |
-| AFK channel | not started |
+| Volume and mute per person | done (UI-57) |
+| Voice channel password | done (UI-59) |
+| AFK channel | done: marked in the list, the microphone is locked in it |
 | Temporary rooms | not started |
-| People count and call timer on a channel | not started |
-| Call lines in chat | not started |
-| Chat beside the call | not started |
+| People count and call timer on a channel | done (UI-65, D-305) |
+| Call lines in chat | done: started, missed and ended calls with their length, and Join while the call runs |
+| Chat beside the call | done (UI-69) |
 
 ## Video / camera
 
 | Feature | Status |
 | --- | --- |
-| Camera publish | not started |
-| Remote video grid | not started |
-| Auto-play cameras, camera flip, stall watchdog | not started |
-| Decode capability announce | partial: the client announces VP8. Not yet: the formats the computer can show |
+| Camera publish | done: on and off with a preview first, device picker, quality up to the camera's own, several sizes sent, mirror, and the reason when it cannot start or stops (UI-72, UI-73) |
+| Remote video grid | done: Stage and Grid, tile sizes, pin, focus, full screen, View menu and people strip (UI-68, UI-70) |
+| Auto-play cameras, camera flip, stall watchdog | partial: Automatically play cameras (UI-73). Not yet: the stall watchdog |
+| Decode capability announce | done: received formats follow what the PC can decode (VP8, H.264, VP9); the format to send is a setting and changes during a call |
 
 ## Screen share and app audio
 
@@ -205,7 +206,7 @@ Settings rows are the settings tabs of the current client.
 | Start/stop screen share | not started |
 | Screen-share audio (app audio) | not started |
 | Share music (second audio track) | not started |
-| Viewer controls | not started |
+| Viewer controls | partial: a shared screen is received and shown in the call view with its tile controls. Not yet: zoom and pan, stream volume, who is watching |
 | Screen share window hiding (Windows) | out: hides a browser bar that only a web view has; leaving our own windows out of the share picker belongs to Start/stop screen share |
 | Share sender stats / delivery | not started |
 
@@ -213,24 +214,24 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
+| Settings tab: Account | done: Profile section (UI-16, see Own profile edit), username, two-factor with QR code and recovery codes, recovery kit, password, signed-in devices, API tokens, sign out everywhere and account deletion (UI-41, D-223), "Show me as" and message retention (D-229); a notice names a sign-in that was not reviewed yet |
 | Settings tab: Safety | partial: Privacy & safety with the two direct message switches (shown when the server has them; a refused change keeps the server's value) and the blocked users list with Unblock; reports, appeals and other safety panes not started |
-| Settings tab: My uploads | not started |
-| Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
-| Settings tab: Accessibility | not started |
-| Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
-| Settings tab: Text & Images | not started |
-| Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
-| Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
+| Settings tab: My uploads | done: storage used with a bar, Newest or Largest, file name search, a row per file with thumbnail, size, date and place, Remove with a question, Load more (UI-42, D-225) |
+| Settings tab: Appearance | partial: a sample chat on top that follows every change, theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode, accent colour (presets or a typed hex), font size and chat density Cosy, Compact and Log (D-221), zoom level with Ctrl +, Ctrl - and Ctrl 0 (D-224), time and date format (D-229); custom themes not started |
+| Settings tab: Accessibility | done: Reduce motion and Sync with OS, High contrast, Large font, Always underline links, Saturation, Role colors; each applies at once (D-220). Text size shows the size in use, set in Appearance |
+| Settings tab: Voice & Video | partial: input and output device pickers (a change applies at once, also in a call), input and output volume, input sensitivity and microphone processing (UI-60); input mode and the push-to-talk key; camera (UI-73). Not yet: the screen share settings |
+| Settings tab: Text & Images | partial: Link preview, Show embeds, Inline attachment preview and Reset external content consent (D-222); Animate GIFs (D-218). Animate emoji, Send GIFs right away and the chat bar buttons come with those features |
+| Settings tab: Notifications | partial: Desktop notifications, Flash taskbar, Suppress @everyone and @here and Unread badge switches; sound volume, style and tiles (UI-37); the global level (Only @mentions at first), the level of the server on screen, muted channels and channels with their own level; on Windows a System notification permission row says Allowed or Blocked and opens the system's settings (D-235); all apply at once |
+| Settings tab: Keybinds | done: the voice keys can be picked and tested; the other shortcuts are listed |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
-| Settings tab: Logs | not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers), Close to tray, Developer mode, Clear image cache, Clear log files and Clear all cache & restart; launch on login, start minimized and activity sharing not started |
+| Settings tab: Logs | done (UI-43): connection test, log view with a level filter and a recording level, Copy all, Clear, Open log folder, event log switch |
 | Settings tab: About | partial: app version and licence; update check and links not started |
-| Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |
-| Accent color, zoom | not started |
-| Username change, recovery kit, API tokens | not started |
-| Sound choices | not started |
-| Remembered panel sizes | not started |
+| Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed. Settings search covers labels, headings and notes, marks hits and scrolls to the first; Ctrl+F, first Esc clears (D-228) |
+| Accent color, zoom | done (D-221, D-224) |
+| Username change, recovery kit, API tokens | done (UI-41) |
+| Sound choices | done (UI-37) |
+| Remembered panel sizes | partial: a hidden member list stays hidden (D-236), the thread panel keeps its width. Not yet: the member list and the sidebar |
 
 ## Admin panel
 
@@ -238,23 +239,23 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Full admin panel | out: opens in the browser (non-goal) |
 | Inline admin-lite | not started |
-| Developer mode | not started |
+| Developer mode | partial: Copy Message ID in the message menu; the other Copy ID entries not started |
 
 ## Uploads and files
 
 | Feature | Status |
 | --- | --- |
-| Upload | not started |
-| Attachment TTL | not started |
-| Download / save | partial: file cards, audio and video have a save button. Not yet: pictures |
+| Upload | partial: everything under the UI (D-213) and its screens (UI-23, D-214) in the main composer, the DM popup and the thread panel: the attach button with the system's file picker, the tray (thumbnail or file icon, progress, spoiler toggle, Retry, remove), the error bar with every refusal, the drop zone, pasted pictures and copied files, sending text with files also while they upload, and the waiting message with its progress and Cancel upload, or the line of a failed message (UI-50) with the reason, Retry and Delete. Files copied in a Linux file manager paste only when it offers `file://` text (G-570). Not yet: a long paste or a too long message as a file, reading the draft's files back after a restart |
+| Attachment TTL | partial: an upload older than five sixths of the server's limit goes up again before it is sent (D-213), shown as a running upload |
+| Download / save | done: files, clips, videos and pictures |
 | Voice-message recording | not started |
 
 ## Search
 
 | Feature | Status |
 | --- | --- |
-| Message search | partial: Ctrl+F searches in the top field and opens the UI-32 results panel (scope, sort, filter chips with remove, count, groups by channel, Load more, Up/Down/Enter or a click jumps to the message, and the searching, no results, failed, rate limited, too broad and bad filter states); a list under the field completes the filter being typed (members, channels, fixed values) and offers the filter words (UI-33: Tab or a click completes, Enter searches); left: the wait in seconds on the rate-limited state (the transport does not surface `Retry-After` yet), and a hit in a thread opens its parent channel without a jump |
-| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) above the main composer: headed sections (members with avatar, presence and @handle; roles with their color and member count; `@everyone`/`@here` with a note; channels with their type; emoji with their name), Up/Down move, Tab or Enter picks, Escape closes until the token changes; a picked member or role is sent as its id token while its `@name` stays whole, and the picks are kept with the draft. Not yet: server emoji in the `:` list, the list in the DM popup and the edit field, the edit field turning id tokens back into names |
+| Message search | partial: Ctrl+F searches in the top field and opens the UI-32 results panel (scope, sort, filter chips with remove, count, groups by channel, Load more, Up/Down/Enter or a click jumps to the message, and the searching, no results, failed, rate limited, too broad and bad filter states); a list under the field completes the filter being typed (members, channels, fixed values) and offers the filter words (UI-33: Tab or a click completes, Enter searches); a hit from a blocked user reads "Blocked message"; hits show the BOT and Imported labels, and a jump that does not land says why, a hit in a thread opens the thread and jumps there; left: the wait in seconds on the rate-limited state (the transport does not surface `Retry-After` yet) |
+| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) above the message box of the main pane, the thread panel and the DM popup: headed sections (members with avatar, presence and @handle; roles with their color and member count; `@everyone`/`@here` with a note; channels with their type; emoji with their name), Up/Down move, Tab or Enter picks, Escape closes until the token changes; a picked member or role is sent as its id token while its `@name` stays whole, and the picks are kept with the draft. Not yet: a list in the edit field |
 
 ## Themes, i18n
 
@@ -270,8 +271,8 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Self-hosted updater | not started |
 | What's new | not started |
-| Client logs | partial: structured logs with a level filter, written to the terminal. Not yet: log files and the Logs tab |
-| Diagnostic event log | not started |
+| Client logs | done: five rolling owner-only files of up to 5 MiB, level set in Settings (D-226) |
+| Diagnostic event log | done: typed events, 2 x 512 KiB, a switch that deletes it (D-226) |
 | Crash capture | not started |
 | Support bundle | not started |
 | Metered network | out: Android-only (non-goal) |
@@ -281,23 +282,23 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started, nor are Open Log Folder, the Close to tray switch and the one-time notice |
+| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray (Settings > Advanced, on by default) with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started, nor are Open Log Folder and the one-time notice |
 | Autostart | not started |
-| Global shortcuts | not started |
-| Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |
+| Global shortcuts | done: see Push-to-talk, global mute/deafen keys |
+| Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links open Register, or the server when the user is signed in there (D-245); handler registered per user in release builds |
 | Single instance | done: a second launch hands its link to the running app and exits (Windows, Linux) |
-| Window state | partial: custom top bar with window buttons, minimum size 640x480 (narrow windows fold panels, UI-10); size and position not saved |
-| Pop-out windows | not started |
-| Clipboard | partial: text is copied and pasted. Not yet: pictures and files |
-| External open | partial: links open in the browser and videos in the system's player. Not yet: opening a folder in the file manager |
+| Window state | done (D-236): custom top bar with window buttons, minimum size 640x480 (narrow windows fold panels, UI-10); size, position and maximized come back after a restart or from the tray, in the middle of the main screen when the old screen is gone (Wayland keeps the size only); a hidden member list stays hidden |
+| Pop-out windows | done: a tile or the whole call, over other windows on Windows and X11 (UI-71) |
+| Clipboard | partial: text; pictures and files are pasted into a message; pictures are copied on Windows. Not yet: copying a picture on Linux (G-455) |
+| External open | done: links in the browser, videos in the system's player, the log folder in the file manager |
 | Spell check | deferred: after parity (O-07) |
 | Share into app | out: Android-only (non-goal) |
 | Webview workarounds | out: no web view (non-goal) |
 | Game detection | not started |
 | Windows media (SMTC) / Linux MPRIS | not started |
 | Mobile-only code | out: Android-only (non-goal) |
-| Close to tray and Start minimized switches | not started: closing hides to the tray |
-| Window kept on a visible monitor | not started |
+| Close to tray and Start minimized switches | partial: Close to tray. Not yet: Start minimized |
+| Window kept on a visible monitor | done (D-236) |
 | Startup failure message | not started |
-| Region date and time formats | not started |
-| Graphics card choice (Windows) | not started |
+| Region date and time formats | done (D-238, D-229) |
+| Graphics card choice (Windows) | done, for video |
