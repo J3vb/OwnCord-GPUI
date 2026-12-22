@@ -1293,10 +1293,11 @@ fn bound_offers_is_kept_for_a_key() {
 
 #[test]
 fn a_member_asks_again_when_a_new_key_does_not_come() {
-    let (mut c, own) = joined_member(2, &[1, 2, 3]);
+    let (mut c, own) = joined_member(2, &[1, 2, 3, 4]);
     let holder = FakePeer::new(1);
     let third = FakePeer::new(3);
-    for p in [&holder, &third] {
+    let fourth = FakePeer::new(4);
+    for p in [&holder, &third, &fourth] {
         c.m.handle(t0(), Input::Announce(p.announce(true, true)));
     }
     let now = t0();
@@ -1313,6 +1314,7 @@ fn a_member_asks_again_when_a_new_key_does_not_come() {
     };
     c.m.handle(now, offer(1, &key));
     c.m.handle(now, Input::PeerLeft(uid(3)));
+    c.m.handle(now + RESUME_CONFIRM_WAIT / 2, Input::PeerLeft(uid(4)));
     let out = c.m.handle(now + RESUME_CONFIRM_WAIT, Input::Tick);
     assert_eq!(announces(&out).len(), 1, "no key after a leave");
 

@@ -521,7 +521,10 @@ impl<K: KeySource> E2eeMachine<K> {
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
             KeyRole::Member if keyed_peer_left => {
-                if let Some(room) = &j.room {
+                // A check already waiting for this key keeps its time.
+                if let Some(room) = &j.room
+                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
+                {
                     j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
                 }
             }
