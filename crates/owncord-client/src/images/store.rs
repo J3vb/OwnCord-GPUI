@@ -28,6 +28,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::decode::{DecodeFailure, DecodedImage, Fit, MAX_INPUT_BYTES, decode};
+use super::previews::SitePreview;
 
 /// A boxed future, for the fetch seam.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -49,6 +50,10 @@ pub enum ImageSource {
     /// An image on another site, fetched through the external-content
     /// broker; never kept on disk.
     External(Arc<str>),
+    /// The picture of the page at this URL's preview (D-211): the broker
+    /// names it by a handle of the session's partition, which the fetch
+    /// asks for again, so the key never holds one; never kept on disk.
+    PreviewImage(Arc<str>),
 }
 
 impl ImageSource {
@@ -73,6 +78,17 @@ impl ImageSource {
             .then(|| Self::External(Arc::from(url)))
     }
 
+    /// The picture of the preview of the page at `url`, under the same
+    /// checks as [`ImageSource::external`].
+    pub fn preview_image(url: &str) -> Option<Self> {
+        Self::external(url).map(|_| Self::PreviewImage(Arc::from(url)))
+    }
+
+    /// Whether it comes from another site, through the broker.
+    pub fn is_external(&self) -> bool {
+        matches!(self, Self::External(_) | Self::PreviewImage(_))
+    }
+
     /// The name of its bytes in the account's blob cache; `None` for an
     /// image from another site, which stays in memory. Attachment ids are
     /// hashed, so ids that differ only in case stay apart on file systems
@@ -87,7 +103,7 @@ impl ImageSource {
                 ))
             }
             Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
-            Self::External(_) => None,
+            Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
 
@@ -97,7 +113,7 @@ impl ImageSource {
             Self::Attachment { id, thumb: true } => Some(format!("/api/v1/files/{id}/thumb")),
             Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
             Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
-            Self::External(_) => None,
+            Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
 }
@@ -162,6 +178,27 @@ pub trait MediaFetch: Send + Sync + 'static {
     /// external-content broker in `session`'s partition. The caller has the
     /// user's consent (UI-21).
     fn external(
+        &self,
+        _session: SessionId,
+        _url: Arc<str>,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        Box::pin(async { Err(Failure::Unavailable) })
+    }
+
+    /// The preview of the page at `url` on another site, through the broker
+    /// in `session`'s partition. The caller has the user's consent (UI-21).
+    fn preview(
+        &self,
+        _session: SessionId,
+        _url: Arc<str>,
+    ) -> BoxFuture<'_, Result<SitePreview, Failure>> {
+        Box::pin(async { Err(Failure::Unavailable) })
+    }
+
+    /// The bytes of the picture of the page at `url`'s preview, through
+    /// the broker in `session`'s partition; [`Failure::WrongType`] when the
+    /// page names none.
+    fn preview_image(
         &self,
         _session: SessionId,
         _url: Arc<str>,
@@ -358,7 +395,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
             cancel: CancellationToken::new(),
         });
-        let permits = if matches!(key.source, ImageSource::External(_)) {
+        let permits = if key.source.is_external() {
             Arc::clone(&live.external)
         } else {
             Arc::clone(&live.permits)
@@ -446,7 +483,7 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let global = if matches!(key.source, ImageSource::External(_)) {
+        let global = if key.source.is_external() {
             &self.external_global
         } else {
             &self.global
@@ -475,6 +512,11 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             (None, ImageSource::External(url)) => self
                 .fetch
                 .external(key.session, Arc::clone(url))
+                .await
+                .map_err(external_failure)?,
+            (None, ImageSource::PreviewImage(url)) => self
+                .fetch
+                .preview_image(key.session, Arc::clone(url))
                 .await
                 .map_err(external_failure)?,
             (None, source) => {
