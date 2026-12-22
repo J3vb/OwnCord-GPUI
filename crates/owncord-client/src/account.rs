@@ -36,6 +36,7 @@ pub const MIN_PASSWORD_CHARS: usize = 8;
 /// Deleting an account erases its messages and files before it answers.
 const DELETE_TIMEOUT: Duration = Duration::from_secs(60);
 
+const ME: &str = "/api/v1/auth/me";
 const PASSWORD: &str = "/api/v1/users/me/password";
 const TOTP: &str = "/api/v1/users/me/totp";
 const KIT: &str = "/api/v1/users/me/recovery-kit";
@@ -257,6 +258,12 @@ impl Account {
         }
     }
 
+    /// Whether the server says it does not know this sign-in any more.
+    async fn sign_in_gone(&self) -> bool {
+        let me = self.transport.get(ME, Some(&self.token), None).await;
+        matches!(me, Err(TransportError::Http { status: 401, .. }))
+    }
+
     async fn read(&self, path: &str) -> AccountResult<Vec<u8>> {
         self.transport
             .get(path, Some(&self.token), None)
@@ -306,7 +313,7 @@ fn changed(body: &[u8]) -> Changed {
 impl AccountApi for Account {
     fn totp_enabled(&self) -> BoxFuture<'_, AccountResult<bool>> {
         Box::pin(async move {
-            let me: RestUser = decode("account", &self.read("/api/v1/auth/me").await?)?;
+            let me: RestUser = decode("account", &self.read(ME).await?)?;
             Ok(me.totp_enabled)
         })
     }
@@ -421,11 +428,14 @@ impl AccountApi for Account {
                 .delete(DEVICES, Some(&self.token), None)
                 .await
                 .map_err(|e| refused(Route::Read, &e))?;
-            let reply: SignOutEverywhereReply = decode("sign out everywhere", &reply)?;
-            if reply.current_session_revoked {
+            // It is done whatever the body says, and it covers this sign-in
+            // unless the server says otherwise.
+            let this_too = decode("sign out everywhere", &reply)
+                .map_or(true, |r: SignOutEverywhereReply| r.current_session_revoked);
+            if this_too {
                 self.hooks.signed_out().await;
             }
-            Ok(reply.current_session_revoked)
+            Ok(this_too)
         })
     }
 
@@ -458,15 +468,22 @@ impl AccountApi for Account {
 
     fn delete(&self, password: SecretString) -> BoxFuture<'_, AccountResult<()>> {
         Box::pin(async move {
-            self.transport
+            let answer = self
+                .transport
                 .delete_json(
                     "/api/v1/auth/account",
                     &PasswordRequest { password },
                     Some(&self.token),
                     Some(DELETE_TIMEOUT),
                 )
-                .await
-                .map_err(|e| refused(Route::Delete, &e))?;
+                .await;
+            if let Err(e) = answer {
+                let answered = matches!(e, TransportError::Http { .. });
+                // The answer can be lost while the server erases the account.
+                if answered || !self.sign_in_gone().await {
+                    return Err(refused(Route::Delete, &e));
+                }
+            }
             self.hooks.deleted().await;
             Ok(())
         })

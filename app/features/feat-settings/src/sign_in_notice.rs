@@ -5,17 +5,20 @@
 //!
 //! There is no push: the server marks each new sign-in `unseen`, and a
 //! listing from another device clears the mark. So a mark shows in exactly
-//! one listing and the notice comes from that answer. It lists when the
-//! server connects and when the window comes back to the front, at most
-//! every [`MIN_INTERVAL`], and never while nobody looks at the window.
+//! one listing. Every listing this app makes, the Account page's too, ends
+//! in [`listed`], which keeps the marked sign-ins until the user went
+//! through the devices list. This view lists when the server connects and
+//! when the window comes back to the front, at most every [`MIN_INTERVAL`],
+//! and never while nobody looks at the window.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use owncord_client::account::SignedInDevice;
 use owncord_client::types::SessionId;
@@ -40,9 +43,45 @@ struct Watch {
     connected: Option<SessionId>,
 }
 
-struct Shown {
-    session: SessionId,
-    detail: SharedString,
+struct Installed(Entity<SignInNotice>);
+
+impl Global for Installed {}
+
+/// Takes in an answer to a devices listing of `session`: its marked
+/// sign-ins stay new until [`reviewed`]. `in_sight` when the user is
+/// looking at the list already, so no notice is due.
+pub(crate) fn listed(session: SessionId, devices: &[SignedInDevice], in_sight: bool, cx: &mut App) {
+    if let Some(Installed(notice)) = cx.try_global::<Installed>() {
+        (notice.clone()).update(cx, |n, cx| n.take_in(session, devices, in_sight, cx));
+    }
+}
+
+/// The user went through the devices list of `session`.
+pub(crate) fn reviewed(session: SessionId, cx: &mut App) {
+    if let Some(Installed(notice)) = cx.try_global::<Installed>() {
+        notice.clone().update(cx, |n, cx| {
+            if n.new.remove(&session).is_some() {
+                cx.notify();
+            }
+        });
+    }
+}
+
+/// The new sign-ins of `session`, by device id.
+pub(crate) fn new_devices(session: SessionId, cx: &App) -> Vec<i64> {
+    let installed = cx.try_global::<Installed>();
+    installed
+        .and_then(|Installed(notice)| notice.read(cx).new.get(&session))
+        .map(|new| new.devices.iter().map(|d| d.id).collect())
+        .unwrap_or_default()
+}
+
+/// The sign-ins of one account that were not reviewed yet.
+#[derive(Default)]
+struct New {
+    devices: Vec<SignedInDevice>,
+    /// The notice about them is still due.
+    untold: bool,
 }
 
 /// The notice; draws nothing while there is none.
@@ -52,7 +91,9 @@ pub struct SignInNotice {
     watch: Watch,
     /// The last listing asked per session.
     asked: HashMap<SessionId, Instant>,
-    shown: Option<Shown>,
+    new: HashMap<SessionId, New>,
+    /// The account the notice shows for.
+    shown: Option<SessionId>,
     /// Counts notices, so an old one's timer does not close a newer one.
     count: u64,
     _subscriptions: [Subscription; 2],
@@ -65,7 +106,7 @@ impl SignInNotice {
         actions: Rc<dyn SettingsActions>,
         cx: &mut gpui::App,
     ) -> Entity<Self> {
-        cx.new(|cx| {
+        let notice = cx.new(|cx| {
             let m = models.read(cx);
             let (navigator, servers) = (m.navigator.clone(), m.servers.clone());
             let mut this = Self {
@@ -73,6 +114,7 @@ impl SignInNotice {
                 actions,
                 watch: Watch::default(),
                 asked: HashMap::new(),
+                new: HashMap::new(),
                 shown: None,
                 count: 0,
                 _subscriptions: [
@@ -82,7 +124,9 @@ impl SignInNotice {
             };
             this.look(cx);
             this
-        })
+        });
+        cx.set_global(Installed(notice.clone()));
+        notice
     }
 
     fn now(&self, cx: &Context<Self>) -> Watch {
@@ -106,16 +150,16 @@ impl SignInNotice {
         let servers = self.models.read(cx).servers.clone();
         self.asked
             .retain(|s, _| servers.read(cx).entry(*s).is_some());
+        self.new.retain(|s, _| servers.read(cx).entry(*s).is_some());
         if now.focused && !before.focused && self.shown.is_some() {
             // Its time starts when the user can see it.
             self.close_later(cx);
         }
         // Another server shows, or this one signed out.
-        if let Some(shown) = &self.shown
-            && servers.read(cx).active().and_then(|e| e.session) != Some(shown.session)
-        {
+        if self.shown.is_some() && self.shown != self.active(cx) {
             self.close(cx);
         }
+        self.tell(cx);
         if let (true, Some(session)) = (now.focused, now.connected) {
             self.list(session, cx);
         }
@@ -135,21 +179,59 @@ impl SignInNotice {
         let listing = ask(&*self.actions, async move { api.devices().await }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(devices) = listing.await else { return };
-            this.update(cx, |this, cx| {
-                let tz = this.models.read(cx).tz().clone();
-                if let Some(detail) = detail(&devices, &tz) {
-                    this.show(session, detail, cx);
-                }
-            })
-            .ok();
+            this.update(cx, |this, cx| this.take_in(session, &devices, false, cx))
+                .ok();
         })
         .detach();
     }
 
-    fn show(&mut self, session: SessionId, detail: SharedString, cx: &mut Context<Self>) {
-        self.shown = Some(Shown { session, detail });
-        self.close_later(cx);
+    fn active(&self, cx: &Context<Self>) -> Option<SessionId> {
+        let servers = self.models.read(cx).servers.read(cx);
+        servers.active().and_then(|e| e.session)
+    }
+
+    /// This device's own sign-in keeps its mark until another device lists
+    /// it, so it does not count.
+    fn take_in(
+        &mut self,
+        session: SessionId,
+        devices: &[SignedInDevice],
+        in_sight: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let new = self.new.entry(session).or_default();
+        // One that signed out meanwhile needs no review.
+        new.devices
+            .retain(|d| devices.iter().any(|now| now.id == d.id));
+        let known: Vec<i64> = new.devices.iter().map(|d| d.id).collect();
+        let fresh: Vec<_> = (devices.iter())
+            .filter(|d| d.unseen && !d.is_current && !known.contains(&d.id))
+            .cloned()
+            .collect();
+        if !fresh.is_empty() {
+            new.untold |= !in_sight;
+            new.devices.splice(0..0, fresh);
+        }
+        if new.devices.is_empty() {
+            self.new.remove(&session);
+        }
+        self.tell(cx);
         cx.notify();
+    }
+
+    /// Shows the notice that is due for the server on screen; another
+    /// server's waits until that one shows.
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.active(cx) else {
+            return;
+        };
+        if let Some(new) = self.new.get_mut(&session)
+            && std::mem::take(&mut new.untold)
+        {
+            self.shown = Some(session);
+            self.close_later(cx);
+            cx.notify();
+        }
     }
 
     fn close_later(&mut self, cx: &mut Context<Self>) {
@@ -185,20 +267,18 @@ impl SignInNotice {
     }
 }
 
-/// What the notice says about one listing's unreviewed sign-ins, newest
-/// first: "Chrome on Windows · 203.0.113.7 · Today at 09:09"; `None` when
-/// there are none. This device's own sign-in keeps its mark until another
-/// device lists it, so it does not count.
-fn detail(devices: &[SignedInDevice], tz: &TimeZone) -> Option<SharedString> {
-    let mut unseen = devices.iter().filter(|d| d.unseen && !d.is_current);
-    let newest = unseen.next()?;
+/// What the notice says about the unreviewed sign-ins, newest first:
+/// "Chrome on Windows · 203.0.113.7 · Today at 09:09"; `None` when there
+/// are none.
+fn detail(new: &[SignedInDevice], tz: &TimeZone) -> Option<SharedString> {
+    let (newest, more) = new.split_first()?;
     let mut parts = vec![device_text(device_label(&newest.device))];
     if !newest.ip.is_empty() {
         parts.push(UserText::new(newest.ip.clone()).0);
     }
     parts.extend(server_time_label(&newest.created_at, tz).map(time_text));
     let detail = SharedString::from(parts.join(" · "));
-    Some(match unseen.count() {
+    Some(match more.len() {
         0 => detail,
         more => Text::new(Key::AccountSignInNoticeMore)
             .arg("detail", detail)
@@ -211,7 +291,10 @@ impl Render for SignInNotice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let Some(shown) = &self.shown else {
+        let detail = (self.shown)
+            .and_then(|session| self.new.get(&session))
+            .and_then(|new| detail(&new.devices, self.models.read(cx).tz()));
+        let Some(detail) = detail else {
             return div();
         };
         let (review, close) = (cx.entity().downgrade(), cx.entity().downgrade());
@@ -253,7 +336,7 @@ impl Render for SignInNotice {
                                     .text_color(c.text_normal)
                                     .child(Text::new(Key::AccountSignInNoticeTitle).resolve()),
                             )
-                            .child(div().text_color(c.text_muted).child(shown.detail.clone())),
+                            .child(div().text_color(c.text_muted).child(detail)),
                     )
                     .child(
                         div()

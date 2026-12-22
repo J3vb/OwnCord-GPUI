@@ -58,7 +58,8 @@ impl FakeAccount {
         });
     }
 
-    /// The next listings carry the mark of a new sign-in on `id`.
+    /// The next listing carries the mark of a new sign-in on `id`; only
+    /// that one, as on the server.
     pub fn unseen(&self, id: i64) {
         let mut s = self.0.lock().unwrap();
         s.devices
@@ -80,7 +81,7 @@ impl FakeAccount {
         self.0.lock().unwrap().others_stay = true;
     }
 
-    /// Changes wait for [`Self::release`].
+    /// Changes and listings wait for [`Self::release`].
     pub fn hold(&self) {
         self.0.lock().unwrap().held = true;
     }
@@ -94,6 +95,18 @@ impl FakeAccount {
     /// The changes asked for, oldest first.
     pub fn calls(&self) -> Vec<String> {
         self.0.lock().unwrap().calls.clone()
+    }
+
+    async fn released(&self) {
+        poll_fn(|cx| {
+            let mut s = self.0.lock().unwrap();
+            if s.held {
+                s.wakers.push(cx.waker().clone());
+                return Poll::Pending;
+            }
+            Poll::Ready(())
+        })
+        .await;
     }
 
     fn read<T: Send + 'static>(
@@ -112,15 +125,7 @@ impl FakeAccount {
     ) -> BoxFuture<'_, AccountResult<T>> {
         self.0.lock().unwrap().calls.push(call);
         Box::pin(async move {
-            poll_fn(|cx| {
-                let mut s = self.0.lock().unwrap();
-                if s.held {
-                    s.wakers.push(cx.waker().clone());
-                    return Poll::Pending;
-                }
-                Poll::Ready(())
-            })
-            .await;
+            self.released().await;
             let mut s = self.0.lock().unwrap();
             match s.fail.take() {
                 Some(e) => Err(e),
@@ -194,8 +199,18 @@ impl AccountApi for FakeAccount {
         })
     }
     fn devices(&self) -> BoxFuture<'_, AccountResult<Vec<SignedInDevice>>> {
-        self.0.lock().unwrap().listings += 1;
-        self.read(|s| s.devices.clone())
+        let mut s = self.0.lock().unwrap();
+        s.listings += 1;
+        let answer = s.devices.clone();
+        s.devices.iter_mut().for_each(|d| d.unseen = false);
+        let late = s.held;
+        drop(s);
+        Box::pin(async move {
+            if late {
+                self.released().await;
+            }
+            Ok(answer)
+        })
     }
     fn sign_out_device(&self, id: i64) -> BoxFuture<'_, AccountResult<()>> {
         self.change(format!("end {id}"), move |s| {

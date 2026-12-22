@@ -64,14 +64,11 @@ impl Hooks {
 
     async fn remove(&self) {
         let (backend, account) = (&self.backend, &self.account);
-        let last = {
-            let mut live = backend.live.lock().unwrap_or_else(PoisonError::into_inner);
-            live.retain(|l| l.session != account.session);
-            live.is_empty()
-        };
-        if last {
-            backend.deleted.store(true, Ordering::SeqCst);
-        }
+        (backend.live.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|l| l.session != account.session);
+        // The app goes to the sign-in screen, which says so.
+        backend.deleted.store(true, Ordering::SeqCst);
         if let Some(user) = account.user {
             report(backend.profiles.drop_account(&account.key, user));
         }

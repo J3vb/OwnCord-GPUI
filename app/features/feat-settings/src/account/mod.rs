@@ -5,17 +5,23 @@
 //!
 //! One form is open at a time, under its row. A secret shown once, and a
 //! request that will answer with one, hold the page: other rows stay off
-//! and leaving asks first ([`AccountPage::hold`]).
+//! and leaving asks first ([`AccountPage::hold`]). Where nobody can be
+//! asked (the window closes, the server changes, the session ends), the
+//! secret goes to [`KeptSecret`](crate::KeptSecret).
 
 mod view;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, Subscription, Window};
+use gpui::{
+    App, ClipboardItem, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,
+    Window,
+};
 use owncord_client::account::{
     AccountApi, AccountError, AccountResult, ApiToken, Changed, MIN_PASSWORD_CHARS,
     RecoveryKitStatus, SignedInDevice, TotpSetup,
@@ -23,9 +29,10 @@ use owncord_client::account::{
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
 use owncord_client::username_input::{UsernameError, check_new_username};
 use owncord_ui::qr::QrCode;
-use owncord_ui::{FieldEvent, Key, Text, TextField};
+use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
+use crate::kept_secret::{SecretKind, keep};
 use crate::privacy::Load;
 use crate::{SettingsActions, ask};
 
@@ -173,8 +180,9 @@ pub struct AccountPage {
     /// The line under a row after its form did its work.
     done: Option<(Row, Key)>,
     done_count: u64,
-    /// A change went through, but the other devices are still signed in.
-    others_stay: bool,
+    /// The accounts whose change went through while their other devices
+    /// are still signed in.
+    others_stay: HashSet<SessionId>,
     password: TextField,
     new_password: TextField,
     confirm: TextField,
@@ -208,22 +216,25 @@ impl AccountPage {
         let confirm = field(Key::AccountPasswordConfirm, true);
         let code = field(Key::AccountTwoFactorCode, false);
         let name = field(Key::AccountNameNew, false);
-        let _subscriptions = [&password, &new_password, &confirm, &code, &name]
-            .map(|f| {
-                let field = f.clone();
-                f.subscribe(window, cx, move |this: &mut Self, event, window, cx| {
-                    match event {
-                        FieldEvent::Submit => this.submit(window, cx),
-                        // Clearing a field after a refusal keeps the reason.
-                        FieldEvent::Changed if !field.value(cx).is_empty() => {
-                            this.problem = None;
+        let mut _subscriptions: Vec<Subscription> =
+            [&password, &new_password, &confirm, &code, &name]
+                .map(|f| {
+                    let field = f.clone();
+                    f.subscribe(window, cx, move |this: &mut Self, event, window, cx| {
+                        match event {
+                            FieldEvent::Submit => this.submit(window, cx),
+                            // Clearing a field after a refusal keeps the reason.
+                            FieldEvent::Changed if !field.value(cx).is_empty() => {
+                                this.problem = None;
+                            }
+                            FieldEvent::Changed => {}
                         }
-                        FieldEvent::Changed => {}
-                    }
-                    cx.notify();
+                        cx.notify();
+                    })
                 })
-            })
-            .into();
+                .into();
+        // The page goes with its window.
+        _subscriptions.push(cx.on_release(Self::keep_secret));
         Self {
             models,
             actions,
@@ -241,7 +252,7 @@ impl AccountPage {
             problem: None,
             done: None,
             done_count: 0,
-            others_stay: false,
+            others_stay: HashSet::new(),
             password,
             new_password,
             confirm,
@@ -269,6 +280,8 @@ impl AccountPage {
         if self.session == session {
             return;
         }
+        self.keep_secret(cx);
+        self.leave_devices(cx);
         self.session = session;
         self.visit += 1;
         self.api = session.and_then(|s| self.actions.account(s, cx));
@@ -276,7 +289,6 @@ impl AccountPage {
         self.busy = false;
         self.awaits_secret = false;
         self.done = None;
-        self.others_stay = false;
         self.reset_fields(window, cx);
         self.two_factor = Load::Idle;
         self.kit = Load::Idle;
@@ -298,6 +310,50 @@ impl AccountPage {
         }
     }
 
+    /// Whose account this is: "owl · My server".
+    fn whose(&self, cx: &App) -> SharedString {
+        let servers = self.models.read(cx).servers.read(cx);
+        let entry =
+            (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
+        entry
+            .map(|e| match &e.user_name {
+                Some(user) => format!(
+                    "{} · {}",
+                    UserText::new(&**user).0,
+                    UserText::new(&*e.name).0
+                ),
+                None => UserText::new(&*e.name).0.to_string(),
+            })
+            .unwrap_or_default()
+            .into()
+    }
+
+    /// A secret nobody could be asked about outlives the page.
+    fn keep_secret(&mut self, cx: &mut App) {
+        let (kind, text) = match self.form.take() {
+            Some(Form::Codes(text)) => (SecretKind::Codes, text),
+            Some(Form::KitSecret(text)) => (SecretKind::Kit, text),
+            other => {
+                self.form = other;
+                return;
+            }
+        };
+        keep(kind, self.whose(cx), text, cx);
+    }
+
+    /// The devices list goes out of sight: what was new in it is reviewed.
+    fn leave_devices(&mut self, cx: &mut App) {
+        if let (Some(Form::Devices { .. }), Some(session)) = (&self.form, self.session) {
+            crate::sign_in_notice::reviewed(session, cx);
+        }
+    }
+
+    fn new_devices(&self, cx: &App) -> Vec<i64> {
+        (self.session)
+            .map(|s| crate::sign_in_notice::new_devices(s, cx))
+            .unwrap_or_default()
+    }
+
     /// The user leaves a secret behind.
     pub fn drop_secret(&mut self, cx: &mut Context<Self>) {
         if self.hold() == Hold::Secret {
@@ -308,9 +364,6 @@ impl AccountPage {
 
     /// Opens the devices list, asked afresh (the sign-in notice's button).
     pub fn review_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
-            return;
-        }
         if !matches!(self.form, Some(Form::Devices { .. })) {
             self.open(Form::Devices { end_all: false }, window, cx);
         }
@@ -338,7 +391,7 @@ impl AccountPage {
     }
 
     /// A request is out or a secret shows: only that form takes input.
-    fn locked(&self) -> bool {
+    pub(crate) fn locked(&self) -> bool {
         self.busy || self.hold() != Hold::Free
     }
 
@@ -417,9 +470,16 @@ impl AccountPage {
                 self.devices = Load::Loading;
                 self.listing += 1;
                 let listing = self.listing;
+                let session = self.session;
                 self.call(
                     |api| async move { api.devices().await },
-                    move |this, answer, current, _, _| {
+                    move |this, answer, current, _, cx| {
+                        // This answer may be the only one with the marks.
+                        if let (Some(session), Ok(devices)) = (session, &answer) {
+                            let in_sight =
+                                current && matches!(this.form, Some(Form::Devices { .. }));
+                            crate::sign_in_notice::listed(session, devices, in_sight, cx);
+                        }
                         if current && this.listing == listing {
                             this.devices = loaded(answer);
                         }
@@ -465,6 +525,9 @@ impl AccountPage {
     fn open(&mut self, form: Form, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_fields(window, cx);
         self.done = None;
+        if form.row() != Row::Devices {
+            self.leave_devices(cx);
+        }
         match &form {
             Form::Name => {
                 let name = self.own_name(cx);
@@ -491,6 +554,7 @@ impl AccountPage {
     /// Closes the open form and forgets what it held; the focus goes to
     /// its row's button.
     fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_devices(cx);
         if let Some(form) = self.form.take() {
             window.focus(self.row_handle(form.row()), cx);
         }
@@ -609,7 +673,7 @@ impl AccountPage {
 
     /// Sends the open form's request; `then` runs with a success while the
     /// page still shows this visit, a refusal says why under the form.
-    fn send<T: Send + 'static, F>(
+    fn send<T: Done, F>(
         &mut self,
         work: impl FnOnce(Arc<dyn AccountApi>) -> F,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
@@ -618,16 +682,23 @@ impl AccountPage {
     ) where
         F: Future<Output = AccountResult<T>> + Send + 'static,
     {
-        self.busy = true;
-        self.others_stay = false;
+        if !self.begin(cx) {
+            return;
+        }
+        let session = self.session;
         self.call(
             work,
-            |this, answer, current, window, cx| {
+            move |this, answer, current, window, cx| {
+                // Told on the next visit when the user left this one.
+                if let (Ok(done), Some(session)) = (&answer, session)
+                    && done.others_stay()
+                {
+                    this.others_stay.insert(session);
+                }
                 if !current {
                     return;
                 }
                 this.busy = false;
-                this.awaits_secret = false;
                 match answer {
                     Ok(v) => then(this, v, window, cx),
                     Err(e) => this.refused(e, window, cx),
@@ -636,6 +707,86 @@ impl AccountPage {
             window,
             cx,
         );
+    }
+
+    /// Marks the form's request as out; without a session to send it on it
+    /// fails at once.
+    fn begin(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.api.is_none() {
+            self.refuse(problem(AccountError::Failed), cx);
+            return false;
+        }
+        self.busy = true;
+        if let Some(session) = self.session {
+            self.others_stay.remove(&session);
+        }
+        true
+    }
+
+    /// [`Self::send`] for a request that answers with a secret shown once.
+    /// The old one stops working when the server answers, so the new one is
+    /// kept even when this page or its window is gone by then.
+    fn send_for_secret<F>(
+        &mut self,
+        kind: SecretKind,
+        work: impl FnOnce(Arc<dyn AccountApi>) -> F,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = AccountResult<SecretString>> + Send + 'static,
+    {
+        if !self.begin(cx) {
+            return;
+        }
+        let Some(api) = &self.api else { return };
+        self.awaits_secret = true;
+        let task = ask(&*self.actions, work(Arc::clone(api)), cx);
+        let (visit, whose, handle) = (self.visit, self.whose(cx), window.window_handle());
+        cx.spawn(async move |this, cx| {
+            let mut answer = Some(task.await);
+            handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        if this.visit != visit {
+                            return;
+                        }
+                        this.busy = false;
+                        this.awaits_secret = false;
+                        match answer.take() {
+                            Some(Ok(secret)) => this.show_secret(kind, secret, window, cx),
+                            Some(Err(e)) => this.refused(e, window, cx),
+                            None => {}
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .ok();
+            if let Some(Ok(secret)) = answer {
+                cx.update(|cx| keep(kind, whose, secret, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn show_secret(
+        &mut self,
+        kind: SecretKind,
+        secret: SecretString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = match kind {
+            SecretKind::Codes => Form::Codes(secret),
+            SecretKind::Kit => {
+                self.kit = Load::Ready(RecoveryKitStatus {
+                    enrolled: true,
+                    used_at: None,
+                });
+                Form::KitSecret(secret)
+            }
+        };
+        self.open(form, window, cx);
     }
 
     fn refused(&mut self, e: AccountError, window: &mut Window, cx: &mut Context<Self>) {
@@ -677,7 +828,6 @@ impl AccountPage {
         cx: &mut Context<Self>,
     ) {
         self.close_form(window, cx);
-        self.others_stay = changed.others_stay;
         if !changed.others_stay {
             self.finish(row, line, cx);
         }
@@ -705,7 +855,9 @@ impl AccountPage {
             Ok(name) => name,
             Err(e) => return self.refuse(name_problem(e), cx),
         };
-        self.busy = true;
+        if !self.begin(cx) {
+            return;
+        }
         let sent = typed.clone();
         self.call(
             |api| async move { api.change_username(sent).await },
@@ -803,10 +955,9 @@ impl AccountPage {
         let Some(password) = self.take_password(window, cx) else {
             return;
         };
-        self.awaits_secret = true;
-        self.send(
-            |api| async move { api.new_recovery_codes(password).await },
-            |this, codes, window, cx| this.open(Form::Codes(lines(&codes)), window, cx),
+        self.send_for_secret(
+            SecretKind::Codes,
+            |api| async move { Ok(lines(&api.new_recovery_codes(password).await?)) },
             window,
             cx,
         );
@@ -816,16 +967,9 @@ impl AccountPage {
         let Some(password) = self.take_password(window, cx) else {
             return;
         };
-        self.awaits_secret = true;
-        self.send(
+        self.send_for_secret(
+            SecretKind::Kit,
             |api| async move { api.new_recovery_kit(password).await },
-            |this, secret, window, cx| {
-                this.kit = Load::Ready(RecoveryKitStatus {
-                    enrolled: true,
-                    used_at: None,
-                });
-                this.open(Form::KitSecret(secret), window, cx);
-            },
             window,
             cx,
         );
@@ -986,6 +1130,23 @@ impl Setup {
         }
     }
 }
+
+/// What a form's request answers with.
+trait Done: Send + 'static {
+    /// The change is made, but the other devices are still signed in.
+    fn others_stay(&self) -> bool {
+        false
+    }
+}
+
+impl Done for Changed {
+    fn others_stay(&self) -> bool {
+        self.others_stay
+    }
+}
+impl Done for TotpSetup {}
+impl Done for bool {}
+impl Done for () {}
 
 /// One secret per line.
 fn lines(secrets: &[SecretString]) -> SecretString {

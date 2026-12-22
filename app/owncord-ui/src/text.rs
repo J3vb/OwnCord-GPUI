@@ -596,6 +596,8 @@ pub enum Key {
     /// "Make new recovery codes".
     AccountCodesNew,
     /// "Save these recovery codes now. You won't see them again:".
+    AccountCodesTitle,
+    /// "Save these recovery codes now. You won't see them again:".
     AccountCodesSave,
     /// "Recovery kit".
     AccountKitTitle,
@@ -653,6 +655,12 @@ pub enum Key {
     AccountSignedInFailed,
     /// "This device".
     AccountSignedInThis,
+    /// "This device".
+    AccountSignedInNew,
+    /// "This device".
+    AccountSignedInNewOne,
+    /// "This device".
+    AccountSignedInNewCount,
     /// "{ip} · Last used {time}".
     AccountSignedInDetail,
     /// "Unknown IP".
@@ -1831,6 +1839,7 @@ fn english(key: Key) -> &'static str {
             "Emergency recovery codes let you sign in without your authenticator app. Making new ones ends the old ones."
         }
         Key::AccountCodesNew => "Make new recovery codes",
+        Key::AccountCodesTitle => "Recovery codes",
         Key::AccountCodesSave => "Save these recovery codes now. You won't see them again:",
         Key::AccountKitTitle => "Recovery kit",
         Key::AccountKitReady => "Set up",
@@ -1870,6 +1879,9 @@ fn english(key: Key) -> &'static str {
         }
         Key::AccountSignedInFailed => "Could not load your devices.",
         Key::AccountSignedInThis => "This device",
+        Key::AccountSignedInNew => "New",
+        Key::AccountSignedInNewOne => "1 new sign-in to review",
+        Key::AccountSignedInNewCount => "{count} new sign-ins to review",
         Key::AccountSignedInDetail => "{ip} · Last used {time}",
         Key::AccountSignedInNoIp => "Unknown IP",
         Key::AccountSignedInDesktop => "OwnCord desktop",

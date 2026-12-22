@@ -10,6 +10,7 @@ pub mod account;
 pub mod actions;
 pub mod advanced;
 pub mod appearance;
+pub mod kept_secret;
 pub mod keybinds;
 pub mod pages;
 pub mod privacy;
@@ -30,6 +31,7 @@ use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
+pub use kept_secret::KeptSecret;
 pub use sign_in_notice::SignInNotice;
 pub use window::SettingsWindow;
 

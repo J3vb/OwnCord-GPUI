@@ -299,6 +299,160 @@ fn deleting_asks_for_the_password_and_says_why_it_cannot(cx: &mut TestAppContext
     assert_eq!(p.calls(), ["delete hunter22"]);
 }
 
+/// A window that draws what outlives the settings window.
+fn beside<V: gpui::Render>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut gpui::App) -> Entity<V> + 'static,
+) -> VisualTestContext {
+    let size = gpui::size(px(800.), px(600.));
+    owncord_ui::testing::open_window(cx, size, move |_, cx| build(cx)).2
+}
+
+fn kept_text(kept: &mut VisualTestContext) -> Option<String> {
+    kept.run_until_parked();
+    kept.debug_bounds("kept-secret")?;
+    click(kept, "kept-secret-copy");
+    kept.read_from_clipboard().and_then(|c| c.text())
+}
+
+/// The window closes with a new kit on screen, and once more with one on
+/// its way: neither is lost, and each waits until the user saved it.
+#[gpui::test]
+fn a_secret_outlives_its_window(cx: &mut TestAppContext) {
+    for in_flight in [false, true] {
+        let mut p = Page::open(cx, |_| {});
+        let mut kept = beside(cx, feat_settings::KeptSecret::install);
+        if in_flight {
+            p.fake.account.hold();
+        }
+        p.click("account-kit");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        let waits = if in_flight {
+            Hold::Waiting
+        } else {
+            Hold::Secret
+        };
+        assert_eq!(p.hold(), waits);
+        assert!(kept.debug_bounds("kept-secret").is_none());
+
+        let Page {
+            view,
+            fake,
+            mut vcx,
+            models,
+        } = p;
+        drop(view);
+        vcx.update(|window, _| window.remove_window());
+        kept.run_until_parked();
+        fake.account.release();
+        assert_eq!(kept_text(&mut kept).as_deref(), Some("kit-secret"));
+        click(&mut kept, "kept-secret-done");
+        assert!(kept.debug_bounds("kept-secret").is_none());
+        drop(models);
+    }
+}
+
+fn other() -> owncord_client::types::SessionId {
+    owncord_client::types::SessionId::new(9).unwrap()
+}
+
+/// Another server comes to the front, or `session()` again.
+fn front(
+    vcx: &mut VisualTestContext,
+    models: &Entity<ViewModels>,
+    session: owncord_client::types::SessionId,
+) {
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("other.example", "other.example", other());
+            let state = owncord_client::types::ConnectionState::Connected {
+                attempt: owncord_client::types::AttemptId(1),
+            };
+            s.set_state(other(), &state);
+            s.activate(session);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// A switch to another server takes the page away under new codes, on
+/// screen or on their way.
+#[gpui::test]
+fn a_secret_outlives_a_server_switch(cx: &mut TestAppContext) {
+    for in_flight in [false, true] {
+        let mut p = Page::open(cx, |f| f.account.two_factor(true));
+        let mut kept = beside(cx, feat_settings::KeptSecret::install);
+        if in_flight {
+            p.fake.account.hold();
+        }
+        p.click("account-two-factor");
+        p.click("account-new-codes");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        front(&mut p.vcx, &p.models, other());
+        assert_eq!(p.hold(), Hold::Free, "the other server's page");
+        p.fake.account.release();
+        assert_eq!(kept_text(&mut kept).as_deref(), Some("CCCC-3333"));
+    }
+}
+
+/// The page's own listing takes the server's mark away too: the notice
+/// still comes, the row says so, and closing the list ends it.
+#[gpui::test]
+fn the_page_tells_about_a_new_sign_in_it_listed_first(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    let (m, a) = (
+        p.models.clone(),
+        Rc::new(common::Actions(Rc::clone(&p.fake))),
+    );
+    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    let account = &p.fake.account;
+    account.device(1, "owncord-native/0.1.0", true);
+    account.device(2, "OwnCord-Client/3.0.0", false);
+    account.unseen(2);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::About);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::Account);
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+
+    click(&mut notice, "sign-in-notice-review");
+    p.vcx.run_until_parked();
+    assert!(
+        p.drawn("account-device-new-2"),
+        "listed again, without the mark"
+    );
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    p.click("account-devices");
+    p.click("account-devices");
+    assert!(p.drawn("account-end-all") && !p.drawn("account-device-new-2"));
+}
+
+/// A listing that answers after a switch waits for its own server.
+#[gpui::test]
+fn a_notice_waits_for_its_own_server(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.device(2, "OwnCord-Client/3.0.0", false);
+    });
+    let (m, a) = (
+        p.models.clone(),
+        Rc::new(common::Actions(Rc::clone(&p.fake))),
+    );
+    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    p.fake.account.unseen(2);
+    p.fake.account.hold();
+    open_tab(&mut p.vcx, &p.models, SettingsTab::About);
+    open_tab(&mut p.vcx, &p.models, SettingsTab::Account);
+    front(&mut p.vcx, &p.models, other());
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    front(&mut p.vcx, &p.models, common::session());
+    assert!(notice.debug_bounds("sign-in-notice").is_some());
+}
+
 /// The notice comes from the listing that still carries the mark, once per
 /// return to the window, and its button opens the devices list.
 #[gpui::test]
@@ -342,6 +496,9 @@ fn an_unreviewed_sign_in_is_told_and_leads_to_the_devices(cx: &mut TestAppContex
     vcx.run_until_parked();
     assert!(notice.debug_bounds("sign-in-notice").is_none());
 
+    // The next one comes from another device.
+    fake.account.device(3, "OwnCord-Client/3.0.0", false);
+    fake.account.unseen(3);
     focus(&mut vcx, false);
     vcx.executor().advance_clock(MIN_INTERVAL);
     focus(&mut vcx, true);

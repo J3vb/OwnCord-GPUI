@@ -22,7 +22,8 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// Answers each request with the next canned reply and keeps what it got:
+/// Answers each request with the next canned reply (status 0: hangs up
+/// instead) and keeps what it got:
 /// `"METHOD path body"`, with the bearer checked.
 async fn serve(replies: Vec<(u16, &'static str)>) -> (Arc<Transport>, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -65,6 +66,10 @@ async fn serve(replies: Vec<(u16, &'static str)>) -> (Arc<Transport>, Arc<Mutex<
             log.lock()
                 .unwrap()
                 .push(format!("{line} {sent}").trim_end().to_owned());
+            if status == 0 {
+                // The answer never arrives.
+                continue;
+            }
             let reply = format!(
                 "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
@@ -288,4 +293,23 @@ async fn a_rename_and_a_deletion_tell_the_app() {
         rig.seen()[3],
         r#"DELETE /api/v1/auth/account {"password":"pw"}"#
     );
+}
+
+/// The server hung up while it erased the account: the app asks whether the
+/// sign-in still counts, and only a clear no means deleted.
+#[tokio::test]
+async fn a_lost_deletion_answer_is_settled_by_asking() {
+    let rig = Rig::new(vec![
+        (0, ""),
+        (200, r#"{"id":1,"username":"nora"}"#),
+        (0, ""),
+        (401, r#"{"error":"UNAUTHORIZED","message":"x"}"#),
+    ])
+    .await;
+    let gone = rig.account.delete(secret("pw")).await;
+    assert_eq!(gone.unwrap_err(), AccountError::Failed, "still there");
+    assert!(rig.hooks().is_empty());
+    rig.account.delete(secret("pw")).await.unwrap();
+    assert_eq!(rig.hooks(), ["deleted"]);
+    assert_eq!(rig.seen()[3], "GET /api/v1/auth/me");
 }

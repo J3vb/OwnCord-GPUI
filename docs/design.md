@@ -487,10 +487,13 @@ Picked by @J3vb on 2026-12-22, with UI-41 to UI-43.
   API tokens (inside Signed-in devices). Danger zone holds Delete account,
   which asks for the password. Username has its own row in the Profile panel.
 - A form scrolls into view when it opens. While a one-time secret shows, the
-  other buttons are off, and leaving the page or window asks first.
+  other buttons are off, and leaving the page asks first. One that the page
+  could not hand over (the window closed, another server) waits in a dialog
+  over the app until Done.
 - After a sign-in from another device that was not looked at yet, a notice at
   the bottom of the window names the device, address and time for 12 seconds;
-  Review devices opens the list.
+  Review devices opens the list. New sign-ins have a New badge there, and the
+  row counts them, until the list was open once.
 
 ## UI-42 My uploads
 

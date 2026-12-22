@@ -194,7 +194,10 @@ impl SettingsWindow {
                 cx.notify();
             }),
             // Its rows are drawn as part of this window's page.
-            cx.observe(&account, |_, _, cx| cx.notify()),
+            cx.observe_in(&account, window, |this, _, window, cx| {
+                this.sync_account(window, cx);
+                cx.notify();
+            }),
         ];
         let accent_hex = TextField::new(Text::new(Key::AppearanceAccentHex), false, window, cx);
         subs.push(
@@ -420,7 +423,11 @@ impl SettingsWindow {
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
         let navigator = self.models.read(cx).navigator.clone();
-        if session.is_some() && navigator.update(cx, |n, _| n.take_devices_request()) {
+        // A request the page cannot take now waits until it can.
+        if session.is_some()
+            && !self.account.read(cx).locked()
+            && navigator.update(cx, |n, _| n.take_devices_request())
+        {
             self.account
                 .update(cx, |a, cx| a.review_devices(window, cx));
         }

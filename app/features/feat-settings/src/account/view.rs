@@ -11,13 +11,13 @@ use owncord_client::account::{ApiToken, SignedInDevice};
 use owncord_client::types::ExposeSecret as _;
 use owncord_client::username_input::MAX_USERNAME_CHARS;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, CheckBox, Key, Text, TextField, Theme, UserText, device_text, time_text,
 };
 use owncord_viewmodel::{device_label, server_time_label};
 
 use super::{AccountPage, Copy, Form, Row, Setup, grouped};
+use crate::kept_secret::code_box;
 use crate::pages::{section, section_with};
 use crate::privacy::Load;
 use crate::profile::counter;
@@ -66,6 +66,18 @@ fn name_of(row: Row) -> &'static str {
 
 fn text(key: Key) -> SharedString {
     Text::new(key).resolve()
+}
+
+/// A small word beside a name.
+fn badge(key: Key, color: gpui::Hsla, cx: &Cx) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .px(px(6.))
+        .rounded(t.radius.sm)
+        .bg(t.colors.bg_active)
+        .text_size(t.text.xxs)
+        .text_color(color)
+        .child(text(key))
 }
 
 /// A line of muted text.
@@ -175,7 +187,7 @@ impl AccountPage {
             return Vec::new();
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        if self.others_stay {
+        if (self.session).is_some_and(|s| self.others_stay.contains(&s)) {
             rows.push(
                 self.message(Key::AccountSecurityOthersStay, "account-others-stay", cx)
                     .py(px(8.))
@@ -183,7 +195,7 @@ impl AccountPage {
                     .into_any_element(),
             );
         }
-        let lines = self.lines();
+        let lines = self.lines(cx);
         rows.extend(lines.into_iter().map(|line| self.security_row(line, cx)));
         vec![
             section_with(Key::AccountSecurityHeading, self.pill(cx), rows, cx),
@@ -192,7 +204,7 @@ impl AccountPage {
     }
 
     /// The rows, top to bottom; what the server does not offer is left out.
-    fn lines(&self) -> Vec<Line> {
+    fn lines(&self, cx: &Cx) -> Vec<Line> {
         let mut lines = Vec::new();
         let unknown = |failed: bool| {
             if failed {
@@ -270,6 +282,17 @@ impl AccountPage {
             ),
             Load::Failed | Load::Unavailable => (State::Warn, text(Key::AccountSignedInFailed)),
             _ => unknown(false),
+        };
+        let new = self.new_devices(cx).len();
+        let (state, result) = match new {
+            0 => (state, result),
+            1 => (State::Warn, text(Key::AccountSignedInNewOne)),
+            n => (
+                State::Warn,
+                Text::new(Key::AccountSignedInNewCount)
+                    .arg("count", n.to_string())
+                    .resolve(),
+            ),
         };
         lines.push(Line {
             row: Row::Devices,
@@ -730,22 +753,6 @@ impl AccountPage {
     }
 
     /// Text in a box of its own, in the code font.
-    fn code_box(&self, name: &'static str, value: &str, cx: &Cx) -> AnyElement {
-        let t = Theme::of(cx);
-        div()
-            .debug_selector(move || name.into())
-            .max_w_full()
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(t.radius.sm)
-            .bg(t.colors.bg_active)
-            .font_family(MONO_FONT)
-            .text_size(t.text.sm)
-            .text_color(t.colors.text_normal)
-            .children(value.lines().map(|l| div().child(l.to_owned())))
-            .into_any_element()
-    }
-
     fn copy_button(&self, what: Copy, label: Key, cx: &mut Cx) -> AnyElement {
         let (name, label) = match what {
             _ if self.copied == Some(what) => ("account-copy", Key::AccountSecurityCopied),
@@ -783,7 +790,7 @@ impl AccountPage {
         );
         column(vec![
             self.warning(save, cx),
-            self.code_box("account-secret", secret, cx),
+            code_box("account-secret", secret, cx),
             div()
                 .flex()
                 .gap(px(8.))
@@ -819,14 +826,14 @@ impl AccountPage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.code_box("account-key", &grouped(key.expose_secret()), cx))
+                    .child(code_box("account-key", &grouped(key.expose_secret()), cx))
                     .child(copy)
                     .into_any_element(),
             );
         }
         // Without a code or key to use, the link is all there is.
         if self.show_link || setup.key.is_none() || setup.qr.is_none() {
-            parts.push(self.code_box("account-link", setup.uri.expose_secret(), cx));
+            parts.push(code_box("account-link", setup.uri.expose_secret(), cx));
         } else {
             parts.push(self.plain_button(
                 "account-show-link".into(),
@@ -841,7 +848,7 @@ impl AccountPage {
         }
         if !setup.codes.expose_secret().is_empty() {
             parts.push(self.warning(Key::AccountTwoFactorBackup, cx));
-            parts.push(self.code_box("account-secret", setup.codes.expose_secret(), cx));
+            parts.push(code_box("account-secret", setup.codes.expose_secret(), cx));
             parts.push(self.copy_button(Copy::Codes, Key::AccountTwoFactorCopyCodes, cx));
         }
         parts.push(self.field(
@@ -919,14 +926,12 @@ impl AccountPage {
             .when(!agent.is_empty(), |el| el.tooltip(tooltip(agent)))
             .child(device_text(device_label(&d.device)))
             .when(d.is_current, |el| {
+                el.child(badge(Key::AccountSignedInThis, t.colors.text_positive, cx))
+            })
+            .when(self.new_devices(cx).contains(&d.id), |el| {
                 el.child(
-                    div()
-                        .px(px(6.))
-                        .rounded(t.radius.sm)
-                        .bg(t.colors.bg_active)
-                        .text_size(t.text.xxs)
-                        .text_color(t.colors.text_positive)
-                        .child(text(Key::AccountSignedInThis)),
+                    badge(Key::AccountSignedInNew, t.colors.text_warning, cx)
+                        .debug_selector(move || format!("account-device-new-{id}")),
                 )
             })
             .into_any_element();
