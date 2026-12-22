@@ -1711,6 +1711,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
 
+### G-455 GPUI's Linux clipboards take text only
+- Symptom: on Linux, an image written with `cx.write_to_clipboard(ClipboardItem::new_image(..))` never reaches other apps; X11 even replaces the clipboard with an empty string.
+- Cause: in `gpui_platform_linux` 0.3.0 the X11 client writes `item.text().unwrap_or_default()` and the Wayland client offers only text MIME types plus GPUI's own; neither offers an image type. Windows writes the image (and a PNG copy).
+- Fix: the image viewer's Copy copies a PNG only where the clipboard takes images; on Linux an image link's Copy copies its link and an attachment shows no Copy (D-212). Re-check when the Linux platform crate is bumped or patched.
+- Date: 2026-12-22; Status: workaround.
+- Refs: `patches/gpui_platform_linux-0.3.0/src/linux/x11/client.rs`, `.../wayland/client.rs` (`write_to_clipboard`), `app/features/feat-chat/src/views/viewer.rs` (`IMAGE_CLIPBOARD`).
+
+### G-456 A click on a picture moved the focus to the shell
+- Symptom: closing the image viewer left nothing focused that the user had focused: typing after Escape did not reach the composer, though the composer had the focus before the click.
+- Cause: GPUI focuses the nearest element with `track_focus` on a mouse press (the shell's root), before the click handler opens the viewer, so the viewer saved the shell as the place to give the focus back to.
+- Fix: the picture's press calls `window.prevent_default()`, which GPUI documents as keeping the focus where it is; the viewer then saves the composer (or whatever had the focus). Test: `a_picture_opens_the_viewer_which_steps_and_closes_on_escape`.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-chat/src/views/pictures.rs` (`picture_box`), gpui 0.3.0 `elements/div.rs`.
+
+### G-457 A test clicked an image link before its box took the picture's size
+- Symptom: `an_image_link_steps_with_the_attachments_and_opens_in_the_browser` passed or failed from run to run: the click on the image link sometimes opened nothing.
+- Cause: an image link reserves 320 x 240 until it decodes, then takes the picture's own size; the fake served a 1 x 1 PNG, so between the test reading the bounds and the click the box shrank to one pixel at the corner and the click missed it.
+- Fix: the fake serves a 64 x 48 picture and the test waits until the box is 64 px wide before it clicks (`width_soon`).
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-chat/tests/shell.rs`.
+
 ### G-600 An error that carries server text trips `clippy::result_large_err`
 - Symptom: `TotpChallenge::verify` returns `Result<_, (Self, SignInError)>`; after `SignInError` gained the server's words, clippy said "the `Err`-variant is at least 152 bytes" and failed the build.
 - Cause: `TransportError` is already large (a pending certificate), and the two strings pushed the tuple over the 128-byte limit.
