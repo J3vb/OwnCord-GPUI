@@ -1745,3 +1745,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `UploadError::from_refusal` reads the two fixed wordings of a 400 and keeps anything else as `Refused(400)`. The client checks both rules against `upload_policy` first, so the refusal shows only when the policy changed meanwhile. Test: `refusals_are_typed`.
 - Date: 2026-12-22; Status: workaround.
 - Refs: `crates/owncord-transport/src/upload.rs`, D-213.
+
+### G-573 A test server that closes with unread bytes loses its reply on Windows
+- Symptom: `a_refusal_before_the_body_is_through_is_still_read` passes on Linux and always fails on Windows with `Network` instead of the refusal.
+- Cause: the test's server answered, read one more chunk of the body and closed. Closing a socket with unread bytes sends a reset, and Windows then throws away what it had received but not handed over, the reply included. Go's HTTP server avoids it by lingering before it closes.
+- Fix: the test server keeps the connection open after a refusal.
+- Date: 2026-12-22; Status: fixed.
+- Refs: `crates/owncord-transport/tests/upload.rs`, D-213.

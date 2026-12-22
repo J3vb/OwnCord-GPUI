@@ -86,7 +86,11 @@ async fn serve_one(mut tcp: TcpStream, then: Then) -> Vec<u8> {
                 body.len()
             );
             tcp.write_all(out.as_bytes()).await.unwrap();
-            // Kept open: a close with unread bytes would reset the reply.
+            // Kept open, as Go's server lingers: a close with unread bytes
+            // resets the connection, and Windows then drops the reply (G-573).
+            if matches!(then, Then::Refuse(..)) {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
             let _ = tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut chunk)).await;
         }
         Then::Drop => {}
