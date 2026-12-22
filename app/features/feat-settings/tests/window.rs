@@ -759,6 +759,25 @@ fn accessibility_settings_save_at_once(cx: &mut TestAppContext) {
     );
 }
 
+/// The call volumes save while the thumb moves, up to 200 %.
+#[gpui::test]
+fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (name, key) in [
+        ("settings-input_volume-slider", registry::INPUT_VOLUME),
+        ("settings-output_volume-slider", registry::OUTPUT_VOLUME),
+    ] {
+        let b = bounds(&mut vcx, name);
+        for (x, about) in [(b.left() + px(1.), 0..5), (b.right() - px(1.), 195..201)] {
+            vcx.simulate_click(gpui::point(x, b.center().y), gpui::Modifiers::none());
+            vcx.run_until_parked();
+            let percent = fake.store.get(key).and_then(|v| v.as_int()).unwrap();
+            assert!(about.contains(&percent), "{key} is {percent}");
+        }
+    }
+}
+
 const SERVER: &str = "chat.example:8443";
 
 fn channel(id: i64) -> ChannelId {

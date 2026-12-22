@@ -1139,6 +1139,10 @@ pub enum Key {
     SettingsInputDevice,
     /// "Output device".
     SettingsOutputDevice,
+    /// Slider: how loud the microphone goes out.
+    SettingsInputVolume,
+    /// Slider: how loud a call plays here.
+    SettingsOutputVolume,
     /// The OS default device.
     SettingsDeviceDefault,
     /// A saved device that is not plugged in ({name}).
@@ -2659,6 +2663,8 @@ fn english(key: Key) -> &'static str {
         Key::ThemeSystem => "Match my computer",
         Key::SettingsInputDevice => "Input device",
         Key::SettingsOutputDevice => "Output device",
+        Key::SettingsInputVolume => "Input volume",
+        Key::SettingsOutputVolume => "Output volume",
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
         Key::SettingsDevicesNextCall => "A change applies from the next call you join.",

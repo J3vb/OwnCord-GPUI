@@ -55,7 +55,13 @@ pub const BUILT: &[SettingsTab] = &[
 pub const FIRST: SettingsTab = SettingsTab::Account;
 
 /// The number settings drawn as a slider.
-pub const SLIDERS: &[&str] = &[registry::FONT_SIZE, registry::ZOOM, registry::SATURATION];
+pub const SLIDERS: &[&str] = &[
+    registry::FONT_SIZE,
+    registry::ZOOM,
+    registry::SATURATION,
+    registry::INPUT_VOLUME,
+    registry::OUTPUT_VOLUME,
+];
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
@@ -75,6 +81,8 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
+            (registry::INPUT_VOLUME, Key::SettingsInputVolume),
+            (registry::OUTPUT_VOLUME, Key::SettingsOutputVolume),
         ],
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
@@ -127,11 +135,6 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::ImagesEmbedsDesc,
             Key::ImagesInlineDesc,
             Key::ImagesResetDesc,
-        ],
-        SettingsTab::Notifications => &[
-            Key::SettingsNotificationsHeading,
-            Key::SettingsDesktopNotificationsDesc,
-            Key::SettingsUnreadBadgeDesc,
         ],
         SettingsTab::Keybinds => {
             return crate::keybinds::GROUPS

@@ -2208,12 +2208,17 @@ impl SettingsWindow {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
                 let output = self.device_picker(DeviceKind::AudioOutput, cx);
+                let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
+                let input_volume = volume(registry::INPUT_VOLUME);
+                let output_volume = volume(registry::OUTPUT_VOLUME);
                 vec![
                     section(
                         Key::SettingsDevices,
                         [
                             row(Key::SettingsInputDevice, note.clone(), input, cx),
+                            row(Key::SettingsInputVolume, None, input_volume, cx),
                             row(Key::SettingsOutputDevice, note, output, cx),
+                            row(Key::SettingsOutputVolume, None, output_volume, cx),
                         ],
                         cx,
                     )
