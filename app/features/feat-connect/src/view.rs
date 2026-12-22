@@ -286,6 +286,9 @@ impl ConnectView {
         if self.import_card == ImportCard::Offer && self.backend.import_answered() {
             self.import_card = ImportCard::Hidden;
         }
+        // Settings read the current client again, and an import takes what
+        // was read last: the card must list the same servers.
+        self._import_read = Self::read_import_offer(cx);
         let unasked: Vec<(String, String)> = self
             .servers
             .iter()
