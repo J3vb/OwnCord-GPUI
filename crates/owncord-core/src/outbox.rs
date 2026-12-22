@@ -301,7 +301,8 @@ impl Outbox {
                 request: None,
                 written_at: None,
                 resent: false,
-                sent: false,
+                // The last run may have written it: its id stays.
+                sent: true,
                 owed: false,
                 queued: false,
                 asked: None,
@@ -770,6 +771,44 @@ impl Outbox {
                 Ok(())
             }
         }
+    }
+
+    /// Gives every waiting text no connection has had an id minted from
+    /// `millis`, once the server's clock is known. Returns each old id, the
+    /// new one and the channel.
+    pub fn remint(
+        &mut self,
+        millis: u64,
+        random: impl Fn() -> [u8; 16],
+    ) -> Vec<(ClientMessageId, ClientMessageId, ChannelId)> {
+        let mut out = Vec::new();
+        for e in &mut self.entries {
+            if e.sent || e.held || !e.files.is_empty() || e.state != EntryState::Pending {
+                continue;
+            }
+            if let Some(id) = ClientMessageId::new(millis, random()) {
+                out.push((e.id, id, e.channel));
+                e.id = id;
+            }
+        }
+        if !out.is_empty() {
+            self.keep();
+        }
+        out
+    }
+
+    /// Whether there is no room for `content`.
+    pub fn is_full(&self, content: &str) -> bool {
+        matches!(self.admit(content), Err(OutboxError::Full))
+    }
+
+    /// The entries `pick` picks by channel and whether they failed.
+    pub fn ids_where(&self, pick: impl Fn(ChannelId, bool) -> bool) -> Vec<ClientMessageId> {
+        self.entries
+            .iter()
+            .filter(|e| pick(e.channel, matches!(e.state, EntryState::Failed(_))))
+            .map(|e| e.id)
+            .collect()
     }
 
     /// Discards an entry (the user chose discard).

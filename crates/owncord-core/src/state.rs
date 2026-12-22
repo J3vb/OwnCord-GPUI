@@ -431,6 +431,7 @@ pub struct DomainState {
     requests: RequestState,
     blocks: BlockState,
     outbox: Outbox,
+    dm_list_stale: bool,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
     page_seq: u64,
@@ -510,7 +511,12 @@ impl DomainState {
     /// [`DomainState::members_mut`]; a `user_update` of the signed-in user
     /// also renames their echoes.
     pub fn apply_user_update(&mut self, u: &owncord_proto::payloads::UserUpdate) -> Vec<DeltaKind> {
-        let out = self.members.apply_user_update(u);
+        let mut out = self.members.apply_user_update(u);
+        if self.dms.user_update(u) {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
         if let Some(me) = self.me.as_mut()
             && me.id == u.user_id
         {
@@ -587,6 +593,11 @@ impl DomainState {
     /// A mark that could not be written goes back in the queue.
     pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
         self.read.requeue(channel, id);
+    }
+
+    /// See [`crate::read_state::ReadTracker::take_last_marks`].
+    pub fn take_last_marks(&mut self) -> Vec<(ChannelId, owncord_proto::MessageId)> {
+        self.read.take_last_marks()
     }
 
     /// `channel` is being marked unread: nothing in it is read until the
@@ -867,6 +878,7 @@ impl DomainState {
             self.windows.remove(&WindowKey(id));
             self.typing.channel_gone(id);
             self.read.channel_gone(id);
+            out.extend(self.drop_threads_of(id));
             out.push(DeltaKind::ChannelRemoved { channel: id });
         }
         self.channels = next;
@@ -951,6 +963,19 @@ impl DomainState {
         self.typing.channel_gone(c);
         self.read.channel_gone(c);
         vec![DeltaKind::ChannelRemoved { channel: c }]
+    }
+
+    /// Whether `channel` is a channel, thread or open DM of this session.
+    pub fn has_conversation(&self, channel: ChannelId) -> bool {
+        self.channels.contains_key(&channel)
+            || self.dms.contains(channel)
+            || self.threads.get(channel).is_some()
+    }
+
+    /// Whether a DM's last line was deleted since this was last asked: the
+    /// list has to be read again for the message before it.
+    pub fn take_dm_list_stale(&mut self) -> bool {
+        std::mem::take(&mut self.dm_list_stale)
     }
 
     /// How many DMs closed so far: taken before a `GET /dms` starts, so
@@ -1197,16 +1222,16 @@ impl DomainState {
         self.read.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
+        let mut out = self.drop_threads_of(id);
         if had || had_window {
-            vec![DeltaKind::ChannelRemoved { channel: id }]
+            out.push(DeltaKind::ChannelRemoved { channel: id });
         } else if had_typing {
-            vec![DeltaKind::TypingChanged {
+            out.push(DeltaKind::TypingChanged {
                 channel: id,
                 users: Arc::from([]),
-            }]
-        } else {
-            Vec::new()
+            });
         }
+        out
     }
 
     // ----- voice roster ---------------------------------------------------
@@ -1379,6 +1404,7 @@ impl DomainState {
             win.whole_at_drop |= win.coverage == Coverage::Whole;
             win.interrupt();
         }
+        self.read.connection_lost();
     }
 
     /// The server replays nothing (a full resync): any window may have
@@ -1552,12 +1578,9 @@ impl DomainState {
             .filter(|m| m.channel_id == ticket.window.0)
             .collect();
         let mut reread = false;
-        if let (Some(lo), Some(hi)) = (
-            fetched.iter().map(|m| m.id).min(),
-            fetched.iter().map(|m| m.id).max(),
-        ) {
-            let listed: std::collections::BTreeSet<MessageId> =
-                fetched.iter().map(|m| m.id).collect();
+        // Unreadable messages are listed too: a row held for one stays.
+        let listed: BTreeSet<MessageId> = pages.iter().flat_map(MessagePage::ids).collect();
+        if let (Some(&lo), Some(&hi)) = (listed.first(), listed.last()) {
             // A gap: everything up to the newest fetched row is replaced,
             // and so are older rows when nothing vouches for them. Rows
             // above the pages stay when they arrived during the read.
@@ -1577,7 +1600,7 @@ impl DomainState {
                 .retain(|id, _| ticket.held_to.is_none_or(|held| *id > held));
             win.older = HistoryEdge::End;
         }
-        let newest_fetched = fetched.iter().map(|m| m.id).max();
+        let newest_fetched = listed.last().copied();
         let from = win.fetch_edits_from;
         win.note_rechecks(from, fetched.iter().map(|m| m.id));
         for m in fetched {
@@ -1763,20 +1786,10 @@ impl DomainState {
         fresh.dedup_by_key(|r| r.server_id());
         match ticket.dir {
             PageDir::Older => {
-                win.cursor_older = page
-                    .messages
-                    .iter()
-                    .map(|m| m.id)
-                    .min()
-                    .or(win.cursor_older);
+                win.cursor_older = page.ids().min().or(win.cursor_older);
             }
             PageDir::Newer => {
-                win.cursor_newer = page
-                    .messages
-                    .iter()
-                    .map(|m| m.id)
-                    .max()
-                    .or(win.cursor_newer);
+                win.cursor_newer = page.ids().max().or(win.cursor_newer);
             }
         }
         let from = win.page_edits_from;
@@ -2229,8 +2242,15 @@ impl DomainState {
     /// `chat_deleted`.
     pub fn apply_chat_deleted(&mut self, d: &ChatDeleted) -> Vec<DeltaKind> {
         let w = WindowKey(d.channel_id);
+        let mut out = Vec::new();
+        if self.dms.deleted(d.channel_id, d.message_id) {
+            self.dm_list_stale = true;
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
         let Some(win) = self.windows.get_mut(&w) else {
-            return Vec::new();
+            return out;
         };
         if win.fetching && win.deleted_during_fetch.len() < MAX_DELETES_DURING_FETCH {
             win.deleted_during_fetch.push_back(d.message_id);
@@ -2238,7 +2258,6 @@ impl DomainState {
         let pins_stale = win.maybe_pinned(d.message_id);
         win.remember_delete(d.message_id);
         win.held_live.remove(&d.message_id);
-        let mut out = Vec::new();
         if win.rows.remove(&d.message_id).is_some() {
             out.push(DeltaKind::MessageRemoved {
                 window: w,
@@ -2592,7 +2611,8 @@ mod tests {
                 msg(1, 5, 2, "x", None),
                 msg(3, 5, 2, "x", None),
                 msg(4, 5, 2, "x", None),
-            ],
+            ]
+            .into(),
             has_more: false,
         };
         let d = s.finish_fetch(ticket, &[page], true, true, Rev(5));
@@ -2638,7 +2658,7 @@ mod tests {
         let ticket = s.begin_fetch(w).unwrap();
         s.apply_thread_created(&thread);
         let page = MessagePage {
-            messages: vec![msg(1, 5, 2, "x", None), msg(2, 5, 2, "y", None)],
+            messages: vec![msg(1, 5, 2, "x", None), msg(2, 5, 2, "y", None)].into(),
             has_more: false,
         };
         s.finish_fetch(ticket, &[page], true, true, Rev(2));
@@ -2651,11 +2671,31 @@ mod tests {
             thread_id: ChannelId::new(91).unwrap(),
         });
         let page = MessagePage {
-            messages: vec![started, msg(2, 5, 2, "y", None)],
+            messages: vec![started, msg(2, 5, 2, "y", None)].into(),
             has_more: false,
         };
         s.finish_fetch(ticket, &[page], true, true, Rev(3));
         assert_eq!(link(&s, 1), None);
+        assert!(s.threads().get(ChannelId::new(91).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_thread_its_starter_no_longer_carries_is_forgotten() {
+        let mut s = state();
+        let thread = serde_json::from_value(serde_json::json!({
+            "id": 91, "parent_id": 5, "name": "t", "owner_id": 1,
+            "starter_message_id": 1, "archived": false, "locked": false,
+            "auto_archive_minutes": 1440, "message_count": 0,
+            "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+        }))
+        .unwrap();
+        let before = s.threads().mark();
+        s.apply_thread_created(&thread);
+        // A page read before the thread was made knows nothing about it.
+        s.forget_threads(&[msg(1, 5, 2, "x", None)], before);
+        assert!(s.threads().get(ChannelId::new(91).unwrap()).is_some());
+        let after = s.threads().mark();
+        s.forget_threads(&[msg(1, 5, 2, "x", None)], after);
         assert!(s.threads().get(ChannelId::new(91).unwrap()).is_none());
     }
 
@@ -2682,7 +2722,7 @@ mod tests {
         // History does not carry client_message_id.
         let ticket = s.begin_fetch(w).unwrap();
         let page = MessagePage {
-            messages: vec![msg(20, 5, 1, "hello", None)],
+            messages: vec![msg(20, 5, 1, "hello", None)].into(),
             has_more: false,
         };
         s.finish_fetch(ticket, &[page], true, true, Rev(2));
@@ -2709,7 +2749,7 @@ mod tests {
         let ticket = s.begin_fetch(w).unwrap();
         s.apply_chat_message(&msg(20, 5, 1, "hello", Some(id)), Rev(2));
         let page = MessagePage {
-            messages: vec![msg(20, 5, 1, "hello", None)],
+            messages: vec![msg(20, 5, 1, "hello", None)].into(),
             has_more: false,
         };
         s.finish_fetch(ticket, &[page], true, true, Rev(3));
@@ -2729,7 +2769,7 @@ mod tests {
         let ticket = s.begin_fetch(w).unwrap();
         s.apply_chat_message(&msg(950, 5, 2, "live", None), Rev(1));
         let page = MessagePage {
-            messages: vec![msg(900, 5, 2, "x", None), msg(901, 5, 2, "x", None)],
+            messages: vec![msg(900, 5, 2, "x", None), msg(901, 5, 2, "x", None)].into(),
             has_more: true,
         };
         s.finish_fetch(ticket, &[page], false, true, Rev(2));

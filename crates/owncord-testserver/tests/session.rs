@@ -291,14 +291,14 @@ async fn typing_is_spaced_per_channel_and_never_sent_late() {
         typed(h) == [1, 2]
     })
     .await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_millis(3200)).await;
     say(&h, 1);
     h.until("the next interval", Duration::from_secs(1), |h| {
         typed(h) == [1, 2, 1]
     })
     .await;
 
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_millis(3200)).await;
     h.conn().fail_next_dials(1);
     h.server.cut_all();
     h.until("offline", Duration::from_secs(5), |h| {
@@ -2620,5 +2620,51 @@ async fn a_populated_server_reaches_the_client() {
         h.view.members.len() == 500 && h.view.channels.len() == 103
     })
     .await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_queued_before_the_first_ready_takes_the_servers_clock() {
+    const SERVER_NOW: u64 = 1_800_000_000_000 - 3_600_000;
+    let mut h = Harness::mem(server());
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| {
+        s.ready_patches
+            .push_back(json!({"server_time_ms": SERVER_NOW}))
+    });
+    let ticket = h.handle.send_message(ch(1), "early".to_owned()).unwrap();
+    let first = ticket.result.await.unwrap().unwrap();
+    h.until("written", Duration::from_secs(60), |h| {
+        h.server.client_frames("chat_send").len() == 1
+    })
+    .await;
+    let sends = h.server.client_frames("chat_send");
+    let wire = sends[0]["payload"]["client_message_id"].as_str().unwrap();
+    let written = ClientMessageId::parse(wire).unwrap();
+    assert_ne!(written, first);
+    assert!(written.millis().abs_diff(SERVER_NOW) < 60_000, "{wire}");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_outbox_gives_up_failed_messages_of_a_channel_that_is_gone() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.script(|s| s.refuse_sends = Some("FORBIDDEN"));
+    for i in 0..64 {
+        let t = h.handle.send_message(ch(2), format!("{i}")).unwrap();
+        t.result.await.unwrap().unwrap();
+    }
+    h.until("refused", Duration::from_secs(60), |h| {
+        h.server.client_frames("chat_send").len() == 64
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let full = h.handle.send_message(ch(1), "full".to_owned()).unwrap();
+    assert!(full.result.await.unwrap().is_err());
+    h.server.broadcast("channel_delete", json!({"id": 2}));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let room = h.handle.send_message(ch(1), "room".to_owned()).unwrap();
+    assert!(room.result.await.unwrap().is_ok());
     h.finish().await;
 }

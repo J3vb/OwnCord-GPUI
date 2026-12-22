@@ -177,6 +177,25 @@ fn marks_go_out_in_batches_and_a_failed_one_is_queued_again() {
 }
 
 #[test]
+fn a_written_mark_goes_out_again_until_the_server_confirms_it() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 0, 10, 20), channel(2, 2, 0, 10, 30)]);
+    assert!(t.mark(c(1)).is_some());
+    assert!(t.mark(c(2)).is_some());
+    let t0 = Instant::now();
+    assert_eq!(t.take_marks(t0).len(), 2);
+    t.read_state(&ReadState {
+        channel_id: c(1),
+        last_read_message_id: 20,
+        unread_count: 0,
+        mention_count: 0,
+    });
+    t.connection_lost();
+    t.connection_lost();
+    assert_eq!(t.take_last_marks(), [(c(2), mid(30).unwrap())]);
+}
+
+#[test]
 fn live_messages_count_unread_only_and_own_messages_read() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 0, 1, 10, 10)]);

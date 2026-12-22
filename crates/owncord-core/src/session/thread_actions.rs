@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    MessagePage, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage, ThreadUpdate,
+    ChatMessage, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage, ThreadUpdate,
 };
 use owncord_proto::{ChannelId, RequestId};
 use tokio::sync::oneshot;
@@ -194,10 +194,11 @@ impl Task {
     }
 
     /// The threads on the starter messages of a history page.
-    pub(super) fn learn_page_threads(&mut self, page: &MessagePage, since: u64) {
-        let d = self.domain.learn_threads(
-            page.messages.iter().filter_map(|m| m.thread.as_ref()),
-            since,
+    pub(super) fn learn_page_threads(&mut self, messages: &[ChatMessage], since: u64) {
+        let mut d = self.domain.forget_threads(messages, since);
+        d.extend(
+            self.domain
+                .learn_threads(messages.iter().filter_map(|m| m.thread.as_ref()), since),
         );
         self.emit(d);
     }

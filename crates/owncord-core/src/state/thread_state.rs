@@ -1,7 +1,9 @@
 //! Threads in the domain state: the set (`crate::threads`) and the link
 //! from a starter message's row to its thread.
 
-use owncord_proto::payloads::{ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo};
+use owncord_proto::payloads::{
+    ChatMessage, ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo,
+};
 use owncord_proto::{ChannelId, MessageId};
 
 use super::DomainState;
@@ -28,6 +30,38 @@ impl DomainState {
         since: u64,
     ) -> Vec<DeltaKind> {
         self.threads.learn_read(list, since)
+    }
+
+    /// A page read started at `since` lists these messages. A known thread
+    /// hung on one the server lists without a thread was deleted while
+    /// nothing was listening.
+    pub fn forget_threads(&mut self, messages: &[ChatMessage], since: u64) -> Vec<DeltaKind> {
+        let gone: Vec<ThreadDeleted> = messages
+            .iter()
+            .filter(|m| m.thread.is_none() && m.kind.is_none())
+            .filter_map(|m| self.threads.of_starter(m.id))
+            .filter(|t| !self.threads.changed_since(t.id, since))
+            .map(|t| ThreadDeleted {
+                thread_id: t.id,
+                channel_id: t.parent,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for d in &gone {
+            let dropped = self.threads.forget(d.thread_id);
+            out.extend(self.drop_thread(d, dropped));
+        }
+        out
+    }
+
+    /// The threads of a channel that is gone.
+    pub(super) fn drop_threads_of(&mut self, channel: ChannelId) -> Vec<DeltaKind> {
+        let (gone, mut out) = self.threads.remove_parent(channel);
+        for t in gone {
+            out.extend(self.read.unfollow(t));
+            self.windows.remove(&WindowKey(t));
+        }
+        out
     }
 
     /// One thread read over REST (started at `since`); its starter row
@@ -91,7 +125,15 @@ impl DomainState {
     /// `thread_deleted`: gone, and its starter row loses the link (the
     /// message may start a new one).
     pub fn apply_thread_deleted(&mut self, d: &ThreadDeleted) -> Vec<DeltaKind> {
-        let (starter, mut out) = self.threads.delete(d.thread_id);
+        let dropped = self.threads.delete(d.thread_id);
+        self.drop_thread(d, dropped)
+    }
+
+    fn drop_thread(
+        &mut self,
+        d: &ThreadDeleted,
+        (starter, mut out): (Option<MessageId>, Vec<DeltaKind>),
+    ) -> Vec<DeltaKind> {
         out.extend(self.read.unfollow(d.thread_id));
         if let Some(m) = starter {
             out.extend(self.set_row_thread(d.channel_id, m, d.thread_id, false));

@@ -150,6 +150,7 @@ impl DomainState {
         rev: Rev,
     ) -> AroundOutcome {
         let w = ticket.window;
+        let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
             return AroundOutcome::default();
         };
@@ -196,7 +197,8 @@ impl DomainState {
         let from = win.fetch_edits_from;
         win.note_rechecks(from, fetched.iter().map(|m| m.id));
         for m in fetched {
-            let row = win.with_edits_since(from, MessageRow::from_wire(m));
+            let mut row = win.with_edits_since(from, MessageRow::from_wire(m));
+            row.thread = threads.starter_link(m.id, row.thread);
             win.rows.insert(m.id, Arc::new(row));
         }
         win.rows.extend(newer);

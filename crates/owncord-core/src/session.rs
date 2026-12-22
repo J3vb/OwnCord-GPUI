@@ -81,6 +81,8 @@ const FETCH_RETRY_DELAYS: [Duration; 3] = [
 const VOICE_PARKED: usize = 16;
 /// [`SessionCommand::Ping`]s waiting at most.
 const MAX_PINGS: usize = 4;
+/// A PC clock within this of the server's mints ids the server takes.
+const CLOCK_SLACK_MS: u64 = 60_000;
 /// After the graceful deadline of [`ServerSession::finish`], how long the
 /// task has to abort and join the tasks it owns.
 const KILL_GRACE: Duration = Duration::from_millis(250);
@@ -1415,6 +1417,11 @@ type FetchResult = (FetchTicket, Result<FetchReply, crate::error::ApiError>);
 /// What a DM task delivers to the session.
 enum DmDone {
     Opened(DmOpened),
+    /// The list read again after a delete, with the close count at its start.
+    Reread(
+        Result<owncord_proto::payloads::DmList, crate::error::ApiError>,
+        u64,
+    ),
     Group(Box<GroupDone>),
     RequestRead(Box<dm_requests::RequestsRead>),
     RequestDecided(Box<dm_requests::RequestDecided>),
@@ -1603,6 +1610,10 @@ struct Task {
     /// The messages with files still in the outbox: who learns what became
     /// of them.
     file_sends: HashMap<ClientMessageId, mpsc::Sender<Delivery>>,
+    /// The DM list is being read again.
+    rereading_dms: bool,
+    /// A `ready` has told the server's clock in this session.
+    clock_known: bool,
     aux: JoinSet<()>,
     /// Limit on pin calls and pin list reads.
     action_calls: Arc<tokio::sync::Semaphore>,
@@ -1726,6 +1737,8 @@ impl Task {
             act_rx,
             actions: PendingActions::default(),
             file_sends: HashMap::new(),
+            rereading_dms: false,
+            clock_known: false,
             aux: JoinSet::new(),
             action_calls: limits.0,
             recheck_calls: limits.1,
@@ -2106,6 +2119,11 @@ impl Task {
                     None => return false,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
+                Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
@@ -2211,7 +2229,7 @@ impl Task {
             let presence_at = self.presence.due_at(Instant::now());
             let focus_at = self.thread_focus_at;
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
-            let outbox_at = connected
+            let outbox_at = (connected && !self.outbox_waits_for_clock())
                 .then(|| self.domain.outbox_due(Instant::now()))
                 .flatten()
                 .map(|(at, _)| at);
@@ -2419,6 +2437,15 @@ impl Task {
                 biased;
                 () = kill.cancelled() => break,
                 cmd = self.commands.recv() => cmd,
+                // A view may still wait for a call that was already running.
+                Some(done) = self.dm_rx.recv() => {
+                    self.finish_dm(done);
+                    continue;
+                }
+                Some(r) = self.act_rx.recv() => {
+                    self.on_act_result(r);
+                    continue;
+                }
             };
             let Some(cmd) = cmd else {
                 break;
@@ -2460,6 +2487,18 @@ impl Task {
             }
         }
         if let Some(mut l) = live.take() {
+            if !self.marks_held {
+                for (channel_id, id) in self.domain.take_last_marks() {
+                    write(
+                        &l,
+                        Some(new_request_id()),
+                        &MarkRead {
+                            channel_id,
+                            message_id: Some(id),
+                        },
+                    );
+                }
+            }
             // Graceful close through the writer, then join both tasks. The
             // reader ends with the socket; the writer ends after the close
             // frame.
@@ -2832,6 +2871,9 @@ impl Task {
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                if !std::mem::replace(&mut self.clock_known, true) {
+                    self.remint_outbox();
+                }
                 // Here the viewer has the status of all their devices
                 // together, which hides an Idle: `auth_ok` said theirs.
                 if !self.presence.reported()
@@ -2957,11 +2999,13 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.reread_dms();
                 for id in &b.ids {
                     self.actions.deleted(*id);
                 }
@@ -2978,6 +3022,9 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::ThreadDeleted => decode(env).map(|t: ThreadDeleted| {
+                for id in self.domain.outbox().ids_where(|c, _| c == t.thread_id) {
+                    self.discard(id, Delivery::Discarded);
+                }
                 let d = self.domain.apply_thread_deleted(&t);
                 self.emit(d);
                 self.actions.thread_deleted(t.thread_id);
@@ -3419,6 +3466,9 @@ impl Task {
                 let floor = self.domain.capabilities().message_retry_floor_ms;
                 let millis = self.server_now_ms().max(floor);
                 let random = random_bytes();
+                if self.domain.outbox().is_full(&content) {
+                    self.discard_unreachable_sends();
+                }
                 let outbox = self.domain.outbox_mut();
                 let result = match &files {
                     None => outbox.enqueue_reply(channel, &content, replying, millis, random),
@@ -3667,8 +3717,35 @@ impl Task {
         }
     }
 
+    /// Whether the first `ready` is still due: a message minted from a wrong
+    /// PC clock gets its id again once it arrives, so none is written before.
+    fn outbox_waits_for_clock(&self) -> bool {
+        self.marks_held && !self.clock_known
+    }
+
+    /// The first `ready`: with a PC clock far off the server's, messages not
+    /// written yet get ids the server takes.
+    fn remint_outbox(&mut self) {
+        if self.domain.clock_offset_ms().unsigned_abs() <= CLOCK_SLACK_MS {
+            return;
+        }
+        let floor = self.domain.capabilities().message_retry_floor_ms;
+        let millis = self.server_now_ms().max(floor);
+        for (old, new, channel) in self.domain.outbox_mut().remint(millis, random_bytes) {
+            self.emit(vec![DeltaKind::MessageRemoved {
+                window: WindowKey(channel),
+                key: MessageKey::Local(old),
+            }]);
+            let d = self.domain.echo_appended(new, channel);
+            self.emit(d);
+        }
+    }
+
     /// Writes every outbox entry whose turn it is.
     fn flush_outbox(&mut self, live: &Live) {
+        if self.outbox_waits_for_clock() {
+            return;
+        }
         let now = Instant::now();
         while let Some((_, id)) = self.domain.outbox_due(now).filter(|(at, _)| *at <= now) {
             let request = self
@@ -3710,6 +3787,23 @@ impl Task {
         }
         if let Some(settled) = self.file_sends.remove(&id) {
             let _ = settled.try_send(why);
+        }
+    }
+
+    /// Makes room in a full outbox: drops the failed messages of channels
+    /// the session does not have, which no view can show or discard. Until
+    /// then they are kept, since a channel the user lost sight of can come
+    /// back.
+    fn discard_unreachable_sends(&mut self) {
+        if !self.clock_known {
+            return;
+        }
+        let ids = self
+            .domain
+            .outbox()
+            .ids_where(|c, failed| failed && !self.domain.has_conversation(c));
+        for id in ids {
+            self.discard(id, Delivery::Discarded);
         }
     }
 
@@ -3878,6 +3972,29 @@ impl Task {
         }
     }
 
+    /// Reads the DM list again when a delete left a row without its last
+    /// line, one read at a time.
+    fn reread_dms(&mut self) {
+        if self.rereading_dms || !self.domain.take_dm_list_stale() {
+            return;
+        }
+        self.rereading_dms = true;
+        let dms = Arc::clone(&self.dms);
+        let tx = self.dm_tx.clone();
+        let closes = self.domain.dm_closes();
+        self.aux.spawn(async move {
+            let mut list = dms.list().await;
+            for delay in FETCH_RETRY_DELAYS {
+                if !list.as_ref().is_err_and(|e| e.is_retryable()) {
+                    break;
+                }
+                tokio::time::sleep(delay).await;
+                list = dms.list().await;
+            }
+            let _ = tx.send(DmDone::Reread(list, closes)).await;
+        });
+    }
+
     fn start_open_dm(
         &mut self,
         user: UserId,
@@ -3972,6 +4089,17 @@ impl Task {
     fn finish_dm(&mut self, done: DmDone) {
         match done {
             DmDone::Opened(opened) => self.finish_open_dm(opened),
+            DmDone::Reread(list, closes) => {
+                self.rereading_dms = false;
+                match list {
+                    Ok(list) => {
+                        let d = self.domain.apply_dm_list(&list.dm_channels, closes);
+                        self.emit(d);
+                    }
+                    Err(e) => tracing::debug!(error = %e, "the DM list was not read again"),
+                }
+                self.reread_dms();
+            }
             DmDone::RequestRead(r) => self.finish_request_read(*r),
             DmDone::RequestDecided(r) => self.finish_request_decided(*r),
             DmDone::BlocksRead(r) => self.finish_block_read(*r),
@@ -4083,7 +4211,7 @@ impl Task {
             self.pages.remove(&ticket.window);
         }
         if let Ok(page) = &result {
-            self.learn_page_threads(page, ticket.threads_from);
+            self.learn_page_threads(&page.messages, ticket.threads_from);
         }
         let out = self
             .domain
@@ -4113,7 +4241,7 @@ impl Task {
         match result {
             Ok(FetchReply::Tail(fetched)) => {
                 for page in &fetched.pages {
-                    self.learn_page_threads(page, ticket.threads_from);
+                    self.learn_page_threads(&page.messages, ticket.threads_from);
                 }
                 let next = self.rev.next();
                 let d = self.domain.finish_fetch(
@@ -4132,6 +4260,7 @@ impl Task {
                 }
             }
             Ok(FetchReply::Around(page)) => {
+                self.learn_page_threads(&page.messages, ticket.threads_from);
                 let next = self.rev.next();
                 let out = self.domain.finish_around(ticket, &page, live, next);
                 self.emit(out.deltas);
@@ -4222,7 +4351,7 @@ async fn fetch_window(
     recheck: Option<(owncord_proto::MessageId, usize)>,
 ) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
-    let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
+    let oldest_in_page = latest.ids().min();
     let has_more = latest.has_more;
     let mut pages = vec![latest];
     let Some(oldest) = oldest_in_page else {
@@ -4247,7 +4376,7 @@ async fn fetch_window(
             let Ok(page) = history.fetch(channel, HistoryQuery::Before(before)).await else {
                 break;
             };
-            let Some(min) = page.messages.iter().map(|m| m.id).min() else {
+            let Some(min) = page.ids().min() else {
                 break;
             };
             (before, more) = (min, page.has_more);
@@ -4272,7 +4401,7 @@ async fn fetch_window(
             break;
         }
         let page = history.fetch(channel, HistoryQuery::After(after)).await?;
-        let Some(max) = page.messages.iter().map(|m| m.id).max() else {
+        let Some(max) = page.ids().max() else {
             closed = true;
             break;
         };

@@ -1066,6 +1066,16 @@ impl DmRow {
         }
     }
 
+    /// The row after its newest message was deleted: no text until the
+    /// list is read again.
+    #[must_use]
+    pub fn without_preview(&self) -> Self {
+        Self {
+            last_at: Arc::from(""),
+            ..self.with_preview("")
+        }
+    }
+
     /// The row after its newest message was edited.
     #[must_use]
     pub fn with_preview(&self, text: &str) -> Self {
