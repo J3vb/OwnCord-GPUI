@@ -110,7 +110,35 @@ pub(super) struct ChatLine {
     /// Unread plus mentions.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
+    pub(crate) muted: bool,
     pub(crate) time: Option<SharedString>,
+}
+
+/// What the pill of a count stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pill {
+    /// A mention is in it.
+    Mention,
+    /// Messages.
+    Unread,
+    /// Messages of a muted conversation.
+    Muted,
+}
+
+impl ChatLine {
+    /// Its name is dimmed: it is muted, nobody mentioned the user in it and
+    /// it is not on screen (as a muted channel's row).
+    pub(super) fn quiet(&self) -> bool {
+        self.muted && self.mentions == 0 && !self.active
+    }
+
+    pub(super) fn pill(&self) -> Pill {
+        match (self.mentions, self.muted) {
+            (1.., _) => Pill::Mention,
+            (0, false) => Pill::Unread,
+            (0, true) => Pill::Muted,
+        }
+    }
 }
 
 /// A stranger's held message as one plain line: it names nobody and hides
@@ -193,6 +221,7 @@ pub(super) fn chat_line(
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
         count: unread.saturating_add(mentions),
         mentions,
+        muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),
     }
 }

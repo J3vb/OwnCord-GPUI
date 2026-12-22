@@ -6,14 +6,13 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::{ActionOutcome, ChannelId, SessionId, WsErrorCode};
+use owncord_client::types::SessionId;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
+use owncord_ui::{Key, Text, Theme};
 
 use super::direct::DirectDock;
-use super::dm_bar::{count_pill, dm_face, sub_line};
+use super::dm_bar::{count_pill, dm_face, sub_line, title_color};
 use super::dm_data::{ChatLine, chat_line};
-use super::shell::ServerShell;
 
 const ROW_H: f32 = 50.;
 
@@ -129,8 +128,7 @@ impl DirectDock {
         let id = line.id;
         let hovered = SharedString::from(format!("direct-row-{ix}"));
         let badge = (line.count > 0).then(|| {
-            count_pill(line.count, line.mentions > 0, cx)
-                .group_hover(hovered.clone(), |s| s.opacity(0.))
+            count_pill(line.count, line.pill(), cx).group_hover(hovered.clone(), |s| s.opacity(0.))
         });
         let row = div()
             .id(("direct-row", ix))
@@ -214,7 +212,10 @@ impl DirectDock {
                     .truncate()
                     .text_size(t.text.md)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.header_primary)
+                    .text_color(title_color(line, cx))
+                    .when(line.quiet(), |d| {
+                        d.debug_selector(move || format!("direct-row-quiet-{ix}"))
+                    })
                     .child(line.title.clone()),
             )
             .when_some(line.members, |d, n| {
@@ -317,37 +318,4 @@ fn empty(name: &'static str, words: Key, cx: &App) -> AnyElement {
         .text_color(t.colors.text_muted)
         .child(Text::new(words).resolve())
         .into_any_element()
-}
-
-impl ServerShell {
-    /// Pin or Unpin Conversation. The list moves when the server says so; a
-    /// refusal shows as the notice.
-    pub fn pin_dm(&mut self, channel: ChannelId, pinned: bool, cx: &mut Context<Self>) {
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        let answer = self.chat.set_sidebar_pin(session, channel, pinned, cx);
-        cx.spawn(async move |shell, cx| {
-            let words = match answer.await {
-                Some(ActionOutcome::Done) => return,
-                Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => {
-                    Key::ErrorRateLimited
-                }
-                // The only reason the server gives for a pin it understands:
-                // the list is full.
-                Some(ActionOutcome::Refused(Some(WsErrorCode::BadRequest))) if pinned => {
-                    Key::DmPinFull
-                }
-                _ if pinned => Key::DmPinFailed,
-                _ => Key::DmUnpinFailed,
-            };
-            drop(shell.update(cx, |s, cx| {
-                // An answer for a server no longer on screen says nothing.
-                if s.session(cx) == Some(session) {
-                    Toast::new(ToastKind::Error, Text::new(words)).show(cx);
-                }
-            }));
-        })
-        .detach();
-    }
 }
