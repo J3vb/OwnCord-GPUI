@@ -51,7 +51,7 @@ Settings rows are the settings tabs of the current client.
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people"). The viewer's own typing goes out from the main message box, the DM popup and the thread panel, at most once per 3 s and channel (D-270) |
 | Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
-| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Delete Message, and Copy Message ID with Developer mode on), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Mark Unread, Report, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
+| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, React, Edit on own messages or Reply on others', Pin or Unpin, Delete, More) and the right-click menu (Add Reaction, Reply, Edit Message, Copy Text, Pin or Unpin Message, Delete Message), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Create Thread (UI-31) where the server has threads, on a text channel's message that has none yet. Not yet: Forward, Mark Unread, Report, Copy Message ID, the menu's quick reaction row; quick reactions are the newest picks padded with the fixed ones |
 | Jump to message / permalinks | partial: `jump_to_message` opens a window around any message (`messages/around`), keeps the place across reconnects, scrolls to it and flashes it; the "message no longer exists" notice waits for in-app notices; reply quotes, pins and search results call it from their own screens |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
@@ -136,19 +136,19 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves |
-| LiveKit transport | not started |
-| Mute / deafen | partial: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; the user's own speaking ring; other participants' rings, and the participants' mute and deafen icons in the tree (a later PR), not started |
+| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the current one does nothing), the voice panel's red button leaves; a join is given up after 15 s without an answer; channel passwords are sent, the prompt is not started |
+| LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
+| Mute / deafen | partial (a microphone the server took away is sent again once allowed): the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
+| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
 | Input processing | not started |
-| Output processing | not started |
-| Device selection | not started |
+| Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
+| Device selection | partial: input and output pickers in Settings, the default followed, another device taken when the one in use goes away; what went wrong is reported to the app, not shown yet |
 | Push-to-talk, global mute/deafen keys | not started |
-| Voice E2EE | not started |
+| Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
-| Token refresh and reconnect (media) | not started |
-| Connection stats / diagnostics | not started |
-| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping when reported, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
+| Token refresh and reconnect (media) | done: the token is refreshed every four minutes; a lost room is joined again for five minutes; a call the server dropped while the connection was away, or for a restart, is joined again |
+| Connection stats / diagnostics | partial: ping, audio loss and audio bitrate measured every 2 s, the ping shown in the voice panel; the statistics screen not started |
+| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
 | Voice channel moderation | not started |
 | Listen-only / watch subscriptions | not started |
 
@@ -186,7 +186,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | partial: import from the current client again (shown while it has servers), Close to tray, Developer mode and Clear image cache; launch on login, start minimized, activity sharing, clear logs and clear all not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
 | Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |
@@ -197,7 +197,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Full admin panel | out: opens in the browser (non-goal) |
 | Inline admin-lite | not started |
-| Developer mode | partial: Copy Message ID in the message menu; the other Copy ID entries not started |
+| Developer mode | not started |
 
 ## Uploads and files
 
@@ -241,7 +241,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray (Settings > Advanced, on by default) with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started |
+| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started |
 | Autostart | not started |
 | Global shortcuts | not started |
 | Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |
