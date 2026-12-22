@@ -95,7 +95,9 @@ impl Task {
                     let d = vec![self.rooms_delta()];
                     self.emit(d);
                 }
-                self.actions.voice_status_shown(s.channel_id);
+                let me = self.domain.me().map(|m| m.id);
+                let mine = s.status_by.map(|by| Some(by) == me);
+                self.actions.voice_status_shown(s.channel_id, mine);
             }
             ServerMsgType::VoiceRoomWarning => {
                 let w: VoiceRoomWarning = decode(env)?;
@@ -190,7 +192,10 @@ impl Task {
         let now = Instant::now();
         let events = self.desk.calls.expire(now);
         self.calls_changed(Vec::new(), events);
-        if let Some(q) = self.desk.queued.take_if(|q| q.at <= now) {
+        // Nobody waits for it any more: the call was given up.
+        if let Some(q) = self.desk.queued.take_if(|q| q.at <= now)
+            && !q.reply.is_closed()
+        {
             self.ring(live, q.request, q.channel, q.reply);
         }
     }
