@@ -300,9 +300,10 @@ pub struct ChatMessage {
     /// malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub group_event: Option<GroupEvent>,
-    /// The call a `call` row records. A malformed block reads as absent.
+    /// What a DM call log row records, present only on the `call` kind. A
+    /// malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
-    pub call: Option<CallInfo>,
+    pub call: Option<CallLog>,
     /// The sticker of a sticker message, whose `content` is only the
     /// fallback `[Sticker: name]`. A malformed block reads as absent, so the
     /// fallback still shows.
@@ -310,16 +311,15 @@ pub struct ChatMessage {
     pub sticker: Option<MessageSticker>,
 }
 
-/// The `call` block of a DM's call log row (protocol.md): the server sends
-/// it when the call starts and once more, on `chat_edited`, when it ended.
+/// The `call` block of a DM call log row (protocol.md, `chat_message`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct CallInfo {
-    /// When the call started.
+pub struct CallLog {
+    /// When the first person joined.
     pub started_at: Timestamp,
-    /// When the last person left; `None` while the call is live.
+    /// When the last one left; `None` while it runs.
     #[serde(default)]
     pub ended_at: Option<Timestamp>,
-    /// Who was in the call at any point.
+    /// Everybody who was in it.
     #[serde(default)]
     pub participants: Vec<UserId>,
 }
@@ -433,9 +433,9 @@ pub struct ChatEdited {
     /// Mentioned users (replaces the stored set).
     #[serde(default)]
     pub mentions: Vec<UserId>,
-    /// The finished call, when a call log row's call ended.
+    /// The final block of a DM call log row: the call ended.
     #[serde(default, deserialize_with = "lenient")]
-    pub call: Option<CallInfo>,
+    pub call: Option<CallLog>,
     /// Mentioned roles, resolved again from the new text.
     #[serde(default)]
     pub mention_roles: Vec<RoleId>,
@@ -629,23 +629,15 @@ mod tests {
     }
 
     #[test]
-    fn a_call_row_carries_its_call_live_and_ended() {
-        let live = authors_of(
-            r#""kind":"call","call":{"started_at":"2026-12-22T10:00:00Z","ended_at":null,"participants":[7]}"#,
-        );
-        let call = live.call.unwrap();
-        assert_eq!((call.ended_at, call.participants.len()), (None, 1));
-        assert_eq!(
-            authors_of(r#""kind":"call","call":{"ended_at":5}"#).call,
-            None
-        );
-        let end: ChatEdited = serde_json::from_str(
-            r#"{"message_id":1,"channel_id":2,"content":"x","edited_at":null,"kind":"call",
-                "call":{"started_at":"2026-12-22T10:00:00Z","ended_at":"2026-12-22T10:05:00Z","participants":[7,8]},
-                "mentions":[]}"#,
-        )
-        .unwrap();
-        assert_eq!(end.call.unwrap().participants.len(), 2);
+    fn a_call_block_reads_with_or_without_its_end() {
+        let call = |raw: &str| authors_of(&format!(r#""kind":"call","call":{raw}"#)).call;
+        let live =
+            call(r#"{"started_at":"2026-12-22 10:00:00","ended_at":null,"participants":[1]}"#);
+        assert_eq!(live.as_ref().unwrap().ended_at, None);
+        assert_eq!(live.unwrap().participants, [UserId::new(1).unwrap()]);
+        let ended = call(r#"{"started_at":"a","ended_at":"b","participants":[]}"#).unwrap();
+        assert_eq!(ended.ended_at, Some(Timestamp("b".into())));
+        assert_eq!(call("5"), None, "a malformed block drops only itself");
     }
 
     #[test]

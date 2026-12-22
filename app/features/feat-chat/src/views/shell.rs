@@ -15,7 +15,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, JumpLanding, MessageAction, MessageId, ReactionAction, ReplyTo, SessionId, WindowKey,
+    ChannelId, ChannelKind, JumpLanding, MessageAction, MessageId, ReactionAction, ReplyTo,
+    SessionId, WindowKey,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -25,10 +26,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme, Toast, ToastKind,
 };
-use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow,
-};
+use owncord_viewmodel::{Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow};
 
+use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
@@ -170,21 +170,31 @@ pub struct ServerShell {
     /// The DM tabs, the Direct button and the DM popup, their own view:
     /// typing in a DM redraws them and not the shell.
     pub(crate) dock: Entity<super::direct::DirectDock>,
+    /// The call of the DM in the main pane (UI-63).
+    pub(crate) call_panel: Entity<super::call_panel::CallPanel>,
+    /// Above the composer of a DM whose other person may not have accepted.
+    pub(crate) waiting_notice: Entity<super::dm_waiting::WaitingNotice>,
     /// A created thread to open once it arrives: (session, channel, starter).
     pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
     /// The thread panel (UI-31), its own view like the DM popup.
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
+    /// The Room Info block under the member list (UI-66).
+    pub(crate) room_info: Entity<super::room_info::RoomInfoView>,
     /// The held call in the bottom bar of the narrow layout.
     pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
     /// The top bar's ping.
     pub(crate) ping: Entity<super::ping::PingView>,
+    /// The voice channels' timers and the status line being written (UI-65).
+    pub(crate) rooms: super::voice_rooms::Rooms,
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
     /// Where the reader left each conversation.
     places: super::conversation::Places,
+    /// The call's parts, drawn by another feature.
+    pub(crate) call: Option<super::call::CallSlots>,
     /// The voice channel password dialog, while it is up (UI-59).
     voice_password: Option<WeakEntity<VoicePasswordDialog>>,
     /// The open volume menu (UI-57).
@@ -231,6 +241,7 @@ impl ServerShell {
         let pins = m.pins.clone();
         let threads = m.threads.clone();
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
+        let sidebar_pins = m.sidebar_pins.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let overlay = cx.new(OverlayHost::new);
@@ -262,11 +273,13 @@ impl ServerShell {
                 this.sync_halted(window, cx);
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.sync_rooms(cx);
                 this.sync(window, cx);
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
-            // The sidebar's folds, and its muted channels.
+            // The sidebar's pins, its folds, and its muted channels.
+            cx.observe(&sidebar_pins, |_, _, cx| cx.notify()),
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
@@ -291,6 +304,11 @@ impl ServerShell {
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             if k.modifiers.modified() {
+                return;
+            }
+            // Escape puts back somebody being dragged, and nothing else.
+            if k.key == "escape" && cx.stop_active_drag(window) {
+                cx.stop_propagation();
                 return;
             }
             let picker = me.update(cx, |s, cx| s.reaction_picker_key(&k.key, window, cx));
@@ -351,6 +369,7 @@ impl ServerShell {
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.drop_stale_confirm(cx);
             this.drop_stale_group_dialog(cx);
+            this.sync_rooms(cx);
             this.update_placeholder(window, cx);
             this.sync_pins(cx);
             this.sync_halted(window, cx);
@@ -397,6 +416,29 @@ impl ServerShell {
             })
         };
         let places = Rc::clone(&dock.read(cx).places);
+        let waiting_notice = {
+            let models = models.clone();
+            cx.new(|cx| {
+                super::dm_waiting::WaitingNotice::new(
+                    models,
+                    super::call_panel::CallPlace::Main,
+                    cx,
+                )
+            })
+        };
+        let call_panel = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let shell = cx.entity().downgrade();
+            cx.new(|cx| {
+                super::call_panel::CallPanel::new(
+                    models,
+                    chat,
+                    shell,
+                    super::call_panel::CallPlace::Main,
+                    cx,
+                )
+            })
+        };
         let thread_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let (shell, today_cell, names) = (
@@ -418,6 +460,10 @@ impl ServerShell {
             let models = models.clone();
             cx.new(|cx| super::ping::PingView::new(models, cx))
         };
+        let room_info = {
+            let models = models.clone();
+            cx.new(|cx| super::room_info::RoomInfoView::new(models, cx))
+        };
         // The user bar's mic and deafen follow the user's own controls and
         // a moderator's mute or deafen; nothing else of the call shows here.
         let voice = models.read(cx).voice.clone();
@@ -427,6 +473,7 @@ impl ServerShell {
                 this.voice_buttons = now;
                 cx.notify();
             }
+            this.room_of_call_changed(cx);
         }));
         subs.push(
             cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
@@ -440,10 +487,7 @@ impl ServerShell {
                 }
             }),
         );
-        let voice_buttons = {
-            let v = voice.read(cx);
-            super::chrome::voice_buttons(v.controls(), v.moderation())
-        };
+        let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
@@ -515,13 +559,18 @@ impl ServerShell {
             offline,
             flash_seq: HashMap::new(),
             dock,
+            call_panel,
+            waiting_notice,
             thread_panel,
             pending_thread: None,
             voice_panel,
+            room_info,
             voice_strip,
             ping,
+            rooms: super::voice_rooms::Rooms::default(),
             voice_buttons,
             places,
+            call: None,
             voice_password: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
@@ -531,6 +580,7 @@ impl ServerShell {
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
+        shell.sync_rooms(cx);
         shell.sync(window, cx);
         cx.defer_in(window, Self::sync_halted);
         shell
@@ -708,6 +758,7 @@ impl ServerShell {
         self.own_typing.put("");
         // An edit or a picker belongs to the channel it was started in.
         if let Some(old) = self.open.take() {
+            old.pane.update(cx, Conversation::leave);
             self.drop_edit_in(old.channel, cx);
         }
         self.reaction_picker = None;
@@ -925,15 +976,15 @@ impl ServerShell {
         };
         let tree = self.models.read(cx).tree.clone();
         let dm = self.open_dm_title(cx);
-        let name = tree
-            .read(cx)
-            .channel(channel)
-            .map(|c| c.name.to_string())
-            .unwrap_or_default();
+        let row = tree.read(cx).channel(channel);
+        let voice = row.is_some_and(|c| c.kind == ChannelKind::Voice);
+        let name = row.map(|c| c.name.to_string()).unwrap_or_default();
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else if let (Some(_), Some(open)) = (dm, &self.open) {
             super::dm_data::dm_placeholder(&self.models, open.session, channel, cx)
+        } else if voice {
+            Text::new(Key::ComposerPlaceholderVoice).arg("channel", name)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -1044,7 +1095,8 @@ impl ServerShell {
             m.server_key(session, cx)
                 .is_some_and(|server| layout.folded(server, key))
         };
-        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, folded) {
+        let pins = m.sidebar_pins.read(cx);
+        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, pins, folded) {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1065,6 +1117,16 @@ impl ServerShell {
                 cx.notify();
             }
         });
+    }
+
+    /// Joins the running call of the DM `dm` in `session` (Join on its row
+    /// in the chat), unless the socket is down.
+    pub fn join_dm_call(&mut self, session: SessionId, dm: ChannelId, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        if may_join(m, session, dm, cx) {
+            self.chat.answer_call(session, dm, cx);
+        }
+        cx.notify();
     }
 
     /// Shows `message` (a reply's original, a pin, a message link). A
@@ -1101,22 +1163,19 @@ impl ServerShell {
     }
 
     /// A click on voice channel `channel`'s row: joins it, unless the
-    /// user is in it or joining it already, or the socket is down (the
-    /// current client's `voiceChannelClick`; there are no participant
-    /// tiles to open, D-27).
+    /// user is joining it already or the socket is down; the channel of the
+    /// call held now opens the call view (the current client's
+    /// `voiceChannelClick`).
     pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.sidebar_overlay = false;
         let m = self.models.read(cx);
         let Some(session) = m.navigator.read(cx).session() else {
             return;
         };
-        let connected = m
-            .servers
-            .read(cx)
-            .entries()
-            .iter()
-            .any(|e| e.session == Some(session) && e.badge == ConnectionBadge::Connected);
-        if m.voice.read(cx).joins_on_click(session, channel, connected) {
+        let voice = m.voice.read(cx);
+        if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
+            self.models.update(cx, |m, cx| m.open_call(cx));
+        } else if may_join(m, session, channel, cx) {
             self.chat.join_voice(session, channel, cx);
         }
         cx.notify();
@@ -1125,7 +1184,7 @@ impl ServerShell {
     /// The user bar's voice buttons now.
     pub fn voice_buttons(&self, cx: &App) -> super::chrome::VoiceButtons {
         let v = self.models.read(cx).voice.read(cx);
-        super::chrome::voice_buttons(v.controls(), v.moderation())
+        super::chrome::voice_buttons(v)
     }
 
     /// Replaces the clock the mute and deafen press budget reads.
@@ -1213,12 +1272,16 @@ impl ServerShell {
         }
         if std::mem::take(&mut self.escape_ends_composition) {
             // The input method's own Escape: it ended the composition only.
+            cx.stop_propagation();
             return;
         }
         let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
+        let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
         if self.close_skin_tones(cx)
             || self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
+            || self.cancel_room_status(window, cx)
+            || (self.voice_panel.update(cx, |p, cx| p.close_card(cx)) && sidebar)
         {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
@@ -1366,7 +1429,7 @@ impl Render for ServerShell {
                     .when(fold != Fold::Narrow, |d| {
                         d.child(super::panels::sidebar(self, cx))
                     })
-                    .child(super::messages::main_pane(self, cx))
+                    .child(super::messages::main_pane(self, window, cx))
                     .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
                     })

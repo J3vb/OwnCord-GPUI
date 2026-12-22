@@ -1,0 +1,350 @@
+//! The Room Info block (UI-66): the voice channel the user is in, under the
+//! member list. Its own view, so that a measurement every two seconds
+//! redraws only this. A short window has room for one line of it.
+//!
+//! What it says follows J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/deck/roomInfoPanel.ts`.
+
+use gpui::{
+    App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use owncord_client::types::VoiceQuality;
+use owncord_ui::theme::MONO_FONT;
+use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
+
+use super::ping::quality_look;
+use super::voice::{phase_text, tone_color};
+
+/// A window this tall or less shows one line.
+const SHORT: Pixels = px(600.);
+/// The most streams listed before "+N".
+const STREAMS: usize = 2;
+
+/// The block.
+pub struct RoomInfoView {
+    models: Entity<ViewModels>,
+    info: Option<RoomInfo>,
+    _subscriptions: [Subscription; 3],
+}
+
+impl RoomInfoView {
+    /// The room of the call in `models`.
+    pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
+        let m = models.read(cx);
+        let (voice, tree, servers) = (m.voice.clone(), m.tree.clone(), m.servers.clone());
+        let watch = [
+            cx.observe(&voice, |this, _, cx| this.look(cx)),
+            cx.observe(&tree, |this, _, cx| this.look(cx)),
+            cx.observe(&servers, |this, _, cx| this.look(cx)),
+        ];
+        Self {
+            info: models.read(cx).room_info(cx),
+            models,
+            _subscriptions: watch,
+        }
+    }
+
+    /// The call and the tree also change with every speaking report.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let now = self.models.read(cx).room_info(cx);
+        if now != self.info {
+            self.info = now;
+            cx.notify();
+        }
+    }
+}
+
+/// How the call is secured, or whose key needs a look, and its colour.
+fn security(info: &RoomInfo, cx: &App) -> (Hsla, SharedString) {
+    let phase = info.phase;
+    let count = |key, n: usize| Text::new(key).arg("count", n.to_string()).resolve();
+    let c = Theme::of(cx).colors;
+    if phase == PanelPhase::Connected && info.blocked > 0 {
+        return (c.red, count(Key::RoomInfoBlocked, info.blocked));
+    }
+    if phase == PanelPhase::Connected && info.new_keys > 0 {
+        return (c.yellow, count(Key::RoomInfoNewKey, info.new_keys));
+    }
+    let (key, tone) = match phase {
+        PanelPhase::Failed(CallFailure::NotSecured) => {
+            (Key::RoomInfoUnsecured, phase_text(phase).1)
+        }
+        PanelPhase::Failed(_) => (Key::VoiceDisconnected, phase_text(phase).1),
+        PanelPhase::Connected => (Key::VoiceSecured, phase_text(phase).1),
+        _ => phase_text(phase),
+    };
+    (tone_color(tone, cx), Text::new(key).resolve())
+}
+
+fn ping_text(ms: u32) -> SharedString {
+    Text::new(Key::VoicePing)
+        .arg("ms", ms.to_string())
+        .resolve()
+}
+
+/// The parts of a value on one line.
+fn joined(parts: &[SharedString]) -> SharedString {
+    parts.join(" \u{b7} ").into()
+}
+
+fn sound_text(info: &RoomInfo) -> Option<SharedString> {
+    let (kbps, name) = info.sound?;
+    let rate = Text::new(Key::RoomInfoKbps)
+        .arg("kbps", kbps.to_string())
+        .resolve();
+    let name = match name {
+        VoiceQuality::Low => Key::RoomInfoAudioLow,
+        VoiceQuality::Medium => Key::RoomInfoAudioMedium,
+        VoiceQuality::High => Key::RoomInfoAudioHigh,
+        VoiceQuality::Other => return Some(rate),
+    };
+    Some(joined(&[Text::new(name).resolve(), rate]))
+}
+
+fn streams_text(info: &RoomInfo) -> Option<SharedString> {
+    let mut list: Vec<String> = (info.streams.iter().take(STREAMS))
+        .map(|(kind, name)| {
+            let key = match kind {
+                StreamKind::Screen => Key::RoomInfoScreen,
+                StreamKind::Camera => Key::RoomInfoCamera,
+            };
+            let name = match name {
+                None => Text::new(Key::RoomInfoYou).resolve(),
+                Some(n) if n.is_empty() => Text::new(Key::VoiceUnknownMember).resolve(),
+                Some(n) => n.to_string().into(),
+            };
+            Text::new(key).arg("name", name).resolve().to_string()
+        })
+        .collect();
+    let more = info.streams.len().saturating_sub(STREAMS);
+    if more > 0 {
+        list.push(format!("+{more}"));
+    }
+    (!list.is_empty()).then(|| list.join(", ").into())
+}
+
+fn dot(size: Pixels, color: Hsla) -> gpui::Div {
+    div().flex_none().size(size).rounded_full().bg(color)
+}
+
+/// One row: its label, a dot, and the value; `none` is what a missing value
+/// reads.
+fn row(
+    id: &'static str,
+    label: Key,
+    color: Option<Hsla>,
+    value: Option<SharedString>,
+    none: Key,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let known = value.is_some();
+    div()
+        .h(px(22.))
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .child(
+            div()
+                .w(px(70.))
+                .flex_none()
+                .font_family(MONO_FONT)
+                .text_size(t.text.xs)
+                .text_color(c.text_muted)
+                .child(Text::new(label).resolve().to_uppercase()),
+        )
+        .child(
+            div()
+                .debug_selector(move || id.into())
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(t.text.sm)
+                .text_color(if known { c.text_normal } else { c.text_muted })
+                .when_some(color.filter(|_| known), |d, color| {
+                    d.child(dot(px(6.), color))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(value.unwrap_or_else(|| Text::new(none).resolve())),
+                ),
+        )
+}
+
+impl Render for RoomInfoView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(info) = &self.info else {
+            return div().into_any_element();
+        };
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let short = window.viewport_size().height <= SHORT;
+        let (secure_color, secure) = security(info, cx);
+        let name = SharedString::from(info.name.to_uppercase());
+        let title = match short {
+            true => name,
+            false => Text::new(Key::RoomInfoTitle).arg("name", name).resolve(),
+        };
+        let count = info.people.to_string();
+        let users = match info.limit {
+            0 => count.into(),
+            max => Text::new(Key::RoomInfoUsersOf)
+                .arg("count", count)
+                .arg("max", max.to_string())
+                .resolve(),
+        };
+        let head = div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .child(dot(px(8.), secure_color))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c.text_muted)
+                    .child(title),
+            );
+        let block = div()
+            .debug_selector(|| "room-info".into())
+            .flex_none()
+            .px(px(12.))
+            .pb(t.space.s2)
+            .border_t_1()
+            .border_color(c.border)
+            .child(head);
+        if short {
+            let mut line = vec![users, secure];
+            line.extend(info.ping_ms.map(ping_text));
+            return block
+                .child(
+                    div()
+                        .debug_selector(|| "room-info-line".into())
+                        .truncate()
+                        .text_size(t.text.sm)
+                        .text_color(c.text_normal)
+                        .child(joined(&line)),
+                )
+                .into_any_element();
+        }
+        let look = info.quality.map(|q| quality_look(q, cx));
+        let quality = look.map(|(_, word)| {
+            let mut parts = vec![Text::new(word).resolve()];
+            parts.extend(info.ping_ms.map(ping_text));
+            if info.loss_percent > 0 {
+                let percent = info.loss_percent.to_string();
+                parts.push(
+                    Text::new(Key::RoomInfoLoss)
+                        .arg("percent", percent)
+                        .resolve(),
+                );
+            }
+            joined(&parts)
+        });
+        let none = Key::RoomInfoNotKnown;
+        block
+            .child(row(
+                "room-info-users",
+                Key::RoomInfoUsers,
+                None,
+                Some(users),
+                none,
+                cx,
+            ))
+            .child(row(
+                "room-info-audio",
+                Key::RoomInfoAudio,
+                None,
+                sound_text(info),
+                none,
+                cx,
+            ))
+            .child(row(
+                "room-info-security",
+                Key::RoomInfoSecurity,
+                Some(secure_color),
+                Some(secure),
+                none,
+                cx,
+            ))
+            .child(row(
+                "room-info-quality",
+                Key::RoomInfoQuality,
+                look.map(|(color, _)| color),
+                quality,
+                Key::RoomInfoNotMeasured,
+                cx,
+            ))
+            .child(row(
+                "room-info-streams",
+                Key::RoomInfoStreams,
+                None,
+                streams_text(info),
+                Key::RoomInfoNoStreams,
+                cx,
+            ))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn info(
+        sound: Option<(u32, VoiceQuality)>,
+        streams: &[(StreamKind, Option<&str>)],
+    ) -> RoomInfo {
+        RoomInfo {
+            name: Arc::from("Lounge"),
+            people: 3,
+            limit: 0,
+            sound,
+            phase: PanelPhase::Connected,
+            blocked: 0,
+            new_keys: 0,
+            quality: None,
+            ping_ms: None,
+            loss_percent: 0,
+            streams: (streams.iter())
+                .map(|(kind, name)| (*kind, name.map(Arc::from)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn values_read_as_in_the_current_client() {
+        let sound = |s| sound_text(&info(s, &[])).map(|t| t.to_string());
+        assert_eq!(
+            sound(Some((128, VoiceQuality::High))).unwrap(),
+            "High \u{b7} 128 kbps"
+        );
+        assert_eq!(sound(Some((96, VoiceQuality::Other))).unwrap(), "96 kbps");
+        assert_eq!(sound(None), None);
+        let streams = |s: &[_]| streams_text(&info(None, s)).map(|t| t.to_string());
+        assert_eq!(streams(&[]), None);
+        let all = [
+            (StreamKind::Screen, None),
+            (StreamKind::Screen, Some("Mira")),
+            (StreamKind::Camera, Some("Kai")),
+            (StreamKind::Camera, None),
+        ];
+        assert_eq!(
+            streams(&all).unwrap(),
+            "You \u{b7} screen, Mira \u{b7} screen, +2"
+        );
+    }
+}

@@ -14,34 +14,42 @@ use owncord_client::types::ChannelId;
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
-use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, TAB_W, more_right};
+use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right};
 
-/// The pill of an unread count; "99+" over 99. Red for mentions.
-pub(super) fn count_pill(count: u32, mention: bool, cx: &App) -> gpui::Div {
+/// The colour of a conversation's name: faint while it is muted.
+pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
+    let c = Theme::of(cx).colors;
+    if line.quiet() {
+        c.text_faint
+    } else {
+        c.header_primary
+    }
+}
+
+/// The pill of an unread count; "99+" over 99.
+pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
+    let (fill, ink) = match pill {
+        Pill::Mention => (t.colors.red, t.colors.on_fill),
+        Pill::Unread => (t.colors.accent, t.colors.on_accent),
+        Pill::Muted => (t.colors.text_faint, t.colors.bg_tertiary),
+    };
     div()
         .flex_none()
         .min_w(px(18.))
         .h(px(18.))
         .px(px(5.))
         .rounded_full()
-        .bg(if mention {
-            t.colors.red
-        } else {
-            t.colors.accent
-        })
+        .bg(fill)
         .flex()
         .items_center()
         .justify_center()
         .text_size(t.text.xxs)
         .font_weight(FontWeight::BOLD)
-        .text_color(if mention {
-            t.colors.on_fill
-        } else {
-            t.colors.on_accent
-        })
+        .text_color(ink)
         .child(if count > 99 {
             Text::new(Key::CountOver99).resolve()
         } else {
@@ -133,13 +141,13 @@ impl DirectDock {
                             .truncate()
                             .text_size(t.text.sm)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
+                            .text_color(title_color(line, cx))
                             .child(line.title.clone()),
                     )
                     .child(sub_line(line, cx)),
             )
             .when(line.count > 0, |d| {
-                d.child(count_pill(line.count, line.mentions > 0, cx))
+                d.child(count_pill(line.count, line.pill(), cx))
             })
             .when(shown, |d| {
                 d.child(
@@ -293,13 +301,13 @@ impl DirectDock {
                                 .truncate()
                                 .text_size(t.text.sm)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.header_primary)
+                                .text_color(title_color(line, cx))
                                 .child(line.title.clone()),
                         )
                         .child(sub_line(line, cx)),
                 )
                 .when(line.count > 0, |d| {
-                    d.child(count_pill(line.count, line.mentions > 0, cx))
+                    d.child(count_pill(line.count, line.pill(), cx))
                 })
                 .child(
                     div()
@@ -373,9 +381,9 @@ impl DirectDock {
     pub(super) fn direct_button(
         &self,
         open: bool,
-        any_unread: bool,
-        mentions: u32,
+        (any_unread, mentions): (bool, u32),
         requests: usize,
+        ringing: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -386,6 +394,11 @@ impl DirectDock {
         // to the DM count); red while a mention is in it. Plain unread
         // messages stay a dot, which a number replaces (D-136).
         let number = mentions.saturating_add(u32::try_from(requests).unwrap_or(u32::MAX));
+        let tone = if mentions > 0 {
+            Pill::Mention
+        } else {
+            Pill::Unread
+        };
         div()
             .id("direct-button")
             .debug_selector(|| "direct-button".into())
@@ -400,15 +413,29 @@ impl DirectDock {
             .rounded(t.radius.lg)
             .bg(if open { c.bg_active } else { c.bg_secondary })
             .border_1()
-            .border_color(c.border)
+            .border_color(if ringing { c.green } else { c.border })
             .text_size(t.text.md)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.header_primary)
+            .text_color(if ringing {
+                c.text_positive
+            } else {
+                c.header_primary
+            })
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_direct(cx)))
             .child(probe(bounds))
-            .child(icon(IconName::MessageSquare).size(px(16.)))
+            .when(ringing, |d| {
+                d.child(div().debug_selector(|| "direct-button-ringing".into()))
+            })
+            .child(
+                icon(if ringing {
+                    IconName::PhoneIncoming
+                } else {
+                    IconName::MessageSquare
+                })
+                .size(px(16.)),
+            )
             .child(Text::new(Key::Direct).resolve())
             .when(number > 0, |d| {
                 d.child(
@@ -417,7 +444,7 @@ impl DirectDock {
                         .absolute()
                         .top(px(-6.))
                         .right(px(-6.))
-                        .child(count_pill(number, mentions > 0, cx)),
+                        .child(count_pill(number, tone, cx)),
                 )
             })
             .when(number == 0 && any_unread, |d| {
@@ -438,10 +465,27 @@ impl DirectDock {
     }
 }
 
-/// The second line of a tab, a row or a menu entry: "typing…" while
-/// someone types, else the last line.
+/// The second line of a tab, a row or a menu entry: its call, "typing…"
+/// while someone types, else the last line.
 pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
+    if let Some(call) = line.call {
+        let (glyph, words) = match call {
+            CallMark::Incoming => (IconName::PhoneIncoming, Key::DmMarkIncoming),
+            CallMark::Calling => (IconName::Phone, Key::CallCallingShort),
+            CallMark::InCall => (IconName::Phone, Key::DmMarkInCall),
+        };
+        let id = line.id;
+        return div()
+            .debug_selector(move || format!("dm-call-mark-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(t.text.xs)
+            .text_color(t.colors.text_positive)
+            .child(icon(glyph).size(px(11.)).flex_none())
+            .child(div().truncate().child(Text::new(words).resolve()));
+    }
     let typing = line.typing;
     div()
         .truncate()

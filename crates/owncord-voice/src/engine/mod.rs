@@ -5,11 +5,13 @@
 //! owns, and the E2EE machine is driven from it. Nothing is shared under a
 //! lock with that task.
 
+mod format;
 mod ring;
 mod speakers;
 mod task;
 #[cfg(test)]
 mod tests;
+mod video;
 
 use std::fmt;
 use std::future::Future;
@@ -19,14 +21,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, MicLevel, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine,
-    VoiceOutputReceiver, output_channel,
+    DeviceInfo, EngineBusy, MicLevel, TalkGate, VOICE_QUEUE_CAPACITY, VideoViews, VoiceDirective,
+    VoiceEngine, VoiceOutputReceiver, output_channel, video_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::AudioIo;
+use crate::camera::Cameras;
 use crate::room::{LiveKitConnector, RoomConnector};
 
 use task::EngineTask;
@@ -43,6 +46,8 @@ pub trait SessionServers: fmt::Debug + Send + Sync + 'static {
 pub struct LiveKitEngine {
     directives: mpsc::Sender<VoiceDirective>,
     audio: Arc<dyn AudioIo>,
+    cameras: Arc<dyn Cameras>,
+    video: VideoViews,
     stop: CancellationToken,
     task: Mutex<Option<JoinHandle<()>>>,
     done: watch::Receiver<()>,
@@ -64,9 +69,10 @@ impl LiveKitEngine {
         runtime: &tokio::runtime::Handle,
         servers: Arc<dyn SessionServers>,
         audio: Arc<dyn AudioIo>,
+        cameras: Arc<dyn Cameras>,
     ) -> (Arc<dyn VoiceEngine>, VoiceOutputReceiver) {
-        let (engine, outputs) =
-            Self::with_connector(runtime, Arc::new(LiveKitConnector), servers, audio);
+        let connector = Arc::new(LiveKitConnector);
+        let (engine, outputs) = Self::with_connector(runtime, connector, servers, audio, cameras);
         (engine, outputs)
     }
 
@@ -75,12 +81,22 @@ impl LiveKitEngine {
         connector: Arc<dyn RoomConnector>,
         servers: Arc<dyn SessionServers>,
         audio: Arc<dyn AudioIo>,
+        cameras: Arc<dyn Cameras>,
     ) -> (Arc<Self>, VoiceOutputReceiver) {
         let (outputs, receiver) = output_channel();
         let (directives, inbox) = mpsc::channel(VOICE_QUEUE_CAPACITY);
         let stop = CancellationToken::new();
         let (done_tx, done) = watch::channel(());
-        let task = EngineTask::new(outputs, connector, servers, audio.clone(), stop.clone());
+        let (video, stage) = video_channel();
+        let task = EngineTask::new(
+            outputs,
+            connector,
+            servers,
+            audio.clone(),
+            cameras.clone(),
+            stage,
+            stop.clone(),
+        );
         let handle = runtime.spawn(async move {
             task.run(inbox).await;
             drop(done_tx);
@@ -88,6 +104,8 @@ impl LiveKitEngine {
         let engine = Arc::new(Self {
             directives,
             audio,
+            cameras,
+            video,
             stop,
             task: Mutex::new(Some(handle)),
             done,
@@ -107,11 +125,21 @@ impl VoiceEngine for LiveKitEngine {
     }
 
     fn devices(&self) -> Vec<DeviceInfo> {
-        self.audio.devices()
+        let mut devices = self.audio.devices();
+        devices.extend(self.cameras.list());
+        devices
+    }
+
+    fn video(&self) -> VideoViews {
+        self.video.clone()
     }
 
     fn mic_level(&self) -> Option<MicLevel> {
         self.audio.mic_level()
+    }
+
+    fn set_talk(&self, gate: TalkGate) {
+        self.audio.set_talk(gate);
     }
 
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

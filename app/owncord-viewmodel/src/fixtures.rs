@@ -7,13 +7,13 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
-    ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
-    EngineState, GroupEvent, InboxState, JoinAttempt, MemberRow, MessageId, MessageKey,
-    MessageKind, MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
-    RequestSender, Rev, RowState, SearchHit, SearchPage, SearchUser, SessionId,
-    Timestamp as WireTimestamp, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow,
-    WindowKey,
+    AttemptId, Byline, CallMedia, CallStatus, CallsView, CameraState, CategoryId, ChannelId,
+    ChannelKind, ChannelRow, ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer,
+    DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt, MemberRow,
+    MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity, PeerTrust,
+    PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState, SearchHit,
+    SearchPage, SearchUser, SessionId, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId,
+    UserStatus, VoiceOwner, VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -59,6 +59,7 @@ fn channel(
         can_delete_others: None,
         can_pin: None,
         can_react: None,
+        voice: owncord_client::types::VoiceRules::default(),
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
@@ -206,18 +207,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
             .into(),
     });
     kinds.push(DeltaKind::VoiceRosterChanged {
-        roster: (1..=3)
-            .map(|n| VoiceStateRow {
-                channel_id: id(LOUNGE, ChannelId::new),
-                user_id: user(n),
-                muted: false,
-                deafened: false,
-                server_muted: false,
-                server_deafened: false,
-                camera: false,
-                screenshare: false,
-            })
-            .collect(),
+        roster: (1..=3).map(|n| voice_state(LOUNGE, n)).collect(),
         resyncs: 0,
     });
     kinds.push(DeltaKind::WindowSnapshot {
@@ -255,6 +245,39 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
     });
 }
 
+/// The first `people` sample people are in Lounge; `cameras` have their
+/// camera on and `screens` share a screen (the sample user's own come from
+/// the call, [`call_with_camera`]).
+pub fn lounge(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    people: i64,
+    cameras: &[i64],
+    screens: &[i64],
+    cx: &mut App,
+) {
+    let roster = (1..=people)
+        .map(|n| VoiceStateRow {
+            channel_id: id(LOUNGE, ChannelId::new),
+            user_id: user(n),
+            muted: n == 3,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera: cameras.contains(&n),
+            screenshare: screens.contains(&n),
+        })
+        .collect();
+    let group = DeltaGroup::new(
+        session,
+        Rev(50),
+        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
 /// The sample user's call in Lounge on `session`, as the client reports it
 /// once connected and secured, speaking; `elapsed` ago.
 pub fn call(
@@ -263,9 +286,104 @@ pub fn call(
     elapsed: std::time::Duration,
     cx: &mut App,
 ) {
+    call_with_camera(models, session, elapsed, CameraState::Off, cx);
+}
+
+/// [`call`] with the sample user's own camera as given.
+pub fn call_with_camera(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    elapsed: std::time::Duration,
+    camera: CameraState,
+    cx: &mut App,
+) {
+    held(models, session, LOUNGE, elapsed, camera, cx);
+}
+
+/// The call of [`call`] measured these pings, one every two seconds, and
+/// what a voice call carries.
+pub fn measure(models: &Entity<ViewModels>, pings: &[u32], cx: &mut App) {
+    let CallStatus::Held {
+        owner,
+        mut media,
+        moved,
+    } = models.read(cx).voice.read(cx).status().clone()
+    else {
+        return;
+    };
+    for ms in pings {
+        media.sound = Some((128_000, VoiceQuality::High));
+        media.measured += 1;
+        media.rtt_ms = Some(*ms);
+        let traffic = |bytes_per_sec, packets, total_bytes| Traffic {
+            bytes_per_sec,
+            packets,
+            total_bytes,
+        };
+        media.sent = traffic(8_120, 6_204, 6_010_000);
+        media.received = traffic(15_600, 12_110, 11_400_000);
+        let status = CallStatus::Held {
+            owner,
+            media: media.clone(),
+            moved,
+        };
+        models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    }
+}
+
+/// What the call knows about the others' keys: who, how far they are
+/// trusted, and the safety number, which stands for the key too. The user
+/// has the number `OWN1 OWN2`.
+pub fn identities(
+    models: &Entity<ViewModels>,
+    peers: &[(i64, PeerTrust, Option<&str>)],
+    cx: &mut App,
+) {
+    let mut status = models.read(cx).voice.read(cx).status().clone();
+    let CallStatus::Held { media, .. } = &mut status else {
+        return;
+    };
+    media.own_safety = Some(Arc::from("OWN1 OWN2"));
+    let peers = peers.iter().map(|(who, trust, number)| {
+        let peer = PeerSecurity {
+            user: user(*who),
+            trust: *trust,
+            safety_number: number.map(Arc::from),
+            key: number.map(Arc::from),
+        };
+        (peer.user, peer)
+    });
+    media.peers = Arc::new(peers.collect());
+    models.update(cx, |m, cx| {
+        m.set_call_status(status, std::time::Instant::now(), cx);
+    });
+}
+
+/// [`call`] in `channel`.
+pub fn call_in(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    elapsed: std::time::Duration,
+    cx: &mut App,
+) {
+    held(models, session, channel, elapsed, CameraState::Off, cx);
+}
+
+/// The sample user's call in `channel`.
+fn held(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    elapsed: std::time::Duration,
+    camera: CameraState,
+    cx: &mut App,
+) {
     let owner = VoiceOwner {
         session_id: session,
-        channel: id(LOUNGE, ChannelId::new),
+        channel: id(channel, ChannelId::new),
         join_attempt: JoinAttempt(1),
         request_id: RequestId::from_random_bytes([1; 16]),
     };
@@ -274,6 +392,7 @@ pub fn call(
         was_connected: true,
         speaking: Arc::from([user(1)]),
         own_speaking: true,
+        camera,
         ..CallMedia::default()
     };
     let started = std::time::Instant::now()
@@ -406,6 +525,64 @@ pub fn group_row(
         sticker: None,
         state: RowState::Delivered,
     })
+}
+
+/// The call that rings on `session`: `(DM, who calls, until when)`, or none.
+pub fn set_ring(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    ring: Option<(i64, i64, std::time::Instant)>,
+    cx: &mut App,
+) {
+    let incoming = ring.map(|(channel, from, until)| IncomingCall {
+        channel: id(channel, ChannelId::new),
+        from: user(from),
+        username: Arc::from(person_name(from)),
+        until,
+    });
+    let calls = CallsView {
+        incoming,
+        ..CallsView::default()
+    };
+    set_calls(models, session, calls, cx);
+}
+
+/// `session`'s DM calls, as core sends them.
+pub fn set_calls(models: &Entity<ViewModels>, session: SessionId, calls: CallsView, cx: &mut App) {
+    let calls = Arc::new(calls);
+    let group = DeltaGroup::new(session, Rev(101), vec![DeltaKind::CallsChanged { calls }]);
+    models.update(cx, |m, cx| m.apply_group(group, cx));
+}
+
+/// Who is in the voice channel `channel` of `session`, and nobody anywhere
+/// else.
+pub fn set_voice(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    people: &[i64],
+    cx: &mut App,
+) {
+    let roster = people.iter().map(|n| voice_state(channel, *n)).collect();
+    let group = DeltaGroup::new(
+        session,
+        Rev(102),
+        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+    );
+    models.update(cx, |m, cx| m.apply_group(group, cx));
+}
+
+fn voice_state(channel: i64, n: i64) -> VoiceStateRow {
+    VoiceStateRow {
+        channel_id: id(channel, ChannelId::new),
+        user_id: user(n),
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        camera: false,
+        screenshare: false,
+    }
 }
 
 /// Replaces `session`'s open DMs (most recent first) as core does.
@@ -550,4 +727,60 @@ pub fn set_typing(
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
     });
+}
+
+/// The sample's voice channels as a busy evening: Lounge (five at most, a
+/// status set by fox, open for `seconds`) with three people, Game room (eight
+/// at most) with one, and an AFK channel. The user may move people.
+pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, cx: &mut App) {
+    let rules = |max_users, afk| VoiceRules {
+        can_moderate: Some(true),
+        can_move: Some(true),
+        max_users,
+        afk,
+    };
+    let mut tree: Vec<Arc<ChannelRow>> = channels().to_vec();
+    let voice = (2, "Voice Channels", 1);
+    tree.push(channel(12, "AFK", ChannelKind::Voice, voice, None));
+    for row in &mut tree {
+        let row = Arc::make_mut(row);
+        match row.id.get() {
+            LOUNGE => row.voice = rules(5, false),
+            11 => row.voice = rules(8, false),
+            12 => row.voice = rules(0, true),
+            _ => {}
+        }
+    }
+    let now = Timestamp::now().as_millisecond();
+    let room = |n, ago: i64, status: &str, by| VoiceRoom {
+        channel: id(n, ChannelId::new),
+        started_at_ms: Some(now - ago * 1000),
+        status: Arc::from(status),
+        status_by: Some(user(by)),
+    };
+    let kinds = vec![
+        DeltaKind::ChannelTreeChanged {
+            channels: tree.into(),
+        },
+        DeltaKind::VoiceRosterChanged {
+            roster: Arc::from([
+                VoiceStateRow {
+                    screenshare: true,
+                    ..voice_state(LOUNGE, 2)
+                },
+                voice_state(LOUNGE, 3),
+                voice_state(LOUNGE, 1),
+                voice_state(11, 5),
+            ]),
+            resyncs: 0,
+        },
+        DeltaKind::VoiceRoomsChanged {
+            rooms: Arc::from([
+                room(LOUNGE, seconds, "Helldivers, join!", 2),
+                room(11, seconds + 2967, "Finishing the raid", 5),
+            ]),
+        },
+    ];
+    let group = DeltaGroup::new(session, Rev(103), kinds);
+    models.update(cx, |m, cx| m.apply_group(group, cx));
 }

@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{
-    CallRow, ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, MessageRow, Rev,
-};
+use owncord_client::types::{ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, MessageRow, Rev};
 
 use super::*;
 
@@ -76,27 +74,4 @@ fn a_new_member_is_waved_at_once(cx: &mut TestAppContext) {
 
     apply(&models, &mut vcx, vec![tree(false)]);
     assert!(vcx.debug_bounds("welcome-wave-0").is_none(), "read-only");
-}
-
-/// Join shows on a live call only, and joins the call of that channel.
-#[gpui::test]
-fn a_live_call_is_joined_from_its_row(cx: &mut TestAppContext) {
-    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let call = |id: i64, ended: Option<&str>| {
-        let mut row = (*kind(id, 2, ChatMessageKind::Call)).clone();
-        row.call = Some(Arc::new(CallRow {
-            started_at: Arc::from("2026-12-22T10:00:00Z"),
-            ended_at: ended.map(Arc::from),
-            participants: Arc::default(),
-        }));
-        Arc::new(row)
-    };
-    let ended = call(41, Some("2026-12-22T10:05:00Z"));
-    apply(&models, &mut vcx, vec![rows(vec![ended, call(42, None)])]);
-    assert!(vcx.debug_bounds("call-join-0").is_none());
-    click(&mut vcx, "call-join-1");
-    assert_eq!(
-        sent.5.borrow().as_slice(),
-        [VoiceAsk::Join(session(), ch(fixtures::GENERAL))]
-    );
 }

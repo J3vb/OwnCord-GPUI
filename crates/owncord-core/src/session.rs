@@ -20,10 +20,10 @@ use owncord_proto::payloads::{
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
     RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
-    UserUpdate, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    UserUpdate, VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
-    VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -243,6 +243,8 @@ pub enum VoiceSignal {
         channel: ChannelId,
         /// Bit rate to send the microphone with, bit/s.
         bitrate: u32,
+        /// The server's name for that sound.
+        quality: VoiceQuality,
     },
     /// `voice_speaking`: the ring a member of this user's voice channel
     /// reports for itself (`None`: no verdict). Dropped when the queue is
@@ -253,6 +255,16 @@ pub enum VoiceSignal {
         /// Lit, dark or no verdict.
         speaking: Option<bool>,
     },
+    /// The server refused the last [`VoiceFrame::Camera`].
+    CameraRefused {
+        /// Its request id.
+        request: RequestId,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+    },
+    /// The most this server lets a person send in video, in bit/s (`0`: no
+    /// limit). Sent once it is known and when it changes.
+    VideoCap(u64),
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -332,16 +344,27 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Offer")
                 .field("from", &o.from_user_id)
                 .finish_non_exhaustive(),
-            Self::Config { channel, bitrate } => f
+            Self::Config {
+                channel,
+                bitrate,
+                quality,
+            } => f
                 .debug_struct("Config")
                 .field("channel", channel)
                 .field("bitrate", bitrate)
+                .field("quality", quality)
                 .finish(),
             Self::Speaking { user, speaking } => f
                 .debug_struct("Speaking")
                 .field("user", user)
                 .field("speaking", speaking)
                 .finish(),
+            Self::CameraRefused { request, code } => f
+                .debug_struct("CameraRefused")
+                .field("request", request)
+                .field("code", code)
+                .finish(),
+            Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::Resync {
                 roster,
                 announces,
@@ -613,6 +636,23 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// A DM call or voice moderation command (see
+    /// [`crate::actions::CallAction`]).
+    CallAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::actions::CallAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Whether the user is in the voice channel `channel` with nobody else.
+    AloneIn {
+        /// The voice channel.
+        channel: ChannelId,
+        /// The answer.
+        reply: oneshot::Sender<bool>,
+    },
     /// Creates, changes, deletes or follows a thread.
     ThreadAct {
         /// The envelope id of the frame.
@@ -706,6 +746,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
+            Self::CallAct { .. } => "CallAct",
+            Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
@@ -731,6 +773,14 @@ pub enum VoiceFrame {
     Mute(VoiceMute),
     /// `voice_deafen`: the user's own deafen.
     Deafen(VoiceDeafen),
+    /// `voice_camera`: the user's camera is on or off. A refusal comes back
+    /// as [`VoiceSignal::CameraRefused`] with `request`.
+    Camera {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// On or off.
+        camera: VoiceCamera,
+    },
     /// `voice_token_refresh`: a fresh access token for the call.
     RefreshToken(VoiceTokenRefresh),
 }
@@ -1490,6 +1540,11 @@ struct Task {
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    desk: call_frames::CallDesk,
+    /// The last `voice_camera` written.
+    camera_frame: Option<RequestId>,
+    /// The video limit last signalled.
+    video_cap: u64,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
@@ -1637,6 +1692,9 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            desk: call_frames::CallDesk::default(),
+            camera_frame: None,
+            video_cap: 0,
             presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
@@ -1971,6 +2029,7 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let calls_at = self.calls_due();
             // Cancel safety: every arm is cancel-safe (token, sleep,
             // mpsc/watch receive, `Sender::reserve`, which only loses its
             // place in the queue); sends happen in the arm bodies only.
@@ -1978,6 +2037,9 @@ impl Task {
                 biased;
                 () = self.stop.cancelled() => return false,
                 () = sleep_until(until) => return true,
+                () = sleep_until(calls_at.unwrap_or(until)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::NetworkUp) if shortenable => {
                         self.wake_next_dial = true;
@@ -2010,12 +2072,16 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
-            // Cancel safety: every arm is cancel-safe (token, mpsc/watch
-            // receive, `Sender::reserve`, which only loses its place in the
-            // queue); sends happen in the arm bodies only.
+            let calls_at = self.calls_due();
+            // Cancel safety: every arm is cancel-safe (token, sleep,
+            // mpsc/watch receive, `Sender::reserve`, which only loses its
+            // place in the queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
+                () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::ResumeAfterCert) => return true,
                     Some(c) => self.handle_command(c, None),
@@ -2123,6 +2189,7 @@ impl Task {
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
+            let calls_at = self.calls_due();
             let presence_at = self.presence.due_at(Instant::now());
             let focus_at = self.thread_focus_at;
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
@@ -2213,6 +2280,9 @@ impl Task {
                 () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
                     self.send_marks(&live);
                 }
+                () = sleep_until(calls_at.unwrap_or(far)), if calls_at.is_some() => {
+                    self.calls_tick(connected.then_some(&live));
+                }
                 // The viewer's waiting status change, once the budget allows.
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
@@ -2255,9 +2325,11 @@ impl Task {
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
             self.presence.connection_lost(Instant::now());
+            self.calls_disconnected();
             return (e, live);
         }
         self.presence.connection_lost(Instant::now());
+        self.calls_disconnected();
         (end, live)
     }
 
@@ -2573,6 +2645,7 @@ impl Task {
         });
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
+        self.signal_video_cap();
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
@@ -2638,6 +2711,15 @@ impl Task {
             self.emit_echo(id);
         }
         self.flush_outbox(live);
+    }
+
+    /// Tells the orchestrator when the server's video limit changed.
+    fn signal_video_cap(&mut self) {
+        let cap = self.domain.server().policies().max_video_bitrate;
+        if cap != self.video_cap {
+            self.video_cap = cap;
+            self.voice(VoiceSignal::VideoCap(cap));
+        }
     }
 
     fn signal_resumed(&mut self) {
@@ -2736,6 +2818,7 @@ impl Task {
                     self.presence.heard(status, Instant::now());
                 }
                 self.show_own_status();
+                self.ready_rooms(&r.voice_channel_sessions);
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
@@ -2774,6 +2857,7 @@ impl Task {
                 self.emit(d);
                 self.settle_file_sends(&skipped);
                 self.send_marks(live);
+                self.call_message(m.channel_id, m.user.id);
                 if !replay {
                     self.alert(LiveAlert::Message(Arc::new(m)));
                 }
@@ -2905,6 +2989,7 @@ impl Task {
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
@@ -2928,16 +3013,16 @@ impl Task {
             }),
             ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
                 if self.domain.apply_voice_state(&s.0) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_state_shown(&s.0);
                 self.voice(VoiceSignal::State(s.0));
             }),
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_left(l.user_id);
                 self.voice(VoiceSignal::Left {
                     channel: l.channel_id,
                     user: l.user_id,
@@ -2963,8 +3048,7 @@ impl Task {
                 }
                 if changed {
                     self.domain.voice_resynced();
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
                 for a in r.keys {
                     self.voice_announce(a);
@@ -2987,6 +3071,7 @@ impl Task {
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
+                    quality: c.quality,
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
@@ -3055,6 +3140,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
+            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 let plan = (r.delay_seconds > 0).then(|| {
@@ -3143,6 +3229,9 @@ impl Task {
                 {
                     self.thread_exists(t);
                 }
+                if let crate::actions::Waits::Ring(channel) = waits {
+                    self.ring_refused(channel, code);
+                }
                 self.undo_refused(waits);
                 return None;
             }
@@ -3150,9 +3239,17 @@ impl Task {
                 self.outstanding_join = None;
                 self.voice(VoiceSignal::JoinFailed { request: req, code });
             }
+            if self.camera_frame.take_if(|r| *r == req).is_some() {
+                self.voice(VoiceSignal::CameraRefused { request: req, code });
+            }
             return None;
         }
-        // Older servers send join refusals without an id.
+        // Older servers send refusals without an id.
+        if code == Some(WsErrorCode::VideoLimit)
+            && let Some(request) = self.camera_frame.take()
+        {
+            self.voice(VoiceSignal::CameraRefused { request, code });
+        }
         if let (Some((req, _)), Some(c)) = (self.outstanding_join, code)
             && JOIN_REFUSAL_CODES.contains(&c)
         {
@@ -3208,6 +3305,7 @@ impl Task {
             let d = self.domain.members_mut().set_presence(me, row);
             self.emit(d);
         }
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     fn set_connected(&mut self, live: &Live) {
@@ -3465,6 +3563,10 @@ impl Task {
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
                     VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
                     VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
+                    VoiceFrame::Camera { request, camera } => {
+                        self.camera_frame = Some(*request);
+                        write(l, Some(*request), camera)
+                    }
                     VoiceFrame::RefreshToken(r) => write(l, Some(new_request_id()), r),
                 });
                 if !sent {
@@ -3485,6 +3587,14 @@ impl Task {
                 emoji,
                 reply,
             } => self.load_reaction_users(channel, message, &emoji, reply),
+            SessionCommand::CallAct {
+                request,
+                action,
+                reply,
+            } => self.call_act(live, request, action, reply),
+            SessionCommand::AloneIn { channel, reply } => {
+                let _ = reply.send(self.alone_in(channel));
+            }
             SessionCommand::ThreadAct {
                 request,
                 action,
@@ -4216,6 +4326,7 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
 }
 
 mod blocks;
+mod call_frames;
 mod dm_requests;
 mod server_frames;
 mod warm_save;

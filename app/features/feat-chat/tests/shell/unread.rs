@@ -154,7 +154,7 @@ fn scrolling_reads_as_far_as_it_was_seen(cx: &mut TestAppContext) {
     r.wait(Duration::from_secs(1));
     let first = r
         .sent
-        .27
+        .29
         .borrow()
         .last()
         .copied()
@@ -170,7 +170,7 @@ fn scrolling_reads_as_far_as_it_was_seen(cx: &mut TestAppContext) {
     r.wheel(-120.);
     r.wheel(-120.);
     r.wait(Duration::from_secs(5));
-    assert_eq!(r.sent.27.borrow().len(), 1, "nobody looks");
+    assert_eq!(r.sent.29.borrow().len(), 1, "nobody looks");
     r.vcx.update(|_, cx| {
         let nav = r.models.read(cx).navigator.clone();
         nav.update(cx, |n, cx| {
@@ -179,7 +179,7 @@ fn scrolling_reads_as_far_as_it_was_seen(cx: &mut TestAppContext) {
         });
     });
     r.wait(Duration::from_secs(1));
-    let marks = r.sent.27.borrow().clone();
+    let marks = r.sent.29.borrow().clone();
     assert_eq!(marks.len(), 2, "one mark for both scrolls");
     assert!(marks[1].1 > first.1);
 }

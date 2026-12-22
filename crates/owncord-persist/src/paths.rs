@@ -150,6 +150,13 @@ impl AppPaths {
         self.data.join("logs")
     }
 
+    /// `<data>/graphics-card.try`: there while the app starts on a graphics
+    /// card the user picked.
+    #[must_use]
+    pub fn graphics_card_file(&self) -> PathBuf {
+        self.data.join("graphics-card.try")
+    }
+
     /// `<data>/pins.json` (TLS-12).
     #[must_use]
     pub fn pins_file(&self) -> PathBuf {

@@ -21,6 +21,7 @@ import { connect } from "node:tls";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fullstack/fixtures";
 import { startTestServer, TEST_PASSWORD, type TestServer } from "../support/server";
+import { watchCamera } from "../support/fullstackCall";
 import { joinVoice, mediaStats, setPrefs } from "../support/media";
 
 /** What the web client's fake microphone plays (playwright.config.interop.ts). */
@@ -583,6 +584,125 @@ test("the call moves from our client to the web client and still decrypts", asyn
   expect(bobKeys.errors).toEqual([]);
   expect((await peer.quit()).code).toBe(0);
 });
+
+/** The web client's camera, drawn by our client as a 320x180 tile: pictures
+ *  keep coming, in the tile's size, and show something. A frame that does not
+ *  decrypt never decodes, so a picture proves the whole path. */
+async function expectPeerSees(peer: Peer, what: string) {
+  let start: number | undefined;
+  await expect
+    .poll(
+      async () => {
+        const seen = (await peer.report()).pictures;
+        if (!seen || seen.state !== "Showing" || seen.shades < 10) return false;
+        start ??= seen.count as number;
+        return seen.count >= start + 20;
+      },
+      { timeout: 60_000, intervals: [300], message: `the peer never saw ${what}` },
+    )
+    .toBe(true);
+  const seen = (await peer.report()).pictures;
+  // Chromium's fake camera is 16:9 or 4:3; both fill the tile's height.
+  expect(seen.height).toBe(180);
+  expect([240, 320]).toContain(seen.width);
+}
+
+/** The formats of the video the page sends or receives now. */
+const videoFormats = (page: Page, way: "outbound-rtp" | "inbound-rtp") =>
+  page.evaluate(async (way) => {
+    const formats = new Set<string>();
+    for (const p of (window as any).__ocMedia.peers as RTCPeerConnection[]) {
+      if (p.connectionState === "closed") continue;
+      const stats = await p.getStats();
+      stats.forEach((s) => {
+        if (s.type === way && s.kind === "video" && (s.framesSent || s.framesDecoded) && s.codecId)
+          formats.add(String(stats.get(s.codecId)?.mimeType).toLowerCase());
+      });
+    }
+    return [...formats];
+  }, way);
+
+// The web client sends VP9 only while every other client in the call says it
+// can show it, so that case also proves what ours announces.
+for (const format of ["vp8", "vp9"])
+  test(`our client shows the web client's camera (${format})`, async ({ server, alice }) => {
+    const keys = watchKeyErrors(alice);
+    await setPrefs(alice, { ...PLAIN_MIC, videoCodec: format });
+    await joinVoice(alice);
+    const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
+    await peer.next("ready");
+    peer.send("join");
+    await peer.secured();
+    await expectWebHears(alice, OURS_HZ);
+    await alice.locator(".voice-widget button[aria-label='Camera']").click();
+
+    peer.send("watch 1");
+    await expectPeerSees(peer, "the camera");
+    expect(await videoFormats(alice, "outbound-rtp")).toEqual([`video/${format}`]);
+    // Closed and opened again: received anew.
+    peer.send("unwatch");
+    await alice.waitForTimeout(1_500);
+    peer.send("watch 1");
+    await expectPeerSees(peer, "the camera again");
+    // The camera goes off: the view waits.
+    await alice.locator(".voice-widget button[aria-label='Camera']").click();
+    await until("the view waits", async () => (await peer.report()).pictures.state === "Waiting");
+
+    const heard = await expectPeerHears(peer, 1, WEB_HZ);
+    expectPeerClean(await peer.report(), heard.now_ms);
+    expect(keys.errors).toEqual([]);
+    expect((await peer.quit()).code).toBe(0);
+  });
+
+/** The colour of the tile that shows the camera of `user`: our peer's camera
+ *  is all red, then all blue, each for half a second. */
+const tileColour = (page: Page, user: number) =>
+  page.evaluate((user) => {
+    const video = document.querySelector<HTMLVideoElement>(`.video-cell[data-user-id='${user}'] video`);
+    if (!video?.videoWidth) return "none";
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(video, 0, 0, 1, 1);
+    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+    if (r > 180 && g < 80 && b < 80) return "red";
+    return b > 180 && r < 80 && g < 80 ? "blue" : `${r},${g},${b}`;
+  }, user);
+
+for (const format of ["vp8", "vp9"])
+  test(`the web client shows our client's camera (${format})`, async ({ server, alice }) => {
+    const keys = watchKeyErrors(alice);
+    await setPrefs(alice, PLAIN_MIC);
+    await joinVoice(alice);
+    const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
+    await peer.next("ready");
+    peer.send(`format ${format}`);
+    peer.send("join");
+    await peer.secured();
+    await expectWebHears(alice, OURS_HZ);
+
+    // Off and on again: a new track each time.
+    for (const time of ["first", "second"]) {
+      peer.send("camera on");
+      await watchCamera(alice, 2);
+      for (const colour of ["red", "blue"])
+        await expect
+          .poll(() => tileColour(alice, 2), {
+            timeout: 30_000,
+            intervals: [100],
+            message: `the web client never saw ${colour} the ${time} time`,
+          })
+          .toBe(colour);
+      expect(await videoFormats(alice, "inbound-rtp")).toContain(`video/${format}`);
+      peer.send("camera off");
+      await expect(alice.locator(".video-cell[data-user-id='2'] video")).toHaveCount(0, { timeout: 15_000 });
+    }
+
+    const heard = await expectPeerHears(peer, 1, WEB_HZ);
+    expectPeerClean(await peer.report(), heard.now_ms);
+    expect(keys.errors).toEqual([]);
+    expect((await peer.quit()).code).toBe(0);
+  });
 
 /** SHA-256 of the server's leaf certificate, colon hex (the peer's --pin). */
 function leafPin(port: number): Promise<string> {

@@ -101,6 +101,19 @@ impl PinSet {
         self.position(key).is_some_and(|i| self.unacknowledged[i])
     }
 
+    /// The trusted keys with whether the user confirmed each, oldest first.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = (IdentityPublicKey, bool)> {
+        self.keys
+            .iter()
+            .zip(&self.unacknowledged)
+            .filter_map(|(key, unack)| Some((IdentityPublicKey::from_base64(key).ok()?, !unack)))
+    }
+
+    /// How many keys are trusted.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
     fn position(&self, key: &IdentityPublicKey) -> Option<usize> {
         let text = key.to_base64();
         self.keys.iter().position(|k| *k == text)
@@ -180,6 +193,10 @@ mod tests {
         assert!(set.contains(&keys[0]), "an old key is never evicted");
         set.acknowledge(&keys[1]);
         assert!(!set.is_unacknowledged(&keys[1]));
+        let listed: Vec<_> = set.keys().map(|(k, ok)| (k.to_base64(), ok)).collect();
+        let expected: Vec<_> = (0..5).map(|i| (keys[i].to_base64(), i < 2)).collect();
+        assert_eq!(listed, expected, "oldest first, two confirmed");
+        assert_eq!(set.len(), 5);
         set.remove(&keys[2]);
         assert!(!set.contains(&keys[2]));
         assert_eq!(PinSet::decode(&set.encode()), Some(set.clone()));

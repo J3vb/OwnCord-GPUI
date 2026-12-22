@@ -30,7 +30,6 @@ pub use gpui_kit::base::Root;
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
-        ArrowDown,
         Hash,
         ExternalLink,
         Volume2,
@@ -39,6 +38,8 @@ gpui_kit::assets::icon_assets!(
         MessageSquare,
         ShieldCheck,
         X,
+        PictureInPicture2,
+        ExternalLink,
         Server,
         WifiOff,
         Wifi,
@@ -49,9 +50,13 @@ gpui_kit::assets::icon_assets!(
         Video,
         Monitor,
         Music,
-        PhoneOff,
         Phone,
+        PhoneOff,
+        PhoneIncoming,
+        Moon,
         ArrowRight,
+        ArrowUp,
+        ArrowDown,
         Shield,
         Image,
         ImageOff,
@@ -100,11 +105,17 @@ gpui_kit::assets::icon_assets!(
         Funnel,
         ZoomIn,
         ZoomOut,
+        LayoutGrid,
+        Maximize,
+        Minimize,
+        EyeOff,
+        CameraOff,
         TriangleAlert,
         CircleCheck,
         CircleX,
         CircleDashed,
         ShieldAlert,
+        ShieldQuestionMark,
         LogIn,
         Square,
         CheckCheck,
@@ -216,6 +227,10 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_danger_hover = c.danger_fill_hover;
     k.button_danger_active = c.danger_fill_hover;
     k.button_danger_foreground = c.on_fill;
+    k.button_success = c.call_fill();
+    k.button_success_hover = c.call_fill_hover();
+    k.button_success_active = c.call_fill_hover();
+    k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
     k.switch = c.bg_active;
     k.switch_thumb = c.on_fill;
@@ -383,6 +398,24 @@ impl TextField {
                 InputEvent::Change => f(this, FieldEvent::Changed, w, cx),
                 InputEvent::PressEnter { shift: false, .. } => f(this, FieldEvent::Submit, w, cx),
                 _ => {}
+            },
+        )
+    }
+
+    /// Calls `f` when the field loses the focus.
+    pub fn on_blur<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &InputEvent, w, cx| {
+                if matches!(ev, InputEvent::Blur) {
+                    f(this, w, cx);
+                }
             },
         )
     }
@@ -858,6 +891,8 @@ pub enum ButtonKind {
     Secondary,
     /// Destructive.
     Danger,
+    /// Picking up a call.
+    Success,
     /// No fill until hovered (icon buttons).
     Ghost,
 }
@@ -922,6 +957,7 @@ impl Button {
             ButtonKind::Primary => b.primary(),
             ButtonKind::Secondary => b.secondary(),
             ButtonKind::Danger => b.danger(),
+            ButtonKind::Success => b.success(),
             ButtonKind::Ghost => b.ghost(),
         };
         Self { inner }
@@ -966,6 +1002,13 @@ impl Button {
     #[must_use]
     pub fn small(mut self) -> Self {
         self.inner = self.inner.small();
+        self
+    }
+
+    /// The smallest size (the arrow on a larger button).
+    #[must_use]
+    pub fn tiny(mut self) -> Self {
+        self.inner = self.inner.xsmall();
         self
     }
 
@@ -1019,6 +1062,8 @@ pub struct MenuItem {
     key: Option<MenuKey>,
     /// A radio entry: whether it is the one picked.
     picked: Option<bool>,
+    /// A choice of its own: whether it is on.
+    checked: Option<bool>,
     detail: Option<SharedString>,
     danger: bool,
     disabled: bool,
@@ -1064,6 +1109,7 @@ impl MenuItem {
             icon: None,
             key: None,
             picked: None,
+            checked: None,
             detail: None,
             danger: false,
             disabled: false,
@@ -1080,6 +1126,18 @@ impl MenuItem {
     pub fn danger(mut self) -> Self {
         self.danger = true;
         self
+    }
+
+    /// Shows whether the entry's choice, which stands on its own, is on.
+    #[must_use]
+    pub fn checked(mut self, on: bool) -> Self {
+        self.checked = Some(on);
+        self
+    }
+
+    /// Whether the entry's choice is on; `None` for one that is no choice.
+    pub fn is_checked(&self) -> Option<bool> {
+        self.checked
     }
 
     /// Draws `icon` before the label.
@@ -1317,6 +1375,9 @@ fn fill_menu(
                 if item.danger {
                     entry = entry.danger();
                 }
+                if let Some(on) = item.checked {
+                    entry = entry.checked(on);
+                }
                 let f = Rc::clone(f);
                 menu.item(
                     entry
@@ -1401,6 +1462,39 @@ impl Button {
         self.inner
             .dropdown_menu(move |menu, window, cx| fill_menu(menu, &items(cx), window, cx))
             .on_open_change(move |open, _, _| on_open(*open))
+    }
+}
+
+/// Where a button's menu goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuSide {
+    /// Under the button, from its left edge.
+    Below,
+    /// Under it, to its right edge.
+    BelowEnd,
+    /// Above it (a button at the bottom of the window).
+    Above,
+}
+
+impl Button {
+    /// As [`Self::with_menu_from`], on `side`, telling `on_open` when the
+    /// menu opens and closes.
+    pub fn with_menu_at(
+        self,
+        side: MenuSide,
+        items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+        on_open: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let anchor = match side {
+            MenuSide::Below => gpui::Anchor::TopLeft,
+            MenuSide::BelowEnd => gpui::Anchor::TopRight,
+            MenuSide::Above => gpui::Anchor::BottomLeft,
+        };
+        self.inner
+            .dropdown_menu_with_anchor(anchor, move |menu, w, cx| {
+                fill_menu(menu, &items(cx), w, cx)
+            })
+            .on_open_change(move |open, w, cx| on_open(*open, w, cx))
     }
 }
 

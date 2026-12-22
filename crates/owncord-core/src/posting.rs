@@ -47,6 +47,12 @@ pub struct PostingFacts<'a> {
     pub now_ms: i64,
 }
 
+/// Whether the voice channel `c` has a text chat: its own setting, or else
+/// the server's.
+pub fn voice_chat_on(c: &ChannelRow, policies: &ServerPolicies) -> bool {
+    c.text_chat.unwrap_or(policies.voice_text_chat)
+}
+
 /// Why the viewer cannot post, or `None` when they may.
 pub fn posting_lock(f: PostingFacts<'_>) -> Option<PostingLock> {
     let can_send = f.channel.and_then(|c| c.can_send);
@@ -62,7 +68,7 @@ pub fn posting_lock(f: PostingFacts<'_>) -> Option<PostingLock> {
         return Some(PostingLock::NewMember { until_ms });
     }
     let c = f.channel?;
-    if c.kind == ChannelKind::Voice && !c.text_chat.unwrap_or(f.policies.voice_text_chat) {
+    if c.kind == ChannelKind::Voice && !voice_chat_on(c, f.policies) {
         return Some(PostingLock::VoiceChatOff);
     }
     (can_send == Some(false)).then_some(if c.kind == ChannelKind::Announcement {

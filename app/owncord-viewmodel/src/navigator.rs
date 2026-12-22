@@ -112,6 +112,10 @@ pub struct Navigator {
     visit: u64,
     /// The channel each session showed last, to come back to.
     last_main: HashMap<SessionId, ChannelId>,
+    /// The main pane shows a call without its chat.
+    chat_hidden: bool,
+    /// The channel each session's main pane left last.
+    before: HashMap<SessionId, ChannelId>,
     /// The tab the settings window showed last.
     last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
@@ -168,6 +172,8 @@ impl Default for Navigator {
             wish: None,
             visit: 0,
             last_main: HashMap::new(),
+            chat_hidden: false,
+            before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
             closing: Vec::new(),
@@ -281,10 +287,62 @@ impl Navigator {
         if self.open_dm == Some(channel) {
             self.open_dm = None;
         }
+        if let Route::Channel { session, channel } = self.main {
+            self.before.insert(session, channel);
+        }
         self.main = next;
+        self.chat_hidden = false;
         self.close_cover();
         self.main_at_bottom = false;
         true
+    }
+
+    /// The call the main pane shows moved to `channel`: the pane goes along,
+    /// and still knows where the user was before the call. Returns whether
+    /// anything changed.
+    pub fn move_call_view(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        let before = self.before.get(&session).copied();
+        let changed = self.open_channel(session, channel);
+        match before {
+            Some(before) => self.before.insert(session, before),
+            None => self.before.remove(&session),
+        };
+        changed
+    }
+
+    /// The call the main pane showed is over and has no chat: back to the
+    /// channel before it.
+    pub fn leave_call_view(&mut self) -> bool {
+        let Some(session) = self.session() else {
+            return false;
+        };
+        match self.before.get(&session).copied() {
+            Some(before) => self.open_channel(session, before),
+            None => {
+                self.last_main.remove(&session);
+                self.main = Route::Server { session };
+                self.close_cover();
+                true
+            }
+        }
+    }
+
+    /// The call in `channel` is over and it has no chat, while the main pane
+    /// shows another server: [`Self::open_server`] goes back to the channel
+    /// from before the call.
+    pub fn call_ended_elsewhere(&mut self, session: SessionId, channel: ChannelId) {
+        if self.last_main.get(&session) == Some(&channel) {
+            match self.before.get(&session).filter(|c| **c != channel) {
+                Some(before) => self.last_main.insert(session, *before),
+                None => self.last_main.remove(&session),
+            };
+        }
+    }
+
+    /// Whether the main pane shows a call without its chat: then nothing is
+    /// being read there. Returns whether that changed.
+    pub fn set_chat_hidden(&mut self, hidden: bool) -> bool {
+        std::mem::replace(&mut self.chat_hidden, hidden) != hidden
     }
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
@@ -311,6 +369,9 @@ impl Navigator {
             self.close_cover();
             self.main_at_bottom = true;
             changed = true;
+        }
+        if self.before.get(&session) == Some(&channel) {
+            self.before.remove(&session);
         }
         if let Some(t) = self.dm_tabs.get_mut(&session) {
             changed |= t.close(&[channel]);
@@ -428,6 +489,7 @@ impl Navigator {
             wish.after = wish.after.filter(|s| *s != session);
         }
         self.last_main.remove(&session);
+        self.before.remove(&session);
         self.closing.retain(|c| c.0 != session);
         let had = self
             .dm_tabs
@@ -728,13 +790,14 @@ impl Navigator {
         VisiblePanes {
             session_id: self.session(),
             visit: self.visit,
-            main_channel: self.main_channel(),
+            main_channel: self.main_channel().filter(|_| !self.chat_hidden),
             thread: self.thread_panel(),
             open_dm: self.open_dm,
             window_focused: self.window_focused,
             // The settings window covers the channel: nothing is being read.
             main_at_bottom: self.main_at_bottom
                 && self.main_channel().is_some()
+                && !self.chat_hidden
                 && self.settings.is_none(),
             dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some() && self.settings.is_none(),
             thread_at_bottom: self.thread_at_bottom
@@ -1056,5 +1119,25 @@ mod tests {
         n.session_ended(s(1));
         n.open_server(s(1));
         assert_eq!(n.dm_popup_size(), None, "an ended session's size is gone");
+    }
+
+    /// A call without a chat that ends while another server shows leaves
+    /// nothing to come back to.
+    #[test]
+    fn a_server_opens_where_the_user_was_before_a_call_that_ended() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(1));
+        n.open_channel(s(1), c(10));
+        n.open_server(s(2));
+        n.call_ended_elsewhere(s(1), c(10));
+        n.open_server(s(1));
+        assert_eq!(n.main_channel(), Some(c(1)));
+
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(10));
+        n.open_server(s(2));
+        n.call_ended_elsewhere(s(1), c(10));
+        n.open_server(s(1));
+        assert_eq!(n.main_channel(), None);
     }
 }

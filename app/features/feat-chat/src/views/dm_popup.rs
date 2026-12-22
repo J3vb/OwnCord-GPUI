@@ -344,6 +344,13 @@ impl DirectDock {
                         .border_b_1()
                         .border_color(c.border)
                         .child(div().flex_1().min_w_0().flex().children(heading))
+                        .child(super::call_panel::call_header_button(
+                            "dm-popup-call",
+                            &self.models,
+                            &self.chat,
+                            (open.session, open.channel),
+                            cx,
+                        ))
                         .child(
                             div().debug_selector(|| "dm-popup-main".into()).child(
                                 Button::icon(
@@ -377,6 +384,7 @@ impl DirectDock {
                             ),
                         ),
                 )
+                .child(self.call.clone())
                 .child(
                     div()
                         .debug_selector(|| "dm-popup-messages".into())
@@ -384,6 +392,7 @@ impl DirectDock {
                         .min_h_0()
                         .child(open.pane.clone()),
                 )
+                .child(self.waiting_notice.clone())
                 .child(self.typing.clone())
                 .child(
                     div()

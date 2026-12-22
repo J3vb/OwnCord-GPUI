@@ -9,8 +9,8 @@
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
-    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
-    WsErrorCode,
+    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId,
+    VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::shown;
@@ -178,5 +178,52 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     ] {
         let want = want.map(|(kind, text)| (kind, text.to_owned()));
         assert_eq!(said(&notice, &models, cx), want, "{notice:?}");
+    }
+}
+
+/// A key not seen before is said with the username, not the nickname.
+#[gpui::test]
+fn a_new_key_names_the_person_by_their_username(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let notice = |user| VoiceNotice::PeerKeyChanged {
+        session: session(1),
+        user: UserId::new(user).unwrap(),
+    };
+    let username = cx.update(|cx| {
+        let user = UserId::new(2).unwrap();
+        models.read(cx).username(session(1), user, cx).unwrap()
+    });
+    let (kind, text) = said(&notice(2), &models, cx).unwrap();
+    assert_eq!(kind, ToastKind::Warning);
+    assert!(text.starts_with(&format!("{username} is using a key")));
+    let (_, text) = said(&notice(999), &models, cx).unwrap();
+    assert!(!text.contains("{name}"), "{text}");
+}
+
+#[gpui::test]
+fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let refused = |code| VoiceNotice::CameraRefused {
+        session: session(1),
+        channel: channel(LOUNGE),
+        code,
+    };
+    for (notice, text) in [
+        (
+            VoiceNotice::Camera(CameraProblem::Stopped),
+            "The camera was unplugged or stopped",
+        ),
+        (
+            VoiceNotice::Camera(CameraProblem::NotAllowed),
+            "You may not show your camera in this channel",
+        ),
+        (
+            refused(Some(WsErrorCode::VideoLimit)),
+            "This channel has reached its video limit",
+        ),
+        (refused(None), "The server did not turn your camera on"),
+    ] {
+        let got = said(&notice, &models, cx);
+        assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
     }
 }

@@ -16,14 +16,18 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, HighlightStyle, InteractiveElement as _, InteractiveText,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, UnderlineStyle, Window, div, px,
+    StyledText, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{RowLook, under_dividers};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::parse_rfc3339;
+use owncord_viewmodel::call_minutes;
+
+/// The height of a call's row, live or ended: with its button or without, so
+/// the chat does not move when the call ends.
+const CALL_ROW_HEIGHT: f32 = 32.;
 
 /// What a kind row says: its icon and its sentence, and the parts of a pin
 /// row's sentence that show the pinned message ("a message") and open the
@@ -159,7 +163,7 @@ pub(crate) fn call_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
     let call = row.call.as_deref()?;
     let was_in = |me: UserId| me == row.author || call.participants.contains(&me);
     let name = who.author.to_owned();
-    let Some(ended) = &call.ended_at else {
+    let Some(minutes) = call_minutes(call) else {
         return Some(KindLine {
             icon: IconName::Phone,
             text: Text::new(Key::CallRowLive).arg("name", name).resolve(),
@@ -170,14 +174,11 @@ pub(crate) fn call_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
         });
     };
     let missed = !who.me.is_some_and(was_in);
-    let seconds = parse_rfc3339(ended)
-        .zip(parse_rfc3339(&call.started_at))
-        .map_or(0, |(end, start)| end.saturating_sub(start));
-    let key = match (seconds / 60, missed) {
-        (..1, false) => Key::CallRowSeconds,
+    let key = match (minutes, missed) {
+        (0, false) => Key::CallRowSeconds,
         (1, false) => Key::CallRowMinute,
         (_, false) => Key::CallRowMinutes,
-        (..1, true) => Key::CallRowMissedSeconds,
+        (0, true) => Key::CallRowMissedSeconds,
         (1, true) => Key::CallRowMissedMinute,
         (_, true) => Key::CallRowMissedMinutes,
     };
@@ -189,7 +190,7 @@ pub(crate) fn call_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
         },
         text: Text::new(key)
             .arg("name", name)
-            .arg("count", (seconds / 60).to_string())
+            .arg("count", minutes.to_string())
             .resolve(),
         message_link: None,
         pins_link: None,
@@ -405,6 +406,7 @@ pub(crate) fn kind_row(
             .text_color(lead)
             .into_any_element(),
     };
+    let is_call = matches!(line.look, Look::Green | Look::Missed);
     let row = div()
         .id(ElementId::NamedInteger("kind-row".into(), ix as u64))
         .debug_selector(move || format!("kind-row-{ix}"))
@@ -416,6 +418,7 @@ pub(crate) fn kind_row(
         .flex()
         .items_center()
         .gap(t.space.s3)
+        .when(is_call, |r| r.min_h(px(CALL_ROW_HEIGHT)))
         .text_color(c.text_muted)
         .child(div().flex_none().child(lead))
         .child(
@@ -582,13 +585,13 @@ mod tests {
 
     #[test]
     fn a_call_row_says_how_long_it_lasted_or_that_it_was_missed() {
-        use owncord_client::types::CallRow;
+        use owncord_client::types::{CallLog, Timestamp};
         use std::sync::Arc;
         let call = |ended: Option<&str>, participants: &[i64]| {
             let mut r = row(ChatMessageKind::Call, 2, GroupEvent::default());
-            r.call = Some(Arc::new(CallRow {
-                started_at: Arc::from("2026-12-22T10:00:00Z"),
-                ended_at: ended.map(Arc::from),
+            r.call = Some(Arc::new(CallLog {
+                started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+                ended_at: ended.map(|e| Timestamp(e.into())),
                 participants: participants.iter().map(|n| u(*n)).collect(),
             }));
             r

@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use owncord_proto::payloads::{ChannelKind, MessageKind, ReactionAction};
+use owncord_proto::payloads::{ChannelKind, MessageKind, ReactionAction, VoiceStateRow};
 use owncord_proto::{ChannelId, ChatMessageKind, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -69,6 +69,83 @@ impl std::fmt::Debug for MessageAction {
             Self::Pin { pinned } => f.debug_struct("Pin").field("pinned", pinned).finish(),
             Self::MarkUnread => f.write_str("MarkUnread"),
         }
+    }
+}
+
+/// What the user does about a DM call, or to somebody in a voice channel.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CallAction {
+    /// Ring the others of the DM the user is in the voice channel of. Held
+    /// back while the server would refuse it as too soon.
+    Ring {
+        /// The DM.
+        channel: ChannelId,
+    },
+    /// Do not pick up; the callers and the user's other devices are told.
+    Decline {
+        /// The DM.
+        channel: ChannelId,
+    },
+    /// Stop the ring here: the user picked up (the join is the voice
+    /// orchestrator's).
+    Answered {
+        /// The DM.
+        channel: ChannelId,
+    },
+    /// Mute somebody for everyone, or lift it.
+    Mute {
+        /// Where the user sees them.
+        channel: ChannelId,
+        /// Whom.
+        user: UserId,
+        /// Mute or lift.
+        muted: bool,
+    },
+    /// Deafen somebody (which mutes them too), or lift it.
+    Deafen {
+        /// Where the user sees them.
+        channel: ChannelId,
+        /// Whom.
+        user: UserId,
+        /// Deafen or lift.
+        deafened: bool,
+    },
+    /// Move somebody to another voice channel.
+    Move {
+        /// Whom.
+        user: UserId,
+        /// Where to.
+        to: ChannelId,
+    },
+    /// Take somebody out of voice.
+    Disconnect {
+        /// Whom.
+        user: UserId,
+    },
+    /// Set the status line of the voice channel the user is in; empty
+    /// clears it.
+    Status {
+        /// The voice channel.
+        channel: ChannelId,
+        /// The text, at most
+        /// [`owncord_proto::payloads::MAX_VOICE_STATUS_CHARS`] characters.
+        status: String,
+    },
+}
+
+impl std::fmt::Debug for CallAction {
+    /// Never the status text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ring { .. } => "Ring",
+            Self::Decline { .. } => "Decline",
+            Self::Answered { .. } => "Answered",
+            Self::Mute { .. } => "Mute",
+            Self::Deafen { .. } => "Deafen",
+            Self::Move { .. } => "Move",
+            Self::Disconnect { .. } => "Disconnect",
+            Self::Status { .. } => "Status",
+        })
     }
 }
 
@@ -189,6 +266,11 @@ pub(crate) enum Waits {
     Reply,
     /// A thread delete: answered by `thread_deleted`.
     ThreadDelete(ChannelId),
+    /// A `call_ring`: only a refusal is answered.
+    Ring(ChannelId),
+    /// A voice moderation command or a channel status: answered by the
+    /// broadcast that shows it.
+    Call(CallAction),
 }
 
 #[derive(Debug)]
@@ -331,6 +413,47 @@ impl PendingActions {
         self.finish_all(ActionOutcome::Done, |w| *w == Waits::ThreadDelete(id));
     }
 
+    /// A `voice_state` of `row.user_id` arrived: the mute, deafen or move it
+    /// shows is done.
+    pub(crate) fn voice_state_shown(&mut self, row: &VoiceStateRow) {
+        self.finish_all(ActionOutcome::Done, |w| match w {
+            Waits::Call(CallAction::Mute { user, muted, .. }) => {
+                *user == row.user_id && *muted == row.server_muted
+            }
+            Waits::Call(CallAction::Deafen { user, deafened, .. }) => {
+                *user == row.user_id && *deafened == row.server_deafened
+            }
+            // Not when they leave the old channel: somebody who is
+            // reconnecting is taken out, and then the move is refused.
+            Waits::Call(CallAction::Move { user, to }) => {
+                *user == row.user_id && *to == row.channel_id
+            }
+            _ => false,
+        });
+    }
+
+    /// `user` left a voice channel: a disconnect of them is done.
+    pub(crate) fn voice_left(&mut self, user: UserId) {
+        self.finish_all(
+            ActionOutcome::Done,
+            |w| matches!(w, Waits::Call(CallAction::Disconnect { user: u }) if *u == user),
+        );
+    }
+
+    /// A `voice_channel_session` of `channel` arrived, with a status line
+    /// this user set (`mine`) or without one (`None`). It answers the
+    /// oldest change that fits; the server cleans the text, so that is not
+    /// matched.
+    pub(crate) fn voice_status_shown(&mut self, channel: ChannelId, mine: Option<bool>) {
+        self.finish_oldest(ActionOutcome::Done, |w| match w {
+            Waits::Call(CallAction::Status { channel: c, status }) => {
+                *c == channel
+                    && mine.map_or(status.trim().is_empty(), |m| m && !status.trim().is_empty())
+            }
+            _ => false,
+        });
+    }
+
     /// A reaction change of `message` with `emoji` is still waiting.
     pub(crate) fn reacting(&self, message: MessageId, emoji: &str) -> bool {
         self.by_request.values().any(|p| {
@@ -362,7 +485,11 @@ impl PendingActions {
         let mut out = Vec::new();
         for r in late {
             if let Some(p) = self.by_request.remove(&r) {
-                let _ = p.reply.send(ActionOutcome::Unconfirmed);
+                // Only a refusal answers a ring.
+                let _ = p.reply.send(match p.waits {
+                    Waits::Ring(_) => ActionOutcome::Done,
+                    _ => ActionOutcome::Unconfirmed,
+                });
                 out.push(p.waits);
             }
         }
@@ -467,6 +594,34 @@ mod tests {
         assert_eq!(rx4.try_recv(), Ok(ActionOutcome::Done));
         assert!(rx5.try_recv().is_err());
         assert_eq!(p.refused(rid(5), None), Some(Waits::Edit(mid(5))));
+    }
+
+    /// Edge case: two status changes in flight, and somebody else's between.
+    #[test]
+    fn a_status_line_answers_only_the_change_it_shows() {
+        let mut p = PendingActions::default();
+        let (now, room) = (Instant::now(), ChannelId::new(1).unwrap());
+        let status = |text: &str| {
+            Waits::Call(CallAction::Status {
+                channel: room,
+                status: text.into(),
+            })
+        };
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        let (tx3, mut rx3) = oneshot::channel();
+        p.add(rid(1), status("raid"), now, tx1);
+        p.add(rid(2), status("break"), now, tx2);
+        p.add(rid(3), status(" "), now, tx3);
+        p.voice_status_shown(room, Some(false));
+        assert!(rx1.try_recv().is_err(), "somebody else's");
+        p.voice_status_shown(room, Some(true));
+        assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Done));
+        assert!(rx2.try_recv().is_err());
+        assert_eq!(p.refused(rid(2), None), Some(status("break")));
+        assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Refused(None)));
+        p.voice_status_shown(room, None);
+        assert_eq!(rx3.try_recv(), Ok(ActionOutcome::Done));
     }
 
     fn row(author: i64, kind: &str) -> MessageRow {

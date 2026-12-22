@@ -53,6 +53,12 @@ fi
 if ! pkg-config --exists alsa 2>/dev/null; then
   sudo apt-get install -y -qq libasound2-dev
 fi
+# owncord-platform opens cameras through GStreamer (D-282): the headers to
+# build, and the plugins its tests run.
+if ! pkg-config --exists gstreamer-app-1.0 gstreamer-video-1.0 2>/dev/null; then
+  sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+fi
 "$CXX_BIN" --version | head -1
 
 # The archive is kept and checked against the pinned digest on every run;

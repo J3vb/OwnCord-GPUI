@@ -16,6 +16,7 @@ use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
 use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
+use owncord_voice::camera::SystemCameras;
 use owncord_voice::{LiveKitEngine, SessionServers};
 
 /// The client's [`ServerMap`] as the engine reads it.
@@ -51,6 +52,7 @@ pub fn start_client(
         &runtime,
         Arc::new(EngineServers(Arc::clone(&servers))),
         SystemAudio::new(),
+        Arc::new(SystemCameras::default()),
     );
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
 }

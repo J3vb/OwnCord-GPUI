@@ -7,7 +7,10 @@
 //! ```
 //!
 //! The password comes from `OWNCORD_INTEROP_PASSWORD`. Commands on stdin:
-//! `join`, `leave`, `report`, `quit`. A plain `http` server must be on this
+//! `join`, `leave`, `watch USER` (that user's camera, drawn as a tile of
+//! 320x180), `unwatch`, `camera on` and `camera off` (one that shows red and
+//! blue in turn), `format NAME` (a value of `voice.video_format`), `report`,
+//! `quit`. A plain `http` server must be on this
 //! machine (the developer setting, NET-2); an `https` server needs `--pin`,
 //! the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
@@ -27,9 +30,10 @@
 )]
 
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
     ServerMap, SignInApi, SignInStep, sign_in,
@@ -37,6 +41,7 @@ use owncord_client::{
 use owncord_core::ConnectionState;
 use owncord_interop_tests::audio::SyntheticAudio;
 use owncord_interop_tests::observe::{Observed, observe};
+use owncord_interop_tests::pictures::Watched;
 use owncord_interop_tests::servers::{EngineServers, MemoryBackend};
 use owncord_platform::Keychain;
 use owncord_proto::{ChannelId, SessionId, UserId};
@@ -45,7 +50,8 @@ use owncord_transport::{
     register_livekit_clients,
 };
 use owncord_voice::LiveKitEngine;
-use owncord_voice_api::CallOwnership;
+use owncord_voice::camera::fake::FakeCameras;
+use owncord_voice_api::{CallOwnership, VideoViews};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -164,6 +170,8 @@ struct Peer {
     channel: ChannelId,
     audio: Arc<SyntheticAudio>,
     observed: Observed,
+    views: VideoViews,
+    watched: Mutex<Option<Watched>>,
     expect_hz: f64,
     user: String,
 }
@@ -187,6 +195,17 @@ impl Peer {
                 }
             }
         }
+    }
+
+    /// Watches the camera of `user`, or nothing.
+    fn watch(&self, user: Option<UserId>) {
+        let watched = user.map(|user| Watched::camera(&self.views, self.session, user));
+        *self.watched() = watched;
+        emit("watching", json!({ "user": user.map(UserId::get) }));
+    }
+
+    fn watched(&self) -> std::sync::MutexGuard<'_, Option<Watched>> {
+        self.watched.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn report(&self) {
@@ -237,6 +256,7 @@ impl Peer {
                 "refused_tracks": notes.refused.values().sum::<u32>(),
                 "now_ms": self.audio.now_ms(),
                 "heard": heard,
+                "pictures": self.watched().as_ref().map(Watched::report),
             }),
         );
     }
@@ -302,7 +322,9 @@ async fn run() -> Result<(), String> {
         &rt,
         Arc::new(EngineServers(Arc::clone(&servers))),
         audio.clone(),
+        Arc::new(FakeCameras::default()),
     );
+    let views = engine.video();
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
         emit(kind, json!({ "text": text }));
     });
@@ -350,6 +372,8 @@ async fn run() -> Result<(), String> {
         channel,
         audio,
         observed,
+        views,
+        watched: Mutex::default(),
         expect_hz: args.expect_hz,
         user: args.user,
     };
@@ -362,9 +386,28 @@ async fn run() -> Result<(), String> {
                 emit("leave_requested", json!({}));
             }
             "report" => peer.report(),
+            "unwatch" => peer.watch(None),
+            "camera on" => handle.set_voice_camera(true),
+            "camera off" => handle.set_voice_camera(false),
             "quit" => break,
             "" => {}
-            other => emit("unknown_command", json!({ "command": other })),
+            other => {
+                if let Some(format) = other.strip_prefix("format ") {
+                    let format = SettingValue::Text(Arc::from(format));
+                    if handle
+                        .settings()
+                        .set(registry::VIDEO_FORMAT, format)
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                }
+                let user = other.strip_prefix("watch ");
+                match user.and_then(|u| UserId::new(u.parse().ok()?)) {
+                    Some(user) => peer.watch(Some(user)),
+                    None => emit("unknown_command", json!({ "command": other })),
+                }
+            }
         }
     }
     handle.leave_voice(session);

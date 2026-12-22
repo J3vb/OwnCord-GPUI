@@ -26,6 +26,7 @@ use crate::logging::Logs;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
 use crate::settings::ClientSettings;
 use crate::shell::AppShell;
+use feat_chat::CallCard;
 
 /// Called once the main window is open.
 pub type OnStarted = Box<dyn FnOnce(Started, &mut App)>;
@@ -146,10 +147,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
     let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
+    let card = crate::graphics::pick(&handle.settings(), &persistence);
     // The tray belongs to a real run, not to tests or measurements.
     let with_tray = serving.is_some();
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
+        cx.set_global(card);
         crate::appearance::follow(handle.settings(), cx);
         crate::notifications::follow(handle.settings(), cx);
         crate::platform::follow_settings(handle.settings(), cx);
@@ -213,6 +216,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             &models,
             cx,
         ));
+        watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
@@ -220,7 +224,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             models.downgrade(),
             logs.clone(),
         ));
+        let chat = Rc::new(ClientChat(
+            handle.clone(),
+            connect.clone(),
+            models.downgrade(),
+        ));
+        let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
+        watchers.push(crate::call_keys::start(
+            call_card.clone(),
+            models.clone(),
+            cx,
+        ));
         let notices: Rc<[gpui::AnyView]> = Rc::new([
+            call_card.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),
         ]);
@@ -235,9 +251,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             history.record(Event::Quit);
             history.flush(crate::logging::FLUSH);
         });
+        let (key_changes, key_calls) = crate::voice_keys::start(handle.clone(), &models, cx);
+        watchers.push(key_calls);
+        let mut tasks = vec![pump, key_changes, health];
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
+            // Other apps' key presses belong to a real run only.
+            tasks.push(crate::voice_keys::start_global(cx));
         }
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
@@ -247,11 +268,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let ([idle_poll, idle_voice], idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
-        keep_for_app_lifetime(
-            vec![pump, dispatch, idle_poll, idle_voice, health],
-            watchers,
-            cx,
-        );
+        tasks.extend([dispatch, idle_poll, idle_voice]);
+        keep_for_app_lifetime(tasks, watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
@@ -310,10 +328,12 @@ fn destinations(
     connect.show_kept_icons(cx);
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
+    let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
     feat_chat::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientChat(client.clone(), connect, models.downgrade())),
+        Rc::new(chat.clone()),
+        Some(crate::call::parts(models, client, chat, cx)),
         cx,
     );
     feat_settings::register(&mut registry, models.clone(), settings, cx);
@@ -353,7 +373,10 @@ fn publish_navigation(
     let m = models.read(cx);
     let (navigator, servers) = (m.navigator.clone(), m.servers.clone());
     let nav_client = client.clone();
+    let shown = models.downgrade();
     let publish = cx.observe(&navigator, move |n, cx| {
+        // A chat hidden beside a call is not being read.
+        shown.update(cx, |m, cx| m.refresh_chat_shown(cx)).ok();
         if let Some(panes) = n.update(cx, |n, _| n.take_publish()) {
             nav_client.navigate(panes);
         }
@@ -628,6 +651,11 @@ fn open_main_window(
             }
         };
         cx.update(|cx| MainWindow::opened(Some(window), cx));
+        window
+            .update(cx, |_, window, cx| {
+                crate::graphics::watch_first_frame(window, cx);
+            })
+            .ok();
         if let Some(f) = on_started {
             cx.update(|cx| f(Started { client, models }, cx));
         }

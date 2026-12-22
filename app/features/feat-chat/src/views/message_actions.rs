@@ -137,13 +137,14 @@ impl ServerShell {
             .find(|b| b.read(cx).composer.is_focused(window, cx))
     }
 
-    /// Whether an input method is composing in a message box or the edit
-    /// field.
+    /// Whether an input method is composing in a message box, the edit field
+    /// or a voice channel's status field.
     pub(super) fn composing(&self, cx: &App) -> bool {
         self.boxes(cx)
             .iter()
             .any(|b| b.read(cx).composer.is_composing(cx))
             || self.editing.as_ref().is_some_and(|e| e.composing(cx))
+            || self.rooms.composing(cx)
     }
 
     /// The reply being written in the main message box, if any.

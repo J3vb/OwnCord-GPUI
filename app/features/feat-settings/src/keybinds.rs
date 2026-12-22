@@ -70,6 +70,21 @@ pub const GROUPS: &[ShortcutGroup] = &[
         ],
     },
     ShortcutGroup {
+        title: Key::KeybindsCommunication,
+        rows: &[
+            Shortcut {
+                label: Key::KeybindsToggleCamera,
+                note: Some(Key::KeybindsInCallNote),
+                keys: Keys::Bound(&["call::ToggleCamera"]),
+            },
+            Shortcut {
+                label: Key::KeybindsFullScreen,
+                note: Some(Key::KeybindsFullScreenNote),
+                keys: Keys::First(&["call::ToggleFullScreen"]),
+            },
+        ],
+    },
+    ShortcutGroup {
         title: Key::KeybindsMessages,
         rows: &[Shortcut {
             label: Key::KeybindsEditLast,

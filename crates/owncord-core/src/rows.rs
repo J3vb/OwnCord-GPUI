@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Attachment, CallInfo, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
+    Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
     MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy,
     UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
@@ -15,6 +15,21 @@ use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
 };
 use owncord_text::RichText;
+
+/// What a voice channel is and lets the viewer do in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoiceRules {
+    /// The viewer may mute, deafen and disconnect people here (and move
+    /// those they outrank); `None` when the server did not say.
+    pub can_moderate: Option<bool>,
+    /// The viewer may move people out of here; `None` when the server did
+    /// not say.
+    pub can_move: Option<bool>,
+    /// Most people in it; 0 for no limit.
+    pub max_users: u32,
+    /// The server's AFK channel.
+    pub afk: bool,
+}
 
 /// A channel in the sidebar tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +79,8 @@ pub struct ChannelRow {
     pub nsfw_acknowledged: bool,
     /// The admin's default notification level for the channel.
     pub notification_default: NotificationLevel,
+    /// A voice channel's own part; the default on any other type.
+    pub voice: VoiceRules,
 }
 
 impl ChannelRow {
@@ -98,6 +115,12 @@ impl ChannelRow {
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
             notification_default: c.default_notification_level.unwrap_or_default(),
+            voice: VoiceRules {
+                can_moderate: c.can_moderate_voice,
+                can_move: c.can_move_voice,
+                max_users: c.voice_max_users,
+                afk: c.afk,
+            },
         }
     }
 
@@ -113,6 +136,8 @@ impl ChannelRow {
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
         next.can_react = next.can_react.or(self.can_react);
+        next.voice.can_moderate = next.voice.can_moderate.or(self.voice.can_moderate);
+        next.voice.can_move = next.voice.can_move.or(self.voice.can_move);
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
@@ -249,34 +274,12 @@ pub struct MessageRow {
     /// What a group DM row records (who was added, the new name, ...);
     /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
     pub group_event: Option<GroupEvent>,
-    /// The call a DM's call log row records.
-    pub call: Option<Arc<CallRow>>,
+    /// `Some` only on the `call` kind: a DM call log row.
+    pub call: Option<Arc<CallLog>>,
     /// The sticker of a sticker message; `content` is then only a fallback.
     pub sticker: Option<MessageSticker>,
     /// Delivery state.
     pub state: RowState,
-}
-
-/// The call a DM's call log row records.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallRow {
-    /// When it started (RFC 3339 text).
-    pub started_at: Arc<str>,
-    /// When the last person left; `None` while it is live.
-    pub ended_at: Option<Arc<str>>,
-    /// Who was in it at any point.
-    pub participants: Arc<[UserId]>,
-}
-
-impl CallRow {
-    /// The call as the server sent it.
-    pub fn from_wire(c: &CallInfo) -> Self {
-        Self {
-            started_at: Arc::from(c.started_at.0.as_str()),
-            ended_at: c.ended_at.as_ref().map(|t| Arc::from(t.0.as_str())),
-            participants: c.participants.as_slice().into(),
-        }
-    }
 }
 
 /// The server cuts a reply snippet to this many characters.
@@ -550,7 +553,7 @@ impl MessageRow {
             pinned: m.pinned,
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
-            call: m.call.as_ref().map(|c| Arc::new(CallRow::from_wire(c))),
+            call: m.call.clone().map(Arc::new),
             sticker: m.sticker.clone(),
             state: RowState::Delivered,
         }

@@ -25,8 +25,8 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, local_time, now_unix,
-    parse_rfc3339, plain_line,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, call_channel, local_time,
+    now_unix, parse_rfc3339, plain_line,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -360,19 +360,19 @@ fn kind_button(
     let m = ctx.models.read(cx);
     match offer {
         // Not while the viewer is in this call.
-        Offer::Join => m
-            .voice
-            .read(cx)
-            .joins_on_click(ctx.session, channel, true)
-            .then(|| {
-                let join = Rc::new(move |_: &mut Window, cx: &mut App| {
-                    shell
-                        .update(cx, |s, cx| s.click_voice_channel(channel, cx))
-                        .ok();
-                });
-                let label = Text::new(Key::CallRowJoin);
-                offer_button(ix, "call-join", offer, label, Some(join), cx)
-            }),
+        Offer::Join => {
+            let session = ctx.session;
+            if call_channel(m.voice.read(cx).status()) == Some((session, channel)) {
+                return None;
+            }
+            let join = Rc::new(move |_: &mut Window, cx: &mut App| {
+                shell
+                    .update(cx, |s, cx| s.join_dm_call(session, channel, cx))
+                    .ok();
+            });
+            let label = Text::new(Key::CallRowJoin);
+            Some(offer_button(ix, "call-join", offer, label, Some(join), cx))
+        }
         Offer::Wave => {
             let message = row.server_id()?;
             let may_send = m.tree.read(cx).channel(channel)?.can_send == Some(true);
@@ -1118,7 +1118,13 @@ fn channel_heading(
 }
 
 /// The main pane card.
-pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn main_pane(
+    shell: &mut ServerShell,
+    window: &mut Window,
+    cx: &mut Context<ServerShell>,
+) -> impl IntoElement + use<> {
+    let call = shell.call_view(window, cx);
+    let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
     let channel = shell
@@ -1139,6 +1145,12 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                     .map(|t| t.to_string().into()),
             )
         });
+    let call_button = (shell.models.read(cx).navigator.read(cx).session())
+        .zip(shell.open_channel())
+        .filter(|_| dm.is_some())
+        .map(|dm| {
+            super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
+        });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
@@ -1146,6 +1158,30 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
         .when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
+    let chat = div()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .children(call.is_none().then(|| shell.call_panel.clone()))
+        .child(messages)
+        .child(shell.waiting_notice.clone())
+        .child(shell.typing.clone())
+        .child(
+            div()
+                .debug_selector(|| "composer".into())
+                .relative()
+                .flex_none()
+                .px(t.space.s4)
+                .pb(t.space.s4)
+                .child(shell.message_box.clone())
+                .children(shell.posting.line(&shell.composer, cx))
+                .child(shell.tray.clone()),
+        );
+    let body = match call {
+        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        None => chat.flex_1().into_any_element(),
+    };
     div()
         .debug_selector(|| "main-pane".into())
         .relative()
@@ -1170,23 +1206,12 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                 .border_b_1()
                 .border_color(c.border)
                 .map(|d| match dm {
-                    Some(heading) => d.child(heading),
+                    Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
                     None => d.children(channel_heading(name, topic, kind, cx)),
-                }),
+                })
+                .children(call_button),
         )
-        .child(messages)
-        .child(shell.typing.clone())
-        .child(
-            div()
-                .debug_selector(|| "composer".into())
-                .relative()
-                .flex_none()
-                .px(t.space.s4)
-                .pb(t.space.s4)
-                .child(shell.message_box.clone())
-                .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.tray.clone()),
-        )
+        .child(body)
         .child(shell.tray.read(cx).zone())
 }
 

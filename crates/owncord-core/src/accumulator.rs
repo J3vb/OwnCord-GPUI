@@ -515,6 +515,10 @@ pub struct DeltaView {
     pub slow: BTreeMap<ChannelId, std::time::Instant>,
     /// The voice roster.
     pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
+    /// The DM call state.
+    pub calls: Arc<crate::calls::CallsView>,
+    /// The voice channel sessions.
+    pub voice_rooms: Vec<crate::voice_rooms::VoiceRoom>,
     /// The open DMs, most recent first.
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
@@ -672,6 +676,12 @@ impl DeltaView {
             }
             DeltaKind::VoiceRosterChanged { roster, .. } => {
                 self.voice = roster.to_vec();
+            }
+            DeltaKind::CallsChanged { calls } => {
+                self.calls = Arc::clone(calls);
+            }
+            DeltaKind::VoiceRoomsChanged { rooms } => {
+                self.voice_rooms = rooms.to_vec();
             }
             DeltaKind::DmsChanged { dms } => {
                 self.dms = dms.to_vec();

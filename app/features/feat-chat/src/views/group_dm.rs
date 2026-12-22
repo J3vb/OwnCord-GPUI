@@ -576,15 +576,6 @@ pub(crate) fn dm_menu_items(
     let Some(entry) = m.direct.read(cx).entry(session, channel) else {
         return Vec::new();
     };
-    let pins = m.sidebar_pins.read(cx);
-    let pin = pins.supported(session).then(|| {
-        let pinned = pins.is_pinned(session, channel);
-        let shell = shell.clone();
-        let words = if pinned { Key::DmUnpin } else { Key::DmPin };
-        MenuItem::new(Text::new(words), move |_, cx| {
-            drop(shell.update(cx, |s, cx| s.pin_dm(channel, !pinned, cx)));
-        })
-    });
     let source = shell.read_with(cx, |s, _| s.menu_source(session));
     let shared = source.map(|s| s.dm(channel, cx)).unwrap_or_default();
     let rest = if entry.row.is_group {
@@ -607,7 +598,7 @@ pub(crate) fn dm_menu_items(
             .danger(),
         ]
     };
-    pin.into_iter().chain(shared).chain(rest).collect()
+    shared.into_iter().chain(rest).collect()
 }
 
 impl super::direct::DirectDock {

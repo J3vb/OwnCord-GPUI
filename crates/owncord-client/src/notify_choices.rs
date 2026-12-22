@@ -235,15 +235,16 @@ impl NotifyChoices {
             .collect()
     }
 
-    /// When the next timed mute ends, on any server.
+    /// When the next timed mute ends, on any server; in the past for one
+    /// that ended and that [`Self::end_mutes`] did not drop yet.
     #[must_use]
-    pub fn next_end(&self, now: i64) -> Option<i64> {
+    pub fn next_end(&self) -> Option<i64> {
         let file = self.read();
         file.servers
             .values()
             .flat_map(|s| s.muted.values())
             .copied()
-            .filter(|until| *until > now)
+            .filter(|until| *until > 0)
             .min()
     }
 
@@ -459,17 +460,17 @@ mod tests {
                 until: Some(NOW + HOUR)
             })
         );
-        assert_eq!(c.next_end(NOW), Some(NOW + HOUR));
+        assert_eq!(c.next_end(), Some(NOW + HOUR));
         assert_eq!(c.mute(HOME, ch(7), NOW + HOUR), None, "without any timer");
         assert!(!c.end_mutes(NOW + HOUR - 1));
         assert!(c.end_mutes(NOW + HOUR));
         assert_eq!(c.mutes(HOME, NOW), [(ch(8), Mute { until: None })]);
-        assert_eq!(c.next_end(NOW), None);
+        assert_eq!(c.next_end(), None);
 
         c.set_mute(HOME, ch(7), Some(MUTE_LENGTHS[4]), NOW);
         let back = NOW - 100 * HOUR;
         assert!(c.end_mutes(back));
-        assert_eq!(c.next_end(back), Some(back + 24 * HOUR));
+        assert_eq!(c.next_end(), Some(back + 24 * HOUR));
         c.unmute(HOME, ch(7));
         c.unmute(HOME, ch(8));
         assert!(c.mutes(HOME, back).is_empty());

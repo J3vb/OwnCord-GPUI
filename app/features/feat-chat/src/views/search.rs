@@ -22,10 +22,11 @@ use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::{GroupKey, ViewModels};
+use owncord_viewmodel::ViewModels;
 
 use super::autocomplete::kind_label;
 use super::dm_bar::count_pill;
+use super::dm_data::Pill;
 use super::search_panel::SearchMode;
 use super::shell::ServerShell;
 
@@ -106,19 +107,21 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             let quiet = voice || unread == 0 || m.muted(session, id, cx).is_some();
             (!quiet, mentions)
         };
-        for group in tree.groups() {
-            let detail = match (&group.key, &group.name) {
-                (GroupKey::VoiceFallback, _) => Some(Text::new(Key::VoiceCategory).resolve()),
-                (_, name) => name.as_ref().map(|n| SharedString::from(n.to_string())),
-            };
+        for group in tree.sidebar(m.sidebar_pins.read(cx)).iter() {
             for c in &group.channels {
                 let Some(rank) = rank(&c.name, &query) else {
                     continue;
                 };
-                let (unread, mentions) = marks(c.id, c.kind == ChannelKind::Voice);
+                let voice = c.kind == ChannelKind::Voice;
+                // Its own category, for a pinned channel too.
+                let detail = match &c.category {
+                    Some(name) => Some(SharedString::from(name.to_string())),
+                    None => voice.then(|| Text::new(Key::VoiceCategory).resolve()),
+                };
+                let (unread, mentions) = marks(c.id, voice);
                 let item = JumpItem {
                     label: SharedString::from(c.name.to_string()),
-                    detail: detail.clone(),
+                    detail,
                     unread,
                     mentions,
                     target: JumpTarget::Channel(session, c.id, c.kind),
@@ -404,7 +407,7 @@ fn jump_row(
                 .child(UserText::new(d).0)
         }))
         .when(item.mentions > 0, |d| {
-            d.child(count_pill(item.mentions, true, cx))
+            d.child(count_pill(item.mentions, Pill::Mention, cx))
         })
         .when(item.unread && item.mentions == 0, |d| {
             d.child(

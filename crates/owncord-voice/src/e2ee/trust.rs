@@ -21,15 +21,18 @@ const PIN_WRITE_ATTEMPTS: usize = 3;
 pub(crate) struct Checked {
     pub trust: PeerTrust,
     pub safety_number: Option<Arc<str>>,
+    /// The key (base64) `safety_number` belongs to; set exactly when it is.
+    pub key: Option<Arc<str>>,
     /// Set only when keys may be exchanged with the peer.
     pub peer: Option<VerifiedPeer>,
 }
 
 impl Checked {
-    fn refused(trust: PeerTrust, safety_number: Option<Arc<str>>) -> Self {
+    fn refused(trust: PeerTrust) -> Self {
         Self {
             trust,
-            safety_number,
+            safety_number: None,
+            key: None,
             peer: None,
         }
     }
@@ -44,7 +47,7 @@ pub(crate) fn check(pins: &dyn PinBook, announce: &PeerAnnounce) -> Checked {
         .as_deref()
         .and_then(|text| IdentityPublicKey::from_base64(text).ok())
     else {
-        return Checked::refused(PeerTrust::Unverified, None);
+        return Checked::refused(PeerTrust::Unverified);
     };
     let verified = EphemeralPublic::from_base64(&announce.public_key)
         .and_then(|key| {
@@ -53,17 +56,19 @@ pub(crate) fn check(pins: &dyn PinBook, announce: &PeerAnnounce) -> Checked {
         })
         .ok();
     let Some(verified) = verified else {
-        return Checked::refused(PeerTrust::Unverified, None);
+        return Checked::refused(PeerTrust::Unverified);
     };
-    let safety = Some(Arc::from(identity.safety_number().as_str()));
-    match pin(pins, user, &identity) {
-        trust @ (PeerTrust::Verified | PeerTrust::FirstSight | PeerTrust::NewDevice) => Checked {
-            trust,
-            safety_number: safety,
-            peer: Some(verified),
-        },
-        PeerTrust::Blocked => Checked::refused(PeerTrust::Blocked, safety),
-        other => Checked::refused(other, None),
+    let trust = pin(pins, user, &identity);
+    let peer = match trust {
+        PeerTrust::Verified | PeerTrust::FirstSight | PeerTrust::NewDevice => Some(verified),
+        PeerTrust::Blocked => None,
+        other => return Checked::refused(other),
+    };
+    Checked {
+        trust,
+        safety_number: Some(Arc::from(identity.safety_number().as_str())),
+        key: Some(Arc::from(identity.to_base64())),
+        peer,
     }
 }
 

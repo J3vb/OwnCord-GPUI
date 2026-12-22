@@ -26,8 +26,8 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CallRow, CardOffer, ChannelRow, DmRow, Mentions, MessageKey, MessageRow, ReplyRef,
-    RowState, UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, Mentions, MessageKey, MessageRow, ReplyRef, RowState,
+    UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -289,7 +289,7 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
         row.attachments = list.as_slice().into();
     }
     if let Some(call) = &e.call {
-        row.call = Some(Arc::new(CallRow::from_wire(call)));
+        row.call = Some(Arc::new(call.clone()));
     }
 }
 
@@ -856,6 +856,11 @@ impl DomainState {
         self.dms.list()
     }
 
+    /// The open DM `channel`.
+    pub fn dm(&self, channel: ChannelId) -> Option<&Arc<DmRow>> {
+        self.dms.get(channel)
+    }
+
     /// Whether `channel` is an open DM.
     pub fn is_open_dm(&self, channel: ChannelId) -> bool {
         self.dms.contains(channel)
@@ -1120,6 +1125,19 @@ impl DomainState {
     }
 
     // ----- voice roster ---------------------------------------------------
+
+    /// The voice channel `user` is in, as the roster shows it.
+    pub fn voice_channel_of(&self, user: UserId) -> Option<ChannelId> {
+        self.voice.get(&user).map(|v| v.channel_id)
+    }
+
+    /// Who is in the voice channel `channel`.
+    pub fn voice_users_in(&self, channel: ChannelId) -> impl Iterator<Item = UserId> + '_ {
+        self.voice
+            .values()
+            .filter(move |v| v.channel_id == channel)
+            .map(|v| v.user_id)
+    }
 
     /// `voice_state`. Returns whether the roster changed (then the session
     /// sends [`DomainState::voice_roster_changed`]).
@@ -2215,7 +2233,7 @@ mod tests {
         let win = s.window(WindowKey(ChannelId::new(5).unwrap())).unwrap();
         let row = win.rows().next().unwrap();
         let call = row.call.as_ref().unwrap();
-        assert_eq!(call.ended_at.as_deref(), Some("b"));
+        assert_eq!(call.ended_at.as_ref().map(|t| t.0.as_str()), Some("b"));
         assert_eq!(call.participants.len(), 2);
         assert_eq!(row.edited_at, None);
     }
