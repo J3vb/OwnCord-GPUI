@@ -42,7 +42,7 @@ fn delivery(state: &RowState) -> Delivery {
     }
 }
 
-fn time_text(label: TimeLabel) -> SharedString {
+pub(crate) fn time_text(label: TimeLabel) -> SharedString {
     match label {
         TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
         TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),

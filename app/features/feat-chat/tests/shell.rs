@@ -9,15 +9,18 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SessionId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure,
+    SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -52,6 +55,12 @@ struct Sent(
     Cell<Option<owncord_client::types::ActionOutcome>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// Searches asked, in order.
+    RefCell<Vec<(SessionId, SearchRequest)>>,
+    /// The replies to come, one per search: how long it takes, and what.
+    RefCell<VecDeque<(Duration, Result<SearchPage, SearchFailure>)>>,
+    /// Jumps asked, in order.
+    RefCell<Vec<(SessionId, WindowKey, MessageId)>>,
     /// Retry and Delete presses on failed messages, in order.
     RefCell<Vec<(&'static str, ClientMessageId)>>,
 );
@@ -91,10 +100,10 @@ impl ChatActions for Chat {
         Ok(())
     }
     fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
-        self.0.17.borrow_mut().push(("retry", id));
+        self.0.20.borrow_mut().push(("retry", id));
     }
     fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
-        self.0.17.borrow_mut().push(("delete", id));
+        self.0.20.borrow_mut().push(("delete", id));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -204,6 +213,30 @@ impl ChatActions for Chat {
         _: feat_chat::DmDone,
         _: &mut App,
     ) {
+    }
+    fn search(
+        &self,
+        session: SessionId,
+        request: SearchRequest,
+        cx: &mut App,
+    ) -> gpui::Task<Result<SearchPage, SearchFailure>> {
+        self.0.17.borrow_mut().push((session, request));
+        let (wait, reply) = self
+            .0
+            .18
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(|| (Duration::ZERO, Ok(fixtures::search_page(Vec::new(), None))));
+        let executor = cx.background_executor().clone();
+        cx.background_executor().spawn(async move {
+            if !wait.is_zero() {
+                executor.timer(wait).await;
+            }
+            reply
+        })
+    }
+    fn jump_to_message(&self, session: SessionId, w: WindowKey, message: MessageId, _: &mut App) {
+        self.0.19.borrow_mut().push((session, w, message));
     }
 }
 
@@ -2947,6 +2980,453 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     );
 }
 
+fn msg(n: i64) -> MessageId {
+    MessageId::new(n).unwrap()
+}
+
+/// A hit of the sample people in a sample channel.
+fn hit(
+    message: i64,
+    channel: i64,
+    name: &str,
+    author: i64,
+    text: &str,
+) -> owncord_client::types::SearchHit {
+    fixtures::search_hit(message, channel, name, author, text)
+}
+
+/// The sample's three hits: two in `general` (one between them in `games`,
+/// which the panel groups after the first `general` hit).
+fn three_hits() -> SearchPage {
+    fixtures::search_page(
+        vec![
+            hit(100, 1, "general", 1, "The lobby link for tonight"),
+            hit(101, 2, "games", 2, "Who keeps closing the lobby?"),
+            hit(102, 1, "general", 3, "Lobby opens at 20:00"),
+        ],
+        None,
+    )
+}
+
+fn script(sent: &Rc<Sent>, wait_ms: u64, reply: Result<SearchPage, SearchFailure>) {
+    sent.18
+        .borrow_mut()
+        .push_back((Duration::from_millis(wait_ms), reply));
+}
+
+fn searches(sent: &Rc<Sent>) -> Vec<SearchRequest> {
+    sent.17.borrow().iter().map(|(_, r)| r.clone()).collect()
+}
+
+fn hit_ids(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<i64> {
+    vcx.read_entity(shell, |s, _| {
+        s.search_hit_ids().into_iter().map(MessageId::get).collect()
+    })
+}
+
+/// Ctrl+F, the words, Enter.
+fn search_for(vcx: &mut VisualTestContext, words: &str) {
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input(words);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+}
+
+/// The right side holds one panel: a search replaces the pins, and pins
+/// opened over the results replace the search.
+#[gpui::test]
+fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    click(&mut vcx, "toggle-pins");
+    bounds(&mut vcx, "pins-panel");
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-panel");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+
+    click(&mut vcx, "toggle-pins");
+    bounds(&mut vcx, "pins-panel");
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    assert!(!vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "members are back"
+    );
+}
+
+/// The member toggle over the results shows the member list at once: as an
+/// overlay in a medium window, and docked even when it was hidden before.
+#[gpui::test]
+fn the_member_toggle_replaces_the_results(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(1000.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-overlay");
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("search-overlay").is_none());
+    bounds(&mut vcx, "member-overlay");
+
+    vcx.simulate_resize(size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    if vcx.debug_bounds("member-list").is_some() {
+        click(&mut vcx, "toggle-members");
+    }
+    assert!(vcx.debug_bounds("member-list").is_none(), "hidden first");
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    bounds(&mut vcx, "member-list");
+}
+
+/// Ctrl+K over open results jumps; a click into the field keeps it so.
+#[gpui::test]
+fn a_click_keeps_the_jump_search_over_open_results(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("gen");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-results");
+    click(&mut vcx, "search");
+    bounds(&mut vcx, "jump-results");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "gen");
+}
+
+/// A click into the field keeps the words of a message search, while they
+/// are typed and while their results are open.
+#[gpui::test]
+fn a_click_into_a_message_search_keeps_its_words(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("lobby");
+    click(&mut vcx, "search");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "lobby");
+    vcx.simulate_keystrokes("enter escape");
+    vcx.run_until_parked();
+    click(&mut vcx, "search");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "lobby");
+    assert!(vcx.debug_bounds("jump-results").is_none());
+}
+
+/// UI-09 and UI-32: Ctrl+F searches messages instead of jumping, and the
+/// results open in the right panel (380 px, in place of the member list),
+/// grouped by channel, with a chip for the filter and the count.
+#[gpui::test]
+fn ctrl_f_searches_messages_into_a_grouped_panel(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("lobby from:fox");
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("jump-results").is_none(),
+        "message search lists no jump targets"
+    );
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+
+    let asked = searches(&sent);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].query, "lobby from:fox");
+    assert_eq!(asked[0].sort, SearchSort::Recent, "newest is the default");
+    assert_eq!(asked[0].channel, None, "the whole server is the default");
+    assert_eq!(sent.17.borrow()[0].0, session());
+
+    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
+    assert_eq!(bounds(&mut vcx, "search-panel").size.width, px(380.));
+    assert!(
+        vcx.debug_bounds("member-list").is_none(),
+        "it takes the list's place"
+    );
+    bounds(&mut vcx, "search-group-0");
+    bounds(&mut vcx, "search-group-1");
+    assert!(vcx.debug_bounds("search-group-2").is_none());
+    for name in ["search-hit-0", "search-hit-1", "search-hit-2"] {
+        bounds(&mut vcx, name);
+    }
+    bounds(&mut vcx, "search-chip-0");
+    bounds(&mut vcx, "search-count");
+    bounds(&mut vcx, "search-hit-selected");
+
+    // Escape leaves the field; the panel stays until its X.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "search-panel");
+    click(&mut vcx, "search-close");
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    bounds(&mut vcx, "member-list");
+
+    // Ctrl+K still jumps.
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("m");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-results");
+}
+
+/// A click and Enter open a hit: its channel opens and the window is asked
+/// to jump to the message. A hit in a thread opens the parent channel only.
+#[gpui::test]
+fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let mut thread = hit(103, 5, "Map vote", 4, "lobby rules");
+    thread.thread_parent_id = Some(ch(3));
+    let mut page = three_hits();
+    page.results.push(thread);
+    script(&sent, 0, Ok(page));
+    search_for(&mut vcx, "lobby");
+    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101, 103]);
+
+    // Click: the `games` hit is third in the list.
+    click(&mut vcx, "search-hit-2");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    assert_eq!(
+        sent.19.borrow().as_slice(),
+        [(session(), WindowKey(ch(2)), msg(101))]
+    );
+
+    // Keys: Ctrl+F brings the words back, Up and Down pick, Enter opens.
+    vcx.simulate_keystrokes("ctrl-f up up enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(0));
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+    assert_eq!(
+        sent.19.borrow().last().map(|j| (j.1, j.2)),
+        Some((WindowKey(ch(1)), msg(100)))
+    );
+
+    vcx.simulate_keystrokes("ctrl-f down down down enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(3));
+    assert_eq!(
+        open_channel(&shell, &mut vcx),
+        Some(ch(3)),
+        "the thread's parent"
+    );
+    assert_eq!(sent.19.borrow().len(), 2, "a thread hit does not jump");
+    assert_eq!(
+        searches(&sent).len(),
+        1,
+        "Enter on the same words does not search again"
+    );
+}
+
+/// Changing the sort or the scope asks again with the right request; a
+/// reply to the search it replaced never shows.
+#[gpui::test]
+fn sort_and_scope_rerun_and_a_stale_reply_is_dropped(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    // The first search is slow; the second answers at once.
+    script(
+        &sent,
+        100,
+        Ok(fixtures::search_page(
+            vec![hit(1, 1, "general", 1, "old lobby")],
+            None,
+        )),
+    );
+    script(
+        &sent,
+        0,
+        Ok(fixtures::search_page(
+            vec![hit(2, 1, "general", 1, "new lobby")],
+            None,
+        )),
+    );
+    script(
+        &sent,
+        0,
+        Ok(fixtures::search_page(
+            vec![hit(3, 1, "general", 1, "scoped lobby")],
+            None,
+        )),
+    );
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-spinner");
+    bounds(&mut vcx, "search-skeleton-0");
+    assert_eq!(hit_ids(&shell, &mut vcx), Vec::<i64>::new());
+
+    click(&mut vcx, "search-sort-best");
+    assert_eq!(hit_ids(&shell, &mut vcx), [2]);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    vcx.run_until_parked();
+    assert_eq!(
+        hit_ids(&shell, &mut vcx),
+        [2],
+        "the slow reply came too late"
+    );
+
+    click(&mut vcx, "search-scope-channel");
+    assert_eq!(hit_ids(&shell, &mut vcx), [3]);
+    let asked = searches(&sent);
+    assert_eq!(asked.len(), 3);
+    assert_eq!(
+        (asked[0].sort, asked[0].channel),
+        (SearchSort::Recent, None)
+    );
+    assert_eq!(
+        (asked[1].sort, asked[1].channel),
+        (SearchSort::Relevance, None)
+    );
+    assert_eq!(
+        (asked[2].sort, asked[2].channel),
+        (SearchSort::Relevance, Some(ch(1)))
+    );
+    assert!(asked.iter().all(|r| r.query == "lobby"));
+}
+
+/// 32S: a failure shows its state; the first has Retry, which asks again.
+#[gpui::test]
+fn a_failed_search_offers_retry(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Err(SearchFailure::Network));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-failed");
+    assert_eq!(hit_ids(&shell, &mut vcx), Vec::<i64>::new());
+    click(&mut vcx, "search-retry");
+    assert!(vcx.debug_bounds("search-failed").is_none());
+    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
+    assert_eq!(searches(&sent).len(), 2);
+    assert_eq!(searches(&sent)[0], searches(&sent)[1], "the same search");
+}
+
+/// 32S: no results, too many searches, an unfinished filter, too broad.
+#[gpui::test]
+fn the_other_states_read_as_designed(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(fixtures::search_page(Vec::new(), None)));
+    script(&sent, 0, Err(SearchFailure::RateLimited));
+    script(&sent, 0, Err(SearchFailure::BadQuery));
+    let many = (1..=i64::from(SEARCH_PAGE))
+        .map(|n| hit(n, 1, "general", 1, "lobby"))
+        .collect();
+    script(&sent, 0, Ok(fixtures::search_page(many, None)));
+
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-none");
+    click(&mut vcx, "search-sort-best");
+    bounds(&mut vcx, "search-rate-limited");
+    assert!(vcx.debug_bounds("search-retry").is_none());
+    click(&mut vcx, "search-sort-newest");
+    bounds(&mut vcx, "search-bad-filter");
+    click(&mut vcx, "search-sort-best");
+    bounds(&mut vcx, "search-too-broad");
+    assert!(vcx.debug_bounds("search-load-more").is_none());
+}
+
+/// Edge case: a page that fails after the first keeps the hits and offers
+/// Retry under them; Load more asks newest first, before the cursor.
+#[gpui::test]
+fn more_pages_load_and_a_failed_page_retries(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(
+        &sent,
+        0,
+        Ok(fixtures::search_page(
+            vec![hit(9, 1, "general", 1, "lobby")],
+            Some(9),
+        )),
+    );
+    script(&sent, 0, Err(SearchFailure::Network));
+    script(
+        &sent,
+        0,
+        Ok(fixtures::search_page(
+            vec![hit(8, 1, "general", 2, "lobby")],
+            None,
+        )),
+    );
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-load-more");
+    click(&mut vcx, "search-load-more");
+    bounds(&mut vcx, "search-more-failed");
+    assert_eq!(hit_ids(&shell, &mut vcx), [9], "the first page stays");
+    click(&mut vcx, "search-more-retry");
+    assert_eq!(hit_ids(&shell, &mut vcx), [9, 8]);
+    assert!(vcx.debug_bounds("search-load-more").is_none());
+    let asked = searches(&sent);
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[1], asked[2]);
+    assert_eq!(
+        (asked[1].sort, asked[1].before),
+        (SearchSort::Recent, Some(msg(9)))
+    );
+}
+
+/// Removing a filter chip takes it out of the field and searches again.
+#[gpui::test]
+fn removing_a_chip_edits_the_query_and_searches_again(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby from:fox has:link");
+    bounds(&mut vcx, "search-chip-1");
+    click(&mut vcx, "search-chip-remove-0");
+    let field = vcx.read_entity(&shell, |s, cx| s.search_text(cx));
+    assert_eq!(field, "lobby has:link");
+    assert_eq!(searches(&sent)[1].query, "lobby has:link");
+    assert!(vcx.debug_bounds("search-chip-1").is_none());
+}
+
+/// Below 1280 px the panel opens over the chat, as the member list does.
+#[gpui::test]
+fn the_panel_is_an_overlay_in_a_medium_window(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1000.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-overlay");
+    bounds(&mut vcx, "search-hit-0");
+}
+
+/// Closing the results (X) leaves message-search mode: the field jumps again.
+#[gpui::test]
+fn the_field_jumps_again_after_the_panel_closes(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-close");
+    click(&mut vcx, "search");
+    vcx.simulate_input("m");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-results");
+}
+
+/// Escape closes the panel when the focus is in it; in the field it only
+/// leaves the field. Below 1280 px (an overlay) Escape anywhere closes it.
+#[gpui::test]
+fn escape_closes_the_panel_from_inside_it(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("escape");
+    bounds(&mut vcx, "search-panel");
+    // A press on the panel's own surface gives it the focus.
+    let count = bounds(&mut vcx, "search-count");
+    vcx.simulate_click(count.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    bounds(&mut vcx, "member-list");
+}
+
+#[gpui::test]
+fn escape_closes_the_overlay_panel_anywhere(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1000.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("escape");
+    bounds(&mut vcx, "search-overlay");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-overlay").is_none());
+}
+
 /// A 1 x 1 PNG.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -3392,7 +3872,7 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     );
 
     click(&mut vcx, "send-retry-12");
-    assert_eq!(sent.17.borrow().as_slice(), [("retry", id(1))]);
+    assert_eq!(sent.20.borrow().as_slice(), [("retry", id(1))]);
     apply(
         &mut vcx,
         3,
@@ -3405,5 +3885,5 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
 
     assert!(vcx.debug_bounds("send-retry-13").is_none(), "too old");
     click(&mut vcx, "send-delete-13");
-    assert_eq!(sent.17.borrow().last(), Some(&("delete", id(2))));
+    assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
