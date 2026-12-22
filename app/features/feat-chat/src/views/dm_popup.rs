@@ -8,11 +8,11 @@ use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey, message_too_long};
+use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
-use owncord_viewmodel::{DraftKey, now_unix};
+use owncord_viewmodel::now_unix;
 
 use super::direct::DirectDock;
 use super::dm_data::{chat_line, dm_title};
@@ -51,19 +51,14 @@ impl DirectDock {
         // where no listener sees it any more.
         self.drag = None;
         self.live_size = None;
-        let Some(open) = self.popup.take() else {
-            return;
-        };
-        self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
-        let key = DraftKey {
-            session: open.session,
-            channel: open.channel,
-        };
-        let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
-        self.composer.set_value("", window, cx);
+        self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
+        if let Some(open) = self.popup.take() {
+            let shell = self.shell.clone();
+            cx.defer(move |cx| {
+                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.channel, cx)));
+            });
+        }
     }
 
     /// Tells the others the viewer types in the DM, when a change of the
@@ -151,12 +146,8 @@ impl DirectDock {
             _events: events,
             _media: media,
         });
-        let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
-        }
+        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
+        self.own_typing.put(&draft);
         self.composer.focus(window, cx);
     }
 
@@ -215,21 +206,7 @@ impl DirectDock {
 
     /// Sends the composer's text (Enter), as the main pane does.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer.is_composing(cx) {
-            self.composer.end_composition(window, cx);
-            return;
-        }
-        let Some(open) = self.popup.as_ref() else {
-            return;
-        };
-        let (session, channel) = (open.session, open.channel);
-        let typed = self.composer.value(cx);
-        let text = self.models.read(cx).with_emoji(session, &typed);
-        if text.trim().is_empty() || message_too_long(&text) {
-            return;
-        }
-        if self.chat.send_message(session, channel, text, cx).is_ok() {
-            self.composer.set_value("", window, cx);
+        if self.message_box.update(cx, |b, cx| b.send(window, cx)) {
             self.own_typing.put("");
         }
     }
@@ -358,6 +335,7 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
+                        .child(self.message_box.clone())
                         .child(self.composer.render_with(
                             "dm-composer".into(),
                             vec![super::reaction_picker::emoji_button(

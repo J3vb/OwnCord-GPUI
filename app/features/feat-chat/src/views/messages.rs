@@ -414,13 +414,7 @@ fn row(
         .is_some_and(|id| ctx.window.read(cx).highlight() == Some(id));
     let yellow = Theme::of(cx).colors.yellow;
     let accent = Theme::of(cx).colors.accent;
-    let replied_to = r.row.server_id().is_some_and(|id| {
-        ctx.shell.upgrade().is_some_and(|s| {
-            s.read(cx)
-                .replying()
-                .is_some_and(|reply| reply.message == id)
-        })
-    });
+    let replied_to = (ctx.shell.upgrade()).is_some_and(|s| s.read(cx).replies_to(&r.row, cx));
     let gates = ctx
         .shell
         .upgrade()
@@ -892,17 +886,12 @@ pub fn main_pane(
                 .flex_none()
                 .px(t.space.s4)
                 .pb(t.space.s4)
-                .children(super::message_actions::reply_bar(shell, cx))
+                .child(shell.message_box.clone())
                 .child(
                     shell
                         .composer
                         .render_with("composer".into(), emoji.into_iter().collect()),
-                )
-                .children(super::autocomplete::autocomplete_list(
-                    shell,
-                    window.scale_factor(),
-                    cx,
-                )),
+                ),
         )
 }
 

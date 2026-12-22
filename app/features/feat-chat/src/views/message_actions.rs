@@ -6,13 +6,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, ElementId, FontWeight, InteractiveElement as _,
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
-    ActionOutcome, Affordances, Byline, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId,
-    MessageRow, ReplyTo, SessionId, WindowKey, affordances, message_too_long,
+    ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
+    SessionId, WindowKey, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
@@ -21,12 +21,19 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
 
+use super::message_box::MessageBox;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
 
 /// How many quick reactions the hover bar shows (the newest picks, padded
 /// with the current client's fixed ones).
 pub(crate) const QUICK_REACTIONS: usize = 3;
+
+/// Where a conversation is shown: its message box and its list.
+pub(super) struct Shown {
+    pub(super) message_box: Entity<MessageBox>,
+    pub(super) list: Entity<MessageList>,
+}
 
 /// The reply being written (the bar above the composer).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,9 +74,7 @@ impl Editing {
 }
 
 impl ServerShell {
-    /// What the viewer may do with `row` in its own channel. A reply is
-    /// written in the main composer, so rows outside the main pane's
-    /// channel (a DM popup's) offer none.
+    /// What the viewer may do with `row` in its own channel.
     pub fn affordances_for(&self, row: &MessageRow, cx: &App) -> Affordances {
         let Some(open) = self.open.as_ref() else {
             return Affordances::default();
@@ -87,62 +92,97 @@ impl ServerShell {
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
         gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(open.session, row.channel);
-        // Replies and edits are written in the main pane.
-        let main = row.channel == open.channel;
-        gates.reply &= main;
-        gates.edit &= main;
-        gates.create_thread &= main && m.threads_enabled(open.session);
+        // A reply is written in the message box of the row's pane.
+        let shown = self.shown(row.channel, cx).is_some();
+        gates.reply &= shown;
+        gates.edit &= shown;
+        gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
         gates
     }
 
-    /// The reply being written, if any.
-    pub fn replying(&self) -> Option<&Replying> {
-        self.replying.as_ref()
+    /// The message box and list `channel` is shown with: the main pane's,
+    /// the thread panel's or the DM popup's.
+    pub(super) fn shown(&self, channel: ChannelId, cx: &App) -> Option<Shown> {
+        if let Some(open) = self.open.as_ref().filter(|o| o.channel == channel) {
+            return Some(Shown {
+                message_box: self.message_box.clone(),
+                list: open.list.clone(),
+            });
+        }
+        (self.thread_panel.read(cx).shown(channel)).or_else(|| self.dock.read(cx).shown(channel))
     }
 
-    /// Starts a reply to `row` (Reply): the bar shows above the composer,
-    /// which takes the focus.
-    pub fn start_reply(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(message) = row.server_id() else {
-            return;
+    /// Every message box.
+    fn boxes(&self, cx: &App) -> [Entity<MessageBox>; 3] {
+        [
+            self.message_box.clone(),
+            self.thread_panel.read(cx).message_box().clone(),
+            self.dock.read(cx).message_box().clone(),
+        ]
+    }
+
+    /// The message box the keyboard is in.
+    fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
+        self.boxes(cx)
+            .into_iter()
+            .find(|b| b.read(cx).composer.is_focused(window, cx))
+    }
+
+    /// Whether an input method is composing in a message box or the edit
+    /// field.
+    pub(super) fn composing(&self, cx: &App) -> bool {
+        self.boxes(cx)
+            .iter()
+            .any(|b| b.read(cx).composer.is_composing(cx))
+            || self.editing.as_ref().is_some_and(|e| e.composing(cx))
+    }
+
+    /// The reply being written in the main message box, if any.
+    pub fn replying(&self, cx: &App) -> Option<Replying> {
+        self.message_box.read(cx).replying().cloned()
+    }
+
+    /// Whether the reply being written is to `row`.
+    pub(super) fn replies_to(&self, row: &MessageRow, cx: &App) -> bool {
+        let Some(id) = row.server_id() else {
+            return false;
         };
-        let me = self
-            .session(cx)
-            .and_then(|s| self.models.read(cx).servers.read(cx).user(s));
-        let mentionable = row.byline == Byline::Member && Some(row.author) != me;
-        self.replying = Some(Replying {
-            message,
-            name: row.author_name.to_string().into(),
-            ping: mentionable,
-            mentionable,
-        });
-        self.composer.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Drops the reply (the bar's close button, Escape).
-    pub fn cancel_reply(&mut self, cx: &mut Context<Self>) {
-        if self.replying.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Turns the reply's mention of the author on or off. The composer
-    /// keeps the focus (G-421: a click on a part that takes none blurs it).
-    pub fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(r) = self.replying.as_mut().filter(|r| r.mentionable) {
-            r.ping = !r.ping;
-            cx.notify();
-        }
-        self.composer.focus(window, cx);
-    }
-
-    /// The reply target to send with, if any.
-    pub(crate) fn reply_target(&self) -> Option<ReplyTo> {
-        self.replying.as_ref().map(|r| ReplyTo {
-            id: r.message,
-            ping: r.ping,
+        self.shown(row.channel, cx).is_some_and(|p| {
+            let replying = p.message_box.read(cx).replying();
+            replying.is_some_and(|r| r.message == id)
         })
+    }
+
+    /// Starts a reply to `row` (Reply) in the message box of the pane it is
+    /// shown in, which takes the focus.
+    pub fn start_reply(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.shown(row.channel, cx) {
+            p.message_box
+                .update(cx, |b, cx| b.start_reply(row, window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Escape in a message box or the edit field: ends the edit or the
+    /// reply there. Returns whether there was one.
+    pub(super) fn escape_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.field.is_focused(window, cx))
+        {
+            self.cancel_edit(window, cx);
+            return true;
+        }
+        let Some(b) = self.focused_box(window, cx) else {
+            return false;
+        };
+        if b.read(cx).replying().is_none() {
+            return false;
+        }
+        b.update(cx, |b, cx| b.cancel_reply(cx));
+        cx.notify();
+        true
     }
 
     /// The message being edited, if any.
@@ -173,10 +213,13 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if row.server_id().is_none() {
+        let Some(shown) = self
+            .shown(row.channel, cx)
+            .filter(|_| row.server_id().is_some())
+        else {
             return;
-        }
-        let old = self.editing.take().map(|e| e.row.key);
+        };
+        let old = self.editing.take().map(|e| Arc::clone(&e.row));
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
         let (shown, picks) = {
@@ -200,16 +243,13 @@ impl ServerShell {
             error: None,
             _events: events,
         });
-        if let Some(key) = old {
-            self.remeasure_row(key, cx);
+        if let Some(row) = old {
+            self.remeasure_row(&row, cx);
         }
         self.remeasure_edited(cx);
         // Up may pick a row above the fold: the field must be on screen.
         let key = row.key;
-        if let Some(open) = self.open.as_ref() {
-            open.list
-                .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
-        }
+        (shown.list).update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
         cx.notify();
     }
 
@@ -217,8 +257,11 @@ impl ServerShell {
     /// composer takes the focus back.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(e) = self.editing.take() {
-            self.remeasure_row(e.row.key, cx);
-            self.composer.focus(window, cx);
+            self.remeasure_row(&e.row, cx);
+            match self.shown(e.row.channel, cx) {
+                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
+                None => self.composer.focus(window, cx),
+            }
             cx.notify();
         }
     }
@@ -275,7 +318,7 @@ impl ServerShell {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let place = (open.session, open.channel);
+        let session = open.session;
         let answer = self.chat.message_action(
             open.session,
             row.channel,
@@ -294,26 +337,25 @@ impl ServerShell {
                 return;
             }
             let done = this.update_in(cx, |s, window, cx| {
-                let here = s.open.as_ref().is_some_and(|o| {
-                    (o.session, o.channel) == place
-                        && o.list
-                            .read(cx)
-                            .window()
-                            .read(cx)
-                            .row_by_id(message)
-                            .is_some()
-                });
-                if !here || s.editing.is_some() {
+                let shown = s
+                    .shown(row.channel, cx)
+                    .filter(|_| s.open.as_ref().is_some_and(|o| o.session == session))
+                    .filter(|p| {
+                        let window = p.list.read(cx).window();
+                        window.read(cx).row_by_id(message).is_some()
+                    });
+                let Some(shown) = shown.filter(|_| s.editing.is_none()) else {
                     return;
-                }
+                };
                 // Text being written keeps the focus.
-                let writing = !s.composer.value(cx).is_empty();
+                let composer = shown.message_box.read(cx).composer.clone();
+                let writing = !composer.value(cx).is_empty();
                 s.open_edit(&row, &content, window, cx);
                 if let Some(e) = s.editing.as_mut() {
                     e.error = Some(Text::new(Key::EditFailed));
                 }
                 if writing {
-                    s.composer.focus(window, cx);
+                    composer.focus(window, cx);
                 }
                 s.remeasure_edited(cx);
                 cx.notify();
@@ -323,21 +365,38 @@ impl ServerShell {
         .detach();
     }
 
-    /// Up in the empty main composer: edits the viewer's newest message
+    /// Drops the edit of a message in `channel`, which is no longer shown.
+    pub(crate) fn drop_edit_in(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.row.channel == channel)
+        {
+            self.editing = None;
+            cx.notify();
+        }
+    }
+
+    /// Up in an empty message box: edits the viewer's newest message there
     /// that can be edited. Returns whether it began an edit.
     pub(crate) fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.editing.is_some()
-            || !self.composer.is_focused(window, cx)
-            || self.composer.is_composing(cx)
-            || !self.composer.value(cx).is_empty()
-        {
+        if self.editing.is_some() {
             return false;
         }
-        let Some(open) = self.open.as_ref() else {
+        let Some(b) = self.focused_box(window, cx) else {
             return false;
         };
-        let window_rows = open.list.read(cx).window().clone();
-        let last = window_rows
+        let b = b.read(cx);
+        if b.composer.is_composing(cx) || !b.composer.value(cx).is_empty() {
+            return false;
+        }
+        let Some(shown) = b.place().and_then(|(_, channel)| self.shown(channel, cx)) else {
+            return false;
+        };
+        let last = shown
+            .list
+            .read(cx)
+            .window()
             .read(cx)
             .rows()
             .iter()
@@ -453,15 +512,15 @@ impl ServerShell {
     }
 
     fn remeasure_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.editing.as_ref().map(|e| e.row.key) {
-            self.remeasure_row(key, cx);
+        if let Some(row) = self.editing.as_ref().map(|e| Arc::clone(&e.row)) {
+            self.remeasure_row(&row, cx);
         }
     }
 
-    fn remeasure_row(&mut self, key: owncord_client::types::MessageKey, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.as_ref() {
-            open.list
-                .update(cx, |l: &mut MessageList, cx| l.remeasure_key(key, cx));
+    fn remeasure_row(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
+        if let Some(p) = self.shown(row.channel, cx) {
+            p.list
+                .update(cx, |l: &mut MessageList, cx| l.remeasure_key(row.key, cx));
         }
     }
 
@@ -808,72 +867,6 @@ pub(crate) fn hover_bar(
         return None;
     }
     Some(HoverBar::new(buttons).more(id("more"), menu))
-}
-
-/// The bar above the composer while a reply is written (UI-26): "Replying
-/// to name", the @ ON / OFF toggle and the close button.
-pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
-    let r = shell.replying()?;
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let me = cx.entity().downgrade();
-    let ping_label = if r.ping {
-        Key::ReplyPingOn
-    } else {
-        Key::ReplyPingOff
-    };
-    let toggle = r.mentionable.then(|| {
-        let me = me.clone();
-        div()
-            .debug_selector(|| "reply-ping".into())
-            .id("reply-ping")
-            .px(t.space.s2)
-            .rounded(t.radius.sm)
-            .cursor_pointer()
-            .font_weight(FontWeight::BOLD)
-            .text_color(if r.ping { c.accent_text } else { c.text_muted })
-            .hover(move |s| s.bg(c.modifier_hover))
-            .tooltip(owncord_ui::kit::tooltip(
-                Text::new(Key::ReplyPingLabel).resolve(),
-            ))
-            .on_click(move |_, window, cx| {
-                drop(me.update(cx, |s, cx| s.toggle_reply_ping(window, cx)));
-            })
-            .child(Text::new(ping_label).resolve())
-    });
-    let close = div().debug_selector(|| "reply-cancel".into()).child(
-        owncord_ui::kit::Button::icon("reply-cancel", IconName::X, Text::new(Key::ReplyCancel))
-            .small()
-            .on_click(move |window, cx| {
-                drop(me.update(cx, |s, cx| {
-                    s.cancel_reply(cx);
-                    s.composer.focus(window, cx);
-                }));
-            }),
-    );
-    Some(
-        div()
-            .debug_selector(|| "reply-bar".into())
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .h(px(32.))
-            .px(t.space.s3)
-            .rounded_t(t.radius.lg)
-            .bg(c.bg_secondary)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(
-                div().flex_1().min_w_0().truncate().child(
-                    Text::new(Key::ReplyingTo)
-                        .arg("username", r.name.to_string())
-                        .resolve(),
-                ),
-            )
-            .children(toggle)
-            .child(close)
-            .into_any_element(),
-    )
 }
 
 /// The edit field in place of `row`'s text while it is edited (UI-28):

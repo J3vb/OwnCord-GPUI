@@ -21,6 +21,8 @@ use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
+use super::message_actions::Shown;
+use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine, TypingPane};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
@@ -33,6 +35,8 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    /// Its autocomplete list and reply.
+    pub(super) message_box: Entity<MessageBox>,
     pub(super) own_typing: super::own_typing::OwnTyping,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
@@ -90,6 +94,12 @@ impl DirectDock {
             window,
             cx,
         );
+        let message_box = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (names, composer) = (Rc::clone(&names), composer.clone());
+            // The popup is short: a few rows, the rest by scrolling.
+            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(180.), window, cx))
+        };
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
         let (navigator, direct, requests, activity, members, tree) = (
@@ -116,6 +126,7 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
+            cx.observe(&message_box, |_, _, cx| cx.notify()),
             cx.observe(&members, |this, _, cx| this.names_moved(cx)),
             cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
             people_search.subscribe(window, cx, |_, ev, _, cx| {
@@ -133,6 +144,7 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            message_box,
             own_typing: super::own_typing::OwnTyping::default(),
             typing,
             popup: None,
@@ -176,6 +188,20 @@ impl DirectDock {
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
         &self.composer
+    }
+
+    /// The popup's message box (list, reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
+    }
+
+    /// The message box and list, while the popup shows `channel`.
+    pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
+        let open = self.popup.as_ref().filter(|p| p.channel == channel)?;
+        Some(Shown {
+            message_box: self.message_box.clone(),
+            list: open.list.clone(),
+        })
     }
 
     /// Whether the "+N" menu is open (tests).

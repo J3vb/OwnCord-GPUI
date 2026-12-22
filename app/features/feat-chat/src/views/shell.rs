@@ -15,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -24,11 +24,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
 };
-use owncord_viewmodel::autocomplete::apply_picked_mentions;
-use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
-};
+use owncord_viewmodel::{ConnectionBadge, Date, TimeZone, ViewModels, today, until_tomorrow};
 
+use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
@@ -111,8 +109,8 @@ pub struct ServerShell {
     /// The group DM screens' state: the dialog that is open, the refusal
     /// line (D-133).
     pub(crate) group: super::group_dm::GroupState,
-    /// The reply being written (UI-26).
-    pub(crate) replying: Option<super::message_actions::Replying>,
+    /// The main message box's list and reply (UI-26, UI-30).
+    pub(crate) message_box: Entity<MessageBox>,
     /// The message being edited in place (UI-28).
     pub(crate) editing: Option<super::message_actions::Editing>,
     /// The Escape being handled was an input method's (set before the
@@ -127,8 +125,6 @@ pub struct ServerShell {
     pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
-    /// The composer's autocomplete list and picked mentions (UI-30).
-    pub(crate) autocomplete: super::autocomplete::Autocomplete,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -198,10 +194,7 @@ impl ServerShell {
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => {
-                    this.tell_typing(cx);
-                    this.refresh_autocomplete(window, cx);
-                }
+                ComposerEvent::Changed => this.tell_typing(cx),
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => match this.search_mode {
@@ -242,33 +235,6 @@ impl ServerShell {
             if k.modifiers.modified() {
                 return;
             }
-            // The autocomplete list takes its keys first.
-            let list = me
-                .read_with(cx, |s, cx| {
-                    // An input method that is composing keeps its keys.
-                    s.autocomplete_open()
-                        && s.composer.is_focused(window, cx)
-                        && !s.composer.is_composing(cx)
-                })
-                .unwrap_or(false);
-            if list {
-                let took = match k.key.as_str() {
-                    "up" => me.update(cx, |s, cx| s.autocomplete_move(-1, cx)).is_ok(),
-                    "down" => me.update(cx, |s, cx| s.autocomplete_move(1, cx)).is_ok(),
-                    "tab" | "enter" => me
-                        .update(cx, |s, cx| {
-                            let ix = s.autocomplete_pick().unwrap_or(0);
-                            s.autocomplete_pick_row(ix, window, cx);
-                        })
-                        .is_ok(),
-                    "escape" => me.update(cx, |s, cx| s.autocomplete_dismiss(cx)).is_ok(),
-                    _ => false,
-                };
-                if took {
-                    cx.stop_propagation();
-                    return;
-                }
-            }
             match k.key.as_str() {
                 "up" => {
                     let began = me
@@ -279,9 +245,7 @@ impl ServerShell {
                     }
                 }
                 "escape" => drop(me.update(cx, |s, cx| {
-                    s.escape_ends_composition = s.composer.is_composing(cx)
-                        || s.editing.as_ref().is_some_and(|e| e.composing(cx))
-                        || s.thread_panel.read(cx).composer().is_composing(cx);
+                    s.escape_ends_composition = s.composing(cx);
                 })),
                 _ => {}
             }
@@ -331,6 +295,12 @@ impl ServerShell {
         };
         let today_cell = Rc::new(Cell::new(today));
         let names = Names::default();
+        let message_box = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (names, composer) = (Rc::clone(&names), composer.clone());
+            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
+        };
+        subs.push(cx.observe(&message_box, |_, _, cx| cx.notify()));
         let dock = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let (shell, today_cell, names) = (
@@ -382,7 +352,7 @@ impl ServerShell {
         let mut shell = Self {
             models,
             chat,
-            replying: None,
+            message_box,
             group: super::group_dm::GroupState::default(),
             editing: None,
             escape_ends_composition: false,
@@ -391,7 +361,6 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
-            autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             own_typing: OwnTyping::default(),
             open: None,
@@ -545,29 +514,6 @@ impl ServerShell {
         cx.notify();
     }
 
-    /// Parks the composer's text as the draft of the conversation it was
-    /// typed in.
-    fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.open.take() else {
-            return;
-        };
-        self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
-        let key = DraftKey {
-            session: open.session,
-            channel: open.channel,
-        };
-        let picks = std::mem::take(&mut self.autocomplete.picks);
-        self.autocomplete_reset();
-        let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| {
-            d.set(key, text);
-            d.set_picks(key, picks);
-        });
-        self.composer.set_value("", window, cx);
-        self.own_typing.put("");
-    }
-
     /// Tells the others the viewer types here, when a change of the
     /// composer's text is theirs.
     fn tell_typing(&mut self, cx: &mut Context<Self>) {
@@ -585,11 +531,12 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.park_draft(window, cx);
-        // A reply, an edit or a picker belongs to the channel it was
-        // started in.
-        self.replying = None;
-        self.editing = None;
+        self.message_box.update(cx, |b, cx| b.park(window, cx));
+        self.own_typing.put("");
+        // An edit or a picker belongs to the channel it was started in.
+        if let Some(old) = self.open.take() {
+            self.drop_edit_in(old.channel, cx);
+        }
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
             return;
@@ -642,16 +589,6 @@ impl ServerShell {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        // A reply to a message that is deleted meanwhile has no original.
-        media.push(cx.observe(&entity, |this, w, cx| {
-            let gone = this
-                .replying
-                .as_ref()
-                .is_some_and(|r| w.read(cx).was_deleted(r.message));
-            if gone {
-                this.cancel_reply(cx);
-            }
-        }));
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
@@ -661,18 +598,11 @@ impl ServerShell {
             _events: events,
             _media: media,
         });
-        let drafts = self.models.read(cx).drafts.clone();
-        let key = DraftKey { session, channel };
-        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
-        // `set_value` leaves the caret at the start (G-466); the composer
-        // is empty here, so an insert puts the caret after the draft.
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
-        }
-        self.autocomplete.picks = picks;
+        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
+        self.own_typing.put(&draft);
         self.composer.focus(window, cx);
-        self.refresh_autocomplete(window, cx);
+        self.message_box
+            .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
     }
 
     /// Turns the list's paging asks into client commands, and keeps the
@@ -794,39 +724,10 @@ impl ServerShell {
         self.composer.set_placeholder(text, window, cx);
     }
 
-    /// Sends the composer's text (Enter). Text is sent as typed; only a
-    /// message of nothing but whitespace is not sent.
+    /// Sends the main composer's text (Enter).
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // An Enter the input method did not take while the composer still
-        // holds marked text means the input method dropped its composition
-        // without saying so (G-240): keep the text as typed, send next time.
-        if self.composer.is_composing(cx) {
-            self.composer.end_composition(window, cx);
-            return;
-        }
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let (session, channel) = (open.session, open.channel);
-        // Typed shortcodes go out as emoji, picked mentions as id tokens.
-        let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed);
-        let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
-        // Too long stays in the composer; the length hint is a design pick.
-        if text.trim().is_empty() || message_too_long(&text) {
-            return;
-        }
-        // A message that was not queued stays in the composer.
-        let sent = match self.reply_target() {
-            Some(to) => self.chat.send_reply(session, channel, text, to, cx),
-            None => self.chat.send_message(session, channel, text, cx),
-        };
-        if sent.is_ok() {
-            self.composer.set_value("", window, cx);
+        if self.message_box.update(cx, |b, cx| b.send(window, cx)) {
             self.own_typing.put("");
-            self.autocomplete.picks.clear();
-            self.autocomplete_reset();
-            self.cancel_reply(cx);
         }
     }
 
@@ -1063,14 +964,16 @@ impl ServerShell {
             self.status_menu = false;
             cx.stop_propagation();
             cx.notify();
+        } else if self.escape_writing(window, cx) {
+            cx.stop_propagation();
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
             // The "+N" menu, the Direct panel, or the DM popup closed.
             cx.stop_propagation();
         } else if self.editing.is_some() {
             self.cancel_edit(window, cx);
             cx.stop_propagation();
-        } else if self.replying.is_some() {
-            self.cancel_reply(cx);
+        } else if self.message_box.read(cx).replying().is_some() {
+            self.message_box.update(cx, |b, cx| b.cancel_reply(cx));
             cx.stop_propagation();
         } else if self.close_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();

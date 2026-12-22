@@ -16,7 +16,7 @@ use gpui::{
 };
 use owncord_client::types::{
     ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow,
-    WindowKey, message_too_long,
+    WindowKey,
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
@@ -24,8 +24,10 @@ use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
     Theme, UserText,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
 
+use super::message_actions::Shown;
+use super::message_box::MessageBox;
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
 use super::rich::relative_text;
@@ -50,6 +52,7 @@ pub struct ThreadPanel {
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
+    message_box: Entity<MessageBox>,
     own_typing: OwnTyping,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
@@ -72,6 +75,11 @@ impl ThreadPanel {
             window,
             cx,
         );
+        let message_box = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (names, composer) = (Rc::clone(&names), composer.clone());
+            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
+        };
         let m = models.read(cx);
         let (navigator, threads, members, tree) = (
             m.navigator.clone(),
@@ -92,6 +100,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
+            cx.observe(&message_box, |_, _, cx| cx.notify()),
             cx.observe(&members, |this, _, cx| this.names_moved(cx)),
             cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
         ];
@@ -100,6 +109,7 @@ impl ThreadPanel {
             chat,
             shell,
             composer,
+            message_box,
             own_typing: OwnTyping::default(),
             open: None,
             today,
@@ -116,6 +126,20 @@ impl ThreadPanel {
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
+    }
+
+    /// The message box (list, reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
+    }
+
+    /// The message box and list, while `channel` is the thread shown.
+    pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
+        let open = self.open.as_ref().filter(|o| o.thread == channel)?;
+        Some(Shown {
+            message_box: self.message_box.clone(),
+            list: open.list.clone(),
+        })
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -158,20 +182,17 @@ impl ThreadPanel {
         cx.notify();
     }
 
+    /// Leaves the thread: its text becomes its draft, and an edit in it is
+    /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.open.take() else {
-            return;
-        };
-        self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
-        let key = DraftKey {
-            session: open.session,
-            channel: open.thread,
-        };
-        let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
-        self.composer.set_value("", window, cx);
+        self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
+        if let Some(open) = self.open.take() {
+            let shell = self.shell.clone();
+            cx.defer(move |cx| {
+                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
+            });
+        }
     }
 
     /// Tells the others the viewer types in the thread, when a change of the
@@ -263,17 +284,8 @@ impl ThreadPanel {
             _events: events,
             _media: media,
         });
-        let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| {
-            d.take(DraftKey {
-                session,
-                channel: thread,
-            })
-        });
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
-        }
+        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
+        self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
     }
@@ -290,29 +302,10 @@ impl ThreadPanel {
         );
     }
 
-    /// Sends the composer's text to the thread (Enter).
+    /// Sends the composer's text to the thread (Enter), where the viewer
+    /// may write in it.
     pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer.is_composing(cx) {
-            self.composer.end_composition(window, cx);
-            return;
-        }
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        if !self.may_write(cx) {
-            return;
-        }
-        let typed = self.composer.value(cx);
-        let text = self.models.read(cx).with_emoji(open.session, &typed);
-        if text.trim().is_empty() || message_too_long(&text) {
-            return;
-        }
-        if self
-            .chat
-            .send_message(open.session, open.thread, text, cx)
-            .is_ok()
-        {
-            self.composer.set_value("", window, cx);
+        if self.may_write(cx) && self.message_box.update(cx, |b, cx| b.send(window, cx)) {
             self.own_typing.put("");
         }
     }
@@ -690,6 +683,7 @@ impl Render for ThreadPanel {
                                 .child(Text::new(Key::ThreadComposerArchived).resolve()),
                         )
                     })
+                    .when(writable, |d| d.child(self.message_box.clone()))
                     .child(if writable {
                         self.composer
                             .render_with(
