@@ -136,19 +136,19 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves |
-| LiveKit transport | not started |
-| Mute / deafen | partial: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; the user's own speaking ring; other participants' rings, and the participants' mute and deafen icons in the tree (a later PR), not started |
+| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the current one does nothing), the voice panel's red button leaves; a join is given up after 15 s without an answer; channel passwords are sent, the prompt is not started |
+| LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
+| Mute / deafen | partial (a microphone the server took away is sent again once allowed): the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
+| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
 | Input processing | not started |
-| Output processing | not started |
-| Device selection | not started |
+| Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
+| Device selection | partial: input and output pickers in Settings, the default followed, another device taken when the one in use goes away; what went wrong is reported to the app, not shown yet |
 | Push-to-talk, global mute/deafen keys | not started |
-| Voice E2EE | not started |
+| Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
-| Token refresh and reconnect (media) | not started |
-| Connection stats / diagnostics | not started |
-| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping when reported, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
+| Token refresh and reconnect (media) | done: the token is refreshed every four minutes; a lost room is joined again for five minutes; a call the server dropped while the connection was away, or for a restart, is joined again |
+| Connection stats / diagnostics | partial: ping, audio loss and audio bitrate measured every 2 s, the ping shown in the voice panel; the statistics screen not started |
+| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
 | Voice channel moderation | not started |
 | Listen-only / watch subscriptions | not started |
 
@@ -212,7 +212,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Message search | partial: Ctrl+F searches in the top field and opens the UI-32 results panel (scope, sort, filter chips with remove, count, groups by channel, Load more, Up/Down/Enter or a click jumps to the message, and the searching, no results, failed, rate limited, too broad and bad filter states); a list under the field completes the filter being typed (members, channels, fixed values) and offers the filter words (UI-33: Tab or a click completes, Enter searches); left: the wait in seconds on the rate-limited state (the transport does not surface `Retry-After` yet), and a hit in a thread opens its parent channel without a jump |
+| Message search | partial: Ctrl+F searches in the top field and opens the UI-32 results panel (scope, sort, filter chips with remove, count, groups by channel, Load more, Up/Down/Enter or a click jumps to the message, and the searching, no results, failed, rate limited, too broad and bad filter states); left: the filter suggestions list under the field (UI-33), the wait in seconds on the rate-limited state (the transport does not surface `Retry-After` yet), and a hit in a thread opens its parent channel without a jump until threads arrive |
 | Quick switcher | not started |
 | Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) above the main composer: headed sections (members with avatar, presence and @handle; roles with their color and member count; `@everyone`/`@here` with a note; channels with their type; emoji with their name), Up/Down move, Tab or Enter picks, Escape closes until the token changes; a picked member or role is sent as its id token while its `@name` stays whole, and the picks are kept with the draft. Not yet: server emoji in the `:` list, the list in the DM popup and the edit field, the edit field turning id tokens back into names |
 

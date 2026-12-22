@@ -7,7 +7,7 @@
 //! and `voice_e2ee_offer` (both directions), `voice_roster`, `voice_speak`
 //! and `voice_watch`.
 
-use super::{ClientPayload, ServerPayload, is_false};
+use super::{ClientPayload, ServerPayload, expose_secret_opt, is_false};
 use crate::ids::{ChannelId, UserId};
 use crate::{ClientMsgType, ServerMsgType};
 use secrecy::SecretString;
@@ -16,13 +16,19 @@ use std::fmt;
 
 /// `voice_join` (client to server). `user_initiated` is set only for a user
 /// click; automatic rejoins omit it (section 9.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct VoiceJoin {
     /// The voice channel.
     pub channel_id: ChannelId,
     /// The user chose this join.
     #[serde(skip_serializing_if = "is_false")]
     pub user_initiated: bool,
+    /// The channel's password, when the user typed one.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "expose_secret_opt"
+    )]
+    pub password: Option<SecretString>,
 }
 
 impl ClientPayload for VoiceJoin {
@@ -36,6 +42,30 @@ pub struct VoiceLeaveRequest {}
 
 impl ClientPayload for VoiceLeaveRequest {
     const TYPE: ClientMsgType = ClientMsgType::VoiceLeave;
+}
+
+/// `voice_token_refresh` (client to server): asks for a fresh access token
+/// for the call this socket holds; answered with a `voice_token`. The server
+/// takes one a minute from a user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct VoiceTokenRefresh {}
+
+impl ClientPayload for VoiceTokenRefresh {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceTokenRefresh;
+}
+
+/// `voice_config` (server to client, to a joiner): the voice channel's audio
+/// settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct VoiceConfig {
+    /// The channel.
+    pub channel_id: ChannelId,
+    /// Bit rate to send the microphone with, bit/s.
+    pub bitrate: u32,
+}
+
+impl ServerPayload for VoiceConfig {
+    const TYPE: ServerMsgType = ServerMsgType::VoiceConfig;
 }
 
 /// `voice_leave` (server to client, sequenced broadcast): a user left a
@@ -52,7 +82,8 @@ impl ServerPayload for VoiceLeft {
     const TYPE: ServerMsgType = ServerMsgType::VoiceLeave;
 }
 
-/// `voice_token` (server to client, direct reply to `voice_join`). The token
+/// `voice_token` (server to client, direct reply to `voice_join` and
+/// `voice_token_refresh`). The token
 /// is a secret: `Debug` never prints it.
 #[derive(Deserialize)]
 pub struct VoiceTokenFrame {
@@ -299,6 +330,22 @@ impl ClientPayload for VoiceSpeak {
     const TYPE: ClientMsgType = ClientMsgType::VoiceSpeak;
 }
 
+/// `voice_speaking` (server to client, unsequenced): the ring another member
+/// of this user's voice channel reports for itself; `None` hands it back to
+/// the media server's detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct VoiceSpeaking {
+    /// The member, stamped by the server.
+    pub user_id: UserId,
+    /// Lit, dark, or no verdict (`null`).
+    #[serde(default)]
+    pub speaking: Option<bool>,
+}
+
+impl ServerPayload for VoiceSpeaking {
+    const TYPE: ServerMsgType = ServerMsgType::VoiceSpeaking;
+}
+
 /// `voice_mute` (client to server): this user's own microphone mute, sent
 /// while a call is held so the others see it (protocol.md
 /// "voice_mute / voice_deafen").
@@ -346,16 +393,19 @@ mod tests {
         let j = VoiceJoin {
             channel_id: ChannelId::new(3).unwrap(),
             user_initiated: false,
+            password: None,
         };
         assert_eq!(serde_json::to_string(&j).unwrap(), r#"{"channel_id":3}"#);
         let j = VoiceJoin {
             user_initiated: true,
+            password: Some("sentinel-word".into()),
             ..j
         };
         assert_eq!(
             serde_json::to_string(&j).unwrap(),
-            r#"{"channel_id":3,"user_initiated":true}"#
+            r#"{"channel_id":3,"user_initiated":true,"password":"sentinel-word"}"#
         );
+        assert!(!format!("{j:?}").contains("sentinel-word"));
         assert_eq!(serde_json::to_string(&VoiceLeaveRequest {}).unwrap(), "{}");
     }
 
