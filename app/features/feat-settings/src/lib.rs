@@ -8,6 +8,7 @@
 pub mod accessibility;
 pub mod actions;
 pub mod advanced;
+pub mod appearance;
 pub mod keybinds;
 pub mod pages;
 pub mod privacy;

@@ -467,10 +467,14 @@ Picked by @J3vb on 2026-12-22, with UI-41 to UI-43.
 ![UI-40](design/40B-appearance-preview.png)
 
 - A Preview panel tops the page: two sample messages in a real message list
-  row. It shows theme, accent, text size, density and clock while they change.
+  row. It shows theme, accent, text size, density and clock while they change,
+  and stays in view while the rest of the page scrolls (not in a low window).
 - Theme: the theme tiles, then Accent colour: eleven presets and a hex field.
 - Text & size: Font size (12 to 20 px), Zoom level (50 to 200 %, with Reset)
-  and Chat density (Cosy, Compact), then the time and date format (UI-06).
+  and Chat density (Cosy, Compact, Log), then the time and date format (UI-06).
+- Log puts time, small picture, name and message on one line, with the names in
+  one column. A list under 560 px drops the picture and narrows the name
+  column; under 360 px, in the DM popup and in the thread panel rows are Cosy.
 
 ## UI-41 Account security
 

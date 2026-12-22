@@ -15,9 +15,8 @@ use gpui::{
 use owncord_client::types::{
     Byline, ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
-use owncord_ui::components::{
-    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
-};
+use owncord_ui::components::{Chip, Delivery, ReactionChips};
+use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook, first_line};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
@@ -64,6 +63,8 @@ pub(crate) struct RowContext {
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
     pub(crate) session: SessionId,
+    /// How the list draws its rows now.
+    pub(crate) look: Rc<Cell<RowLook>>,
 }
 
 /// Draws the main pane's rows.
@@ -224,6 +225,7 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
+    let look = ctx.look.get();
     let time = match (r.starts_group, r.local_time) {
         (true, Some(local)) => time_text(time_label(local, today)),
         (false, Some(local)) => clock(local).into(),
@@ -242,8 +244,13 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        return super::kind_row::kind_row(ix, line, time, (day, look), open_pins, cx);
     }
+    // Beside the name instead of after it: the clock time alone.
+    let time = match r.local_time {
+        Some(local) if r.starts_group && look != RowLook::Cosy => clock(local).into(),
+        _ => time,
+    };
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
@@ -368,10 +375,11 @@ fn row(
                 r.starts_group,
             )
             .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+            .look(look)
             .day(day)
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| ReplyLine::new(q).into_any_element()),
+                    .map(|q| ReplyLine::new(q).look(look).into_any_element()),
             )
             .toolbar(toolbar)
             .footer(reactions(&r.row, ix, gates.react, ctx))
@@ -728,7 +736,7 @@ mod tests {
     #[test]
     fn a_reply_without_a_snippet_quotes_its_loaded_original() {
         use owncord_client::types::{ReplyRef, WindowKey};
-        use owncord_ui::components::ReplyQuote;
+        use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
         let rows = fixtures::messages(fixtures::GENERAL, 3);

@@ -12,7 +12,7 @@ mod adjust;
 mod contrast;
 mod palettes;
 
-pub use adjust::{Adjust, BASE_TEXT_PX, LARGE_TEXT_PX};
+pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 

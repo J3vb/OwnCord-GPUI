@@ -361,6 +361,64 @@ fn a_theme_tile_saves_the_theme(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "system");
 }
 
+/// Accent, text size and density save at once; a hex colour counts once it
+/// is whole, and one typed wrong changes nothing.
+#[gpui::test]
+fn the_appearance_page_saves_at_once(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1600.), px(1300.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    bounds(&mut vcx, "settings-appearance-preview");
+    let text = |key: &str| {
+        let value = fake.store.get(key).unwrap();
+        value.as_text().unwrap().to_owned()
+    };
+
+    click(&mut vcx, "settings-accent-57f287");
+    assert_eq!(text(registry::ACCENT), "#57f287");
+    vcx.simulate_keystrokes("right");
+    assert_eq!(text(registry::ACCENT), "#fee75c", "arrows move the pick");
+    click(&mut vcx, "settings-accent-theme");
+    assert_eq!(text(registry::ACCENT), "", "the theme's own");
+
+    click(&mut vcx, "settings-accent-hex");
+    vcx.simulate_input("#12AB3");
+    vcx.run_until_parked();
+    assert_eq!(text(registry::ACCENT), "", "not whole yet");
+    vcx.simulate_input("4");
+    vcx.run_until_parked();
+    assert_eq!(text(registry::ACCENT), "#12ab34");
+    vcx.simulate_input("x");
+    vcx.run_until_parked();
+    assert_eq!(text(registry::ACCENT), "#12ab34", "too long, ignored");
+
+    for (name, density) in [
+        ("settings-density-log", "log"),
+        ("settings-density-compact", "compact"),
+        ("settings-density-cosy", "cosy"),
+    ] {
+        click(&mut vcx, name);
+        assert_eq!(text(registry::DENSITY), density);
+    }
+    vcx.simulate_keystrokes("left");
+    assert_eq!(
+        text(registry::DENSITY),
+        "log",
+        "left of the first is the last"
+    );
+
+    let b = bounds(&mut vcx, "settings-font_size-slider");
+    vcx.simulate_click(
+        gpui::point(b.right() - px(1.), b.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.store.get(registry::FONT_SIZE),
+        Some(SettingValue::Int(20))
+    );
+}
+
 /// Tab reaches the theme tiles, arrows move the pick and Enter picks.
 #[gpui::test]
 fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {

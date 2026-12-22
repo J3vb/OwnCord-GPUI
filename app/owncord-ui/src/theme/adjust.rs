@@ -1,19 +1,20 @@
 //! What the user's appearance and accessibility settings change about a
-//! theme (D-220): text size, high contrast, link underlines, role colours
-//! and saturation.
+//! theme (D-220): text size, accent colour, message density, high contrast,
+//! link underlines, role colours and saturation.
 //!
 //! Ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/lib/prefs/appearance.ts` (`effectiveFontSize`),
 //! `Client/src/styles/app/accessibility.css` (the high contrast overrides
-//! and what saturation touches) and `readableRoleColor` in
-//! `Client/src/lib/prefs/themes.ts`.
+//! and what saturation touches), `readableRoleColor` and `applyAccent` in
+//! `Client/src/lib/prefs/themes.ts` and `deriveAccentTokens` in
+//! `Client/src/lib/text/colorContrast.ts`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{App, Global, Hsla};
 
-use super::contrast::{clamp_text, from_rgb8, mix, reads, rgb8, saturate};
+use super::contrast::{TEXT_MIN, clamp_text, from_rgb8, mix, ratio, reads, rgb8, saturate};
 use super::{Theme, ThemeTokens, c, ca};
 
 /// The text size the type scale is written for.
@@ -23,6 +24,21 @@ pub const LARGE_TEXT_PX: i64 = 18;
 /// Tint of a row that mentions the reader, one point over what is drawn so
 /// that rounding never takes a name under the limit.
 const MENTION_TINT: f64 = 0.13;
+
+/// Contrast a focus ring needs on every surface it is drawn on.
+const RING_MIN: f64 = 3.;
+
+/// How message rows are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Density {
+    /// Avatar, name and time over the text.
+    #[default]
+    Cosy,
+    /// Small avatars, smaller text and tighter rows.
+    Compact,
+    /// Time, avatar, name and text on one line, in the main chat.
+    Log,
+}
 
 /// The settings that change how a theme is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +53,10 @@ pub struct Adjust {
     pub role_colors: bool,
     /// How vivid names and primary buttons are, percent.
     pub saturation: i64,
+    /// The user's accent colour (`0xrrggbb`); `None` keeps the theme's.
+    pub accent: Option<u32>,
+    /// How message rows are laid out.
+    pub density: Density,
 }
 
 impl Default for Adjust {
@@ -47,6 +67,8 @@ impl Default for Adjust {
             underline_links: false,
             role_colors: true,
             saturation: 100,
+            accent: None,
+            density: Density::Cosy,
         }
     }
 }
@@ -83,11 +105,44 @@ impl ThemeTokens {
         ] {
             *size *= scale;
         }
+        if let Some(accent) = adjust.accent {
+            self.set_accent(accent);
+        }
         if adjust.high_contrast {
             self.raise_contrast();
         }
         self.adjust = adjust;
         self
+    }
+
+    /// Fills take the user's colour, and the colours on and around them are
+    /// worked out from it. As text or a focus ring it is used only where it
+    /// reads on every surface; elsewhere the theme's own colour stays.
+    fn set_accent(&mut self, hex: u32) {
+        let k = &mut self.colors;
+        let accent = rgb8(c(hex));
+        let (white, black) = ([255.; 3], [0.; 3]);
+        // Hover and pressed move away from the text on the fill, so the text
+        // only ever reads better there.
+        let (on, away) = if ratio(accent, white) >= ratio(accent, black) {
+            (white, black)
+        } else {
+            (black, white)
+        };
+        k.accent = c(hex);
+        k.on_accent = from_rgb8(on);
+        k.accent_hover = from_rgb8(mix(accent, away, 0.15));
+        k.accent_active = from_rgb8(mix(accent, away, 0.3));
+        let worst = [k.bg_primary, k.bg_secondary, k.bg_tertiary, k.bg_input]
+            .map(|s| ratio(accent, rgb8(s)))
+            .into_iter()
+            .fold(f64::INFINITY, f64::min);
+        if worst >= TEXT_MIN {
+            k.accent_text = c(hex);
+        }
+        if worst >= RING_MIN {
+            k.focus_ring = c(hex);
+        }
     }
 
     fn raise_contrast(&mut self) {
@@ -183,7 +238,6 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use super::super::contrast::{TEXT_MIN, ratio};
     use super::*;
     use gpui::px;
 
@@ -204,6 +258,40 @@ mod tests {
         assert_eq!(Adjust::text_size(14, true), 18);
         assert_eq!(Adjust::text_size(20, true), 20);
         assert_eq!(Adjust::text_size(14, false), 14);
+    }
+
+    #[test]
+    fn an_accent_brings_its_own_colours_and_reads_where_it_is_text() {
+        let with = |name: &str, accent: u32| {
+            ThemeTokens::by_name(name).unwrap().adjusted(Adjust {
+                accent: Some(accent),
+                ..Adjust::default()
+            })
+        };
+        // The current client's test vectors (color-contrast.test.ts).
+        let k = with("gunmetal", 0xff7a45).colors;
+        let hex = |h: Hsla| rgb8(h);
+        assert_eq!(hex(k.on_accent), hex(c(0x000000)));
+        assert_eq!(hex(k.accent_hover), hex(c(0xff8e61)));
+        assert_eq!(hex(k.accent_active), hex(c(0xffa27d)));
+        assert_eq!(hex(k.accent_text), hex(c(0xff7a45)));
+        let dark = ThemeTokens::dark().colors;
+        let blurple = with("dark", 0x5865f2).colors;
+        assert_eq!(hex(blurple.on_accent), hex(c(0xffffff)));
+        assert_eq!(hex(blurple.accent_hover), [75., 86., 206.]);
+        assert_eq!(blurple.accent_text, dark.accent_text, "2.7:1: not as text");
+        assert_eq!(blurple.focus_ring, dark.focus_ring);
+        let green = with("dark", 0x3ba55d).colors;
+        assert_eq!(green.accent_text, dark.accent_text);
+        assert_eq!(hex(green.focus_ring), hex(c(0x3ba55d)), "a ring, not text");
+        // Text on the fill reads for any colour, at rest, hovered and pressed.
+        for i in 0..4096_u32 {
+            let raw = ((i >> 8) * 17) << 16 | (((i >> 4) & 15) * 17) << 8 | ((i & 15) * 17);
+            let k = with("dark", raw).colors;
+            for fill in [k.accent, k.accent_hover, k.accent_active] {
+                assert!(ratio(hex(k.on_accent), hex(fill)) >= TEXT_MIN, "{raw:06x}");
+            }
+        }
     }
 
     #[test]

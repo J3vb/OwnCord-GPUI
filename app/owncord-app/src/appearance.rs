@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Global, Window, WindowAppearance};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
-use owncord_ui::theme::{Adjust, BASE_TEXT_PX};
+use owncord_ui::theme::{Adjust, BASE_TEXT_PX, Density};
 use owncord_ui::{Theme, ThemeTokens};
 
 struct ThemeSetting(Arc<SettingsStore>);
@@ -82,7 +82,21 @@ fn adjust(store: &SettingsStore) -> Adjust {
             .and_then(SettingValue::as_int)
             .unwrap_or(unset)
     };
+    let word = |key| {
+        store
+            .get(key)
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    };
     Adjust {
+        accent: word(registry::ACCENT)
+            .strip_prefix('#')
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok()),
+        density: match word(registry::DENSITY).as_str() {
+            "compact" => Density::Compact,
+            "log" => Density::Log,
+            _ => Density::Cosy,
+        },
         text_px: Adjust::text_size(
             number(registry::FONT_SIZE, BASE_TEXT_PX),
             on(store, registry::LARGE_FONT),
@@ -161,6 +175,28 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| Theme::of(cx).text.lg), gpui::px(16.));
+    }
+
+    /// The accent and the density reach the theme, and an accent cleared
+    /// gives the theme its own back.
+    #[gpui::test]
+    async fn accent_and_density_reach_the_theme(cx: &mut gpui::TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let store = Arc::new(SettingsStore::new());
+        cx.update(|cx| follow(Arc::clone(&store), cx));
+        let own = cx.update(|cx| Theme::of(cx).colors.accent);
+        let set = |key: &str, v: &str| store.set(key, SettingValue::Text(Arc::from(v))).unwrap();
+        set(registry::ACCENT, "#57f287");
+        set(registry::DENSITY, "log");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let t = Theme::of(cx);
+            assert_eq!(t.colors.accent, gpui::rgb(0x57f287).into());
+            assert_eq!(t.adjust.density, Density::Log);
+        });
+        set(registry::ACCENT, "");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| Theme::of(cx).colors.accent), own);
     }
 
     /// Reduce motion works with "Sync with OS" on or off, and turning it

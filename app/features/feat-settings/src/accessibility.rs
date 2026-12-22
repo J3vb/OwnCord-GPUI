@@ -80,15 +80,30 @@ pub(crate) fn page(
             cx,
         ))
         .into_any_element();
+    let size = row(
+        Key::AccessTextSize,
+        Some(Text::new(Key::AccessTextSizeDesc).resolve()),
+        view.value(
+            "text-size",
+            Key::SettingPixels,
+            Theme::of(cx).adjust.text_px,
+            cx,
+        ),
+        cx,
+    );
     let saturation = row(
         Key::AccessSaturation,
         Some(Text::new(Key::AccessSaturationDesc).resolve()),
-        view.slider(registry::SATURATION, Key::SettingPercent, cx),
+        view.slider(registry::SATURATION, Key::SettingPercent, None, cx),
         cx,
     );
     vec![
         section(Key::AccessMotion, [reduce, sync], cx),
-        section(Key::AccessReadability, [contrast, large, underline], cx),
+        section(
+            Key::AccessReadability,
+            [contrast, large, size, underline],
+            cx,
+        ),
         section(Key::AccessColours, [saturation], cx),
         section(Key::AccessChat, [roles], cx),
     ]

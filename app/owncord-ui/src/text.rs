@@ -315,6 +315,42 @@ pub enum Key {
     Mute,
     /// "Deafen".
     Deafen,
+    /// Appearance settings.
+    AppearancePreview,
+    /// Appearance settings.
+    AppearanceSampleOne,
+    /// Appearance settings.
+    AppearanceSampleTwo,
+    /// Appearance settings.
+    AppearanceSampleThree,
+    /// Appearance settings.
+    AppearanceAccent,
+    /// Appearance settings.
+    AppearanceAccentDesc,
+    /// Appearance settings.
+    AppearanceAccentTheme,
+    /// Appearance settings.
+    AppearanceAccentHex,
+    /// Appearance settings.
+    AppearanceTextSize,
+    /// Appearance settings.
+    AppearanceFontSize,
+    /// Appearance settings.
+    AppearanceDensity,
+    /// Appearance settings.
+    AppearanceDensityDesc,
+    /// Appearance settings.
+    AppearanceCosy,
+    /// Appearance settings.
+    AppearanceCompact,
+    /// Appearance settings.
+    AppearanceLog,
+    /// Appearance settings.
+    AccessTextSize,
+    /// Appearance settings.
+    AccessTextSizeDesc,
+    /// Appearance settings.
+    SettingPixels,
     /// Accessibility settings.
     AccessMotion,
     /// Accessibility settings.
@@ -1377,6 +1413,26 @@ fn english(key: Key) -> &'static str {
         Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
+        Key::AppearancePreview => "Preview",
+        Key::AppearanceSampleOne => "Anyone up for a game night later?",
+        Key::AppearanceSampleTwo => "Yes! Details on https://games.example/friday",
+        Key::AppearanceSampleThree => "I will bring the snacks.",
+        Key::AppearanceAccent => "Accent colour",
+        Key::AppearanceAccentDesc => {
+            "Where a colour would be hard to read, text and focus outlines keep the theme's own."
+        }
+        Key::AppearanceAccentTheme => "The theme's own colour",
+        Key::AppearanceAccentHex => "Theme colour",
+        Key::AppearanceTextSize => "Text & size",
+        Key::AppearanceFontSize => "Font size",
+        Key::AppearanceDensity => "Chat density",
+        Key::AppearanceDensityDesc => "Log puts the time, name and message on one line",
+        Key::AppearanceCosy => "Cosy",
+        Key::AppearanceCompact => "Compact",
+        Key::AppearanceLog => "Log",
+        Key::AccessTextSize => "Text size",
+        Key::AccessTextSizeDesc => "Set in Appearance",
+        Key::SettingPixels => "{value} px",
         Key::AccessMotion => "Motion",
         Key::AccessReadability => "Readability",
         Key::AccessColours => "Colours",

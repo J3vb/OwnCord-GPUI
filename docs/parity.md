@@ -179,8 +179,8 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
 | Settings tab: Safety | partial: Privacy & safety with the two direct message switches (shown when the server has them; a refused change keeps the server's value) and the blocked users list with Unblock; reports, appeals and other safety panes not started |
 | Settings tab: My uploads | not started |
-| Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
-| Settings tab: Accessibility | partial: Reduce motion and Sync with OS, High contrast, Large font, Always underline links, Saturation, Role colors; each applies at once (D-220). No Text size read-out yet: it comes with the text size setting on Appearance |
+| Settings tab: Appearance | partial: a sample chat on top that follows every change, theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode, accent colour (presets or a typed hex), font size and chat density Cosy, Compact and Log (D-221); zoom, clock and date format and custom themes not started |
+| Settings tab: Accessibility | done: Reduce motion and Sync with OS, High contrast, Large font, Always underline links, Saturation, Role colors; each applies at once (D-220). Text size shows the size in use, set in Appearance |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |

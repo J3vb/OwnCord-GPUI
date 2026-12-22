@@ -75,6 +75,9 @@ pub enum SettingKind {
     /// `Text`, an audio or video device id as the OS names it; empty follows
     /// the OS default.
     Device,
+    /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
+    /// theme.
+    Color,
 }
 
 /// Longest device id kept, in bytes.
@@ -157,6 +160,7 @@ impl SettingDef {
             (SettingKind::Device, SettingValue::Text(t)) => {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
             }
+            (SettingKind::Color, SettingValue::Text(t)) => t.is_empty() || is_color(t),
             _ => false,
         };
         ok.then_some(value)
@@ -175,6 +179,15 @@ impl SettingDef {
     }
 }
 
+/// `#rrggbb`, lower case.
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|h| {
+        h.len() == 6
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// Built-in themes, as the current client names them; `system` follows the
 /// OS light or dark mode.
 pub const THEMES: &[&str] = &[
@@ -188,9 +201,11 @@ pub const THEMES: &[&str] = &[
 
 /// `appearance.theme`.
 pub const THEME: &str = "appearance.theme";
+/// `appearance.accent`: the user's accent colour, empty for the theme's own.
+pub const ACCENT: &str = "appearance.accent";
 /// `appearance.font_size` (px, as the current client's slider).
 pub const FONT_SIZE: &str = "appearance.font_size";
-/// `appearance.density`.
+/// `appearance.density`: how message rows are laid out.
 pub const DENSITY: &str = "appearance.density";
 /// `appearance.time_format`.
 pub const TIME_FORMAT: &str = "appearance.time_format";
@@ -259,7 +274,7 @@ fn text(s: &'static str) -> SettingValue {
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{Appearance, Network, Notifications, Voice};
-    use SettingKind::{Bool, Choice, Device, Int};
+    use SettingKind::{Bool, Choice, Color, Device, Int};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -272,6 +287,14 @@ pub fn all() -> &'static [SettingDef] {
                 &["colour", "color", "dark", "light"],
             ),
             def(
+                ACCENT,
+                Appearance,
+                Color,
+                text(""),
+                "settings.accent",
+                &["colour", "color", "highlight"],
+            ),
+            def(
                 FONT_SIZE,
                 Appearance,
                 Int { min: 12, max: 20 },
@@ -282,7 +305,7 @@ pub fn all() -> &'static [SettingDef] {
             def(
                 DENSITY,
                 Appearance,
-                Choice(&["cosy", "compact"]),
+                Choice(&["cosy", "compact", "log"]),
                 text("cosy"),
                 "settings.density",
                 &["compact", "spacing", "messages"],
@@ -501,6 +524,13 @@ mod tests {
             theme.from_json(&serde_json::json!("midnight")),
             Some(SettingValue::Text(Arc::from("midnight")))
         );
+        let accent = find(ACCENT).unwrap();
+        for good in ["", "#ff7a45"] {
+            assert!(accent.check(text(good)).is_some(), "{good}");
+        }
+        for bad in ["#FF7A45", "ff7a45", "#ff7a4", "#ff7a4g", "#ff7a45ff", "red"] {
+            assert!(accent.check(text(bad)).is_none(), "{bad}");
+        }
         let mic = find(INPUT_DEVICE).unwrap();
         assert!(
             mic.check(SettingValue::Text(Arc::from("a\u{0}b")))

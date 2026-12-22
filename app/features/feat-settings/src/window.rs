@@ -29,13 +29,13 @@ use owncord_ui::{
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
-use crate::accessibility;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::keybinds;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
+use crate::{accessibility, appearance};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -55,8 +55,21 @@ fn int_setting(actions: &dyn SettingsActions, key: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// The least height of the settings window that keeps the sample chat above
+/// the scrolled part, px.
+const PIN_PREVIEW_MIN: f32 = 560.;
+
+/// The last part of a setting's key, which names its controls.
+fn short_name(key: &'static str) -> &'static str {
+    key.rsplit('.').next().unwrap_or(key)
+}
+
+/// What a segmented control does with the value picked.
+type SetSegment<V> = Rc<dyn Fn(&mut SettingsWindow, V, &mut Context<SettingsWindow>)>;
 /// What an On | Off control does with the value picked.
-type SetSwitch = Rc<dyn Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>)>;
+type SetSwitch = SetSegment<bool>;
+/// One segment: its value, the end of its element id and its label.
+type Segment<V> = (V, &'static str, Key);
 
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +96,12 @@ pub struct SettingsWindow {
     theme_focus: Vec<FocusHandle>,
     /// The On and Off segments of each on/off setting.
     switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
+    /// The segments of each setting with a list of choices.
+    choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
+    /// The accent swatches, in the page's order.
+    pub(crate) accent_focus: Vec<FocusHandle>,
+    /// The accent as text.
+    pub(crate) accent_hex: TextField,
     /// The slider of each number a page sets with one.
     sliders: HashMap<&'static str, SliderField>,
     /// Privacy & safety, for one session.
@@ -155,6 +174,15 @@ impl SettingsWindow {
                 cx.notify();
             }),
         ];
+        let accent_hex = TextField::new(Text::new(Key::AppearanceAccentHex), false, window, cx);
+        subs.push(
+            accent_hex.subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
+                let typed = appearance::typed_accent(&this.accent_hex.value(cx));
+                if let Some(value) = typed.filter(|v| *v != this.text_setting(registry::ACCENT)) {
+                    this.set_text(registry::ACCENT, &value, cx);
+                }
+            }),
+        );
         let mut sliders = HashMap::new();
         for key in pages::SLIDERS {
             let Some(SettingKind::Int { min, max }) = registry::find(key).map(|d| &d.kind) else {
@@ -195,6 +223,20 @@ impl SettingsWindow {
                     (d.key, focus)
                 })
                 .collect(),
+            choice_focus: registry::all()
+                .iter()
+                .filter_map(|d| match d.kind {
+                    SettingKind::Choice(ids) => {
+                        let stop = |_| cx.focus_handle().tab_stop(true);
+                        Some((d.key, ids.iter().map(stop).collect()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            accent_focus: (0..appearance::ACCENT_CHOICES)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            accent_hex,
             sliders,
             theme_focus: pages::THEME_TILES
                 .iter()
@@ -231,6 +273,8 @@ impl SettingsWindow {
         for (key, slider) in &self.sliders {
             slider.set_value(int_setting(&*self.actions, key), window, cx);
         }
+        let accent = self.text_setting(registry::ACCENT);
+        self.accent_hex.set_value(accent, window, cx);
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -897,7 +941,11 @@ impl SettingsWindow {
     /// One tile per theme: a small picture of its surfaces and accent over
     /// its name; the chosen one has an accent ring (the current client's
     /// radio cards).
-    fn theme_tiles(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn theme_tiles(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let chosen = self.theme_choice();
@@ -1308,7 +1356,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.switch_on(key);
-        let name = key.rsplit('.').next().unwrap_or(key);
+        let name = short_name(key);
         let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
         match self.switch_focus.get(key) {
             Some(focus) => self.on_off(name, focus, on, true, set, window, cx),
@@ -1323,32 +1371,79 @@ impl SettingsWindow {
             .unwrap_or(false)
     }
 
-    /// The slider for the number setting `key` and its value, worded by
-    /// `label` (`{value}`).
-    pub(crate) fn slider(&self, key: &'static str, label: Key, cx: &App) -> AnyElement {
-        let t = Theme::of(cx);
-        let name = key.rsplit('.').next().unwrap_or(key);
-        let value = int_setting(&*self.actions, key);
+    /// The slider for the number setting `key` and its value (or `shown`,
+    /// what the app draws when that differs), worded by `label` (`{value}`).
+    pub(crate) fn slider(
+        &self,
+        key: &'static str,
+        label: Key,
+        shown: Option<i64>,
+        cx: &App,
+    ) -> AnyElement {
+        let name = short_name(key);
+        let value = shown.unwrap_or_else(|| int_setting(&*self.actions, key));
         div()
             .flex()
             .items_center()
-            .gap(t.space.s3)
+            .gap(Theme::of(cx).space.s3)
             .children(self.sliders.get(key).map(|s| {
                 div()
                     .debug_selector(move || format!("settings-{name}-slider"))
                     .w(px(180.))
                     .child(s.render())
             }))
-            .child(
-                div()
-                    .debug_selector(move || format!("settings-{name}-value"))
-                    .min_w(px(48.))
-                    .text_right()
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(label).arg("value", value.to_string()).resolve()),
-            )
+            .child(self.value(name, label, value, cx))
             .into_any_element()
+    }
+
+    /// A number drawn as text, `settings-<name>-value` for tests.
+    pub(crate) fn value(&self, name: &'static str, label: Key, value: i64, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
+        div()
+            .debug_selector(move || format!("settings-{name}-value"))
+            .min_w(px(48.))
+            .text_right()
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_muted)
+            .child(Text::new(label).arg("value", value.to_string()).resolve())
+            .into_any_element()
+    }
+
+    /// Sets the text setting `key`; an invalid value changes nothing.
+    pub fn set_text(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        let value = SettingValue::Text(Arc::from(value));
+        self.actions.store().set(key, value).ok();
+        cx.notify();
+    }
+
+    /// The text setting `key`.
+    pub(crate) fn text_setting(&self, key: &str) -> String {
+        (self.actions.store().get(key))
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// A squared segmented control for the choice setting `key`
+    /// (`settings-<name>-<value>`).
+    pub(crate) fn choice(
+        &self,
+        key: &'static str,
+        options: &[(&'static str, Key)],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = self.text_setting(key);
+        let options: Vec<Segment<&'static str>> =
+            options.iter().map(|&(v, label)| (v, v, label)).collect();
+        let at = options.iter().position(|(v, ..)| *v == chosen);
+        let set: SetSegment<&'static str> =
+            Rc::new(move |this, value, cx| this.set_text(key, value, cx));
+        match self.choice_focus.get(key) {
+            Some(focus) => {
+                self.segments(short_name(key), focus, &options, at, true, set, window, cx)
+            }
+            None => div().into_any_element(),
+        }
     }
 
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
@@ -1365,60 +1460,98 @@ impl SettingsWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let options = [
+            (true, "on", Key::SettingOn),
+            (false, "off", Key::SettingOff),
+        ];
+        let at = Some(usize::from(!on));
+        self.segments(name, focus, &options, at, enabled, set, window, cx)
+    }
+
+    /// The segments behind [`Self::choice`] and [`Self::on_off`]: `at` is
+    /// the chosen one. Left and Right pick the one beside it.
+    #[allow(clippy::too_many_arguments, reason = "one drawing helper")]
+    fn segments<V: Copy + 'static>(
+        &self,
+        name: &str,
+        focus: &[FocusHandle],
+        options: &[Segment<V>],
+        at: Option<usize>,
+        enabled: bool,
+        set: SetSegment<V>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let segments = [(true, Key::SettingOn), (false, Key::SettingOff)]
-            .into_iter()
-            .enumerate()
-            .map(|(j, (value, label))| {
-                let chosen = on == value;
-                let focus = focus[j].clone();
-                let id = SharedString::from(format!(
-                    "settings-{name}-{}",
-                    if value { "on" } else { "off" }
-                ));
-                let sel = id.to_string();
-                let (click, key_set) = (set.clone(), set.clone());
-                div()
-                    .id(id)
-                    .debug_selector(move || sel.clone())
-                    .min_w(px(52.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(t.text.sm)
-                    .when(j == 1, |d| d.border_l_1().border_color(c.border))
-                    .map(|d| {
-                        if chosen {
-                            d.bg(c.accent).text_color(c.on_accent)
-                        } else {
-                            d.text_color(c.text_muted)
-                        }
-                    })
-                    .when(!enabled, |d| d.opacity(0.5))
-                    .when(enabled, |d| {
-                        d.track_focus(&focus)
-                            .cursor_pointer()
-                            .when(!chosen, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                            .when(focus.is_focused(window), |d| {
-                                d.border_1().border_color(c.focus_ring)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| click(this, value, cx)))
-                            .on_key_down(cx.listener(
-                                move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                                    match ev.keystroke.key.as_str() {
-                                        "enter" | "space" => key_set(this, value, cx),
-                                        "left" | "right" => key_set(this, !on, cx),
-                                        _ => return,
-                                    }
-                                    cx.stop_propagation();
-                                },
-                            ))
-                    })
-                    .child(Text::new(label).resolve())
-            });
+        let count = options.len();
+        let beside = |step: usize| {
+            let next = at.map_or(0, |i| (i + step) % count);
+            (options[next].0, focus.get(next).cloned())
+        };
+        let (left, right) = (beside(count - 1), beside(1));
+        let segments =
+            options
+                .iter()
+                .zip(focus)
+                .enumerate()
+                .map(|(j, (&(value, tail, label), focus))| {
+                    let chosen = at == Some(j);
+                    let focus = focus.clone();
+                    let id = SharedString::from(format!("settings-{name}-{tail}"));
+                    let sel = id.to_string();
+                    let (click, key_set) = (Rc::clone(&set), Rc::clone(&set));
+                    let (left, right) = (left.clone(), right.clone());
+                    div()
+                        .id(id)
+                        .debug_selector(move || sel.clone())
+                        .min_w(px(52.))
+                        .h(px(28.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(t.text.sm)
+                        .when(j > 0, |d| d.border_l_1().border_color(c.border))
+                        .map(|d| {
+                            if chosen {
+                                d.bg(c.accent).text_color(c.on_accent)
+                            } else {
+                                d.text_color(c.text_muted)
+                            }
+                        })
+                        .when(!enabled, |d| d.opacity(0.5))
+                        .when(enabled, |d| {
+                            d.track_focus(&focus)
+                                .cursor_pointer()
+                                .when(!chosen, |d| d.hover(move |s| s.bg(c.bg_hover)))
+                                .when(focus.is_focused(window), |d| {
+                                    d.border_1().border_color(c.focus_ring)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| click(this, value, cx)))
+                                .on_key_down(cx.listener(
+                                    move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                        let beside = match ev.keystroke.key.as_str() {
+                                            "enter" | "space" => {
+                                                key_set(this, value, cx);
+                                                None
+                                            }
+                                            "left" => Some(&left),
+                                            "right" => Some(&right),
+                                            _ => return,
+                                        };
+                                        if let Some((value, focus)) = beside {
+                                            key_set(this, *value, cx);
+                                            if let Some(f) = focus {
+                                                window.focus(f, cx);
+                                            }
+                                        }
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                        })
+                        .child(Text::new(label).resolve())
+                });
         div()
             .flex()
             .overflow_hidden()
@@ -1788,10 +1921,7 @@ impl SettingsWindow {
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
-            SettingsTab::Appearance => {
-                let tiles = self.theme_tiles(window, cx).into_any_element();
-                vec![section(Key::SettingsTheme, [tiles], cx)]
-            }
+            SettingsTab::Appearance => appearance::page(self, window, cx),
             SettingsTab::VoiceVideo => {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
@@ -1887,7 +2017,13 @@ impl Render for SettingsWindow {
         let c = t.colors;
         let area = window.viewport_size();
         let (w, h) = window_size(f32::from(area.width), f32::from(area.height));
-        let page = self.page(tab, window, cx);
+        let mut page = self.page(tab, window, cx);
+        // The sample chat stays in sight while the page scrolls, where there
+        // is room for both.
+        let mut pinned = (tab == SettingsTab::Appearance).then(|| appearance::preview(window, cx));
+        if h < PIN_PREVIEW_MIN {
+            page.splice(0..0, pinned.take());
+        }
         div()
             .id("settings-backdrop")
             .key_context(SETTINGS_CONTEXT)
@@ -1924,23 +2060,35 @@ impl Render for SettingsWindow {
                             .child(self.nav(tab, window, cx))
                             .child(
                                 div()
-                                    .id("settings-page")
-                                    .debug_selector(|| "settings-page".into())
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_y_scroll()
-                                    .px(px(18.))
+                                    .flex()
+                                    .flex_col()
                                     .pt(px(16.))
-                                    .pb(px(24.))
                                     .child(
                                         div()
-                                            .mb(px(12.))
+                                            .flex_none()
+                                            .px(px(18.))
+                                            .pb(px(12.))
                                             .text_size(t.text.lg)
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(c.header_primary)
                                             .child(Text::new(tab_label(tab)).resolve()),
                                     )
-                                    .children(page),
+                                    .children(
+                                        pinned.map(|p| div().flex_none().px(px(18.)).child(p)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-page")
+                                            .debug_selector(|| "settings-page".into())
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .px(px(18.))
+                                            .pb(px(24.))
+                                            .children(page),
+                                    ),
                             ),
                     ),
             )

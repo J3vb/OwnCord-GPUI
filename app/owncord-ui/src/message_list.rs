@@ -15,14 +15,16 @@
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::theme::Theme;
+use crate::message_row::RowLook;
+use crate::theme::{Theme, ThemeTokens};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
-    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
-    px,
+    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div,
+    list, px,
 };
 use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
@@ -116,6 +118,12 @@ pub struct MessageList {
     /// When a `Failed` end was last asked for: (older, newer).
     retried: (Option<Instant>, Option<Instant>),
     render_start: Option<RenderStart>,
+    /// How rows are drawn, shared with the row renderer.
+    look: Rc<Cell<RowLook>>,
+    /// The main chat's list, where Log may be drawn.
+    main: bool,
+    /// The list's width as last laid out.
+    width: Pixels,
     _changes: Subscription,
     _theme: Subscription,
 }
@@ -150,12 +158,14 @@ impl MessageList {
             this.update(cx, |l, cx| l.check_edges(view, cx)).ok();
         });
         let changes = cx.observe(&window, |this, _, cx| this.apply_changes(cx));
-        // Another text size changes every row's height.
-        let mut text = cx.try_global::<Theme>().map(|t| t.tokens.text);
+        // Another text size or density changes every row's height.
+        let drawn = |t: &ThemeTokens| (t.text, t.adjust.density);
+        let mut last = cx.try_global::<Theme>().map(|t| drawn(&t.tokens));
         let theme = cx.observe_global::<Theme>(move |this, cx| {
-            let now = Some(Theme::of(cx).text);
-            if text != now {
-                text = now;
+            let now = Some(drawn(Theme::of(cx)));
+            if last != now {
+                last = now;
+                this.settle_look(cx);
                 this.remeasure_all(cx);
             }
         });
@@ -168,6 +178,9 @@ impl MessageList {
             bottom_padding: px(0.),
             retried: (None, None),
             render_start: None,
+            look: Rc::default(),
+            main: false,
+            width: px(0.),
             _changes: changes,
             _theme: theme,
         }
@@ -184,6 +197,33 @@ impl MessageList {
     pub fn set_start_view(&mut self, render: RenderStart, cx: &mut Context<Self>) {
         self.render_start = Some(render);
         cx.notify();
+    }
+
+    /// Keeps `look` at how rows are to be drawn (the density, as far as this
+    /// list has room for it): the row renderer reads it. `main` is the main
+    /// chat's list.
+    pub fn follow_density(&mut self, look: Rc<Cell<RowLook>>, main: bool, cx: &mut Context<Self>) {
+        self.look = look;
+        self.main = main;
+        self.settle_look(cx);
+    }
+
+    /// Works out the look again; whether it changed.
+    fn settle_look(&mut self, cx: &App) -> bool {
+        let density = Theme::of(cx).adjust.density;
+        let now = self.look.get().settle(density, self.main, self.width);
+        self.look.replace(now) != now
+    }
+
+    /// The list was laid out `width` wide. Runs before the rows are placed,
+    /// so another look shows in this same frame.
+    fn laid_out(&mut self, width: Pixels, cx: &App) {
+        if width != self.width {
+            self.width = width;
+            if self.settle_look(cx) {
+                self.list.remeasure_items(0..self.list.item_count());
+            }
+        }
     }
 
     /// The window shown.
@@ -422,7 +462,17 @@ impl Render for MessageList {
         }
         let render_row = Rc::clone(&self.render_row);
         let source = self.window.clone();
-        list(self.list.clone(), move |ix, window, cx| {
+        let this = cx.entity().downgrade();
+        let width = canvas(
+            move |bounds, _, cx| {
+                this.update(cx, |l, cx| l.laid_out(bounds.size.width, cx))
+                    .ok();
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let rows = list(self.list.clone(), move |ix, window, cx| {
             let row = source.read(cx).rows().get(ix).cloned();
             match row {
                 Some(r) => render_row(&r, ix, window, cx),
@@ -430,7 +480,12 @@ impl Render for MessageList {
             }
         })
         .size_full()
-        .pb(self.bottom_padding)
-        .into_any_element()
+        .pb(self.bottom_padding);
+        div()
+            .relative()
+            .size_full()
+            .child(width)
+            .child(rows)
+            .into_any_element()
     }
 }

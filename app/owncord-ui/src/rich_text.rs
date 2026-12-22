@@ -350,6 +350,12 @@ pub struct RichTextView {
 }
 
 impl RichTextView {
+    /// `markup` drawn as a message body that does nothing: a sample.
+    pub fn sample(id: impl Into<ElementId>, markup: &str) -> Self {
+        let rich = owncord_text::parse(markup);
+        Self::new(id, &rich, &Mentions::default(), &NoResolve)
+    }
+
     /// The body of `rich`. `id` must be unique among the visible bodies.
     pub fn new(
         id: impl Into<ElementId>,

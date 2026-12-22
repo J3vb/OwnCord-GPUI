@@ -17,6 +17,7 @@ pub mod import_card;
 pub mod kit;
 pub mod logo;
 pub mod message_list;
+pub mod message_row;
 pub mod overlay;
 pub mod rich_text;
 #[cfg(any(test, feature = "test-support"))]

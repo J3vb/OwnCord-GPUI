@@ -443,15 +443,22 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         .get(THEME_KEY)
         .cloned()
         .or_else(|| pref("theme").and_then(|v| v.as_str().map(str::to_owned)));
-    // Log density has no match here; a Log user keeps our default.
-    let log = pref("chatDensity").and_then(|v| v.as_str().map(|d| d == "log")) == Some(true);
-    let density = pref("compactMode")
-        .and_then(|v| v.as_bool())
-        .filter(|_| !log)
-        .map(|compact| text(if compact { "compact" } else { "cosy" }));
-    let time = pref("timeFormat")
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .filter(|t| t == "12h" || t == "24h");
+    let name = |key: &str| pref(key).and_then(|v| v.as_str().map(str::to_owned));
+    // As it was drawn there: Log exists only in Command Deck, whose own
+    // default it is. Nothing chosen keeps our default.
+    let deck = name("screenLayout").as_deref() == Some("deck");
+    let compact = pref("compactMode").and_then(|v| v.as_bool());
+    let density = match (name("chatDensity").as_deref(), compact) {
+        (Some("log"), _) if deck => Some("log"),
+        (_, Some(true)) => Some("compact"),
+        (Some("cosy"), _) => Some("cosy"),
+        _ if deck => Some("log"),
+        (_, Some(false)) => Some("cosy"),
+        _ => None,
+    }
+    .map(text);
+    let accent = name("accentColor").map(|c| text(&c.to_lowercase()));
+    let time = name("timeFormat").filter(|t| t == "12h" || t == "24h");
     let date = pref("dateFormat").and_then(|v| {
         let order = match v.as_str()? {
             "auto" => "auto",
@@ -464,6 +471,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
+        ("appearance.accent", accent),
         (
             "appearance.font_size",
             number("fontSize", 12.0, 20.0).map(int),
@@ -1065,7 +1073,7 @@ mod tests {
     }
 
     /// Values are clamped like the current client clamps them; values our
-    /// registry refuses, Log density and device ids are left out.
+    /// registry refuses and device ids are left out.
     #[test]
     fn preferences_out_of_range_are_left_out() {
         let prefs: BTreeMap<String, String> = [
@@ -1092,13 +1100,40 @@ mod tests {
                 ("voice.input_volume", SettingValue::Int(200)),
             ]
         );
-        let log: BTreeMap<String, String> = [
-            ("owncord:settings:compactMode", "false"),
-            ("owncord:settings:chatDensity", "\"log\""),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-        assert!(map_settings(&log).is_empty());
+    }
+
+    /// The density comes along as the current client drew it, and the
+    /// accent in the spelling kept here.
+    #[test]
+    fn density_and_accent_come_along_as_they_were_drawn() {
+        let mapped = |prefs: &[(&str, &str)]| -> Vec<(&'static str, String)> {
+            let prefs: BTreeMap<String, String> = prefs
+                .iter()
+                .map(|(k, v)| (format!("{PREF}{k}"), (*v).to_owned()))
+                .collect();
+            map_settings(&prefs)
+                .into_iter()
+                .map(|(k, v)| (k, v.as_text().unwrap().to_owned()))
+                .collect()
+        };
+        let density = |prefs: &[(&str, &str)]| {
+            let found = mapped(prefs);
+            found.into_iter().map(|(_, v)| v).next()
+        };
+        let deck = ("screenLayout", "\"deck\"");
+        let log = ("chatDensity", "\"log\"");
+        let cosy = ("chatDensity", "\"cosy\"");
+        let compact = ("compactMode", "true");
+        assert_eq!(density(&[deck]).as_deref(), Some("log"), "its default");
+        assert_eq!(density(&[deck, log, compact]).as_deref(), Some("log"));
+        assert_eq!(density(&[deck, cosy, compact]).as_deref(), Some("compact"));
+        assert_eq!(density(&[deck, cosy]).as_deref(), Some("cosy"));
+        assert_eq!(density(&[log]), None, "Classic never drew it");
+        assert_eq!(density(&[log, compact]).as_deref(), Some("compact"));
+        assert_eq!(
+            mapped(&[("accentColor", "\"#FF7A45\"")]),
+            vec![("appearance.accent", "#ff7a45".to_owned())]
+        );
+        assert!(mapped(&[("accentColor", "\"orange\"")]).is_empty());
     }
 }
