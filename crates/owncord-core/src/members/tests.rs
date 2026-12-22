@@ -325,3 +325,20 @@ fn offline_presence_without_text_keys_still_clears_the_text() {
     assert_eq!(p.custom_status, None);
     assert!(p.activity.is_none());
 }
+
+#[test]
+fn status_lines_and_role_names_are_cleaned() {
+    let mut a = wire_member(1, "a", "online");
+    a.custom_status = Some("a\u{202e}b\nc".into());
+    a.role = Some("mod\u{2067}erator".into());
+    let mut b = wire_member(2, "b", "online");
+    b.custom_status = Some("\u{3164}".into());
+    let mut m = Members::new();
+    m.apply_ready(ready(&[a, b], &[]));
+    assert_eq!(
+        m.presence(uid(1)).unwrap().custom_status.as_deref(),
+        Some("ab c")
+    );
+    assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
+    assert_eq!(m.presence(uid(2)).unwrap().custom_status, None);
+}

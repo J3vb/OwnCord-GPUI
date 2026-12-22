@@ -29,6 +29,7 @@ use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
     RequestId, ServerMsgType, SessionId, UserId, WsErrorCode,
 };
+use owncord_text::is_blank;
 use owncord_transport::{PendingCert, TransportError, WsEvent};
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
@@ -53,7 +54,7 @@ use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
 use crate::members::ReadyMembers;
 use crate::outbox::{Delivery, MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
-use crate::rows::{FailReason, MessageKey, MessageRow};
+use crate::rows::{FailReason, MessageKey, MessageRow, clean_name};
 use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
@@ -2716,11 +2717,11 @@ impl Task {
             .user
             .display_name
             .as_deref()
-            .filter(|n| !n.is_empty())
+            .filter(|n| !is_blank(&clean_name(n)))
             .unwrap_or(&ok.user.username);
         self.domain.set_me(Me {
             id: ok.user.id,
-            name: Arc::from(name),
+            name: clean_name(name),
         });
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);

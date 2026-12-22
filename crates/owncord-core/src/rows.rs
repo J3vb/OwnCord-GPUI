@@ -14,7 +14,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
 };
-use owncord_text::RichText;
+use owncord_text::{PlainTextLimits, RichText, is_blank, sanitize_plain};
 
 /// What a voice channel is and lets the viewer do in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -88,17 +88,20 @@ impl ChannelRow {
     pub fn from_wire(c: &ReadyChannel) -> Self {
         Self {
             id: c.id,
-            name: Arc::from(c.name.as_str()),
+            name: clean_name(&c.name),
             kind: c.kind,
             category_id: c.category_id,
             category: c
                 .category
                 .as_deref()
-                .filter(|n| !n.is_empty())
-                .map(Arc::from),
+                .map(clean_name)
+                .filter(|n| !n.is_empty()),
             category_position: c.category_position,
             position: c.position,
-            topic: c.topic.as_deref().map(Arc::from),
+            topic: c
+                .topic
+                .as_deref()
+                .map(|t| Arc::from(&*sanitize_plain(t, TOPIC_LIMITS))),
             can_send: c.can_send,
             can_attach: c.can_attach,
             can_bypass_slow_mode: c.can_bypass_slow_mode,
@@ -285,6 +288,31 @@ pub struct MessageRow {
 /// The server cuts a reply snippet to this many characters.
 pub const REPLY_SNIPPET_CHARS: usize = 100;
 
+/// Most attachments kept on a row; the client itself sends at most 10.
+pub const MAX_ROW_ATTACHMENTS: usize = 64;
+/// Most different reactions kept on a row.
+pub const MAX_ROW_REACTIONS: usize = 128;
+/// Most users, and most roles, a row's mentions keep: more than a message
+/// of the server's length can name.
+pub const MAX_ROW_MENTIONS: usize = 2_048;
+
+/// A channel topic: one line, as long as the server lets it be.
+const TOPIC_LIMITS: PlainTextLimits = PlainTextLimits {
+    max_chars: 1_024,
+    ..PlainTextLimits::NAME
+};
+
+/// A name from the server as it may be drawn: one line, capped, without
+/// direction overrides or stacked marks (NET-6, REN-6).
+pub(crate) fn clean_name(s: &str) -> Arc<str> {
+    Arc::from(&*sanitize_plain(s, PlainTextLimits::NAME))
+}
+
+/// The first `most` of a list from the server.
+pub(crate) fn capped<T: Clone>(list: &[T], most: usize) -> Arc<[T]> {
+    list[..list.len().min(most)].into()
+}
+
 /// The replied-to message of a reply. The server's snippet when it sent
 /// one; otherwise only the id, and the view looks the parent up in the
 /// loaded rows (then "unknown message").
@@ -408,9 +436,14 @@ impl ReplyRef {
                 );
                 ReplySnippet::Live {
                     author: member.filter(|_| byline == Byline::Member).map(|u| u.id),
-                    author_name: Arc::from(name),
+                    author_name: clean_name(name),
                     byline,
-                    text: Arc::from(r.content.as_str()),
+                    text: Arc::from(
+                        r.content
+                            .chars()
+                            .take(REPLY_SNIPPET_CHARS)
+                            .collect::<String>(),
+                    ),
                     has_attachments: r.has_attachments,
                 }
             });
@@ -520,14 +553,14 @@ impl MessageRow {
             key: MessageKey::Server(m.id),
             channel: m.channel_id,
             author: m.user.id,
-            author_name: Arc::from(name),
+            author_name: clean_name(name),
             byline,
             kind: m.kind,
             content: Arc::from(m.content.as_str()),
             rich: rich_of(&m.content),
             timestamp: Arc::from(m.timestamp.0.as_str()),
             edited_at: m.edited_at.as_ref().map(|t| Arc::from(t.0.as_str())),
-            attachments: m.attachments.as_slice().into(),
+            attachments: capped(&m.attachments, MAX_ROW_ATTACHMENTS),
             link_cards: LinkCards {
                 version: Arc::from(m.edited_at.as_ref().unwrap_or(&m.timestamp).0.as_str()),
                 cards: m.link_previews.as_slice().into(),
@@ -536,14 +569,15 @@ impl MessageRow {
             mentions: Mentions {
                 everyone: m.mentions_everyone,
                 here: m.mentions_here,
-                users: m.mentions.as_slice().into(),
-                roles: m.mention_roles.as_slice().into(),
+                users: capped(&m.mentions, MAX_ROW_MENTIONS),
+                roles: capped(&m.mention_roles, MAX_ROW_MENTIONS),
             },
             reply: ReplyRef::from_wire(m),
             reactions: m
                 .reactions
                 .iter()
                 .filter(|r| r.count > 0)
+                .take(MAX_ROW_REACTIONS)
                 .map(|r| Reaction {
                     emoji: Arc::from(r.emoji.as_str()),
                     count: r.count,
@@ -637,6 +671,7 @@ impl MessageRow {
                 list[i].count = list[i].count.saturating_add(1);
                 list[i].me |= mine;
             }
+            (ReactionAction::Add, None) if list.len() >= MAX_ROW_REACTIONS => return false,
             (ReactionAction::Add, None) => list.push(Reaction {
                 emoji: Arc::from(emoji),
                 count: 1,
@@ -729,7 +764,7 @@ pub struct MemberRow {
 impl MemberRow {
     /// A member with only a handle: no nickname, roles or profile.
     pub fn new(id: UserId, username: &str) -> Self {
-        let username: Arc<str> = Arc::from(username);
+        let username = clean_name(username);
         Self {
             id,
             name: Arc::clone(&username),
@@ -749,7 +784,7 @@ impl MemberRow {
     /// Sets the nickname and recomputes [`MemberRow::name`].
     #[must_use]
     pub fn with_display_name(mut self, display_name: Option<&str>) -> Self {
-        self.display_name = display_name.map(Arc::from);
+        self.display_name = display_name.map(clean_name);
         self.rename();
         self
     }
@@ -757,13 +792,13 @@ impl MemberRow {
     /// Sets the handle and recomputes [`MemberRow::name`].
     #[must_use]
     pub fn with_username(mut self, username: &str) -> Self {
-        self.username = Arc::from(username);
+        self.username = clean_name(username);
         self.rename();
         self
     }
 
     fn rename(&mut self) {
-        self.name = match self.display_name.as_ref().filter(|n| !n.trim().is_empty()) {
+        self.name = match self.display_name.as_ref().filter(|n| !is_blank(n)) {
             Some(n) => Arc::clone(n),
             None => Arc::clone(&self.username),
         };
@@ -812,8 +847,9 @@ pub struct ListeningActivity {
 impl GameActivity {
     /// A game; `None` for a blank name (no game).
     pub fn new(name: &str, started_at_ms: i64) -> Option<Self> {
-        (!name.trim().is_empty()).then(|| Self {
-            name: Arc::from(name),
+        let name = clean_name(name);
+        (!is_blank(&name)).then_some(Self {
+            name,
             started_at_ms,
         })
     }
@@ -837,10 +873,11 @@ impl ListeningActivity {
         started_at_ms: i64,
         duration_ms: u64,
     ) -> Option<Self> {
-        (!title.trim().is_empty() && !player.trim().is_empty()).then(|| Self {
-            title: Arc::from(title),
-            artist: Arc::from(artist),
-            player: Arc::from(player),
+        let (title, player) = (clean_name(title), clean_name(player));
+        (!is_blank(&title) && !is_blank(&player)).then(|| Self {
+            title,
+            artist: clean_name(artist),
+            player,
             started_at_ms,
             duration_ms,
         })
@@ -928,7 +965,7 @@ impl RoleRow {
     pub fn new(id: RoleId, name: &str, position: i64) -> Self {
         Self {
             id,
-            name: Arc::from(name),
+            name: clean_name(name),
             color: None,
             permissions: 0,
             position,
@@ -1036,15 +1073,15 @@ impl DmRow {
             .into_iter()
             .map(|u| DmPeer {
                 id: u.id,
-                username: Arc::from(u.username),
-                display_name: Arc::from(u.display_name),
+                username: clean_name(&u.username),
+                display_name: clean_name(&u.display_name),
                 avatar: Arc::from(u.avatar),
                 status: u.status,
             })
             .collect();
         Self {
             id: s.channel_id,
-            name: Arc::from(s.name.as_str()),
+            name: clean_name(&s.name),
             is_group: s.is_group,
             peers: peers.into(),
             owner: s.owner_id,
@@ -1121,7 +1158,7 @@ impl CategoryRow {
     pub fn from_wire(c: &WireCategory) -> Self {
         Self {
             id: c.id,
-            name: Arc::from(c.name.as_str()),
+            name: clean_name(&c.name),
             position: c.position,
         }
     }
@@ -1144,7 +1181,7 @@ impl EmojiRow {
     pub fn from_wire(e: &WireEmoji) -> Self {
         Self {
             id: e.id,
-            shortcode: Arc::from(e.shortcode.as_str()),
+            shortcode: clean_name(&e.shortcode),
             url: Arc::from(e.url.as_str()),
         }
     }
@@ -1168,8 +1205,8 @@ impl StickerRow {
     pub fn from_wire(s: &WireSticker) -> Self {
         Self {
             id: s.id,
-            name: Arc::from(s.name.as_str()),
-            emoji: s.emoji.as_deref().filter(|e| !e.is_empty()).map(Arc::from),
+            name: clean_name(&s.name),
+            emoji: s.emoji.as_deref().filter(|e| !e.is_empty()).map(clean_name),
             url: Arc::from(s.url.as_str()),
         }
     }
@@ -1298,6 +1335,46 @@ mod tests {
                 color: Some(0xff_00_00)
             }
         );
+    }
+
+    #[test]
+    fn server_names_are_cleaned_where_rows_are_built() {
+        let old = row(r#","imported_author":{"name":"a\u202eb\nc"}"#);
+        assert_eq!(&*old.author_name, "ab c");
+        let hook = row(&format!(
+            r#","webhook_author":{{"name":"{}"}}"#,
+            "n".repeat(500)
+        ));
+        assert_eq!(hook.author_name.chars().count(), 128);
+
+        let member = MemberRow::new(UserId::new(1).unwrap(), "handle")
+            .with_display_name(Some("\u{3164}\u{202E}"));
+        assert_eq!(&*member.name, "handle");
+        assert_eq!(
+            &*RoleRow::new(RoleId::new(1).unwrap(), "x\u{2067}y", 0).name,
+            "xy"
+        );
+    }
+
+    #[test]
+    fn a_message_keeps_only_so_many_attachments_and_reactions() {
+        let file = r#"{"id":"f","filename":"a","size":1}"#;
+        let many = |item: &str, n: usize| vec![item; n].join(",");
+        let reactions: Vec<String> = (0..MAX_ROW_REACTIONS + 5)
+            .map(|i| format!(r#"{{"emoji":"e{i}","count":1,"me":false}}"#))
+            .collect();
+        let mut full = row(&format!(
+            r#","attachments":[{}],"reactions":[{}],"mentions":[{}]"#,
+            many(file, MAX_ROW_ATTACHMENTS + 5),
+            reactions.join(","),
+            many("3", MAX_ROW_MENTIONS + 5),
+        ));
+        assert_eq!(full.attachments.len(), MAX_ROW_ATTACHMENTS);
+        assert_eq!(full.reactions.len(), MAX_ROW_REACTIONS);
+        assert_eq!(full.mentions.users.len(), MAX_ROW_MENTIONS);
+        assert!(!full.apply_reaction("new", ReactionAction::Add, false));
+        assert!(full.apply_reaction("e0", ReactionAction::Add, false));
+        assert_eq!(full.reactions.len(), MAX_ROW_REACTIONS);
     }
 
     #[test]

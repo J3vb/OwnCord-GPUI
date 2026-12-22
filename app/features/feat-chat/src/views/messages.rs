@@ -790,7 +790,8 @@ fn row_element(key: MessageKey) -> ElementId {
 /// A row's place among the texts a selection covers: messages by id, then
 /// the echoes that have none yet by row.
 fn place_in_text(key: MessageKey, ix: usize) -> u64 {
-    const ECHOES: u64 = 1 << 54;
+    // Times the block orders of one body, this stays inside a u64.
+    const ECHOES: u64 = 1 << 50;
     match key {
         MessageKey::Server(id) => id.get().unsigned_abs().min(ECHOES),
         MessageKey::Local(_) => ECHOES + ix as u64 + 1,
@@ -1259,6 +1260,13 @@ mod tests {
             },
         });
         l
+    }
+
+    #[test]
+    fn the_places_of_every_block_fit() {
+        let id = owncord_client::types::MessageId::new(i64::MAX).unwrap();
+        let far = super::place_in_text(super::MessageKey::Server(id), 0);
+        assert!(far.checked_mul(owncord_ui::BLOCK_ORDERS).is_some());
     }
 
     /// A rename shows on what the member sent before; a webhook and someone

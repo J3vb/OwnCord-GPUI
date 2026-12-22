@@ -13,6 +13,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Task, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ChannelId, MessageId, ReactionUser, SessionId};
+use owncord_ui::components::label_text;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
 
@@ -190,7 +191,7 @@ impl ServerShell {
 fn emoji_label(emoji: &str) -> SharedString {
     match EmojiCatalog::get().find(emoji) {
         Some(entry) => format!(":{}:", entry.name()).into(),
-        None => SharedString::from(emoji.to_owned()),
+        None => label_text(emoji),
     }
 }
 

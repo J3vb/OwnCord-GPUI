@@ -14,10 +14,11 @@ use owncord_proto::payloads::{
     MemberJoin, MemberUpdate, Presence, ReadyActivity, ReadyListening, UserStatus, UserUpdate,
     WireActivity, WireListening, WireMember, WireRole, WireTimeout,
 };
+use owncord_text::is_blank;
 
 use crate::delta::DeltaKind;
 use crate::rows::{
-    GameActivity, ListeningActivity, MemberRow, MemberTimeout, PresenceRow, RoleRow,
+    GameActivity, ListeningActivity, MemberRow, MemberTimeout, PresenceRow, RoleRow, clean_name,
 };
 
 /// The member-side domain state of one session.
@@ -49,11 +50,16 @@ fn arc_opt(s: Option<&String>) -> Option<Arc<str>> {
     s.map(|v| Arc::from(v.as_str()))
 }
 
+/// A custom status as it may be drawn; `None` when nothing would show.
+fn status_line(s: Option<&String>) -> Option<Arc<str>> {
+    s.map(|v| clean_name(v)).filter(|v| !is_blank(v))
+}
+
 fn row_from_wire(m: &WireMember) -> MemberRow {
     let mut row = MemberRow::new(m.id, &m.username).with_display_name(m.display_name.as_deref());
     row.avatar = arc_opt(m.avatar.as_ref());
     row.role_ids = Arc::from(m.role_ids.as_slice());
-    row.top_role = Arc::from(m.role.as_deref().unwrap_or(""));
+    row.top_role = clean_name(m.role.as_deref().unwrap_or(""));
     row.about = arc_opt(m.about.as_ref());
     row.banner = arc_opt(m.banner.as_ref());
     row.banner_color = arc_opt(m.banner_color.as_ref());
@@ -122,7 +128,7 @@ fn merged(old: &PresenceRow, p: &Presence) -> PresenceRow {
     next.status = p.status;
     next.mobile = p.mobile;
     if let Some(c) = &p.custom_status {
-        next.custom_status = arc_opt(c.as_ref());
+        next.custom_status = status_line(c.as_ref());
     }
     if let Some(a) = &p.activity {
         next.activity = a.as_ref().and_then(game);
@@ -213,7 +219,7 @@ impl Members {
             let row = keep(self.rows.get(&m.id), row_from_wire(m));
             let mut p = PresenceRow::new(m.status.unwrap_or_default());
             if p.status != UserStatus::Offline {
-                p.custom_status = arc_opt(m.custom_status.as_ref());
+                p.custom_status = status_line(m.custom_status.as_ref());
                 p.mobile = m.mobile;
             }
             p.activity = games.get(&m.id).cloned();
@@ -289,7 +295,7 @@ impl Members {
             };
             let mut row = (**old).clone();
             row.role_ids = Arc::from(u.role_ids.as_slice());
-            row.top_role = Arc::from(u.role.as_str());
+            row.top_role = clean_name(&u.role);
             if row == **old {
                 continue;
             }
