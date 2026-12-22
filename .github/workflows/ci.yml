@@ -60,7 +60,6 @@ jobs:
           mode=full
           if [ "$PASSED" = "true" ]; then mode=passed; fi
           if [ "$DRAFT" = "true" ]; then mode=draft; fi
-          mode=full # TEMPORARY: measuring round
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   fmt:
@@ -133,20 +132,6 @@ jobs:
         if: matrix.part != 'clippy'
         with:
           tool: cargo-nextest@0.9.154
-      # TEMPORARY: prints the reason and stops here.
-      - name: TEMPORARY why does aws-lc-sys rebuild
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          set +e +o pipefail
-          timeout 100 cargo test --no-run -v --locked --workspace > "$RUNNER_TEMP/v.log" 2>&1
-          grep -E 'Dirty|aws-lc-sys' "$RUNNER_TEMP/v.log" | cut -c1-500 | head -60
-          for d in "$HOME"/.cargo/registry/src/*/aws-lc-sys-*; do
-            stat -c '%y %n' "$d" "$d/builder" "$d/builder/main.rs" "$d/aws-lc"
-            find "$d/builder" "$d/aws-lc" -newermt 2020-01-01 | head -20
-          done
-          ls -d target/debug/build/aws-lc-sys-* target/debug/.fingerprint/aws-lc-sys-*
-          exit 1
       - name: Clippy
         if: matrix.part != 'tests'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
