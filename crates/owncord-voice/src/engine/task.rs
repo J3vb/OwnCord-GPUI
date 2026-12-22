@@ -9,9 +9,9 @@ use futures_util::{FutureExt, StreamExt};
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
-    CallSecurity, DeviceSelection, DisconnectReason, E2eeFailure, EngineState, KeyRole,
-    OutboundSignal, VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOutputSender, VoiceOwner, VoiceToken,
+    CallSecurity, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
+    E2eeFailure, EngineState, KeyRole, OutboundSignal, VoiceDirective, VoiceError,
+    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
@@ -263,9 +263,24 @@ struct Call {
     speakers: Speakers,
     /// Failed microphone publishes in a row in the current room.
     publish_tries: u32,
+    /// Device classes last reported missing or failed.
+    devices_down: Vec<DeviceKind>,
 }
 
 impl Call {
+    /// Whether `report` says something new: a class already down is not
+    /// reported down again.
+    fn device_news(&mut self, report: DeviceReport) -> bool {
+        let known = self.devices_down.contains(&report.kind);
+        let down = matches!(report.status, DeviceStatus::Failed | DeviceStatus::Missing);
+        match (known, down) {
+            (false, true) => self.devices_down.push(report.kind),
+            (true, false) => self.devices_down.retain(|k| *k != report.kind),
+            _ => {}
+        }
+        !(known && down)
+    }
+
     fn key_mut(&mut self, slot: KeySlot) -> &mut Option<FrameKey> {
         let [zero, one] = &mut self.keys;
         match slot {
@@ -349,6 +364,8 @@ pub(super) struct EngineTask {
     readers: JoinSet<()>,
     /// What the audio side reports (gate verdicts, device failures).
     audio_events: Option<mpsc::Receiver<AudioEvent>>,
+    /// Calls started, which names the current one to the audio side.
+    calls: u64,
 }
 
 fn now() -> std::time::Instant {
@@ -376,6 +393,7 @@ impl EngineTask {
             next_room: 0,
             readers: JoinSet::new(),
             audio_events,
+            calls: 0,
         }
     }
 
@@ -511,6 +529,8 @@ impl EngineTask {
                 }
             }
             VoiceDirective::SetDevices(devices) => self.audio.select(&devices),
+            VoiceDirective::SetProcessing(p) => self.audio.set_processing(&p),
+            VoiceDirective::WatchMicrophone(on) => self.audio.watch_microphone(on),
             _ => {}
         }
     }
@@ -578,8 +598,10 @@ impl EngineTask {
             ring: RingAnnouncer::default(),
             speakers: Speakers::new(security.me),
             publish_tries: 0,
+            devices_down: Vec::new(),
         });
-        self.audio.start_call();
+        self.calls += 1;
+        self.audio.start_call(self.calls);
         self.audio.set_muted(true);
         self.audio.set_deafened(true);
         self.feed(Input::JoinStarted { role }).await;
@@ -1204,8 +1226,13 @@ impl EngineTask {
                     self.ring(false).await;
                 }
             }
-            AudioEvent::Device(report) => {
-                if let Some(owner) = self.call.as_ref().map(|c| c.owner) {
+            AudioEvent::Device { call, report } => {
+                // A report of an earlier call may still be queued.
+                if call == self.calls
+                    && let Some(call) = self.call.as_mut()
+                    && call.device_news(report)
+                {
+                    let owner = call.owner;
                     self.emit(owner, VoiceOutputKind::Device(report)).await;
                 }
             }
@@ -1501,6 +1528,7 @@ impl EngineTask {
     /// them any more.
     async fn shutdown(&mut self) {
         self.end();
+        self.audio.watch_microphone(false);
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
                 result: Ok(live), ..

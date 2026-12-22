@@ -506,6 +506,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         };
         Some(text(order))
     });
+    // The slider and its switch. A slider nobody moved follows the
+    // automatic mode, as the current client reads it.
+    let position = number("voiceSensitivity", 0.0, 100.0);
+    let auto = flag("autoInputSensitivity").or_else(|| {
+        #[expect(clippy::float_cmp, reason = "a rounded slider position")]
+        position.map(|p| SettingValue::Bool(p == 50.0))
+    });
+    let decibels = pref("voiceSensitivityScale").is_some_and(|v| v == "db");
+    let sensitivity = position.map(|p| if decibels { p } else { decibel_slider(p) });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.font_size", font.map(int)),
@@ -521,6 +530,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.output_volume",
             number("outputVolume", 0.0, 200.0).map(int),
         ),
+        ("voice.auto_sensitivity", auto),
+        ("voice.sensitivity", sensitivity.map(int)),
+        ("voice.echo_cancellation", flag("echoCancellation")),
+        ("voice.noise_suppression", flag("noiseSuppression")),
+        (
+            "voice.enhanced_suppression",
+            flag("enhancedNoiseSuppression"),
+        ),
+        ("voice.auto_gain", flag("autoGainControl")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
             "notifications.level",
@@ -565,6 +583,17 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             Some((def.key, def.check(value?)?))
         })
         .collect()
+}
+
+/// A sensitivity from before the current client's slider was linear in
+/// decibels, as the position that opens the microphone at the same level
+/// (its `gateScale.ts`); 100 stays "no gate".
+fn decibel_slider(position: f64) -> f64 {
+    if position >= 100.0 {
+        return 100.0;
+    }
+    let level_db = 20.0 * ((100.0 - position) / 100.0 * 0.1).log10();
+    ((-10.0 - level_db) / 60.0 * 100.0).clamp(0.0, 99.0).round()
 }
 
 /// The JSON object in `path`; a missing file is an empty object.
@@ -1184,5 +1213,41 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         assert!(map_settings(&log).is_empty());
+    }
+
+    /// The slider of a client from before the decibel scale keeps the level
+    /// it opened at; a newer one keeps its position.
+    #[test]
+    fn the_sensitivity_slider_keeps_its_level_on_either_scale() {
+        let read = |rest: &[(&str, &str)]| {
+            let prefs: BTreeMap<String, String> = rest
+                .iter()
+                .map(|(k, v)| (format!("{PREF}{k}"), (*v).to_owned()))
+                .collect();
+            map_settings(&prefs)
+        };
+        let (auto, manual) = ("voice.auto_sensitivity", "voice.sensitivity");
+        let old = [("voiceSensitivity", "90")];
+        assert_eq!(
+            read(&old),
+            vec![
+                (auto, SettingValue::Bool(false)),
+                (manual, SettingValue::Int(50))
+            ]
+        );
+        let new = [
+            ("voiceSensitivity", "90"),
+            ("voiceSensitivityScale", "\"db\""),
+            ("autoInputSensitivity", "true"),
+        ];
+        assert_eq!(
+            read(&new),
+            vec![
+                (auto, SettingValue::Bool(true)),
+                (manual, SettingValue::Int(90))
+            ]
+        );
+        assert!((decibel_slider(100.0) - 100.0).abs() < 0.1);
+        assert!((decibel_slider(0.0) - 17.0).abs() < 0.1);
     }
 }

@@ -269,6 +269,7 @@ pub fn call(
         state: Some(EngineState::Connected { secured: true }),
         was_connected: true,
         speaking: Arc::from([user(1)]),
+        own_speaking: true,
         ..CallMedia::default()
     };
     let started = std::time::Instant::now()
