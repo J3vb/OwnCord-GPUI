@@ -56,7 +56,7 @@ use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_p
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
-use crate::unsent::UnsentStore;
+use crate::unsent::{SavedDraft, UnsentStore};
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 
@@ -969,6 +969,36 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_reply(channel, content, Some(to))?)
+    }
+
+    /// Keeps `draft` as the text left in the message box of `channel`,
+    /// across restarts too; an empty one drops it. Written behind.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn keep_draft(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        draft: SavedDraft,
+    ) -> Result<(), ClientError> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session).ok_or(ClientError::NoSession)?;
+        if let Some(unsent) = &entry.unsent {
+            unsent.set_draft(channel, draft);
+        }
+        Ok(())
+    }
+
+    /// The drafts kept for the account of `session`.
+    pub fn drafts(&self, session: SessionId) -> Vec<(ChannelId, SavedDraft)> {
+        lock(&self.inner.registry)
+            .sessions
+            .get(&session)
+            .and_then(|e| e.unsent.as_ref())
+            .map(UnsentStore::drafts)
+            .unwrap_or_default()
     }
 
     /// Sends the failed message `id` again under the same id. Its row turns

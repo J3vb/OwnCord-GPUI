@@ -15,7 +15,8 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+    ChannelId, MessageAction, MessageId, ReactionAction, ReplyTo, SessionId, WindowKey,
+    message_too_long,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -26,7 +27,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
+    ConnectionBadge, Date, Draft, DraftKey, DraftReply, TimeZone, ViewModels, today, until_tomorrow,
 };
 
 use super::messages::{Names, Revealed};
@@ -197,7 +198,7 @@ impl ServerShell {
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
                 ComposerEvent::Changed => {
-                    this.tell_typing(cx);
+                    this.composer_changed(cx);
                     this.refresh_autocomplete(window, cx);
                 }
             }),
@@ -549,31 +550,57 @@ impl ServerShell {
             return;
         };
         self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
+        let draft = self.draft(cx);
         let key = DraftKey {
             session: open.session,
             channel: open.channel,
         };
-        let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete.picks.clear();
+        self.replying = None;
         self.autocomplete_reset();
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| {
-            d.set(key, text);
-            d.set_picks(key, picks);
-        });
+        drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
     }
 
-    /// Tells the others the viewer types here, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
-            && let Some(open) = &self.open
+        if !self.own_typing.edited(&text) {
+            return;
+        }
+        if let Some(open) = &self.open
+            && !text.is_empty()
         {
             self.chat.typing(open.session, open.channel, cx);
         }
+        self.keep_draft(cx);
+    }
+
+    /// The composer's text with its picked mentions and reply.
+    fn draft(&self, cx: &App) -> Draft {
+        Draft {
+            text: self.composer.value(cx).to_string(),
+            picks: self.autocomplete.picks.clone(),
+            reply: self.replying().map(|r| DraftReply {
+                to: ReplyTo {
+                    id: r.message,
+                    ping: r.ping,
+                },
+                name: r.name.to_string(),
+            }),
+        }
+    }
+
+    /// Hands what the composer holds over to be kept across a restart.
+    pub(crate) fn keep_draft(&self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let draft = self.draft(cx).into();
+        self.chat.keep_draft(open.session, open.channel, draft, cx);
     }
 
     fn show_window(
@@ -583,9 +610,8 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
-        // A reply, an edit or a picker belongs to the channel it was
-        // started in.
-        self.replying = None;
+        // An edit or a picker belongs to the channel it was started in; a
+        // reply went with the draft.
         self.editing = None;
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
@@ -649,14 +675,19 @@ impl ServerShell {
         });
         let drafts = self.models.read(cx).drafts.clone();
         let key = DraftKey { session, channel };
-        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        let draft = drafts.update(cx, |d, _| d.take(key));
         // `set_value` leaves the caret at the start (G-466); the composer
         // is empty here, so an insert puts the caret after the draft.
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
+            self.own_typing.put(&draft.text);
         }
-        self.autocomplete.picks = picks;
+        self.autocomplete.picks = draft.picks;
+        self.replying = draft.reply.map(|r| super::message_actions::Replying {
+            message: r.to.id,
+            name: r.name.into(),
+            ping: r.to.ping,
+        });
         self.composer.focus(window, cx);
         self.refresh_autocomplete(window, cx);
     }
@@ -801,6 +832,7 @@ impl ServerShell {
             self.autocomplete.picks.clear();
             self.autocomplete_reset();
             self.cancel_reply(cx);
+            self.keep_draft(cx);
         }
     }
 
@@ -1224,6 +1256,14 @@ mod tests {
             &self,
             _: SessionId,
             _: owncord_client::types::ClientMessageId,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn keep_draft(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::SavedDraft,
             _: &mut gpui::App,
         ) {
         }

@@ -47,6 +47,8 @@ struct Sent(
     RefCell<Vec<DmDone>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// Draft texts handed over to keep, in order.
+    RefCell<Vec<(ChannelId, String)>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -139,6 +141,15 @@ impl ChatActions for Chat {
         _: owncord_client::types::ClientMessageId,
         _: &mut gpui::App,
     ) {
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        draft: owncord_client::types::SavedDraft,
+        _: &mut App,
+    ) {
+        self.0.11.borrow_mut().push((channel, draft.text));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);
@@ -538,6 +549,23 @@ fn escape_minimises_the_popup(cx: &mut TestAppContext) {
         r.sent.0.borrow().as_slice(),
         [(session(), ch(fixtures::GENERAL), "back".to_owned())]
     );
+}
+
+/// What is typed in the popup is handed over to be kept as that DM's
+/// draft, and a send leaves nothing to keep.
+#[gpui::test]
+fn the_popup_keeps_its_draft_until_the_send(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.vcx.simulate_input("yo");
+    let last = |r: &Rig| r.sent.11.borrow().last().cloned();
+    assert_eq!(last(&r), Some((ch(DM), "yo".to_owned())));
+    let handed = r.sent.11.borrow().len();
+    r.click("dm-popup-minimise");
+    r.click("dm-tab-0");
+    assert_eq!(r.sent.11.borrow().len(), handed, "a restore is no edit");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(last(&r), Some((ch(DM), String::new())));
 }
 
 /// The popup's header actions: "Open in the main chat" moves the DM to the

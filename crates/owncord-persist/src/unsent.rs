@@ -49,17 +49,66 @@ impl std::fmt::Debug for UnsentSend {
     }
 }
 
+/// A mention picked in a draft: the text shown and the token sent.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsentMention {
+    /// The text in the draft.
+    pub text: String,
+    /// The id token sent in its place.
+    pub token: String,
+}
+
+/// The message a draft replies to.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsentReply {
+    /// The message.
+    pub message: i64,
+    /// Its author's name, for the bar above the message box.
+    pub name: String,
+    /// Whether the reply pings its author.
+    #[serde(default)]
+    pub ping: bool,
+}
+
+/// Text left in a message box.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsentDraft {
+    /// The channel, DM or thread.
+    pub channel: i64,
+    /// The text.
+    pub text: String,
+    /// The mentions picked in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<UnsentMention>,
+    /// The message it replies to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<UnsentReply>,
+}
+
+impl std::fmt::Debug for UnsentDraft {
+    /// Ids and sizes only, never the text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnsentDraft")
+            .field("channel", &self.channel)
+            .field("text_len", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The document inside the sealed file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsentFile {
     /// Messages not acknowledged, oldest first.
     #[serde(default)]
     pub sends: Vec<UnsentSend>,
+    /// Text left in message boxes, the one changed last at the end.
+    #[serde(default)]
+    pub drafts: Vec<UnsentDraft>,
 }
 
 impl Document for UnsentFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["sends"];
+    const KEYS: &'static [&'static str] = &["sends", "drafts"];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -76,7 +125,7 @@ impl UnsentFile {
     /// Whether there is nothing to keep.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.sends.is_empty()
+        self.sends.is_empty() && self.drafts.is_empty()
     }
 
     /// The sealed bytes in `dir`; `None` when there is no file. Blocking.
@@ -156,6 +205,19 @@ mod tests {
                 content: "private words".into(),
                 reply_to: Some(9),
                 reply_ping: true,
+            }],
+            drafts: vec![UnsentDraft {
+                channel: 6,
+                text: "private too".into(),
+                mentions: vec![UnsentMention {
+                    text: "@a".into(),
+                    token: "<@1>".into(),
+                }],
+                reply: Some(UnsentReply {
+                    message: 9,
+                    name: "ann".into(),
+                    ping: false,
+                }),
             }],
         };
         assert_eq!(UnsentFile::decode(&file.encode().unwrap()).unwrap(), file);

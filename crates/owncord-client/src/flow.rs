@@ -27,6 +27,7 @@ use secrecy::SecretString;
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
 use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
+use crate::unsent::SavedDraft;
 use crate::warm::WarmFiles;
 
 /// Why a step of the flow failed.
@@ -192,6 +193,8 @@ pub struct Connected {
     /// The channel the last session of this account showed, from its warm
     /// start (D-194); already in the channel tree the session shows.
     pub last_channel: Option<ChannelId>,
+    /// The drafts the last session of this account left.
+    pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
 
 /// The flow's long-lived parts: the pin store the transports trust and the
@@ -524,6 +527,7 @@ impl SignInFlow {
                 user_name,
                 token_saved,
                 last_channel,
+                drafts: client.drafts(session),
             }),
             Err(e) => Err(Box::new(Retry {
                 state: signed,

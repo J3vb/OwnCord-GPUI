@@ -14,7 +14,9 @@ use std::time::Duration;
 use owncord_core::outbox::{StoredSend, UnsentSink};
 use owncord_core::{ReplyTo, Unsent};
 use owncord_crypto::FileKey;
-use owncord_persist::{UnsentFile, UnsentSend, write_atomic};
+use owncord_persist::{
+    UnsentDraft, UnsentFile, UnsentMention, UnsentReply, UnsentSend, write_atomic,
+};
 use owncord_platform::keychain::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, UserId};
 use secrecy::{ExposeSecret, SecretString};
@@ -27,6 +29,35 @@ use crate::warm::{WarmFile, prepare_dir};
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// The wait after a failed write.
 const RETRY_DELAY: Duration = Duration::from_secs(10);
+
+/// Most drafts kept; past it the one changed longest ago goes.
+const MAX_DRAFTS: usize = 256;
+/// Longest draft kept, in bytes.
+const MAX_DRAFT_BYTES: usize = 64 * 1024;
+/// Most text bytes across all drafts.
+const MAX_DRAFTS_BYTES: usize = 1024 * 1024;
+
+/// Text left in a message box, as it is kept across a restart.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SavedDraft {
+    /// The text; nothing but whitespace is no draft.
+    pub text: String,
+    /// The mentions picked in it: the text shown and the token sent.
+    pub mentions: Vec<(String, String)>,
+    /// The message it replies to and its author's name.
+    pub reply: Option<(ReplyTo, String)>,
+}
+
+impl std::fmt::Debug for SavedDraft {
+    /// Sizes only, never the text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedDraft")
+            .field("text_len", &self.text.len())
+            .field("mentions", &self.mentions.len())
+            .field("reply", &self.reply.is_some())
+            .finish()
+    }
+}
 
 /// One session's unsent text and its file. Writing stops when this drops.
 pub(crate) struct UnsentStore {
@@ -106,6 +137,40 @@ impl UnsentStore {
             seed,
             sink: Arc::clone(&self.shared) as _,
         }
+    }
+
+    /// The drafts now, for a session that starts.
+    pub(crate) fn drafts(&self) -> Vec<(ChannelId, SavedDraft)> {
+        self.shared
+            .state()
+            .file
+            .drafts
+            .iter()
+            .filter_map(|d| Some((ChannelId::new(d.channel)?, draft_from_file(d))))
+            .collect()
+    }
+
+    /// Keeps `draft` as the draft of `channel`; an empty one, or one too
+    /// long to keep, drops it.
+    pub(crate) fn set_draft(&self, channel: ChannelId, draft: SavedDraft) {
+        let mut state = self.shared.state();
+        let drafts = &mut state.file.drafts;
+        let had = drafts.len();
+        drafts.retain(|d| d.channel != channel.get());
+        if draft.text.trim().is_empty() || draft.text.len() > MAX_DRAFT_BYTES {
+            if drafts.len() == had {
+                return;
+            }
+        } else {
+            drafts.push(draft_to_file(channel, draft));
+            let mut bytes: usize = drafts.iter().map(|d| d.text.len()).sum();
+            while drafts.len() > MAX_DRAFTS || bytes > MAX_DRAFTS_BYTES {
+                bytes = bytes.saturating_sub(drafts.remove(0).text.len());
+            }
+        }
+        state.dirty = true;
+        drop(state);
+        self.shared.changed.notify_one();
     }
 
     /// Writes what is not on disk yet (the session ended).
@@ -235,6 +300,41 @@ async fn load_key(keychain: &Keychain, user: UserId, host: &str) -> Result<FileK
     Ok(key)
 }
 
+fn draft_to_file(channel: ChannelId, d: SavedDraft) -> UnsentDraft {
+    UnsentDraft {
+        channel: channel.get(),
+        text: d.text,
+        mentions: d
+            .mentions
+            .into_iter()
+            .map(|(text, token)| UnsentMention { text, token })
+            .collect(),
+        reply: d.reply.map(|(to, name)| UnsentReply {
+            message: to.id.get(),
+            name,
+            ping: to.ping,
+        }),
+    }
+}
+
+fn draft_from_file(d: &UnsentDraft) -> SavedDraft {
+    SavedDraft {
+        text: d.text.clone(),
+        mentions: d
+            .mentions
+            .iter()
+            .map(|m| (m.text.clone(), m.token.clone()))
+            .collect(),
+        reply: d.reply.as_ref().and_then(|r| {
+            let to = ReplyTo {
+                id: MessageId::new(r.message)?,
+                ping: r.ping,
+            };
+            Some((to, r.name.clone()))
+        }),
+    }
+}
+
 fn to_file(s: &StoredSend) -> UnsentSend {
     UnsentSend {
         id: s.id.to_string(),
@@ -342,6 +442,44 @@ mod tests {
         second.for_session().sink.save(Vec::new());
         second.finish().await;
         assert!(!dir.file().exists());
+    }
+
+    #[tokio::test]
+    async fn drafts_come_back_with_their_mentions_and_reply() {
+        let (dir, k) = (Scratch::new("drafts"), keychain());
+        let ch = |n| ChannelId::new(n).unwrap();
+        let text = |t: &str| SavedDraft {
+            text: t.into(),
+            ..SavedDraft::default()
+        };
+        let full = SavedDraft {
+            text: "@ann see you".into(),
+            mentions: vec![("@ann".into(), "<@3>".into())],
+            reply: Some((
+                ReplyTo {
+                    id: MessageId::new(9).unwrap(),
+                    ping: false,
+                },
+                "ann".into(),
+            )),
+        };
+        let first = open(&dir, &k).await;
+        first.set_draft(ch(1), text("gone"));
+        first.set_draft(ch(2), full.clone());
+        first.set_draft(ch(3), text(&"x".repeat(MAX_DRAFT_BYTES + 1)));
+        first.set_draft(ch(1), text(" "));
+        first.for_session().sink.save(vec![send("kept too")]);
+        first.finish().await;
+
+        let second = open(&dir, &k).await;
+        assert_eq!(second.drafts(), [(ch(2), full.clone())]);
+        assert_eq!(second.for_session().seed.len(), 1);
+        for n in 10..(10 + i64::try_from(MAX_DRAFTS).unwrap()) {
+            second.set_draft(ch(n), text("x"));
+        }
+        assert_eq!(second.drafts().len(), MAX_DRAFTS);
+        assert_eq!(second.drafts()[0].0, ch(10), "the oldest went");
+        assert!(!format!("{full:?}").contains("see you"));
     }
 
     /// Another key (a keychain that was reset) opens nothing: the file is

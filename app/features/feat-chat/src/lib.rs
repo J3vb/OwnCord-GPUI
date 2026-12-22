@@ -18,8 +18,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure,
-    SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
+    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -142,6 +142,10 @@ pub trait ChatActions: 'static {
 
     /// Drops the message `id`, which failed.
     fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Keeps `draft` as the text left in the message box of `channel`, also
+    /// across a restart; an empty one drops it.
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, cx: &mut App);
 
     /// The viewer changed the text they write in `channel`: the others see
     /// them typing. Called per change; the client spaces the signals.

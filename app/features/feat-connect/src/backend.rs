@@ -4,7 +4,7 @@
 //! pending certificate, the signed-in token); the view never holds them.
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{ChannelId, FailureKind, SecretString, SessionId, UserId};
+use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 
 /// What the form submits.
@@ -50,6 +50,8 @@ pub struct SignedInfo {
     /// The channel the last session of this account showed (warm start),
     /// opened instead of the first channel.
     pub last_channel: Option<ChannelId>,
+    /// The drafts the last session of this account left.
+    pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
 
 /// Where a step led.

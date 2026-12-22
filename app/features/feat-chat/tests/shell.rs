@@ -63,6 +63,8 @@ struct Sent(
     RefCell<Vec<(SessionId, WindowKey, MessageId)>>,
     /// Retry and Delete presses on failed messages, in order.
     RefCell<Vec<(&'static str, ClientMessageId)>>,
+    /// Drafts handed over to keep, in order.
+    RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +106,15 @@ impl ChatActions for Chat {
     }
     fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
         self.0.20.borrow_mut().push(("delete", id));
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        draft: owncord_client::types::SavedDraft,
+        _: &mut App,
+    ) {
+        self.0.21.borrow_mut().push((channel, draft));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -352,7 +363,14 @@ fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
     assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
 
+    let kept = |sent: &Sent| {
+        let all = sent.21.borrow();
+        all.last().map(|(c, d)| (*c, d.text.clone()))
+    };
+    assert_eq!(sent.21.borrow().len(), 4, "a, ab, sent, c");
+    assert_eq!(kept(&sent), Some((ch(1), "c".into())), "a switch keeps it");
     vcx.simulate_keystrokes("backspace");
+    assert_eq!(kept(&sent), Some((ch(1), String::new())));
     assert_eq!(composer_text(&shell, &mut vcx), "");
     assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
@@ -1286,6 +1304,49 @@ fn a_draft_stays_with_its_channel(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("alt-up");
     assert_eq!(composer_text(&shell, &mut vcx), "half a thought");
     assert!(sent.0.borrow().is_empty());
+}
+
+/// A draft keeps its picked mention and its reply through a channel switch,
+/// each change is handed over to be kept, and the send hands over nothing.
+#[gpui::test]
+fn a_draft_keeps_its_mention_and_reply_until_it_is_sent(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let reply = ReplyTo {
+        id: row_id(9),
+        ping: true,
+    };
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    {
+        let kept = sent.21.borrow();
+        let (channel, draft) = kept.last().expect("handed over");
+        assert_eq!((*channel, draft.text.as_str()), (ch(1), "hey @fox "));
+        assert_eq!(draft.mentions, [("@fox".to_owned(), "<@2>".to_owned())]);
+        assert_eq!(draft.reply.as_ref().map(|r| r.0), Some(reply));
+    }
+    let handed = sent.21.borrow().len();
+    vcx.simulate_keystrokes("alt-down");
+    assert!(
+        vcx.debug_bounds("reply-bar").is_none(),
+        "not in this channel"
+    );
+    vcx.simulate_keystrokes("alt-up");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(sent.21.borrow().len(), handed, "a switch changes nothing");
+
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.9.borrow().as_slice(),
+        [(ch(1), "hey <@2> ".to_owned(), reply)]
+    );
+    let last = sent.21.borrow().last().cloned();
+    assert_eq!(last, Some((ch(1), Default::default())), "nothing left");
 }
 
 /// An input method composes, then commits; the composed text is sent with

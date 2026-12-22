@@ -82,6 +82,14 @@ impl ChatActions for NoChat {
         _: &mut gpui::App,
     ) {
     }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::SavedDraft,
+        _: &mut gpui::App,
+    ) {
+    }
     fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
     fn message_action(
         &self,
