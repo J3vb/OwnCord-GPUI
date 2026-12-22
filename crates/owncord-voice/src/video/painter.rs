@@ -115,7 +115,8 @@ impl Painter {
     /// The views of track `id` wait until its next frame.
     pub(crate) fn hold(&self, id: &str) {
         if let Some(track) = self.tracks().get(id) {
-            track.feed.hold();
+            let number = track.newest().number;
+            track.feed.hold(number);
         }
     }
 

@@ -89,12 +89,19 @@ struct View {
 /// User ids are per server, so a source belongs to a session.
 type Key = (SessionId, VideoSource);
 
+#[derive(Debug, Clone, Copy)]
+struct Feed {
+    id: u64,
+    /// Frames up to this number are over: the source went off after them.
+    over: u64,
+}
+
 #[derive(Debug, Default)]
 struct State {
     next: u64,
     views: HashMap<u64, View>,
     /// The feed that owns each source now.
-    feeds: HashMap<Key, u64>,
+    feeds: HashMap<Key, Feed>,
     refused: HashSet<Key>,
     /// The thread that makes pictures.
     painter: Option<Thread>,
@@ -118,6 +125,13 @@ impl State {
             view.showing = false;
             view.wake.notify_one();
         }
+    }
+
+    /// Whether frame `number` of feed `id` may still reach the views.
+    fn current(&self, key: Key, id: u64, number: u64) -> bool {
+        self.feeds
+            .get(&key)
+            .is_some_and(|f| f.id == id && number > f.over)
     }
 
     fn wake_painter(&self) {
@@ -286,7 +300,7 @@ impl VideoStage {
         let key = (session, source);
         let mut state = self.0.state();
         let id = state.id();
-        state.feeds.insert(key, id);
+        state.feeds.insert(key, Feed { id, over: 0 });
         state.refused.remove(&key);
         state.restart(key);
         drop(state);
@@ -338,7 +352,7 @@ impl VideoFeed {
     /// The views ready for frame `number` (from 1, rising), with their size.
     pub fn ready(&self, number: u64) -> Vec<(u64, PictureSize)> {
         let state = self.shared.state();
-        if state.feeds.get(&self.key) != Some(&self.id) {
+        if !state.current(self.key, self.id, number) {
             return Vec::new();
         }
         state
@@ -353,7 +367,7 @@ impl VideoFeed {
     /// asked for another size meanwhile, or is gone.
     pub fn deliver(&self, view: u64, size: PictureSize, number: u64, picture: Picture) {
         let mut state = self.shared.state();
-        if state.feeds.get(&self.key) != Some(&self.id) {
+        if !state.current(self.key, self.id, number) {
             return;
         }
         if let Some(view) = state.views.get_mut(&view).filter(|v| v.size == Some(size)) {
@@ -371,10 +385,12 @@ impl VideoFeed {
         self.shared.state().wake_painter();
     }
 
-    /// The views wait for the next picture (the source is off for now).
-    pub fn hold(&self) {
+    /// The views wait for a frame after `number` (the source is off for now),
+    /// also when a picture of an older one is being made.
+    pub fn hold(&self, number: u64) {
         let mut state = self.shared.state();
-        if state.feeds.get(&self.key) == Some(&self.id) {
+        if let Some(feed) = state.feeds.get_mut(&self.key).filter(|f| f.id == self.id) {
+            feed.over = number;
             state.restart(self.key);
         }
     }
@@ -382,7 +398,7 @@ impl VideoFeed {
     /// Ends the feed for good, also for a picture that is being made now.
     pub fn end(&self) {
         let mut state = self.shared.state();
-        if state.feeds.get(&self.key) == Some(&self.id) {
+        if state.feeds.get(&self.key).is_some_and(|f| f.id == self.id) {
             state.feeds.remove(&self.key);
             state.restart(self.key);
         }
@@ -494,6 +510,25 @@ mod tests {
         assert_eq!(view.state(), VideoState::Showing, "the new feed goes on");
         drop(new);
         assert_eq!((view.take(), view.state()), (None, VideoState::Waiting));
+    }
+
+    #[test]
+    fn a_source_that_went_off_shows_nothing_until_a_newer_frame() {
+        let (views, stage) = video_channel();
+        let view = views.open(session(1), camera(5));
+        let small = size(2, 2);
+        view.show(Some(small));
+        let feed = stage.feed(session(1), camera(5));
+        let id = feed.ready(1)[0].0;
+        feed.deliver(id, small, 1, picture(small, 1));
+        // Frame 2 is being drawn when the source goes off.
+        feed.hold(2);
+        assert!(feed.ready(2).is_empty());
+        feed.deliver(id, small, 2, picture(small, 2));
+        assert_eq!((view.take(), view.state()), (None, VideoState::Waiting));
+        assert_eq!(feed.ready(3).len(), 1);
+        feed.deliver(id, small, 3, picture(small, 3));
+        assert_eq!(view.state(), VideoState::Showing);
     }
 
     #[test]
