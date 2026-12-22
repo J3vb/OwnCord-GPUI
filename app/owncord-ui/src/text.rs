@@ -801,6 +801,14 @@ pub enum Key {
     SendFailExpired,
     /// Sends the message again.
     SendRetry,
+    /// The label beside a webhook's name.
+    TagWebhook,
+    /// Its tooltip.
+    TagWebhookTitle,
+    /// The label beside the name of an imported message's author.
+    TagImported,
+    /// Its tooltip.
+    TagImportedTitle,
     /// Drops the message that was not sent.
     SendDelete,
     /// The message menu's Create Thread (UI-31).
@@ -1607,6 +1615,10 @@ fn english(key: Key) -> &'static str {
         Key::SendFailUnconfirmed => "Connection problem: delivery not confirmed",
         Key::SendFailExpired => "Too old to send again: copy the text to a new message",
         Key::SendRetry => "Retry",
+        Key::TagWebhook => "BOT",
+        Key::TagWebhookTitle => "Posted by a webhook",
+        Key::TagImported => "IMPORTED",
+        Key::TagImportedTitle => "Imported from Discord",
         Key::SendDelete => "Delete",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",

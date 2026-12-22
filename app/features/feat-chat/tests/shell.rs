@@ -3887,3 +3887,6 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     click(&mut vcx, "send-delete-13");
     assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
+
+#[path = "shell/rows.rs"]
+mod rows;

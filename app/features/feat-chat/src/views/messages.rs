@@ -16,7 +16,7 @@ use owncord_client::types::{
     ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
 use owncord_ui::components::{
-    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
+    AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
 };
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
@@ -362,6 +362,7 @@ fn row(
                 r.starts_group,
             )
             .day(day)
+            .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
                     .map(|q| ReplyLine::new(q).into_any_element()),
