@@ -967,6 +967,17 @@ impl HistorySource for HeldHistory {
             page
         })
     }
+    fn around(
+        &self,
+        channel: ChannelId,
+        message: owncord_proto::MessageId,
+    ) -> owncord_core::connection::BoxFuture<
+        'static,
+        Result<owncord_proto::payloads::AroundPage, owncord_core::ApiError>,
+    > {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.around(channel, message)
+    }
 }
 
 /// A message delivered live while a revalidation that cannot close its gap
