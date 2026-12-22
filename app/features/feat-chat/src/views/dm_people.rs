@@ -1,36 +1,99 @@
 //! The Direct panel's "People" tab (design UI-12): the session's members
-//! except the viewer, with "Online" and "All" chips that carry their
-//! counts, a search box, and a "Message" button on each row that opens or
-//! creates the DM.
+//! except the viewer, chips that filter them and carry their counts, and a
+//! search box. A row opens or creates the DM; "Join" joins the voice channel
+//! the person is in.
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::{SessionId, UserId, UserStatus};
+use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
+use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{Member, ViewModels};
 
 use super::direct::DirectDock;
-use super::panels::member_line;
+use super::dm_data::activity_line;
 use super::status_menu::status_name;
+
+/// Whom the tab lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PeopleFilter {
+    Online,
+    All,
+    /// In a voice channel.
+    Voice,
+    /// In a game.
+    Playing,
+}
+
+impl PeopleFilter {
+    const ALL: [Self; 4] = [Self::Online, Self::All, Self::Voice, Self::Playing];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Online => "dm-people-online",
+            Self::All => "dm-people-all",
+            Self::Voice => "dm-people-voice",
+            Self::Playing => "dm-people-playing",
+        }
+    }
+
+    fn label(self) -> Key {
+        match self {
+            Self::Online => Key::DmPeopleOnline,
+            Self::All => Key::DmPeopleAll,
+            Self::Voice => Key::DmPeopleVoice,
+            Self::Playing => Key::DmPeoplePlaying,
+        }
+    }
+
+    fn takes(self, p: &Person) -> bool {
+        match self {
+            Self::Online => !matches!(p.status, UserStatus::Offline | UserStatus::Invisible),
+            Self::All => true,
+            Self::Voice => p.voice.is_some(),
+            Self::Playing => p.playing,
+        }
+    }
+}
+
+/// The voice channel a person is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Voice {
+    channel: ChannelId,
+    name: SharedString,
+    /// The viewer is in it too.
+    with_me: bool,
+}
 
 /// One person as the tab lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Person {
-    pub(super) user: UserId,
-    pub(super) name: SharedString,
-    pub(super) status: UserStatus,
-    /// The custom status or game, else the status' name.
-    pub(super) line: SharedString,
+    user: UserId,
+    name: SharedString,
+    username: SharedString,
+    status: UserStatus,
+    playing: bool,
+    /// The custom status, else the game or song with its icon.
+    line: Option<(Option<IconName>, SharedString)>,
+    voice: Option<Voice>,
 }
 
-impl Person {
-    fn online(&self) -> bool {
-        !matches!(self.status, UserStatus::Offline | UserStatus::Invisible)
+fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
+    let p = &m.presence;
+    let custom = p.custom_status.as_ref().filter(|s| !s.trim().is_empty());
+    if let Some(custom) = custom {
+        return Some((None, SharedString::from(custom.to_string())));
     }
+    let glyph = if p.activity.is_some() {
+        IconName::Gamepad2
+    } else {
+        IconName::Music
+    };
+    activity_line(m).map(|words| (Some(glyph), words))
 }
 
 /// The members of `session` but the viewer, in name order. Nobody while
@@ -41,6 +104,20 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         return Vec::new();
     }
     let me = m.servers.read(cx).user(session);
+    let tree = m.tree.read(cx);
+    let places = tree.voice_places();
+    let mine = me.and_then(|me| places.get(&me));
+    let voice = |user: UserId| {
+        let id = places.get(&user)?;
+        // A channel the tree does not hold is a DM call, which is not
+        // everyone's to see.
+        let name = &tree.channel(*id)?.name;
+        Some(Voice {
+            channel: *id,
+            name: SharedString::from(name.to_string()),
+            with_me: mine == Some(id),
+        })
+    };
     members
         .members()
         .iter()
@@ -48,44 +125,50 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         .map(|x| Person {
             user: x.user,
             name: SharedString::from(x.name.to_string()),
+            username: SharedString::from(x.row.username.to_string()),
             status: x.status(),
-            line: member_line(x).unwrap_or_else(|| status_name(x.status())),
+            playing: x.presence.activity.is_some(),
+            line: line(x),
+            voice: voice(x.user),
         })
         .collect()
 }
 
-/// How many are online and how many in all.
-pub(super) fn counts(people: &[Person]) -> (usize, usize) {
-    (people.iter().filter(|p| p.online()).count(), people.len())
+/// How many people the chip `filter` stands for.
+pub(super) fn count(people: &[Person], filter: PeopleFilter) -> usize {
+    people.iter().filter(|p| filter.takes(p)).count()
 }
 
-/// The people the chip and the search show: everyone with `all`, else the
-/// online ones, whose name holds `query` (case ignored).
-pub(super) fn shown<'a>(people: &'a [Person], all: bool, query: &str) -> Vec<&'a Person> {
+/// The people the chip and the search show: those `filter` takes whose
+/// nickname or username holds `query` (case ignored).
+pub(super) fn shown<'a>(
+    people: &'a [Person],
+    filter: PeopleFilter,
+    query: &str,
+) -> Vec<&'a Person> {
     let query = query.trim().to_lowercase();
+    let hit = |name: &str| name.to_lowercase().contains(&query);
     people
         .iter()
-        .filter(|p| all || p.online())
-        .filter(|p| query.is_empty() || p.name.to_lowercase().contains(&query))
+        .filter(|p| filter.takes(p) && (hit(&p.name) || hit(&p.username)))
         .collect()
 }
 
 impl DirectDock {
-    /// The People tab as shown: the online and the total count and the
-    /// names listed (tests).
-    pub fn people_view(&self, cx: &App) -> Option<(usize, usize, Vec<String>)> {
+    /// The People tab as shown: the chips' counts and the names listed
+    /// (tests).
+    pub fn people_view(&self, cx: &App) -> Option<([usize; 4], Vec<String>)> {
         let m = self.models.read(cx);
         let session = m.navigator.read(cx).session()?;
         let everyone = people(m, session, cx);
-        let (online, all) = counts(&everyone);
-        let names = shown(&everyone, self.people_all, &self.people_search.value(cx))
+        let names = shown(&everyone, self.people_filter, &self.people_search.value(cx))
             .iter()
             .map(|p| p.name.to_string())
             .collect();
-        Some((online, all, names))
+        Some((PeopleFilter::ALL.map(|f| count(&everyone, f)), names))
     }
 
-    /// "Message" on a row: the client opens (or creates) the DM and the
+    /// A click on a row or its "Message": the client opens (or creates) the DM and the
     /// popup follows when it answers.
     pub(super) fn message_person(&mut self, user: UserId, cx: &mut Context<Self>) {
         let Some(session) = self.models.read(cx).navigator.read(cx).session() else {
@@ -94,23 +177,26 @@ impl DirectDock {
         self.chat.open_dm(session, user, cx);
     }
 
-    /// A chip: "Online 3" or "All 5".
-    fn chip(
-        &self,
-        id: &'static str,
-        label: Text,
-        on: bool,
-        all: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// "Join" on a row, as a click on that voice channel's row.
+    fn join_person(&self, channel: ChannelId, cx: &mut Context<Self>) {
+        drop(
+            self.shell
+                .update(cx, |s, cx| s.click_voice_channel(channel, cx)),
+        );
+    }
+
+    /// A chip: "Online 3".
+    fn chip(&self, filter: PeopleFilter, count: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let id = filter.id();
+        let on = self.people_filter == filter;
         div()
             .id(id)
             .debug_selector(move || id.into())
             .flex_none()
             .h(px(26.))
-            .px(t.space.s3)
+            .px(px(10.))
             .flex()
             .items_center()
             .rounded_full()
@@ -123,10 +209,113 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.people_all = all;
+                this.people_filter = filter;
                 cx.notify();
             }))
-            .child(label.resolve())
+            .child(
+                Text::new(filter.label())
+                    .arg("count", count.to_string())
+                    .resolve(),
+            )
+            .into_any_element()
+    }
+
+    /// One person: name, what they do, their voice channel and the buttons.
+    fn person_row(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let user = p.user;
+        let small = |glyph: Option<IconName>, words: &SharedString, color| {
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space.s1)
+                .text_size(t.text.xs)
+                .text_color(color)
+                .when_some(glyph, |d, g| {
+                    d.child(div().flex_none().child(icon(g).size(px(12.))))
+                })
+                .child(div().min_w_0().truncate().child(words.clone()))
+        };
+        // Someone who only sits in a voice channel needs no "Online" above it.
+        let line = p.line.clone().or_else(|| {
+            let status = || (None, status_name(p.status));
+            p.voice.is_none().then(status)
+        });
+        let dock = cx.entity().downgrade();
+        let join = p.voice.as_ref().filter(|v| !v.with_me).map(|v| {
+            let (dock, channel) = (dock.clone(), v.channel);
+            div()
+                .debug_selector(move || format!("dm-person-join-{i}"))
+                .flex_none()
+                .child(
+                    Button::new(
+                        ("dm-person-join", i),
+                        ButtonKind::Primary,
+                        Text::new(Key::DmPeopleJoin),
+                    )
+                    .small()
+                    .on_click(move |_, cx| {
+                        cx.stop_propagation();
+                        dock.update(cx, |d, cx| d.join_person(channel, cx)).ok();
+                    }),
+                )
+        });
+        div()
+            .id(("dm-person", i))
+            .debug_selector(move || format!("dm-person-{i}"))
+            .flex_none()
+            .min_h(px(52.))
+            .px(t.space.s2)
+            .py(t.space.s1)
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .rounded(t.radius.sm)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.message_person(user, cx)))
+            .child(Avatar::new(p.name.clone(), px(36.)).status(p.status, c.bg_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.md)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(p.name.clone()),
+                    )
+                    .children(line.map(|(glyph, words)| small(glyph, &words, c.text_muted)))
+                    .when_some(p.voice.as_ref(), |d, v| {
+                        d.child(
+                            small(Some(IconName::Volume2), &v.name, c.text_positive)
+                                .debug_selector(move || format!("dm-person-voice-{i}")),
+                        )
+                    }),
+            )
+            .children(join)
+            .child(
+                div()
+                    .debug_selector(move || format!("dm-person-message-{i}"))
+                    .flex_none()
+                    .child(
+                        Button::new(
+                            ("dm-person-message", i),
+                            ButtonKind::Secondary,
+                            Text::new(Key::DmMessage),
+                        )
+                        .small()
+                        .on_click(move |_, cx| {
+                            cx.stop_propagation();
+                            dock.update(cx, |d, cx| d.message_person(user, cx)).ok();
+                        }),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -134,67 +323,13 @@ impl DirectDock {
     pub(super) fn people_body(&self, everyone: &[Person], cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let (online, all) = counts(everyone);
         let query = self.people_search.value(cx);
-        let list = shown(everyone, self.people_all, &query);
-        let rows: Vec<AnyElement> = list
-            .iter()
+        let rows: Vec<AnyElement> = shown(everyone, self.people_filter, &query)
+            .into_iter()
             .enumerate()
-            .map(|(i, p)| {
-                let user = p.user;
-                div()
-                    .id(("dm-person", i))
-                    .debug_selector(move || format!("dm-person-{i}"))
-                    .flex_none()
-                    .h(px(52.))
-                    .px(t.space.s2)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .rounded(t.radius.sm)
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .child(Avatar::new(p.name.clone(), px(36.)).status(p.status, c.bg_secondary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.md)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(p.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(p.line.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || format!("dm-person-message-{i}"))
-                            .flex_none()
-                            .child({
-                                let dock = cx.entity().downgrade();
-                                Button::new(
-                                    ("dm-person-message", i),
-                                    ButtonKind::Secondary,
-                                    Text::new(Key::DmMessage),
-                                )
-                                .on_click(move |_, cx| {
-                                    dock.update(cx, |d, cx| d.message_person(user, cx)).ok();
-                                })
-                            }),
-                    )
-                    .into_any_element()
-            })
+            .map(|(i, p)| self.person_row(i, p, cx))
             .collect();
+        let chips = PeopleFilter::ALL.map(|f| self.chip(f, count(everyone, f), cx));
         let empty = rows.is_empty();
         div()
             .debug_selector(|| "dm-people".into())
@@ -209,25 +344,7 @@ impl DirectDock {
                     .flex()
                     .flex_col()
                     .gap(t.space.s2)
-                    .child(
-                        div()
-                            .flex()
-                            .gap(t.space.s2)
-                            .child(self.chip(
-                                "dm-people-online",
-                                Text::new(Key::DmPeopleOnline).arg("count", online.to_string()),
-                                !self.people_all,
-                                false,
-                                cx,
-                            ))
-                            .child(self.chip(
-                                "dm-people-all",
-                                Text::new(Key::DmPeopleAll).arg("count", all.to_string()),
-                                self.people_all,
-                                true,
-                                cx,
-                            )),
-                    )
+                    .child(div().flex().flex_wrap().gap(t.space.s2).children(chips))
                     .child(
                         div().debug_selector(|| "dm-people-search".into()).child(
                             self.people_search
@@ -275,43 +392,52 @@ mod tests {
         Person {
             user: UserId::new(n).unwrap_or_else(|| unreachable!("positive test id")),
             name: SharedString::from(name.to_owned()),
+            username: SharedString::from(format!("user{n}")),
             status,
-            line: SharedString::default(),
+            playing: false,
+            line: None,
+            voice: None,
         }
     }
 
     fn sample() -> Vec<Person> {
+        let mut heron = person(3, "heron", UserStatus::Idle);
+        heron.playing = true;
+        let mut otter = person(5, "otter", UserStatus::Dnd);
+        otter.voice = Some(Voice {
+            channel: ChannelId::new(9).unwrap_or_else(|| unreachable!("positive test id")),
+            name: "Lounge".into(),
+            with_me: false,
+        });
         vec![
             person(2, "Fox", UserStatus::Online),
-            person(3, "heron", UserStatus::Idle),
+            heron,
             person(4, "Lynx", UserStatus::Offline),
-            person(5, "otter", UserStatus::Dnd),
+            otter,
         ]
     }
 
-    #[test]
-    fn the_chips_count_online_and_all() {
-        assert_eq!(counts(&sample()), (3, 4));
-        assert_eq!(counts(&[]), (0, 0));
+    fn names(filter: PeopleFilter, query: &str) -> Vec<String> {
+        shown(&sample(), filter, query)
+            .iter()
+            .map(|p| p.name.to_string())
+            .collect()
     }
 
     #[test]
-    fn online_hides_the_offline_and_all_shows_everyone() {
-        let p = sample();
-        let names = |v: Vec<&Person>| v.iter().map(|p| p.name.to_string()).collect::<Vec<_>>();
-        assert_eq!(names(shown(&p, false, "")), ["Fox", "heron", "otter"]);
-        assert_eq!(
-            names(shown(&p, true, "")),
-            ["Fox", "heron", "Lynx", "otter"]
-        );
+    fn each_chip_counts_and_lists_its_people() {
+        assert_eq!(PeopleFilter::ALL.map(|f| count(&sample(), f)), [3, 4, 1, 1]);
+        assert_eq!(names(PeopleFilter::Online, ""), ["Fox", "heron", "otter"]);
+        assert_eq!(names(PeopleFilter::All, "").len(), 4);
+        assert_eq!(names(PeopleFilter::Voice, ""), ["otter"]);
+        assert_eq!(names(PeopleFilter::Playing, ""), ["heron"]);
+        assert_eq!(count(&[], PeopleFilter::All), 0);
     }
 
     #[test]
-    fn the_search_filters_by_name_ignoring_case_and_edges() {
-        let p = sample();
-        let names = |v: Vec<&Person>| v.iter().map(|p| p.name.to_string()).collect::<Vec<_>>();
-        assert_eq!(names(shown(&p, true, " LY ")), ["Lynx"]);
-        assert_eq!(names(shown(&p, false, "ly")), Vec::<String>::new());
-        assert_eq!(names(shown(&p, true, "o")), ["Fox", "heron", "otter"]);
+    fn the_search_takes_both_names_ignoring_case_and_edges() {
+        assert_eq!(names(PeopleFilter::All, " LY "), ["Lynx"]);
+        assert_eq!(names(PeopleFilter::Online, "ly"), Vec::<String>::new());
+        assert_eq!(names(PeopleFilter::All, "USER5"), ["otter"]);
     }
 }

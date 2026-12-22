@@ -48,6 +48,8 @@ struct Sent(
     /// The sidebar pins asked for, in order, and the answer to give.
     RefCell<Vec<(ChannelId, bool)>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// The voice channels asked to join.
+    RefCell<Vec<ChannelId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -76,7 +78,9 @@ impl ChatActions for Chat {
     ) {
     }
     fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.12.borrow_mut().push(channel);
+    }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
@@ -604,7 +608,7 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(320.), px(420.)));
+    assert_eq!((panel.size.width, panel.size.height), (px(380.), px(420.)));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).

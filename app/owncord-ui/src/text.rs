@@ -939,6 +939,12 @@ pub enum Key {
     DmPeopleOnline,
     /// The "All" chip of the People tab, "All {count}".
     DmPeopleAll,
+    /// The People tab's chip of those in a voice channel, "In voice {count}".
+    DmPeopleVoice,
+    /// The People tab's chip of those in a game, "Playing {count}".
+    DmPeoplePlaying,
+    /// Joins the voice channel the person of a People row is in.
+    DmPeopleJoin,
     /// The People tab's search box.
     DmPeopleSearch,
     /// The People tab with nobody to list.
@@ -1617,6 +1623,9 @@ fn english(key: Key) -> &'static str {
         Key::DmPeople => "People",
         Key::DmPeopleOnline => "Online {count}",
         Key::DmPeopleAll => "All {count}",
+        Key::DmPeopleVoice => "In voice {count}",
+        Key::DmPeoplePlaying => "Playing {count}",
+        Key::DmPeopleJoin => "Join",
         Key::DmPeopleSearch => "Search people",
         Key::DmPeopleEmpty => "No one to show",
         Key::DmMessage => "Message",

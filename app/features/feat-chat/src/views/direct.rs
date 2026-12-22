@@ -59,7 +59,7 @@ pub struct DirectDock {
     pub(super) chat_search: TextField,
     /// The People tab's search box and chip (`true`: "All").
     pub(super) people_search: TextField,
-    pub(super) people_all: bool,
+    pub(super) people_filter: super::dm_people::PeopleFilter,
     /// The Requests tab's rows' busy state and refusals, and its confirm.
     pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
@@ -158,7 +158,7 @@ impl DirectDock {
             menu_bounds: Rc::default(),
             chat_search,
             people_search,
-            people_all: false,
+            people_filter: super::dm_people::PeopleFilter::Online,
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             drag: None,
