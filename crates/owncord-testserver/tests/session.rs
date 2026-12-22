@@ -2158,3 +2158,19 @@ async fn each_ready_reads_the_emoji_and_sticker_lists() {
     assert_eq!(&*h.view.emoji[0].shortcode, "blob");
     h.finish().await;
 }
+
+/// The measurement server (B3): its whole `ready` is accepted.
+#[tokio::test(start_paused = true)]
+async fn a_populated_server_reaches_the_client() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "owl");
+    server.populate(100, 500);
+    let mut h = Harness::mem(server);
+    h.connected().await;
+    h.until("members and channels", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.members.len() == 500 && h.view.channels.len() == 103
+    })
+    .await;
+    h.finish().await;
+}
