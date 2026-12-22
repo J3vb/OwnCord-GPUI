@@ -1103,11 +1103,11 @@ impl ClientHandle {
         Ok(rx)
     }
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`, the one the server last sent) and, when
-    /// `custom_status` is `Some`, its custom status line (`""` clears it).
-    /// Changes wait for the server's one-per-10-s budget; the member list
-    /// shows the new status once the server's `presence` comes back (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `custom_status` is `Some`, its custom status line
+    /// (`""` clears it). Changes wait for the server's one-per-10-s budget;
+    /// the viewer's member row shows the new status at once, the line once
+    /// the server's `presence` comes back (UI-14).
     /// [`UserStatus::Offline`] is not a choice and is ignored.
     ///
     /// # Errors
@@ -1118,7 +1118,6 @@ impl ClientHandle {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
     ) -> Result<(), ClientError> {
         let status = status.filter(|s| *s != UserStatus::Offline);
         if status.is_none() && custom_status.is_none() {
@@ -1129,7 +1128,6 @@ impl ClientHandle {
             .command(SessionCommand::SetPresence(PresenceChange {
                 status,
                 custom_status,
-                current,
             }))?)
     }
 

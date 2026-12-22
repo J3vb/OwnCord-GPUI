@@ -1,6 +1,6 @@
 //! The offline banner (UI-07): under the channel header's top edge while a
 //! connection that was up is being won back, with the retry countdown and
-//! Retry now. Its own view, so the once-a-second countdown redraws only the
+//! Retry now, and before a restart the server announced. Its own view, so the once-a-second countdown redraws only the
 //! banner.
 
 use std::rc::Rc;
@@ -52,6 +52,19 @@ pub fn banner_text(lost: Lost, now: Instant) -> BannerText {
                 retry_now: can_retry_now && secs > 0,
             }
         }
+        Lost::Restarting { at } => {
+            let secs = seconds_left(at, now);
+            BannerText {
+                text: if secs == 0 {
+                    Text::new(Key::RestartNow).resolve()
+                } else {
+                    Text::new(Key::RestartIn)
+                        .arg("seconds", secs.to_string())
+                        .resolve()
+                },
+                retry_now: false,
+            }
+        }
         Lost::Dialling => BannerText {
             text: Text::new(Key::OfflineReconnecting).resolve(),
             retry_now: false,
@@ -84,6 +97,11 @@ pub fn shown_lost(models: &Entity<ViewModels>, cx: &App) -> Option<(SessionId, L
         .find(|e| e.session == Some(session))?
         .lost?;
     Some((session, lost))
+}
+
+/// Whether nothing reaches the server of the main pane.
+pub fn is_offline(models: &Entity<ViewModels>, cx: &App) -> bool {
+    shown_lost(models, cx).is_some_and(|(_, lost)| lost.is_offline())
 }
 
 /// The banner view.
@@ -143,7 +161,7 @@ impl Render for OfflineBanner {
         };
         let now = Instant::now();
         match lost {
-            Lost::Waiting { at, .. } | Lost::Unreadable { at } => {
+            Lost::Waiting { at, .. } | Lost::Unreadable { at } | Lost::Restarting { at } => {
                 self.schedule_tick(at, now, cx);
             }
             Lost::Dialling | Lost::Busy => self.tick = None,
@@ -219,6 +237,17 @@ mod tests {
         let b = banner_text(lost(0, true), now);
         assert_eq!(b.text.as_ref(), "Connection lost. Reconnecting…");
         assert!(!b.retry_now);
+    }
+
+    #[test]
+    fn an_announced_restart_counts_down_while_still_connected() {
+        let now = Instant::now();
+        let at = now + Duration::from_secs(5);
+        let b = banner_text(Lost::Restarting { at }, now);
+        assert_eq!(b.text.as_ref(), "Server restarting in 5 seconds…");
+        assert!(!b.retry_now);
+        let b = banner_text(Lost::Restarting { at }, at);
+        assert_eq!(b.text.as_ref(), "Server restarting…");
     }
 
     #[test]

@@ -192,16 +192,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`) and, when `Some`, the custom status
-    /// line (`""` clears it). The member list follows once the server's
-    /// `presence` arrives (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `Some`, the custom status line (`""` clears it).
+    /// The viewer's member row shows the status at once (UI-14).
     fn set_presence(
         &self,
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         cx: &mut App,
     );
 

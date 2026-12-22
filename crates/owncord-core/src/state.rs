@@ -667,7 +667,8 @@ impl DomainState {
 
     /// The warm start to save: the tree (at most
     /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
-    /// `last_channel` when it is still in the tree.
+    /// `last_channel` when it is still in the tree. The status part is the
+    /// session's to fill in.
     pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
         let channels: Vec<ChannelRow> = self
             .channel_tree()
@@ -684,6 +685,7 @@ impl DomainState {
             channels,
             unread,
             last_channel,
+            idle_chosen: false,
         }
     }
 

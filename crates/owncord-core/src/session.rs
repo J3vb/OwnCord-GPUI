@@ -118,6 +118,9 @@ pub enum ConnectionState {
     Connected {
         /// The attempt.
         attempt: AttemptId,
+        /// When an announced server restart (`server_restart`) drops the
+        /// connection; everything works until then.
+        restart_at: Option<std::time::Instant>,
     },
     /// Waiting before the next dial.
     Reconnecting {
@@ -137,11 +140,6 @@ pub enum ConnectionState {
     Unreadable {
         /// When the next dial starts.
         retry_at: std::time::Instant,
-    },
-    /// `server_restart` announced the drop in this many seconds.
-    RestartCountdown {
-        /// Seconds announced.
-        delay_seconds: u32,
     },
     /// Paused until the user confirms the certificate (TLS-5).
     Paused(PendingCert),
@@ -1283,9 +1281,15 @@ struct AttemptCtx {
     source_unknown: bool,
 }
 
+/// How long an announced drop may be late before the announcement no longer
+/// counts: the restart was given up, or the frame was a replayed old one.
+const RESTART_GRACE: Duration = Duration::from_secs(30);
+
 struct RestartPlan {
     drop_at: Instant,
     offset: Duration,
+    /// Whether the user is told.
+    shown: bool,
 }
 
 struct Task {
@@ -1414,6 +1418,8 @@ impl Task {
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
+        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
+        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
         Self {
             id: p.session_id,
             token: p.token,
@@ -1476,7 +1482,7 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
-            presence: crate::presence::PresenceOut::default(),
+            presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
             terminal: None,
             close_reply: None,
@@ -1941,6 +1947,7 @@ impl Task {
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
             let presence_at = self.presence.due_at(Instant::now());
+            let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
             let outbox_at = connected
                 .then(|| self.domain.outbox_due(Instant::now()))
                 .flatten()
@@ -2032,6 +2039,14 @@ impl Task {
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
                 }
+                // The announced drop did not come.
+                () = sleep_until(restart_ends.unwrap_or(far)), if restart_ends.is_some() => {
+                    if connected {
+                        self.set_restart(None, &live);
+                    } else {
+                        self.restart = None;
+                    }
+                }
                 // The next queued message, once its turn has come.
                 () = sleep_until(outbox_at.unwrap_or(far)), if outbox_at.is_some() => {
                     self.flush_outbox(&live);
@@ -2056,10 +2071,10 @@ impl Task {
         if matches!(end, AttemptEnd::Dropped { .. })
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
-            self.presence.connection_lost();
+            self.presence.connection_lost(Instant::now());
             return (e, live);
         }
-        self.presence.connection_lost();
+        self.presence.connection_lost(Instant::now());
         (end, live)
     }
 
@@ -2383,8 +2398,15 @@ impl Task {
         // `ready` was: the banner would blink away on every try.
         self.unreadable &= ctx.expect_ready;
         if !self.unreadable {
-            self.set_state(ConnectionState::Connected { attempt: live.id });
+            self.set_connected(live);
         }
+        self.presence.signed_in(
+            ok.user
+                .status
+                .as_deref()
+                .map(owncord_proto::payloads::UserStatus::from_wire),
+        );
+        self.show_own_status();
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
         let unwritten = self.leaves_unwritten.swap(0, Ordering::AcqRel) > 0;
@@ -2464,7 +2486,7 @@ impl Task {
                 self.seq.settle();
                 self.full_state_owed = false;
                 if std::mem::take(&mut self.unreadable) {
-                    self.set_state(ConnectionState::Connected { attempt: live.id });
+                    self.set_connected(live);
                 }
                 self.counters
                     .decode_failures
@@ -2506,6 +2528,16 @@ impl Task {
                 d.extend(server.apply_threads(r.capabilities.threads));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                // Here the viewer has the status of all their devices
+                // together, which hides an Idle: `auth_ok` said theirs.
+                if !self.presence.reported()
+                    && let Some(me) = self.domain.me().map(|m| m.id)
+                    && let Some(status) =
+                        r.members.iter().find(|m| m.id == me).and_then(|m| m.status)
+                {
+                    self.presence.heard(status, Instant::now());
+                }
+                self.show_own_status();
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
@@ -2778,6 +2810,7 @@ impl Task {
             ServerMsgType::Presence => decode(env).map(|p: Presence| {
                 let d = self.domain.members_mut().apply_presence(&p);
                 self.emit(d);
+                self.hear_own_status(std::slice::from_ref(&p));
             }),
             ServerMsgType::PresenceBatch => decode(env).map(|b: PresenceBatch| {
                 let d = self
@@ -2785,6 +2818,7 @@ impl Task {
                     .members_mut()
                     .apply_presence_batch(&b.updates, b.full);
                 self.emit(d);
+                self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Typing => decode(env).map(|t: Typing| {
                 let d = self
@@ -2802,19 +2836,17 @@ impl Task {
             }),
             k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
-                if r.delay_seconds > 0 {
+                let plan = (r.delay_seconds > 0).then(|| {
                     let spread = Duration::from_millis(u64::from(r.reconnect_spread_ms));
-                    self.restart = Some(RestartPlan {
+                    RestartPlan {
                         drop_at: Instant::now() + Duration::from_secs(u64::from(r.delay_seconds)),
                         offset: jitter(&mut self.rng, Duration::ZERO, spread),
-                    });
-                    self.set_state(ConnectionState::RestartCountdown {
-                        delay_seconds: r.delay_seconds,
-                    });
-                } else {
-                    self.restart = None;
-                    self.set_state(ConnectionState::Connected { attempt: live.id });
-                }
+                        // The frame has no time of its own: right after a
+                        // resume it may be about a restart long done.
+                        shown: !self.replay.resuming(self.clock.now_ms()),
+                    }
+                });
+                self.set_restart(plan, live);
             }),
             ServerMsgType::Error => match decode::<ErrorFrame>(env) {
                 Ok(e) => return self.on_error(&e, env.id),
@@ -2853,6 +2885,7 @@ impl Task {
         }
         if let Some(req) = request {
             if self.presence.refused(req, code, Instant::now()) {
+                self.show_own_status();
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -2893,14 +2926,61 @@ impl Task {
 
     fn flush_presence(&mut self, live: &Live) {
         let now = Instant::now();
-        let Some((change, frame)) = self.presence.take_due(now) else {
+        let due = self.presence.take_due(now);
+        self.show_own_status();
+        let Some((waiting, frame)) = due else {
             return;
         };
         let id = new_request_id();
         if write(live, Some(id), &frame) {
-            self.presence.sent(id, change, now);
+            self.presence.sent(id, waiting, frame.status, now);
         } else {
-            self.presence.unsent(change, now);
+            self.presence.unsent(waiting, now);
+        }
+    }
+
+    /// The viewer's own entries of a presence frame, for the status rules.
+    fn hear_own_status(&mut self, updates: &[Presence]) {
+        let Some(me) = self.domain.me().map(|m| m.id) else {
+            return;
+        };
+        for p in updates.iter().filter(|p| p.user_id == me) {
+            self.presence.heard(p.status, Instant::now());
+        }
+        self.show_own_status();
+    }
+
+    /// Puts the status this device shows for the viewer in their member
+    /// row, where every view reads it.
+    fn show_own_status(&mut self) {
+        let row = self.domain.me().map(|m| m.id).and_then(|me| {
+            let row = self.domain.members().presence(me)?;
+            Some((me, crate::rows::PresenceRow::clone(row)))
+        });
+        if let Some((me, mut row)) = row
+            && let Some(own) = self.presence.own()
+            && row.status != own
+        {
+            row.status = own;
+            let d = self.domain.members_mut().set_presence(me, row);
+            self.emit(d);
+        }
+    }
+
+    fn set_connected(&mut self, live: &Live) {
+        let restart_at = self.restart.as_ref().filter(|r| r.shown);
+        self.set_state(ConnectionState::Connected {
+            attempt: live.id,
+            restart_at: restart_at.map(|r| r.drop_at.into_std()),
+        });
+    }
+
+    /// An announced restart, or its end. The connection stays up until the
+    /// server drops it.
+    fn set_restart(&mut self, plan: Option<RestartPlan>, live: &Live) {
+        self.restart = plan;
+        if !self.unreadable {
+            self.set_connected(live);
         }
     }
 
@@ -2943,22 +3023,17 @@ impl Task {
             }
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
+                self.show_own_status();
                 if let Some(l) = live {
                     self.flush_presence(l);
                 }
             }
             SessionCommand::Away(away) => {
-                // Before `ready` the own status is unknown: nothing moves.
-                let echoed = self
-                    .domain
-                    .me()
-                    .and_then(|me| self.domain.members().presence(me.id))
-                    .map(|p| p.status);
-                if let Some(echoed) = echoed
-                    && self.presence.away(away, echoed, Instant::now())
-                    && let Some(l) = live
-                {
-                    self.flush_presence(l);
+                if self.presence.away(away) {
+                    self.show_own_status();
+                    if let Some(l) = live {
+                        self.flush_presence(l);
+                    }
                 }
             }
             SessionCommand::Send {

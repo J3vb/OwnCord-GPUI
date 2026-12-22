@@ -102,9 +102,6 @@ pub struct ServerShell {
     pub(crate) sidebar_overlay: bool,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
-    /// The status picked in each session, shown before the server's echo.
-    pub(crate) chosen_status:
-        std::collections::HashMap<SessionId, owncord_client::types::UserStatus>,
     /// The status menu's custom status field.
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
@@ -407,7 +404,6 @@ impl ServerShell {
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
-            chosen_status: std::collections::HashMap::new(),
             custom_status,
             overlay: cx.new(OverlayHost::new),
             confirm: None,
@@ -781,7 +777,7 @@ impl ServerShell {
             .channel(channel)
             .map(|c| c.name.to_string())
             .unwrap_or_default();
-        let text = if super::offline::shown_lost(&self.models, cx).is_some() {
+        let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else if let Some(title) = dm {
             Text::new(Key::ComposerPlaceholderDm).arg("name", title)
@@ -1255,7 +1251,6 @@ mod tests {
             _: SessionId,
             _: Option<owncord_client::types::UserStatus>,
             _: Option<String>,
-            _: owncord_client::types::UserStatus,
             _: &mut gpui::App,
         ) {
         }

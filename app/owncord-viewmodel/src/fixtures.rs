@@ -235,6 +235,7 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
                 session,
                 &ConnectionState::Connected {
                     attempt: AttemptId(1),
+                    restart_at: None,
                 },
             );
         });

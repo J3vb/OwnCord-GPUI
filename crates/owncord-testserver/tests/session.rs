@@ -161,6 +161,14 @@ impl Harness {
         self.handle.state().borrow().clone()
     }
 
+    /// When an announced restart drops the connection.
+    fn restart_at(&self) -> Option<Instant> {
+        match self.state() {
+            ConnectionState::Connected { restart_at, .. } => restart_at.map(Instant::from_std),
+            _ => None,
+        }
+    }
+
     async fn until(&mut self, what: &str, limit: Duration, mut f: impl FnMut(&mut Self) -> bool) {
         let end = Instant::now() + limit;
         loop {
@@ -457,9 +465,13 @@ async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_
     let notice = Instant::now();
     h.server.restart_notice(5, 2_000);
     h.until("countdown", Duration::from_secs(1), |h| {
-        h.state() == ConnectionState::RestartCountdown { delay_seconds: 5 }
+        h.restart_at().is_some()
     })
     .await;
+    // Everything still works until the drop.
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    let left = h.restart_at().unwrap() - Instant::now();
+    assert!(left <= Duration::from_secs(5), "{left:?}");
     tokio::time::sleep(Duration::from_secs(1)).await;
     h.server.restart_process(100);
     h.until("restart wait", Duration::from_secs(1), |h| {
@@ -498,6 +510,50 @@ async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_
     })
     .await;
     assert_eq!(resumed, [true]);
+    h.finish().await;
+}
+
+/// An announcement ends when it is taken back or when the drop does not
+/// come, and one replayed by a resume is not shown at all.
+#[tokio::test(start_paused = true)]
+async fn an_announced_restart_that_does_not_come_is_forgotten() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.restart_notice(5, 0);
+    h.until("announced", Duration::from_secs(1), |h| {
+        h.restart_at().is_some()
+    })
+    .await;
+    h.server.restart_notice(0, 0);
+    h.until("taken back", Duration::from_secs(1), |h| {
+        h.restart_at().is_none()
+    })
+    .await;
+    h.server.restart_notice(5, 0);
+    h.until("announced again", Duration::from_secs(1), |h| {
+        h.restart_at().is_some()
+    })
+    .await;
+    h.until("given up", Duration::from_secs(40), |h| {
+        h.restart_at().is_none()
+    })
+    .await;
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    assert_eq!(h.conn().dials(), 1);
+
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.server.restart_notice(5, 0);
+    h.until("resumed", Duration::from_secs(60), |h| h.auths().len() >= 2)
+        .await;
+    h.connected().await;
+    assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(h.restart_at(), None);
+        assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    }
     h.finish().await;
 }
 
@@ -1951,7 +2007,6 @@ fn presence(status: UserStatus, custom: Option<&str>) -> SessionCommand {
     SessionCommand::SetPresence(PresenceChange {
         status: Some(status),
         custom_status: custom.map(str::to_owned),
-        current: UserStatus::Online,
     })
 }
 
@@ -2014,6 +2069,98 @@ async fn presence_changes_wait_for_the_budget_and_survive_a_refusal() {
     let last = &sent(&h)[4]["payload"];
     assert_eq!(last["status"], "invisible");
     assert_eq!(last["custom_status"], "");
+    h.finish().await;
+}
+
+/// A reconnect sends no status the server already has, and a status chosen
+/// on another device meanwhile stays.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_keeps_the_status_another_device_chose() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.handle
+        .command(presence(UserStatus::Online, None))
+        .unwrap();
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == 1)
+        .await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.server.choose_status(ME, "invisible");
+    h.until("reconnect", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    // A custom status goes out with the account's status, not with the one
+    // last chosen here.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(sent(&h), 1, "nothing was put back");
+    h.handle
+        .command(SessionCommand::SetPresence(PresenceChange {
+            status: None,
+            custom_status: Some("brb".to_owned()),
+        }))
+        .unwrap();
+    h.until("text", Duration::from_secs(5), |h| sent(h) == 2)
+        .await;
+    let last = &h.server.client_frames("presence_update")[1]["payload"];
+    assert_eq!(last["status"], "invisible");
+    h.finish().await;
+}
+
+/// An Idle chosen here stays chosen when `ready` shows the viewer Online,
+/// as it does while another device is active.
+#[tokio::test(start_paused = true)]
+async fn a_chosen_idle_survives_a_ready_that_hides_it() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.handle.command(presence(UserStatus::Idle, None)).unwrap();
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == 1)
+        .await;
+    let me = owncord_proto::UserId::new(ME).unwrap();
+    for n in 2..4 {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        h.server.script(|s| {
+            s.force_full = true;
+            s.ready_patches.push_back(json!({"members": [{
+                "id": ME, "username": "me", "role": "member", "status": "online",
+            }]}));
+        });
+        h.server.cut_all();
+        h.until("reconnect", Duration::from_secs(60), |h| {
+            h.auths().len() == n
+        })
+        .await;
+        h.connected().await;
+        h.handle.command(SessionCommand::Away(false)).unwrap();
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!(sent(&h), 1, "no Online goes out");
+        h.pump();
+        assert_eq!(h.view.presence[&me].status, UserStatus::Idle);
+    }
+    h.finish().await;
+}
+
+/// Closed while automatically idle: the next session is Online again once
+/// the app says the user is there.
+#[tokio::test(start_paused = true)]
+async fn an_automatic_idle_of_an_earlier_run_ends() {
+    let s = server();
+    s.choose_status(ME, "idle");
+    let mut h = Harness::mem(s);
+    h.connected().await;
+    h.handle.command(SessionCommand::Away(false)).unwrap();
+    h.until("online", Duration::from_secs(5), |h| {
+        h.server
+            .client_frames("presence_update")
+            .iter()
+            .any(|f| f["payload"]["status"] == "online")
+    })
+    .await;
     h.finish().await;
 }
 

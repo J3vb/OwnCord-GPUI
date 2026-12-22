@@ -26,7 +26,7 @@ Settings rows are the settings tabs of the current client.
 | Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
 | Protocol compatibility check | not started |
-| Connection banner / reconnect UX | partial: a lost connection shows the UI-07 banner with the retry countdown and Retry now (not during an announced restart or busy wait), dims the messages and words the composer "Message waits until you are back online"; the top bar shows Reconnecting |
+| Connection banner / reconnect UX | partial: a lost connection shows the UI-07 banner with the retry countdown and Retry now (not during an announced restart or busy wait), an announced restart counts down while everything still works, a lost connection dims the messages and words the composer "Message waits until you are back online"; the top bar shows Reconnecting |
 | Connection diagnostics | not started |
 | Server rail + tabs | partial: server tabs in the merged top bar (option D); no menu, icons or overflow |
 | Server menu / header / banner | not started |
@@ -113,8 +113,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and opens Edit profile, logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change and keeping the chosen status across launches not started |
-| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
+| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and opens Edit profile, logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); a pick shows at once and a status chosen on another device is taken over; changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", and a message when the server refuses a change not started |
+| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; an Idle left from a closed app ends too; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
 | Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |

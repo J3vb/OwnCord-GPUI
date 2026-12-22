@@ -99,6 +99,10 @@ pub enum Key {
     OfflineReconnecting,
     /// "The server is restarting. Retrying in {seconds} s".
     OfflineRestart,
+    /// Offline banner, before an announced restart. Argument: seconds.
+    RestartIn,
+    /// Offline banner, at the end of the restart countdown.
+    RestartNow,
     /// "The server is busy. Reconnecting soon".
     OfflineBusy,
     /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
@@ -1259,6 +1263,8 @@ fn english(key: Key) -> &'static str {
         Key::OfflineRetryIn => "Connection lost. Retrying in {seconds} s",
         Key::OfflineReconnecting => "Connection lost. Reconnecting…",
         Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
+        Key::RestartIn => "Server restarting in {seconds} seconds…",
+        Key::RestartNow => "Server restarting…",
         Key::OfflineBusy => "The server is busy. Reconnecting soon",
         Key::OfflineUnreadable => {
             "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s"

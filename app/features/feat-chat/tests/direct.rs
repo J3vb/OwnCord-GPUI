@@ -75,15 +75,7 @@ impl ChatActions for Chat {
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn set_presence(
-        &self,
-        _: SessionId,
-        _: Option<UserStatus>,
-        _: Option<String>,
-        _: UserStatus,
-        _: &mut App,
-    ) {
-    }
+    fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
     fn leave_voice(&self, _: SessionId, _: &mut App) {}

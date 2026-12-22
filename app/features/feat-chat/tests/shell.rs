@@ -156,7 +156,6 @@ impl ChatActions for Chat {
         _: SessionId,
         status: Option<UserStatus>,
         custom: Option<String>,
-        _: UserStatus,
         _: &mut App,
     ) {
         self.0.3.borrow_mut().push((status, custom));
@@ -1546,7 +1545,7 @@ fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext)
 /// custom status, and Escape closes the menu.
 #[gpui::test]
 fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
-    use owncord_client::types::UserId;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId};
 
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     vcx.update(|_, cx| {
@@ -1568,7 +1567,25 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
         "closes on a pick"
     );
     assert_eq!(sent.3.borrow().as_slice(), &[(Some(UserStatus::Dnd), None)]);
-    // The bar shows the pick at once, before any echo.
+    // The session puts the pick in the viewer's member row at once; the bar
+    // reads it there.
+    let row = owncord_client::types::PresenceRow::new(UserStatus::Dnd);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::PresenceChanged {
+                        user: UserId::new(1).unwrap(),
+                        presence: Arc::new(row),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| shell.read(cx).own_presence(cx).status);
     assert_eq!(shown, UserStatus::Dnd);
 
@@ -1599,7 +1616,11 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
     use owncord_client::types::{AttemptId, ConnectionState};
-    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let online = placeholder(&mut vcx);
     assert!(vcx.debug_bounds("offline-banner").is_none());
     let set = |vcx: &mut VisualTestContext, state: ConnectionState| {
         vcx.update(|_, cx| {
@@ -1621,6 +1642,7 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert_ne!(placeholder(&mut vcx), online);
     let retry = bounds(&mut vcx, "offline-retry-now");
     vcx.simulate_click(retry.center(), gpui::Modifiers::none());
     assert_eq!(sent.4.borrow().as_slice(), [session()]);
@@ -1629,9 +1651,23 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         &mut vcx,
         ConnectionState::Connected {
             attempt: AttemptId(2),
+            restart_at: None,
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_none());
+
+    // An announced restart is told, and everything still works.
+    let at = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    set(
+        &mut vcx,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+            restart_at: Some(at),
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert!(vcx.debug_bounds("offline-retry-now").is_none());
+    assert_eq!(placeholder(&mut vcx), online);
 }
 
 fn click(vcx: &mut VisualTestContext, name: &'static str) {

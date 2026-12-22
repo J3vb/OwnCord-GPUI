@@ -614,7 +614,7 @@ pub fn main_pane(
         (None, None) => (SharedString::default(), None),
     };
     // Offline, what is shown stays readable but dimmed (UI-07).
-    let offline = super::offline::shown_lost(&shell.models, cx).is_some();
+    let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
         .flex_1()
         .min_h_0()
