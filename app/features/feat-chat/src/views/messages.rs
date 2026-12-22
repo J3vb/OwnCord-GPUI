@@ -663,6 +663,12 @@ pub fn main_pane(
         ),
         (None, None) => (SharedString::default(), None),
     };
+    let call = (shell.models.read(cx).navigator.read(cx).session())
+        .zip(shell.open_channel())
+        .filter(|_| dm.is_some())
+        .map(|dm| {
+            super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
+        });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
@@ -715,8 +721,10 @@ pub fn main_pane(
                                 .text_color(c.text_muted)
                                 .child(topic),
                         )
-                }),
+                })
+                .children(call.map(|call| div().flex_1().flex().justify_end().child(call))),
         )
+        .child(shell.call_panel.clone())
         .child(messages)
         .child(shell.typing.clone())
         .child(

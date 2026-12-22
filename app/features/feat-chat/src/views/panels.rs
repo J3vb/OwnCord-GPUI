@@ -6,7 +6,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::{ChannelKind, SessionId};
+use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, ParticipantMark,
     VoiceParticipantRow, section_label,
@@ -19,12 +19,13 @@ use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
 
 use super::shell::ServerShell;
+use super::voice_rooms;
 
-fn glyph(kind: ChannelKind) -> ChannelGlyph {
-    if kind == ChannelKind::Voice {
-        ChannelGlyph::Voice
-    } else {
-        ChannelGlyph::Text
+fn glyph(row: &ChannelRow) -> ChannelGlyph {
+    match row.kind {
+        ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
+        ChannelKind::Voice => ChannelGlyph::Voice,
+        _ => ChannelGlyph::Text,
     }
 }
 
@@ -76,19 +77,20 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             let mut row = ChannelRowView::new(
                 ("channel", id.get().unsigned_abs()),
                 UserText::new(ch.name.to_string()),
-                glyph(ch.kind),
+                glyph(ch),
             )
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {
-                    me.update(cx, |s, cx| s.select_channel(id, cx)).ok();
+                    join.update(cx, |s, cx| s.select_channel(id, cx)).ok();
                 })
             } else {
                 // A voice channel's row joins it (D-27).
-                row.on_click(move |_, cx| {
-                    me.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
+                voice_rooms::row_marks(shell, session, ch, row, cx).on_click(move |_, cx| {
+                    join.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
                 })
             };
             let el = div()
@@ -96,13 +98,19 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .debug_selector(move || format!("channel-{id}"))
                 .child(row);
             // A voice row without a mention has nothing to offer.
-            rows.push(match session.filter(|_| is_text || mentions > 0) {
+            let row = match session.filter(|_| is_text || mentions > 0) {
                 Some(s) => {
                     let menu = shell.menu_source(s);
                     context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
                 }
                 None => el.into_any_element(),
-            });
+            };
+            if is_text {
+                rows.push(row);
+                continue;
+            }
+            let mut parts = vec![row];
+            parts.extend(voice_rooms::status_line(shell, session, ch, &me, cx));
             for p in tree.voice_participants(id) {
                 let name = if p.name.is_empty() {
                     Text::new(Key::VoiceUnknownMember).resolve()
@@ -111,7 +119,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 };
                 let mut row = VoiceParticipantRow::new(
                     ("participant", p.user.get().unsigned_abs()),
-                    UserText::new(name),
+                    UserText::new(name.clone()),
                     p.speaking,
                 );
                 if let Some(silence) = p.silence {
@@ -132,8 +140,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         }));
                     });
                 }
-                rows.push(row.into_any_element());
+                let row = row.into_any_element();
+                parts.push(voice_rooms::draggable(
+                    shell, session, id, p.user, name, row, cx,
+                ));
             }
+            rows.push(voice_rooms::room(id, parts, me, cx));
         }
     }
 

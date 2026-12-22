@@ -238,7 +238,30 @@ impl VoicePanelView {
     }
 }
 
-fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
+/// The green "Secured" mark of a call whose media is encrypted.
+pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(6.))
+        .h(px(18.))
+        .rounded_full()
+        .border_1()
+        .border_color(c.green.opacity(0.6))
+        .text_size(t.text.xs)
+        .text_color(c.green)
+        .child(icon(IconName::Lock).size(px(11.)))
+        .child(Text::new(Key::VoiceSecured).resolve())
+        .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve()))
+}
+
+pub(super) fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
     let c = Theme::of(cx).colors;
     match tone {
         PhaseTone::Neutral => c.text_muted,
@@ -408,25 +431,7 @@ impl Render for VoicePanelView {
                             .child(name),
                     )
                     .when(panel.secured, |d| {
-                        d.child(
-                            div()
-                                .id("voice-secured")
-                                .debug_selector(|| "voice-secured".into())
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .px(px(6.))
-                                .h(px(18.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(c.green.opacity(0.6))
-                                .text_size(t.text.xs)
-                                .text_color(c.green)
-                                .child(icon(IconName::Lock).size(px(11.)))
-                                .child(Text::new(Key::VoiceSecured).resolve())
-                                .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve())),
-                        )
+                        d.child(secured_chip("voice-secured", cx))
                     })
                     .child(div().flex_1())
                     .when_some(panel.ping_ms, |d, ms| {

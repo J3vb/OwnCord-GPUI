@@ -86,6 +86,7 @@ impl AppShell {
                 let active = window.is_window_active();
                 if !active {
                     crate::voice_keys::key_up(None, cx);
+                    crate::call_keys::key_up(None, cx);
                 }
                 if active {
                     crate::platform::push_badge_from(window, cx);
@@ -175,6 +176,12 @@ impl Render for AppShell {
                 })
                 .capture_key_up(|event, _, cx| {
                     crate::voice_keys::key_up(Some(&event.keystroke.key), cx);
+                    crate::call_keys::key_up(Some(&event.keystroke.key), cx);
+                })
+                .on_key_down(|event, _, cx| {
+                    if crate::call_keys::key_down(event, cx) {
+                        cx.stop_propagation();
+                    }
                 })
                 .on_modifiers_changed(|event, _, cx| {
                     crate::voice_keys::modifiers_changed(event.modifiers, cx);

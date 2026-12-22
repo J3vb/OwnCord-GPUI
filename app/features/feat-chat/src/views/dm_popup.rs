@@ -353,6 +353,13 @@ impl DirectDock {
                                 .text_color(c.header_primary)
                                 .child(title),
                         )
+                        .child(super::call_panel::call_header_button(
+                            "dm-popup-call",
+                            &self.models,
+                            &self.chat,
+                            (open.session, open.channel),
+                            cx,
+                        ))
                         .child(
                             div().debug_selector(|| "dm-popup-main".into()).child(
                                 Button::icon(
@@ -386,6 +393,7 @@ impl DirectDock {
                             ),
                         ),
                 )
+                .child(self.call.clone())
                 .child(
                     div()
                         .debug_selector(|| "dm-popup-messages".into())

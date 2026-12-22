@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, KeystrokeEvent, ParentElement as _, SharedString,
+    IntoElement as _, KeystrokeEvent, Modifiers, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -165,6 +165,9 @@ pub const TEXTS: &[Key] = &[
     Key::VoiceKeysHeading,
     Key::VoiceKeyReleaseDesc,
     Key::KeybindsCommunication,
+    Key::KeybindsAcceptCall,
+    Key::KeybindsDeclineCall,
+    Key::KeybindsCallNote,
     Key::VoiceKeyDisconnectDesc,
 ];
 
@@ -784,9 +787,16 @@ impl VoiceKeys {
             leave,
             cx,
         );
+        let call = |label, keys: Modifiers, key: &str| {
+            let chip = crate::pages::key_chip(crate::keybinds::combo_text(&keys, key), cx);
+            let note = Text::new(Key::KeybindsCallNote).resolve();
+            row(label, Some(note), chip, cx)
+        };
+        let accept = call(Key::KeybindsAcceptCall, Modifiers::control(), "enter");
+        let decline = call(Key::KeybindsDeclineCall, Modifiers::none(), "escape");
         vec![
             section(Key::VoiceKeysHeading, [tiles, release], cx),
-            section(Key::KeybindsCommunication, [leave], cx),
+            section(Key::KeybindsCommunication, [accept, decline, leave], cx),
         ]
     }
 }

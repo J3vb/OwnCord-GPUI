@@ -335,9 +335,9 @@ impl DirectDock {
     pub(super) fn direct_button(
         &self,
         open: bool,
-        any_unread: bool,
-        mentions: u32,
+        (any_unread, mentions): (bool, u32),
         requests: usize,
+        ringing: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -362,15 +362,29 @@ impl DirectDock {
             .rounded(t.radius.lg)
             .bg(if open { c.bg_active } else { c.bg_secondary })
             .border_1()
-            .border_color(c.border)
+            .border_color(if ringing { c.green } else { c.border })
             .text_size(t.text.md)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.header_primary)
+            .text_color(if ringing {
+                c.text_positive
+            } else {
+                c.header_primary
+            })
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_direct(cx)))
             .child(probe(bounds))
-            .child(icon(IconName::MessageSquare).size(px(16.)))
+            .when(ringing, |d| {
+                d.child(div().debug_selector(|| "direct-button-ringing".into()))
+            })
+            .child(
+                icon(if ringing {
+                    IconName::PhoneIncoming
+                } else {
+                    IconName::MessageSquare
+                })
+                .size(px(16.)),
+            )
             .child(Text::new(Key::Direct).resolve())
             .when(number > 0, |d| {
                 d.child(

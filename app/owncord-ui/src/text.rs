@@ -211,6 +211,80 @@ pub enum Key {
     MemberListToggle,
     /// "Direct".
     Direct,
+    /// "Accept" on a call that rings.
+    CallAccept,
+    /// "Decline" on a call that rings.
+    CallDecline,
+    /// `seconds`: how long it still rings.
+    CallIsCallingYou,
+    /// In a group; `name` calls, `seconds` as above.
+    CallGroupIsCalling,
+    /// "Calling {name}…".
+    CallCalling,
+    /// "Calling…".
+    CallCallingShort,
+    /// "Ringing stops after 30 seconds".
+    CallRingingHint,
+    /// "{name} declined the call".
+    CallDeclined,
+    /// "{name} declined".
+    CallDeclinedShort,
+    /// "{name} didn't answer".
+    CallNoAnswer,
+    /// "No answer".
+    CallNoAnswerShort,
+    /// "{name} is offline".
+    CallPeerOffline,
+    /// "You're still in the call, so {name} can join later".
+    CallStillIn,
+    /// "Ring again".
+    CallRingAgain,
+    /// "Not in call".
+    CallNotIn,
+    /// "{name} left the call".
+    CallPeerLeft,
+    /// "{name} is calling…".
+    CallIsCalling,
+    /// "Voice call".
+    CallVoiceCall,
+    /// "Accept call".
+    CallAcceptLong,
+    /// "Decline call".
+    CallDeclineLong,
+    /// "{name} is in a call".
+    CallLiveOne,
+    /// "{count} people are in a call".
+    CallLiveMany,
+    /// "Join to talk".
+    CallJoinHint,
+    /// "Joining leaves {channel}".
+    CallSwitchHint,
+    /// "Join call".
+    CallJoin,
+    /// "Switch to this call".
+    CallSwitch,
+    /// "{name} is speaking".
+    CallSpeaking,
+    /// "Leave call".
+    CallLeave,
+    /// "Collapse".
+    CallFold,
+    /// "Expand".
+    CallUnfold,
+    /// "You".
+    CallYou,
+    /// "Resize call".
+    CallResize,
+    /// The button that calls a DM.
+    CallStart,
+    /// That button while the user is in the call.
+    CallRunning,
+    /// The key that accepts a call.
+    KeybindsAcceptCall,
+    /// The key that declines a call.
+    KeybindsDeclineCall,
+    /// When those keys work.
+    KeybindsCallNote,
     /// "Connected".
     Connected,
     /// "Connecting…".
@@ -343,6 +417,36 @@ pub enum Key {
     MemberPlaying,
     /// "In a voice channel" (the speaker icon's tooltip).
     MemberInVoice,
+    /// "MODERATION" (a person's menu in voice, UI-64).
+    ModeratorHeading,
+    /// "Server mute".
+    ModeratorMute,
+    /// "Server unmute".
+    ModeratorUnmute,
+    /// "Server deafen".
+    ModeratorDeafen,
+    /// "Server undeafen".
+    ModeratorUndeafen,
+    /// "Move to".
+    ModeratorMoveTo,
+    /// "Disconnect".
+    ModeratorDisconnect,
+    /// Why the lines are grey while the connection is won back.
+    ModeratorReconnecting,
+    /// Why the lines are grey without a connection.
+    ModeratorNotConnected,
+    /// The AFK channel's tooltip.
+    RoomAfkHint,
+    /// "Set a channel status" (voice channel without one, UI-65).
+    RoomStatusSet,
+    /// Its tooltip.
+    RoomStatusSetTip,
+    /// "{text} (set by {name})".
+    RoomStatusBy,
+    /// "Channel status" (the empty field).
+    RoomStatusPlaceholder,
+    /// What Enter and Escape do in the status field.
+    RoomStatusHint,
     /// "{name} is typing...".
     TypingOne,
     /// "{first} and {second} are typing...".
@@ -2297,6 +2401,43 @@ fn english(key: Key) -> &'static str {
         Key::SuggestKeys => "Tab completes \u{b7} Enter searches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
+        Key::CallAccept => "Accept",
+        Key::CallDecline => "Decline",
+        Key::CallIsCallingYou => "is calling you · {seconds} s",
+        Key::CallGroupIsCalling => "{name} is calling · {seconds} s",
+        Key::CallCalling => "Calling {name}…",
+        Key::CallCallingShort => "Calling…",
+        Key::CallRingingHint => "Ringing stops after 30 seconds.",
+        Key::CallDeclined => "{name} declined the call",
+        Key::CallDeclinedShort => "{name} declined",
+        Key::CallNoAnswer => "{name} didn't answer",
+        Key::CallNoAnswerShort => "No answer",
+        Key::CallPeerOffline => "{name} is offline",
+        Key::CallStillIn => "You're still in the call, so {name} can join later.",
+        Key::CallRingAgain => "Ring again",
+        Key::CallNotIn => "Not in call",
+        Key::CallPeerLeft => "{name} left the call",
+        Key::CallIsCalling => "{name} is calling…",
+        Key::CallVoiceCall => "Voice call",
+        Key::CallAcceptLong => "Accept call",
+        Key::CallDeclineLong => "Decline call",
+        Key::CallLiveOne => "{name} is in a call",
+        Key::CallLiveMany => "{count} people are in a call",
+        Key::CallJoinHint => "Join to talk.",
+        Key::CallSwitchHint => "Joining leaves {channel}.",
+        Key::CallJoin => "Join call",
+        Key::CallSwitch => "Switch to this call",
+        Key::CallSpeaking => "{name} is speaking",
+        Key::CallLeave => "Leave call",
+        Key::CallFold => "Collapse",
+        Key::CallUnfold => "Expand",
+        Key::CallYou => "You",
+        Key::CallResize => "Resize call",
+        Key::CallStart => "Call",
+        Key::CallRunning => "In this call",
+        Key::KeybindsAcceptCall => "Accept incoming call",
+        Key::KeybindsDeclineCall => "Decline incoming call",
+        Key::KeybindsCallNote => "While a call rings and OwnCord is in front.",
         Key::Connected => "Connected",
         Key::Connecting => "Connecting…",
         Key::Reconnecting => "Reconnecting…",
@@ -2341,6 +2482,21 @@ fn english(key: Key) -> &'static str {
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
         Key::MemberInVoice => "In a voice channel",
+        Key::ModeratorHeading => "MODERATION",
+        Key::ModeratorMute => "Server mute",
+        Key::ModeratorUnmute => "Server unmute",
+        Key::ModeratorDeafen => "Server deafen",
+        Key::ModeratorUndeafen => "Server undeafen",
+        Key::ModeratorMoveTo => "Move to",
+        Key::ModeratorDisconnect => "Disconnect",
+        Key::ModeratorReconnecting => "Reconnecting. These work again once you are connected.",
+        Key::ModeratorNotConnected => "Not connected. These need a connection to the server.",
+        Key::RoomAfkHint => "AFK channel: people who are idle are moved here and can only listen",
+        Key::RoomStatusSet => "Set a channel status",
+        Key::RoomStatusSetTip => "Set a status everyone sees under this channel",
+        Key::RoomStatusBy => "{text} (set by {name})",
+        Key::RoomStatusPlaceholder => "Channel status",
+        Key::RoomStatusHint => "Enter to save, Esc to cancel. Leave it empty to clear.",
         Key::TypingOne => "{name} is typing...",
         Key::TypingTwo => "{first} and {second} are typing...",
         Key::TypingThree => "{first}, {second}, and {third} are typing...",

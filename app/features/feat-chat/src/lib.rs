@@ -29,6 +29,7 @@ pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
+pub use views::call_card::CallCard;
 pub use views::shell::ServerShell;
 
 /// Why a message was not taken for sending. The composer keeps its text
@@ -254,6 +255,25 @@ pub trait ChatActions: 'static {
 
     /// Mutes `user` on this device only, or ends that.
     fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
+
+    /// Does not pick up the call that rings in the DM `channel`.
+    fn decline_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Calls the DM `channel`: joins its call and rings the others.
+    fn start_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Rings the others of the DM `channel` again; the user is in its call.
+    fn ring_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Changes somebody's place or sound in a voice channel, or its status
+    /// line. What it changes arrives through the deltas.
+    fn voice_action(
+        &self,
+        _session: SessionId,
+        _action: owncord_client::types::CallAction,
+        _cx: &mut App,
+    ) {
+    }
 
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.

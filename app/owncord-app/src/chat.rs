@@ -6,8 +6,8 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, ReplyTo,
-    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    CallAction, ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
     UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
@@ -252,6 +252,53 @@ impl ChatActions for ClientChat {
         if let Err(e) = self.0.set_peer_muted(session, user, muted) {
             tracing::debug!(error = %e, "mute not set");
         }
+    }
+
+    fn decline_call(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        if let Err(e) = (self.0).call_action(session, CallAction::Decline { channel }) {
+            tracing::warn!(error = %e, "call decline not sent");
+        }
+    }
+
+    fn start_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        let client = self.0.clone();
+        spawn_tokio(cx, async move {
+            match client.start_dm_call(session, channel).await {
+                Ok(outcome) => tracing::debug!(?outcome, "DM call started"),
+                Err(e) => tracing::warn!(error = %e, "DM call not started"),
+            }
+        })
+        .detach();
+    }
+
+    fn ring_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        let client = self.0.clone();
+        spawn_tokio(cx, async move {
+            // Dropping the receiver would give up a ring that waits for the
+            // server's limit.
+            match client.call_action(session, CallAction::Ring { channel }) {
+                Ok(answer) => drop(answer.await),
+                Err(e) => tracing::warn!(error = %e, "ring not sent"),
+            }
+        })
+        .detach();
+    }
+
+    fn voice_action(&self, session: SessionId, action: CallAction, cx: &mut App) {
+        let answer = match self.0.call_action(session, action) {
+            Ok(answer) => answer,
+            Err(e) => {
+                tracing::warn!(error = %e, "voice action not sent");
+                return;
+            }
+        };
+        spawn_tokio(cx, async move {
+            match answer.await {
+                Ok(outcome) => tracing::debug!(?outcome, "voice action answered"),
+                Err(_) => tracing::debug!("voice action without an answer"),
+            }
+        })
+        .detach();
     }
 
     fn leave_voice(&self, session: SessionId, _cx: &mut App) {

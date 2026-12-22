@@ -47,6 +47,9 @@ gpui_kit::assets::icon_assets!(
         Music,
         Phone,
         PhoneOff,
+        PhoneIncoming,
+        Moon,
+        ArrowRight,
         Shield,
         Image,
         ImageOff,
@@ -197,6 +200,10 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_danger_hover = c.danger_fill_hover;
     k.button_danger_active = c.danger_fill_hover;
     k.button_danger_foreground = c.on_fill;
+    k.button_success = c.call_fill();
+    k.button_success_hover = c.call_fill_hover();
+    k.button_success_active = c.call_fill_hover();
+    k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
     k.switch = c.bg_active;
     k.switch_thumb = c.on_fill;
@@ -361,6 +368,29 @@ impl TextField {
                 _ => {}
             },
         )
+    }
+
+    /// Calls `f` when the field loses the focus.
+    pub fn on_blur<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &InputEvent, w, cx| {
+                if matches!(ev, InputEvent::Blur) {
+                    f(this, w, cx);
+                }
+            },
+        )
+    }
+
+    /// Whether an input method is composing: Enter and Escape are its own.
+    pub fn is_composing(&self, cx: &App) -> bool {
+        self.state.read(cx).is_composing()
     }
 
     /// The element, `id` for tests and focus order.
@@ -769,6 +799,8 @@ pub enum ButtonKind {
     Secondary,
     /// Destructive.
     Danger,
+    /// Picking up a call.
+    Success,
     /// No fill until hovered (icon buttons).
     Ghost,
 }
@@ -813,6 +845,7 @@ impl Button {
             ButtonKind::Primary => b.primary(),
             ButtonKind::Secondary => b,
             ButtonKind::Danger => b.danger(),
+            ButtonKind::Success => b.success(),
             ButtonKind::Ghost => b.ghost(),
         };
         Self { inner }

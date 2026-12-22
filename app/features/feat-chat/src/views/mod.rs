@@ -1,6 +1,8 @@
 //! The shell's views; no business logic.
 
 pub(crate) mod autocomplete;
+pub mod call_card;
+pub mod call_panel;
 mod channel_menu;
 pub mod chrome;
 pub(crate) mod create_thread;
@@ -21,6 +23,7 @@ pub(crate) mod kind_row;
 pub(crate) mod links;
 pub mod message_actions;
 pub mod messages;
+pub mod moderator_lines;
 pub(crate) mod new_message;
 pub mod offline;
 pub(crate) mod own_typing;
@@ -42,6 +45,7 @@ pub mod thread_panel;
 pub(crate) mod viewer;
 pub mod voice;
 pub(crate) mod voice_password;
+pub(crate) mod voice_rooms;
 pub(crate) mod volume_menu;
 
 pub use dm_requests::RequestView;

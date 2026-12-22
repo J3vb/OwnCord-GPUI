@@ -28,6 +28,7 @@ use crate::logging::Logs;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
 use crate::settings::ClientSettings;
 use crate::shell::AppShell;
+use feat_chat::CallCard;
 
 /// Called once the main window is open.
 pub type OnStarted = Box<dyn FnOnce(Started, &mut App)>;
@@ -217,7 +218,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             models.downgrade(),
             logs.clone(),
         ));
+        let chat = Rc::new(ClientChat(
+            handle.clone(),
+            connect.clone(),
+            models.downgrade(),
+        ));
+        let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
+        watchers.push(crate::call_keys::start(
+            call_card.clone(),
+            models.clone(),
+            cx,
+        ));
         let notices: Rc<[gpui::AnyView]> = Rc::new([
+            call_card.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),
         ]);

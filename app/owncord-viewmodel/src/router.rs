@@ -684,6 +684,15 @@ impl ViewModels {
         )
     }
 
+    /// `user`'s row in the voice channels of `session`.
+    pub fn voice_row(
+        &self,
+        session: SessionId,
+        user: UserId,
+    ) -> Option<&owncord_client::types::VoiceStateRow> {
+        self.rosters.get(&session)?.row(user)
+    }
+
     /// What the user may do to `user` in the voice channel they are in on
     /// the server whose tree shows.
     pub fn voice_moderation(&self, user: UserId, cx: &App) -> VoiceModeration {
