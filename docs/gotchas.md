@@ -1718,6 +1718,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-client/src/types.rs`, `app/owncord-viewmodel/src/fixtures.rs`.
 
+### G-481 The kit's input reports a change after Enter
+- Symptom: a list closed on Enter in a `TextField` opens again at once, though the text did not change.
+- Cause: the kit's single-line input lets Enter pass on, so the newline the key types still reaches it as text. It drops the newline and reports `FieldEvent::Changed` after `FieldEvent::Submit`, for the same text.
+- Fix: decide from the text, not from the event: the filter list stays closed while the field holds the words the shown results are for.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-chat/src/views/search_suggest.rs`.
+
 ### G-455 GPUI's Linux clipboards take text only
 - Symptom: on Linux, an image written with `cx.write_to_clipboard(ClipboardItem::new_image(..))` never reaches other apps; X11 even replaces the clipboard with an empty string.
 - Cause: in `gpui_platform_linux` 0.3.0 the X11 client writes `item.text().unwrap_or_default()` and the Wayland client offers only text MIME types plus GPUI's own; neither offers an image type. Windows writes the image (and a PNG copy).

@@ -98,6 +98,11 @@ impl ServerShell {
         self.search_panel.as_ref().map(|p| p.pick)
     }
 
+    /// The words the open panel's results are for.
+    pub(crate) fn shown_query(&self) -> Option<&str> {
+        self.search_panel.as_ref().and_then(|p| p.results.query())
+    }
+
     /// Switches the top field between jumping and message search.
     pub(crate) fn set_search_mode(
         &mut self,
@@ -127,6 +132,7 @@ impl ServerShell {
             self.search.set_value(current, window, cx);
         }
         self.search.focus(window, cx);
+        self.refresh_search_suggest(window, cx);
         cx.notify();
     }
 
@@ -145,6 +151,7 @@ impl ServerShell {
             self.open_hit(at, window, cx);
             return;
         }
+        self.search_suggest = None;
         self.start_search(text, cx);
     }
 
