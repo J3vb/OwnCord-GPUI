@@ -21,6 +21,7 @@ mod gate;
 mod host;
 mod mixer;
 mod noise_floor;
+mod probe;
 mod process;
 mod resample;
 mod sounds;
@@ -43,6 +44,7 @@ pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey};
+pub use probe::{MicProbe, probe_microphone};
 pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
 pub use system::SystemAudio;
 

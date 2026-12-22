@@ -109,6 +109,37 @@ pub enum Embed {
     },
 }
 
+/// The kinds of embed the user wants to see (Settings > Text & images);
+/// a kind turned off leaves its link as text and fetches nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbedKinds {
+    /// Cards of linked pages.
+    pub pages: bool,
+    /// Video cards.
+    pub videos: bool,
+    /// Linked images.
+    pub images: bool,
+}
+
+impl Default for EmbedKinds {
+    fn default() -> Self {
+        Self {
+            pages: true,
+            videos: true,
+            images: true,
+        }
+    }
+}
+
+impl EmbedKinds {
+    /// Whether a kind that was shown in `before` no longer is.
+    pub fn hides_more_than(self, before: Self) -> bool {
+        (before.pages && !self.pages)
+            || (before.videos && !self.videos)
+            || (before.images && !self.images)
+    }
+}
+
 /// The size of YouTube's `mqdefault.jpg` still.
 pub const YOUTUBE_STILL: (u32, u32) = (320, 180);
 
@@ -232,15 +263,27 @@ const TITLE: PlainTextLimits = PlainTextLimits {
 /// for it. `server_builds` is the session's `link_cards` policy: with it a
 /// link shows its server card and a link without one shows nothing; without
 /// it, and for a card that holds only an image, the link is previewed
-/// through the broker ([`Embed::SitePage`], [`Embed::SiteVideo`]).
-pub fn embeds(rich: &RichText, cards: &[LinkPreview], server_builds: bool) -> Vec<Embed> {
+/// through the broker ([`Embed::SitePage`], [`Embed::SiteVideo`]). A link
+/// whose kind is not in `kinds` shows nothing and takes none of the five.
+pub fn embeds(
+    rich: &RichText,
+    cards: &[LinkPreview],
+    server_builds: bool,
+    kinds: EmbedKinds,
+) -> Vec<Embed> {
     let mut out = Vec::new();
     for url in embed_links(rich) {
         if out.len() >= MAX_EMBEDS {
             break;
         }
         if is_direct_image_url(&url) {
-            out.extend(external_image(&url));
+            if kinds.images {
+                out.extend(external_image(&url));
+            }
+            continue;
+        }
+        let video = youtube_id(&url).is_some();
+        if !(if video { kinds.videos } else { kinds.pages }) {
             continue;
         }
         if !server_builds {
@@ -259,7 +302,7 @@ pub fn embeds(rich: &RichText, cards: &[LinkPreview], server_builds: bool) -> Ve
         };
         let open: Arc<str> = Arc::from(String::from(check.url));
         let title = shown(card.title.as_deref(), TITLE);
-        if youtube_id(&url).is_some() {
+        if video {
             out.push(Embed::Video {
                 open,
                 title,
@@ -290,6 +333,12 @@ pub fn embeds(rich: &RichText, cards: &[LinkPreview], server_builds: bool) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ALL: EmbedKinds = EmbedKinds {
+        pages: true,
+        videos: true,
+        images: true,
+    };
     use owncord_client::types::ImageHash;
 
     fn image(width: u32, height: u32) -> Option<LinkPreviewImage> {
@@ -326,7 +375,7 @@ mod tests {
             blog,
             card("https://i.example.net/cat.png", None, image(640, 480)),
         ];
-        let e = embeds(&rich, &cards, true);
+        let e = embeds(&rich, &cards, true, ALL);
         assert_eq!(e.len(), 3);
         assert_eq!(
             e[2],
@@ -346,7 +395,7 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Self-hosting"));
         assert!(matches!(image, CardImage::Side(_)));
         assert!(matches!(&e[1], Embed::Video { title: Some(t), .. } if &**t == "Speedrun"));
-        let local = embeds(&rich, &cards, false);
+        let local = embeds(&rich, &cards, false, ALL);
         assert_eq!(local.len(), 3, "no cards built: every link from its site");
         assert_eq!(
             local[0],
@@ -377,7 +426,7 @@ mod tests {
         );
         let cards = [card("https://pics.example/p", None, image(640, 480))];
         assert!(cards[0].is_image_only());
-        let e = embeds(&rich, &cards, true);
+        let e = embeds(&rich, &cards, true, ALL);
         assert_eq!(
             e,
             [Embed::SitePage {
@@ -396,7 +445,7 @@ mod tests {
         let rich = owncord_text::parse(
             "http://blog.example.org/a https://me@blog.example.org/b              http://www.youtube.com/watch?v=abc123 https://blog.example.org/c",
         );
-        let e = embeds(&rich, &[], false);
+        let e = embeds(&rich, &[], false, ALL);
         assert_eq!(e.len(), 2, "{e:?}");
         assert!(matches!(&e[0], Embed::SiteVideo { url, .. } if url.starts_with("http://")));
         assert!(matches!(&e[1], Embed::SitePage { url, .. } if url.ends_with("/c")));
@@ -404,7 +453,7 @@ mod tests {
             .map(|i| format!("https://blog.example.org/{i}"))
             .collect();
         assert_eq!(
-            embeds(&owncord_text::parse(&many.join(" ")), &[], false).len(),
+            embeds(&owncord_text::parse(&many.join(" ")), &[], false, ALL).len(),
             MAX_EMBEDS
         );
     }
@@ -461,14 +510,14 @@ mod tests {
             "http://i.example.net/a.png https://me@i.example.net/b.png \
              https://i.example.net/c.PNG https://i.example.net/page",
         );
-        let e = embeds(&rich, &[], true);
+        let e = embeds(&rich, &[], true, ALL);
         assert_eq!(e.len(), 1, "{e:?}");
         assert!(matches!(&e[0], Embed::ExternalImage { url, .. } if url.ends_with("/c.PNG")));
         let many: Vec<String> = (0..7)
             .map(|i| format!("https://i.example.net/{i}.gif"))
             .collect();
         assert_eq!(
-            embeds(&owncord_text::parse(&many.join(" ")), &[], true).len(),
+            embeds(&owncord_text::parse(&many.join(" ")), &[], true, ALL).len(),
             MAX_EMBEDS
         );
     }
@@ -508,7 +557,7 @@ mod tests {
             ),
             empty,
         ];
-        let e = embeds(&rich, &cards, true);
+        let e = embeds(&rich, &cards, true, ALL);
         assert_eq!(e.len(), 1);
         assert!(matches!(
             &e[0],
@@ -517,5 +566,42 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A kind turned off shows nothing, on servers with and without cards,
+    /// and leaves its place to the links after it.
+    #[test]
+    fn a_kind_turned_off_shows_nothing_and_takes_no_place() {
+        let text = "https://i.example.net/cat.png https://youtu.be/abc123 https://a.example.org/";
+        let rich = owncord_text::parse(text);
+        let cards = [
+            card("https://youtu.be/abc123", Some("Speedrun"), None),
+            card("https://a.example.org/", Some("A"), None),
+        ];
+        let off = |pages, videos, images| EmbedKinds {
+            pages,
+            videos,
+            images,
+        };
+        for builds in [true, false] {
+            let kinds = |k| embeds(&rich, &cards, builds, k);
+            let all = kinds(ALL);
+            assert_eq!(all.len(), 3);
+            assert_eq!(kinds(off(true, true, false)), all[1..]);
+            assert_eq!(kinds(off(false, true, true)), all[..2]);
+            assert_eq!(
+                kinds(off(true, false, true)),
+                [all[0].clone(), all[2].clone()]
+            );
+            assert_eq!(kinds(off(false, false, false)), []);
+        }
+        let mut many: Vec<String> = (0..5)
+            .map(|i| format!("https://i.example.net/{i}.png"))
+            .collect();
+        many.push("https://a.example.org/".into());
+        let rich = owncord_text::parse(&many.join(" "));
+        assert_eq!(embeds(&rich, &cards, true, off(true, true, false)).len(), 1);
+        assert!(off(false, true, true).hides_more_than(ALL));
+        assert!(!ALL.hides_more_than(off(false, false, false)));
     }
 }

@@ -8,22 +8,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    Byline, ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
-use owncord_ui::components::{
-    AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
-};
+use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
+use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook, first_line};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    link_to_open,
+    link_to_open, time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, clock, day_label,
     full_date_time, now_unix, time_label,
 };
 
@@ -39,14 +38,6 @@ fn delivery(state: &RowState) -> Delivery {
         RowState::Delivered => Delivery::Delivered,
         RowState::Pending => Delivery::Pending,
         RowState::Failed(_) => Delivery::Failed,
-    }
-}
-
-pub(crate) fn time_text(label: TimeLabel) -> SharedString {
-    match label {
-        TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
-        TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
-        TimeLabel::Other(s) => s.into(),
     }
 }
 
@@ -67,6 +58,8 @@ pub(crate) struct RowContext {
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
     pub(crate) session: SessionId,
+    /// How the list draws its rows now.
+    pub(crate) look: Rc<Cell<RowLook>>,
 }
 
 /// Draws the main pane's rows.
@@ -81,6 +74,17 @@ fn day_text(label: DayLabel) -> SharedString {
         DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
         DayLabel::Other(s) => s.into(),
     }
+}
+
+/// The colour of the author's name: the member's role colour, an imported
+/// author's own, none for a webhook.
+fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
+    let raw = match row.byline {
+        Byline::Imported { color } => color.map(|c| gpui::rgb(c).into()),
+        Byline::Webhook { .. } => None,
+        Byline::Member => names.name_color(row.author),
+    };
+    Theme::name_color(raw, cx)
 }
 
 fn live_quote(author: &str, text: &str) -> ReplyQuote {
@@ -216,6 +220,7 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
+    let look = ctx.look.get();
     let time = match (r.starts_group, r.local_time) {
         (true, Some(local)) => time_text(time_label(local, today)),
         (false, Some(local)) => clock(local).into(),
@@ -234,8 +239,13 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        return super::kind_row::kind_row(ix, line, time, (day, look), open_pins, cx);
     }
+    // Beside the name instead of after it: the clock time alone.
+    let time = match r.local_time {
+        Some(local) if r.starts_group && look != RowLook::Cosy => clock(local).into(),
+        _ => time,
+    };
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
@@ -364,11 +374,13 @@ fn row(
                 time,
                 r.starts_group,
             )
+            .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+            .look(look)
             .day(day)
             .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| ReplyLine::new(q).into_any_element()),
+                    .map(|q| ReplyLine::new(q).look(look).into_any_element()),
             )
             .toolbar(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
@@ -729,7 +741,7 @@ mod tests {
     #[test]
     fn a_reply_without_a_snippet_quotes_its_loaded_original() {
         use owncord_client::types::{ReplyRef, WindowKey};
-        use owncord_ui::components::ReplyQuote;
+        use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
         let rows = fixtures::messages(fixtures::GENERAL, 3);

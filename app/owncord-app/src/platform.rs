@@ -281,7 +281,12 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
         MainWindow::opened(None, cx);
     }
     if cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
-        quit(cx);
+        // Later: the closed window lets go of what it showed first.
+        cx.defer(|cx| {
+            if cx.windows().is_empty() {
+                quit(cx);
+            }
+        });
     }
 }
 
@@ -308,7 +313,13 @@ impl gpui::Global for InstanceListener {}
 /// the single-instance listener to answering "shutting down" (wired in
 /// `app.rs`), so a launch that arrives now waits for this process to end
 /// and then starts.
+///
+/// A new recovery secret that waits to be saved is shown first, once.
 pub fn quit(cx: &mut App) {
+    if running(cx) && feat_settings::KeptSecret::holds_quit(cx) {
+        bring_forward(cx);
+        return;
+    }
     // The tray goes first: nothing may reopen a window now.
     cx.set_global(Tray::default());
     Quit::request(cx);

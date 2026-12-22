@@ -40,6 +40,7 @@ pub mod search;
 pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
+pub mod sign_ins;
 pub mod source;
 pub mod threads;
 pub mod time;
@@ -71,11 +72,12 @@ pub use search::{
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use settings_tab::{SettingsGroup, SettingsTab};
+pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
 pub use time::{
-    DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,
-    now_unix_ms, parse_rfc3339, relative, time_and_day, time_label, today, until_next_day,
-    until_tomorrow,
+    DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, log_time, now_unix,
+    now_unix_ms, parse_rfc3339, relative, short_date, time_and_day, time_label, today,
+    until_next_day, until_tomorrow,
 };
 pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,

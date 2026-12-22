@@ -21,6 +21,7 @@ use owncord_client::types::{
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme, Toast, ToastKind,
@@ -648,6 +649,7 @@ impl ServerShell {
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
             window: entity.clone(),
@@ -656,11 +658,13 @@ impl ServerShell {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, true, cx);
             l.set_bottom_padding(padding, cx);
             l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
             l

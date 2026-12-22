@@ -214,7 +214,10 @@ impl SettingsStore {
                     publish(&self.processing, processing_view(&values));
                 }
                 SettingGroup::Network => publish(&self.network, network_view(&values)),
-                SettingGroup::Appearance | SettingGroup::Notifications => {}
+                SettingGroup::Appearance
+                | SettingGroup::TextImages
+                | SettingGroup::Notifications
+                | SettingGroup::Logs => {}
             }
             publish(&self.groups[g.index()], values);
         }

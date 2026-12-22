@@ -70,11 +70,16 @@ pub enum SettingKind {
         /// Largest value.
         max: i64,
     },
+    /// `Int`, one of these levels, lowest first.
+    Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
     /// `Text`, an audio or video device id as the OS names it; empty follows
     /// the OS default.
     Device,
+    /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
+    /// theme.
+    Color,
 }
 
 /// Longest device id kept, in bytes.
@@ -93,23 +98,29 @@ pub enum SettingScope {
 /// wakes only for its own group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingGroup {
-    /// Theme, text size, density, time and date format, motion.
+    /// Theme, text size, density, time and date format, accessibility.
     Appearance,
     /// Devices and levels.
     Voice,
+    /// What messages show under their text.
+    TextImages,
     /// Desktop notifications, sounds, badge.
     Notifications,
     /// Developer network options.
     Network,
+    /// The client's log and event log.
+    Logs,
 }
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Voice,
+        Self::TextImages,
         Self::Notifications,
         Self::Network,
+        Self::Logs,
     ];
 
     /// Position in [`Self::ALL`].
@@ -118,8 +129,10 @@ impl SettingGroup {
         match self {
             Self::Appearance => 0,
             Self::Voice => 1,
-            Self::Notifications => 2,
-            Self::Network => 3,
+            Self::TextImages => 2,
+            Self::Notifications => 3,
+            Self::Network => 4,
+            Self::Logs => 5,
         }
     }
 }
@@ -153,10 +166,12 @@ impl SettingDef {
         let ok = match (&self.kind, &value) {
             (SettingKind::Bool, SettingValue::Bool(_)) => true,
             (SettingKind::Int { min, max }, SettingValue::Int(i)) => (*min..=*max).contains(i),
+            (SettingKind::Level(levels), SettingValue::Int(i)) => levels.contains(i),
             (SettingKind::Choice(ids), SettingValue::Text(t)) => ids.contains(&&**t),
             (SettingKind::Device, SettingValue::Text(t)) => {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
             }
+            (SettingKind::Color, SettingValue::Text(t)) => t.is_empty() || is_color(t),
             _ => false,
         };
         ok.then_some(value)
@@ -175,6 +190,15 @@ impl SettingDef {
     }
 }
 
+/// `#rrggbb`, lower case.
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|h| {
+        h.len() == 6
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// Built-in themes, as the current client names them; `system` follows the
 /// OS light or dark mode.
 pub const THEMES: &[&str] = &[
@@ -188,9 +212,17 @@ pub const THEMES: &[&str] = &[
 
 /// `appearance.theme`.
 pub const THEME: &str = "appearance.theme";
+/// `appearance.accent`: the user's accent colour, empty for the theme's own.
+pub const ACCENT: &str = "appearance.accent";
 /// `appearance.font_size` (px, as the current client's slider).
 pub const FONT_SIZE: &str = "appearance.font_size";
-/// `appearance.density`.
+/// `appearance.zoom` (percent): how large the whole window is drawn.
+pub const ZOOM: &str = "appearance.zoom";
+/// The zoom levels, as the current client's.
+pub const ZOOM_LEVELS: &[i64] = &[50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+/// The zoom level that draws everything at its own size.
+pub const DEFAULT_ZOOM: i64 = 100;
+/// `appearance.density`: how message rows are laid out.
 pub const DENSITY: &str = "appearance.density";
 /// `appearance.time_format`.
 pub const TIME_FORMAT: &str = "appearance.time_format";
@@ -198,6 +230,18 @@ pub const TIME_FORMAT: &str = "appearance.time_format";
 pub const DATE_ORDER: &str = "appearance.date_order";
 /// `appearance.reduced_motion`.
 pub const REDUCED_MOTION: &str = "appearance.reduced_motion";
+/// `appearance.sync_os_motion`: less motion too when the OS asks for it.
+pub const SYNC_OS_MOTION: &str = "appearance.sync_os_motion";
+/// `appearance.high_contrast`.
+pub const HIGH_CONTRAST: &str = "appearance.high_contrast";
+/// `appearance.large_font`: raises the text size to at least 18 px.
+pub const LARGE_FONT: &str = "appearance.large_font";
+/// `appearance.underline_links`.
+pub const UNDERLINE_LINKS: &str = "appearance.underline_links";
+/// `appearance.saturation` (percent).
+pub const SATURATION: &str = "appearance.saturation";
+/// `appearance.role_colors`.
+pub const ROLE_COLORS: &str = "appearance.role_colors";
 /// `voice.input_device`.
 pub const INPUT_DEVICE: &str = "voice.input_device";
 /// `voice.output_device`.
@@ -221,6 +265,12 @@ pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
 pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 /// `voice.auto_gain`.
 pub const AUTO_GAIN: &str = "voice.auto_gain";
+/// `text_images.link_previews`: cards of linked pages.
+pub const LINK_PREVIEWS: &str = "text_images.link_previews";
+/// `text_images.embeds`: video cards.
+pub const EMBEDS: &str = "text_images.embeds";
+/// `text_images.inline_media`: linked images drawn in the chat.
+pub const INLINE_MEDIA: &str = "text_images.inline_media";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -249,6 +299,13 @@ pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 /// `network.allow_plain_loopback` (developer setting NET-2).
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 
+/// `logs.min_level`: the least serious lines the log takes.
+pub const LOG_MIN_LEVEL: &str = "logs.min_level";
+/// `logs.show`: the one level the log view shows, or `all`.
+pub const LOG_SHOW: &str = "logs.show";
+/// `logs.events`: keep the diagnostic event log.
+pub const EVENT_LOG: &str = "logs.events";
+
 const fn def(
     key: &'static str,
     group: SettingGroup,
@@ -276,8 +333,8 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Network, Notifications, Voice};
-    use SettingKind::{Bool, Choice, Device, Int};
+    use SettingGroup::{Appearance, Logs, Network, Notifications, TextImages, Voice};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -290,6 +347,14 @@ pub fn all() -> &'static [SettingDef] {
                 &["colour", "color", "dark", "light"],
             ),
             def(
+                ACCENT,
+                Appearance,
+                Color,
+                text(""),
+                "settings.accent",
+                &["colour", "color", "highlight"],
+            ),
+            def(
                 FONT_SIZE,
                 Appearance,
                 Int { min: 12, max: 20 },
@@ -298,9 +363,17 @@ pub fn all() -> &'static [SettingDef] {
                 &["text", "zoom", "scale"],
             ),
             def(
+                ZOOM,
+                Appearance,
+                Level(ZOOM_LEVELS),
+                SettingValue::Int(DEFAULT_ZOOM),
+                "settings.zoom",
+                &["scale", "size", "bigger", "smaller"],
+            ),
+            def(
                 DENSITY,
                 Appearance,
-                Choice(&["cosy", "compact"]),
+                Choice(&["cosy", "compact", "log"]),
                 text("cosy"),
                 "settings.density",
                 &["compact", "spacing", "messages"],
@@ -328,6 +401,54 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(false),
                 "settings.reduced_motion",
                 &["animation", "motion"],
+            ),
+            def(
+                SYNC_OS_MOTION,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sync_os_motion",
+                &["animation", "system"],
+            ),
+            def(
+                HIGH_CONTRAST,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.high_contrast",
+                &["readable", "contrast"],
+            ),
+            def(
+                LARGE_FONT,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.large_font",
+                &["text", "bigger"],
+            ),
+            def(
+                UNDERLINE_LINKS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.underline_links",
+                &["url", "link"],
+            ),
+            def(
+                SATURATION,
+                Appearance,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(100),
+                "settings.saturation",
+                &["colour", "color", "vivid"],
+            ),
+            def(
+                ROLE_COLORS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.role_colors",
+                &["colour", "names", "usernames"],
             ),
             def(
                 INPUT_DEVICE,
@@ -416,6 +537,30 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.auto_gain",
                 &["microphone", "volume", "automatic"],
+            ),
+            def(
+                LINK_PREVIEWS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.link_previews",
+                &["website", "url", "card"],
+            ),
+            def(
+                EMBEDS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.embeds",
+                &["video", "youtube"],
+            ),
+            def(
+                INLINE_MEDIA,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.inline_media",
+                &["pictures", "photos", "gif"],
             ),
             def(
                 DESKTOP_NOTIFICATIONS,
@@ -521,6 +666,30 @@ pub fn all() -> &'static [SettingDef] {
                 "settings.allow_plain_loopback",
                 &["developer", "http", "localhost"],
             ),
+            def(
+                LOG_MIN_LEVEL,
+                Logs,
+                Choice(&["debug", "info", "warn", "error"]),
+                text("info"),
+                "settings.log_min_level",
+                &["debug", "verbose", "troubleshoot"],
+            ),
+            def(
+                LOG_SHOW,
+                Logs,
+                Choice(&["all", "info", "warn", "error"]),
+                text("all"),
+                "settings.log_show",
+                &["filter", "errors", "warnings"],
+            ),
+            def(
+                EVENT_LOG,
+                Logs,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.event_log",
+                &["diagnostics", "record", "history"],
+            ),
         ]
     })
 }
@@ -543,8 +712,10 @@ mod tests {
             let prefix = match d.group {
                 SettingGroup::Appearance => "appearance.",
                 SettingGroup::Voice => "voice.",
+                SettingGroup::TextImages => "text_images.",
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
+                SettingGroup::Logs => "logs.",
             };
             assert!(d.key.starts_with(prefix), "{} is not in its group", d.key);
             assert!(
@@ -577,12 +748,24 @@ mod tests {
         assert!(size.check(SettingValue::Bool(true)).is_none());
         assert!(size.from_json(&serde_json::json!(1000)).is_none());
         assert!(size.from_json(&serde_json::json!(14.5)).is_none());
+        let zoom = find(ZOOM).unwrap();
+        assert!(zoom.from_json(&serde_json::json!(125)).is_some());
+        for bad in [0, 49, 120, 201] {
+            assert!(zoom.from_json(&serde_json::json!(bad)).is_none(), "{bad}");
+        }
         let theme = find(THEME).unwrap();
         assert!(theme.from_json(&serde_json::json!("hotdog")).is_none());
         assert_eq!(
             theme.from_json(&serde_json::json!("midnight")),
             Some(SettingValue::Text(Arc::from("midnight")))
         );
+        let accent = find(ACCENT).unwrap();
+        for good in ["", "#ff7a45"] {
+            assert!(accent.check(text(good)).is_some(), "{good}");
+        }
+        for bad in ["#FF7A45", "ff7a45", "#ff7a4", "#ff7a4g", "#ff7a45ff", "red"] {
+            assert!(accent.check(text(bad)).is_none(), "{bad}");
+        }
         let mic = find(INPUT_DEVICE).unwrap();
         assert!(
             mic.check(SettingValue::Text(Arc::from("a\u{0}b")))

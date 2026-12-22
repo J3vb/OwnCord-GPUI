@@ -2897,8 +2897,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -6419,6 +6417,7 @@ dependencies = [
  "owncord-voice-api",
  "quick_cache",
  "secrecy",
+ "serde",
  "serde_json",
  "symphonia",
  "thiserror 2.0.21",
@@ -6644,6 +6643,7 @@ dependencies = [
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
+ "qrcode",
  "serde_json",
 ]
 
@@ -7384,6 +7384,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

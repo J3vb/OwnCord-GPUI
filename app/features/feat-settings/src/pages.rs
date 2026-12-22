@@ -13,6 +13,8 @@ use owncord_client::settings::registry;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::SettingsTab;
 
+use crate::search::{found_in, marked, normalized};
+
 /// A tab's label.
 pub fn tab_label(tab: SettingsTab) -> Key {
     match tab {
@@ -37,27 +39,38 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Account,
     SettingsTab::PrivacySafety,
+    SettingsTab::MyUploads,
     SettingsTab::Appearance,
+    SettingsTab::Accessibility,
     SettingsTab::VoiceVideo,
+    SettingsTab::TextImages,
     SettingsTab::Notifications,
     SettingsTab::Keybinds,
     SettingsTab::Advanced,
+    SettingsTab::Logs,
     SettingsTab::About,
 ];
 
 /// The tab the user bar's settings button opens.
 pub const FIRST: SettingsTab = SettingsTab::Account;
 
+/// The number settings drawn as a slider.
+pub const SLIDERS: &[&str] = &[
+    registry::FONT_SIZE,
+    registry::ZOOM,
+    registry::SATURATION,
+    registry::INPUT_VOLUME,
+    registry::OUTPUT_VOLUME,
+];
+
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
-        SettingsTab::Appearance => &[(registry::THEME, Key::SettingsTheme)],
-        SettingsTab::Account => &[
-            ("", Key::ProfileHeading),
-            ("", Key::ProfileDisplayName),
-            ("", Key::ProfileAbout),
-            ("", Key::ProfileBannerColour),
-        ],
+        SettingsTab::Appearance => crate::appearance::SETTINGS,
+        SettingsTab::Account => crate::account::SEARCH_LABELS,
+        SettingsTab::MyUploads => crate::my_uploads::SEARCH_LABELS,
+        SettingsTab::Accessibility => crate::accessibility::SETTINGS,
+        SettingsTab::TextImages => crate::text_images::SETTINGS,
         SettingsTab::Notifications => crate::notifications::SEARCH_LABELS,
         SettingsTab::PrivacySafety => &[
             ("", Key::PrivacyDmHeading),
@@ -68,28 +81,103 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
+            (registry::INPUT_VOLUME, Key::SettingsInputVolume),
+            (registry::OUTPUT_VOLUME, Key::SettingsOutputVolume),
         ],
-        SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
+        SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
         _ => &[],
     }
 }
 
-/// Whether `tab` matches the search `query` (its name, or the label or
-/// search words of a setting on its page). An empty query matches all.
+/// The headings, notes and other fixed lines a page shows beside the labels
+/// of [`page_settings`]: the search matches them too. What only shows in
+/// some state is left out.
+#[must_use]
+pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
+    let texts: &[Key] = match tab {
+        SettingsTab::Account => &[
+            Key::AccountSecurityHeading,
+            Key::AccountDeleteHeading,
+            Key::AccountDeleteAbout,
+        ],
+        SettingsTab::Notifications => crate::notifications::SEARCH_NOTES,
+        SettingsTab::PrivacySafety => &[
+            Key::PrivacyAllowDmsDesc,
+            Key::PrivacyRequestsDesc,
+            Key::PrivacyBlockedDesc,
+        ],
+        SettingsTab::Appearance => &[
+            Key::AppearancePreview,
+            Key::AppearanceAccentDesc,
+            Key::AppearanceTextSize,
+            Key::AppearanceZoomDesc,
+            Key::AppearanceDensityDesc,
+        ],
+        SettingsTab::Accessibility => &[
+            Key::AccessMotion,
+            Key::AccessReduceMotionDesc,
+            Key::AccessReadability,
+            Key::AccessHighContrastDesc,
+            Key::AccessLargeFontDesc,
+            Key::AccessTextSize,
+            Key::AccessTextSizeDesc,
+            Key::AccessUnderlineDesc,
+            Key::AccessColours,
+            Key::AccessSaturationDesc,
+            Key::AccessChat,
+            Key::AccessRoleColoursDesc,
+        ],
+        SettingsTab::VoiceVideo => &[Key::SettingsDevices, Key::SettingsDevicesNextCall],
+        SettingsTab::TextImages => &[
+            Key::ImagesMedia,
+            Key::ImagesLinkPreviewDesc,
+            Key::ImagesEmbedsDesc,
+            Key::ImagesInlineDesc,
+            Key::ImagesResetDesc,
+        ],
+        SettingsTab::Keybinds => {
+            return crate::keybinds::GROUPS
+                .iter()
+                .flat_map(|g| {
+                    let rows = g.rows.iter().flat_map(|r| [Some(r.label), r.note]);
+                    std::iter::once(g.title).chain(rows.flatten())
+                })
+                .collect();
+        }
+        SettingsTab::Advanced => &[Key::ClearImagesDesc],
+        SettingsTab::Logs => &[
+            Key::DiagIntro,
+            Key::DiagLimits,
+            Key::HelpTitle,
+            Key::HelpNote,
+            Key::EventLogDesc,
+            Key::LogsTechnical,
+        ],
+        SettingsTab::About => &[
+            Key::SettingsAboutApp,
+            Key::SettingsAboutVersion,
+            Key::SettingsAboutLicence,
+        ],
+        _ => &[],
+    };
+    texts.to_vec()
+}
+
+/// Whether `tab` matches the search `query`: its name, a text on its page,
+/// or a search word of a setting there. An empty query matches all.
 pub fn matches(tab: SettingsTab, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
+    let q = normalized(query);
     if q.is_empty() {
         return true;
     }
-    let hit = |s: &str| s.to_lowercase().contains(&q);
-    if hit(&Text::new(tab_label(tab)).resolve()) {
-        return true;
-    }
-    page_settings(tab).iter().any(|(key, label)| {
-        hit(&Text::new(*label).resolve())
-            || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| hit(w)))
-    })
+    let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
+    hit(tab_label(tab))
+        || page_settings(tab).iter().any(|(key, label)| {
+            hit(*label)
+                || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
+        })
+        || page_texts(tab).into_iter().any(hit)
 }
 
 /// The theme tiles in the current client's order: each palette, then
@@ -105,6 +193,16 @@ pub const THEME_TILES: &[(&str, Key)] = &[
 
 /// A bordered section with a caps heading strip.
 pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
+    section_with(title, None, rows, cx)
+}
+
+/// [`section`] with `aside` at the right end of its heading strip.
+pub fn section_with(
+    title: Key,
+    aside: Option<AnyElement>,
+    rows: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
     let rows: Vec<AnyElement> = rows.into_iter().collect();
@@ -121,12 +219,14 @@ pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App)
                 .px(px(12.))
                 .flex()
                 .items_center()
+                .justify_between()
                 .border_b_1()
                 .border_color(c.border)
                 .text_size(t.text.xxs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_muted)
-                .child(Text::new(title).resolve().to_uppercase()),
+                .child(marked(Text::new(title).resolve().to_uppercase().into(), cx))
+                .children(aside),
         )
         .child(
             div()
@@ -200,14 +300,14 @@ pub fn row(
                         .text_size(t.text.sm)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_normal)
-                        .child(label.into().0),
+                        .child(marked(label.into().0, cx)),
                 )
                 .children(description.map(|d| {
                     div()
                         .mt(px(2.))
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(d)
+                        .child(marked(d, cx))
                 })),
         )
         .child(div().flex_none().child(control))
@@ -223,7 +323,8 @@ pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// A squared segmented control `settings-<name>` (UI-15): one segment per
 /// `options` (id suffix and label) with `chosen` lit. `set` runs with the
 /// one picked, by click, Enter or Space; the left and right arrows step to
-/// its neighbour. A disabled one shows its value and takes no input.
+/// its neighbour and take the focus along. A disabled one shows its value
+/// and takes no input.
 #[allow(clippy::too_many_arguments, reason = "one drawing helper")]
 pub fn segments(
     name: &str,
@@ -238,6 +339,7 @@ pub fn segments(
     let t = *Theme::of(cx);
     let c = t.colors;
     let count = options.len();
+    let focuses: Rc<[FocusHandle]> = focus.into();
     let segments = options
         .iter()
         .zip(focus)
@@ -247,6 +349,7 @@ pub fn segments(
             let id = SharedString::from(format!("settings-{name}-{suffix}"));
             let sel = id.to_string();
             let (click, keys) = (Rc::clone(&set), Rc::clone(&set));
+            let stops = Rc::clone(&focuses);
             div()
                 .id(id)
                 .debug_selector(move || sel.clone())
@@ -282,6 +385,9 @@ pub fn segments(
                                 _ => return,
                             };
                             keys(to, window, cx);
+                            if let Some(stop) = stops.get(to) {
+                                window.focus(stop, cx);
+                            }
                             cx.stop_propagation();
                         })
                 })
@@ -313,6 +419,12 @@ mod tests {
         assert!(matches(SettingsTab::About, "about"));
         assert!(matches(SettingsTab::Appearance, "theme"));
         assert!(matches(SettingsTab::Keybinds, "channel"));
+        assert!(matches(SettingsTab::Accessibility, "contrast"));
+        assert!(matches(SettingsTab::Account, "banner"));
+        assert!(matches(SettingsTab::Account, "two-factor"));
+        assert!(matches(SettingsTab::MyUploads, "your files"));
+        assert!(matches(SettingsTab::Keybinds, "message box"), "a note");
+        assert!(matches(SettingsTab::About, "licence"));
     }
 
     #[test]

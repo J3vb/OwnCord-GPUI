@@ -205,6 +205,10 @@ pub trait MediaFetch: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
         Box::pin(async { Err(Failure::Unavailable) })
     }
+
+    /// Drops everything the broker holds for the live sessions, and what a
+    /// fetch still running brings back: the user took the consent back.
+    fn forget_external(&self) {}
 }
 
 /// The store's failure for a broker refusal: a network failure is retried
@@ -280,6 +284,8 @@ struct Live {
     /// The session's slots for images from other sites.
     external: Arc<Semaphore>,
     cancel: CancellationToken,
+    /// Cancels the loads from other sites only; a child of `cancel`.
+    external_cancel: CancellationToken,
 }
 
 struct Inner<P> {
@@ -390,17 +396,20 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             return ImageState::Loading;
         }
         let config = self.inner.config;
-        let live = st.sessions.entry(key.session).or_insert_with(|| Live {
-            permits: Arc::new(Semaphore::new(config.per_session.max(1))),
-            external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
-            cancel: CancellationToken::new(),
+        let live = st.sessions.entry(key.session).or_insert_with(|| {
+            let cancel = CancellationToken::new();
+            Live {
+                permits: Arc::new(Semaphore::new(config.per_session.max(1))),
+                external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
+                external_cancel: cancel.child_token(),
+                cancel,
+            }
         });
-        let permits = if key.source.is_external() {
-            Arc::clone(&live.external)
+        let (permits, cancel) = if key.source.is_external() {
+            (Arc::clone(&live.external), live.external_cancel.clone())
         } else {
-            Arc::clone(&live.permits)
+            (Arc::clone(&live.permits), live.cancel.clone())
         };
-        let cancel = live.cancel.clone();
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -409,13 +418,14 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             let mut guard = Pending {
                 inner: Arc::clone(&inner),
                 key: Some(key.clone()),
+                cancel: cancel.clone(),
             };
             let outcome = tokio::select! {
-                () = cancel.cancelled() => None,
-                o = inner.load(&key, permits) => Some(o),
+                () = cancel.cancelled() => return,
+                o = inner.load(&key, permits) => o,
             };
             if let Some(key) = guard.key.take() {
-                inner.finish(key, outcome);
+                inner.finish(key, outcome, &cancel);
             }
         });
         ImageState::Loading
@@ -446,8 +456,26 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             live.cancel.cancel();
         }
         st.failed.retain(|k, _| k.session != session);
+        st.loading.retain(|k| k.session != session);
         drop(st);
         self.inner.cache.retain(|k, _| k.session != session);
+    }
+
+    /// Drops every picture from another site and cancels their loads: the
+    /// user took the consent back. They load again once asked for again.
+    pub fn forget_external(&self) {
+        let mut st = self.inner.lock();
+        for live in st.sessions.values_mut() {
+            live.external_cancel.cancel();
+            live.external_cancel = live.cancel.child_token();
+        }
+        st.failed.retain(|k, _| !k.source.is_external());
+        st.loading.retain(|k| !k.source.is_external());
+        // Under the lock: a load that finished before the cancel has put its
+        // picture in already, and one after it puts in nothing.
+        self.inner.cache.retain(|k, _| !k.source.is_external());
+        drop(st);
+        self.inner.tick();
     }
 
     /// Sets the memory budget (halved under memory pressure or when
@@ -583,22 +611,26 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         self.ready.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    /// Records a load's result unless its session ended meanwhile; `None`
-    /// is a cancelled load.
-    fn finish(&self, key: ImageKey, outcome: Option<Result<(P, u64), ImageFailure>>) {
+    /// Records a load's result, unless it was cancelled meanwhile: whoever
+    /// cancelled it cleared its key, and a new load may hold that key now.
+    fn finish(
+        &self,
+        key: ImageKey,
+        outcome: Result<(P, u64), ImageFailure>,
+        cancel: &CancellationToken,
+    ) {
         let mut st = self.lock();
-        st.loading.remove(&key);
-        if !st.ended.contains(&key.session) {
+        if !cancel.is_cancelled() {
+            st.loading.remove(&key);
             let failure = match outcome {
-                None => None,
-                Some(Ok(entry)) => {
+                Ok(entry) => {
                     self.cache.insert(key.clone(), entry);
                     // Larger than the whole budget: refused by the cache.
                     // Failing it stops a redraw from loading it again.
                     (!self.cache.contains_key(&key))
                         .then_some(ImageFailure::Decode(DecodeFailure::TooLarge))
                 }
-                Some(Err(f)) => Some(f),
+                Err(f) => Some(f),
             };
             if let Some(f) = failure {
                 if st.failed.len() >= MAX_FAILURES {
@@ -616,16 +648,22 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
 const MAX_FAILURES: usize = 4096;
 
 /// A load in flight: dropped without finishing (a panic), it clears the
-/// key from `loading` so it can load again.
+/// key from `loading` so it can load again. A cancelled load leaves the
+/// key alone.
 struct Pending<P: Clone + Send + Sync + 'static> {
     inner: Arc<Inner<P>>,
     key: Option<ImageKey>,
+    cancel: CancellationToken,
 }
 
 impl<P: Clone + Send + Sync + 'static> Drop for Pending<P> {
     fn drop(&mut self) {
         if let Some(key) = self.key.take() {
-            self.inner.lock().loading.remove(&key);
+            let mut st = self.inner.lock();
+            if !self.cancel.is_cancelled() {
+                st.loading.remove(&key);
+            }
+            drop(st);
             self.inner.tick();
         }
     }

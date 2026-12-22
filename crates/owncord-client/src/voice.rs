@@ -123,6 +123,9 @@ pub struct CallMedia {
     pub was_connected: bool,
     /// Round trip to the media server, from the engine's statistics.
     pub rtt_ms: Option<u32>,
+    /// How often the engine's statistics said that sound from someone else
+    /// arrived, in this room (the connection test waits for one more).
+    pub heard: u32,
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
@@ -145,10 +148,14 @@ impl CallMedia {
                     self.speaking = Arc::default();
                     self.own_speaking = false;
                     self.rtt_ms = None;
+                    self.heard = 0;
                 }
                 self.state = Some(state.clone());
             }
-            VoiceOutputKind::Stats(stats) => self.rtt_ms = stats.rtt_ms,
+            VoiceOutputKind::Stats(stats) => {
+                self.rtt_ms = stats.rtt_ms;
+                self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
+            }
             VoiceOutputKind::Error(
                 e @ (VoiceError::Connect | VoiceError::E2ee(_) | VoiceError::HeldElsewhere),
             ) => self.error = Some(e.clone()),

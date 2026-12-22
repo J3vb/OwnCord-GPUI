@@ -12,30 +12,37 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
-use owncord_client::settings::registry;
+use owncord_client::my_uploads::UploadSort;
+use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId};
+use owncord_ui::color_field::ColorField;
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, ThemeTokens, UserText,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
+    TextField, Theme, ThemeTokens, UserText,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
-use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
+use crate::account::{AccountPage, Hold};
+use crate::actions::{CloseSettings, FindSetting, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
+use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
+use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
+use crate::search::{self, marked};
+use crate::{accessibility, appearance, text_images};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -46,6 +53,43 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
     let inset_x = (w * 0.09).clamp(24., 120.);
     let inset_y = (h * 0.064).clamp(24., 60.);
     ((w - 2. * inset_x).min(1280.), (h - 2. * inset_y).min(960.))
+}
+
+/// The number setting `key` now (0 for a key that is not a number).
+fn int_setting(actions: &dyn SettingsActions, key: &str) -> i64 {
+    (actions.store().get(key))
+        .and_then(|v| v.as_int())
+        .unwrap_or(0)
+}
+
+/// The place of `value` among `levels`, for a slider over them.
+fn level_place(levels: &[i64], value: i64) -> i64 {
+    let at = levels.iter().position(|l| *l == value).unwrap_or(0);
+    i64::try_from(at).unwrap_or(0)
+}
+
+/// The level at `place`, the reverse of [`level_place`].
+fn level_at(levels: &[i64], place: i64) -> i64 {
+    let at = usize::try_from(place).unwrap_or(0);
+    levels.get(at).or(levels.last()).copied().unwrap_or(0)
+}
+
+/// Where the slider of the number setting `key` stands.
+fn slider_place(actions: &dyn SettingsActions, key: &str) -> i64 {
+    let value = int_setting(actions, key);
+    match registry::find(key).map(|d| &d.kind) {
+        Some(SettingKind::Level(levels)) => level_place(levels, value),
+        _ => value,
+    }
+}
+
+/// The least height of the settings window that keeps the sample chat above
+/// the scrolled part, px.
+const PIN_PREVIEW_MIN: f32 = 560.;
+
+/// The last part of a setting's key, which names its controls.
+fn short_name(key: &'static str) -> &'static str {
+    key.rsplit('.').next().unwrap_or(key)
 }
 
 /// What an On | Off control does with the value picked.
@@ -63,6 +107,8 @@ pub struct SettingsWindow {
     models: Entity<ViewModels>,
     pub(crate) actions: Rc<dyn SettingsActions>,
     search: TextField,
+    /// The words the pages mark, as [`search::normalized`].
+    query: String,
     focus: FocusHandle,
     overlay: Entity<OverlayHost>,
     devices: Vec<DeviceInfo>,
@@ -74,6 +120,20 @@ pub struct SettingsWindow {
     tab_focus: Vec<FocusHandle>,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
+    /// The On and Off segments of each on/off setting.
+    switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
+    /// The segments of each setting with a list of choices.
+    choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
+    /// The accent swatches, in the page's order.
+    pub(crate) accent_focus: Vec<FocusHandle>,
+    /// The accent as text and sliders.
+    pub(crate) accent_field: ColorField,
+    /// The consent for other sites was taken back since the window opened.
+    pub(crate) consent_reset: bool,
+    /// The slider of each number a page sets with one.
+    sliders: HashMap<&'static str, SliderField>,
+    /// The zoom level the slider was last moved to.
+    zoom_shown: i64,
     /// The Notifications page.
     notifications: Entity<NotificationsPage>,
     /// Privacy & safety, for one session.
@@ -86,6 +146,15 @@ pub struct SettingsWindow {
     block_focus: HashMap<UserId, FocusHandle>,
     /// Advanced.
     pub(crate) advanced: AdvancedState,
+    /// The page's scroll, back at the top when another tab shows.
+    scroll: ScrollHandle,
+    scrolled: Option<SettingsTab>,
+    /// Account > Security and the username.
+    account: Entity<AccountPage>,
+    uploads: Entity<UploadsPage>,
+    diagnostics: Entity<DiagnosticsPage>,
+    /// Newest and Largest.
+    uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -113,7 +182,23 @@ impl SettingsWindow {
             (m.members.clone(), m.servers.clone())
         };
         let profile = ProfileEditor::new(window, cx);
-        let subs = vec![
+        let scroll = ScrollHandle::new();
+        let account = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            AccountPage::new(models, actions, scroll.clone(), window, cx)
+        });
+        let overlay = cx.new(OverlayHost::new);
+        let uploads = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            UploadsPage::new(models, actions, overlay.clone(), window, cx)
+        });
+        let diagnostics = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            DiagnosticsPage::new(models, actions, cx)
+        });
+        let mut subs = vec![
+            cx.observe(&uploads, |_, _, cx| cx.notify()),
+            cx.observe(&diagnostics, |_, _, cx| cx.notify()),
             profile
                 .name
                 .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
@@ -132,8 +217,13 @@ impl SettingsWindow {
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
                 this.load_privacy_if_shown(cx);
+                this.sync_pages(window, cx);
             }),
-            search.subscribe(window, cx, |_, _: FieldEvent, _, cx| cx.notify()),
+            search.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
+                FieldEvent::Changed => this.searched(cx),
+                FieldEvent::Submit if this.query.is_empty() => {}
+                FieldEvent::Submit => this.enter_tabs(false, window, cx),
+            }),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
                 let open = navigator.read(cx).settings().is_some();
                 if open && !this.was_open {
@@ -142,13 +232,75 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                let shown = this.shown_tab(cx);
+                if this.scrolled != shown {
+                    this.scrolled = shown;
+                    this.scroll.set_offset(gpui::Point::default());
+                    search::mark(this.query.clone(), &this.scroll, cx);
+                }
                 this.load_privacy_if_shown(cx);
+                this.sync_pages(window, cx);
                 if this.shown_tab(cx) != Some(SettingsTab::Notifications) {
                     this.notifications.update(cx, |n, cx| n.stop_preview(cx));
                 }
                 cx.notify();
             }),
+            // Its rows are drawn as part of this window's page.
+            cx.observe_in(&account, window, |this, _, window, cx| {
+                this.sync_pages(window, cx);
+                cx.notify();
+            }),
         ];
+        let accent_field = ColorField::new(Text::new(Key::AppearanceAccentHex), window, cx);
+        subs.extend(
+            accent_field.subscribe(window, cx, |this: &mut Self, color, _, cx| {
+                if color != this.text_setting(registry::ACCENT) {
+                    this.set_text(registry::ACCENT, color, cx);
+                }
+            }),
+        );
+        subs.extend(profile.banner_field.subscribe(
+            window,
+            cx,
+            |this: &mut Self, color, window, cx| {
+                let color = Some(color).filter(|c| !c.is_empty());
+                if color != this.profile.banner_color.as_deref() {
+                    this.pick_banner(color, window, cx);
+                }
+            },
+        ));
+        let mut sliders = HashMap::new();
+        for key in pages::SLIDERS {
+            let kind = registry::find(key).map(|d| &d.kind);
+            if let Some(SettingKind::Level(levels)) = kind {
+                let at = level_place(levels, int_setting(&*actions, key));
+                let last = i64::try_from(levels.len()).unwrap_or(1) - 1;
+                let slider = SliderField::new(0, last, 1, at, cx);
+                // Applied when the thumb is let go: a level that moves the
+                // page under the mouse would drag the thumb along.
+                subs.push(slider.subscribe_released(
+                    window,
+                    cx,
+                    move |this: &mut Self, at, _, cx| {
+                        this.set_int(key, level_at(levels, at), cx);
+                    },
+                ));
+                sliders.insert(*key, slider);
+                continue;
+            }
+            let Some(SettingKind::Int { min, max }) = kind else {
+                continue;
+            };
+            let slider = SliderField::new(*min, *max, 1, int_setting(&*actions, key), cx);
+            subs.push(
+                slider.subscribe(window, cx, move |this: &mut Self, value, _, cx| {
+                    this.actions.store().set(key, SettingValue::Int(value)).ok();
+                    cx.notify();
+                }),
+            );
+            sliders.insert(*key, slider);
+        }
+        let zoom_shown = int_setting(&*actions, registry::ZOOM);
         let notifications = {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
@@ -156,9 +308,11 @@ impl SettingsWindow {
         let mut this = Self {
             models,
             actions,
+            zoom_shown,
             search,
+            query: String::new(),
             focus: cx.focus_handle(),
-            overlay: cx.new(OverlayHost::new),
+            overlay,
             devices: Vec::new(),
             devices_read: false,
             tab_focus: SettingsTab::ALL
@@ -171,6 +325,30 @@ impl SettingsWindow {
                 std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
             }),
             block_focus: HashMap::new(),
+            switch_focus: registry::all()
+                .iter()
+                .filter(|d| d.kind == SettingKind::Bool)
+                .map(|d| {
+                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
+                    (d.key, focus)
+                })
+                .collect(),
+            choice_focus: registry::all()
+                .iter()
+                .filter_map(|d| match d.kind {
+                    SettingKind::Choice(ids) => {
+                        let stop = |_| cx.focus_handle().tab_stop(true);
+                        Some((d.key, ids.iter().map(stop).collect()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            accent_focus: (0..appearance::ACCENT_CHOICES)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            accent_field,
+            consent_reset: false,
+            sliders,
             notifications,
             theme_focus: pages::THEME_TILES
                 .iter()
@@ -182,6 +360,12 @@ impl SettingsWindow {
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
             advanced: AdvancedState::default(),
+            scroll,
+            scrolled: None,
+            account,
+            uploads,
+            diagnostics,
+            uploads_sort_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             profile,
             was_open: false,
             _subscriptions: subs,
@@ -189,6 +373,7 @@ impl SettingsWindow {
         if navigator.read(cx).settings().is_some() {
             this.was_open = true;
             this.opened(window, cx);
+            this.sync_pages(window, cx);
         }
         this
     }
@@ -200,10 +385,18 @@ impl SettingsWindow {
         self.overlay.update(cx, |o, cx| o.clear(cx));
         window.focus(&self.focus, cx);
         self.search.set_value("", window, cx);
+        self.searched(cx);
+        self.consent_reset = false;
         self.reload_devices(cx);
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
         self.sync_profile(window, cx);
+        // An import may have changed them since the sliders were made.
+        for (key, slider) in &self.sliders {
+            slider.set_value(slider_place(&*self.actions, key), window, cx);
+        }
+        let accent = self.text_setting(registry::ACCENT);
+        self.accent_field.set_value(&accent, window, cx);
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -256,32 +449,197 @@ impl SettingsWindow {
     }
 
     fn leave(&mut self, to: Leave, window: &mut Window, cx: &mut Context<Self>) {
-        let on_profile = self.shown_tab(cx) == Some(SettingsTab::Account);
-        if !on_profile || !self.profile.dirty(cx) {
+        let on_account = self.shown_tab(cx) == Some(SettingsTab::Account);
+        if !on_account {
             self.go(to, cx);
             return;
         }
         let me = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "settings-unsaved",
-            Text::new(Key::UnsavedTitle),
-            vec![Text::new(Key::UnsavedBody)],
-            Text::new(Key::Discard),
-            ButtonKind::Danger,
-            move |window, cx| {
-                me.update(cx, |s, cx| {
-                    s.profile.discard(window, cx);
-                    s.go(to, cx);
-                })
-                .ok();
-            },
-            window,
-            cx,
-        );
-        dialog.update(cx, |d, cx| {
-            d.set_cancel_label(Text::new(Key::KeepEditing), cx);
+        // A secret shown once costs most, so it is asked about first.
+        let dialog = match self.account.read(cx).hold() {
+            Hold::Waiting => return,
+            Hold::Secret => {
+                let dialog = ConfirmDialog::ask(
+                    &self.overlay,
+                    "settings-secret",
+                    Text::new(Key::AccountSecretTitle),
+                    vec![Text::new(Key::AccountSecretBody)],
+                    Text::new(Key::AccountSecretClose),
+                    ButtonKind::Danger,
+                    move |window, cx| {
+                        me.update(cx, |s, cx| {
+                            s.account.update(cx, |a, cx| a.drop_secret(cx));
+                            s.leave(to, window, cx);
+                        })
+                        .ok();
+                    },
+                    window,
+                    cx,
+                );
+                (dialog, Key::AccountSecretStay)
+            }
+            Hold::Free if !self.profile.dirty(cx) => {
+                self.go(to, cx);
+                return;
+            }
+            Hold::Free => {
+                let dialog = ConfirmDialog::ask(
+                    &self.overlay,
+                    "settings-unsaved",
+                    Text::new(Key::UnsavedTitle),
+                    vec![Text::new(Key::UnsavedBody)],
+                    Text::new(Key::Discard),
+                    ButtonKind::Danger,
+                    move |window, cx| {
+                        me.update(cx, |s, cx| {
+                            s.profile.discard(window, cx);
+                            s.go(to, cx);
+                        })
+                        .ok();
+                    },
+                    window,
+                    cx,
+                );
+                (dialog, Key::KeepEditing)
+            }
+        };
+        let (dialog, stay) = dialog;
+        dialog.update(cx, |d, cx| d.set_cancel_label(Text::new(stay), cx));
+    }
+
+    /// The words in the search field changed: the pages mark them, and the
+    /// open page follows the tabs that are left, unless that would lose
+    /// something typed or shown once.
+    fn searched(&mut self, cx: &mut Context<Self>) {
+        let query = search::normalized(&self.search.value(cx));
+        if query == self.query {
+            return;
+        }
+        self.query.clone_from(&query);
+        search::mark(query, &self.scroll, cx);
+        let tabs = self.visible_tabs(cx);
+        let shown = self.shown_tab(cx);
+        if let Some(&first) = tabs.first()
+            && shown.is_some_and(|t| !tabs.contains(&t))
+            && (shown != Some(SettingsTab::Account)
+                || (self.account.read(cx).hold() == Hold::Free && !self.profile.dirty(cx)))
+        {
+            self.go(Leave::To(first), cx);
+        }
+        cx.notify();
+    }
+
+    /// From the search field to the tabs it left: shows the first one (or
+    /// the last) and moves the focus there. Without words, to the open tab.
+    fn enter_tabs(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.visible_tabs(cx);
+        let picked = if self.query.is_empty() {
+            self.shown_tab(cx)
+        } else if last {
+            tabs.last().copied()
+        } else {
+            tabs.first().copied()
+        };
+        let Some(tab) = picked else {
+            return;
+        };
+        self.show(tab, window, cx);
+        // Not when it asked about unsaved edits first.
+        if self.tab(cx) == Some(tab)
+            && let Some(at) = SettingsTab::ALL.iter().position(|x| *x == tab)
+        {
+            window.focus(&self.tab_focus[at], cx);
+        }
+    }
+
+    /// Empties the search field and puts the focus in it.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.set_value("", window, cx);
+        self.searched(cx);
+        self.search.focus(window, cx);
+    }
+
+    /// Escape: the first one in a search field with words clears it.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
+            self.clear_search(window, cx);
+        } else {
+            self.close(window, cx);
+        }
+    }
+
+    /// Up and Down in the search field, before it moves its caret.
+    fn search_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.modifiers.modified() {
+            return;
+        }
+        match ev.keystroke.key.as_str() {
+            "down" => self.enter_tabs(false, window, cx),
+            "up" => self.enter_tabs(true, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// The account page follows the active session while its tab shows.
+    fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = (self.shown_tab(cx) == Some(SettingsTab::Account))
+            .then(|| self.active_session_id(cx))
+            .flatten();
+        self.account.update(cx, |a, cx| a.show(session, window, cx));
+        let files = (self.shown_tab(cx) == Some(SettingsTab::MyUploads))
+            .then(|| self.active_session_id(cx))
+            .flatten();
+        self.uploads.update(cx, |u, cx| u.show(files, window, cx));
+        let logs =
+            (self.shown_tab(cx) == Some(SettingsTab::Logs)).then(|| self.active_session_id(cx));
+        self.diagnostics.update(cx, |d, cx| d.show(logs, cx));
+        let navigator = self.models.read(cx).navigator.clone();
+        // A request the page cannot take now waits until it can.
+        if session.is_some()
+            && !self.account.read(cx).locked()
+            && navigator.update(cx, |n, _| n.take_devices_request())
+        {
+            self.account
+                .update(cx, |a, cx| a.review_devices(window, cx));
+        }
+    }
+
+    /// The account page (tests).
+    #[must_use]
+    pub fn account(&self) -> &Entity<AccountPage> {
+        &self.account
+    }
+
+    /// My uploads with its Newest | Largest control.
+    fn uploads_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sort = self.uploads.read(cx).sort();
+        const SORTS: [UploadSort; 2] = [UploadSort::Newest, UploadSort::Largest];
+        let options = [
+            ("newest", Key::UploadsNewest),
+            ("largest", Key::UploadsLargest),
+        ];
+        let at = SORTS.iter().position(|s| *s == sort).unwrap_or(0);
+        let uploads = self.uploads.downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            let Some(sort) = SORTS.get(i) else {
+                return;
+            };
+            uploads.update(cx, |u, cx| u.set_sort(*sort, cx)).ok();
         });
+        let focus = &self.uploads_sort_focus;
+        let sort = pages::segments("uploads", &options, focus, at, true, set, window, cx);
+        (self.uploads).update(cx, |u, cx| u.page(sort, window, cx))
+    }
+
+    /// Diagnostics & logs with its two level controls and its switch.
+    fn diagnostics_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let controls = Controls {
+            show: self.choice(registry::LOG_SHOW, diagnostics::SHOW, window, cx),
+            level: self.choice(registry::LOG_MIN_LEVEL, diagnostics::LEVELS, window, cx),
+            events: self.switch(registry::EVENT_LOG, window, cx),
+        };
+        (self.diagnostics).update(cx, |d, cx| d.page(controls, window, cx))
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
@@ -353,8 +711,14 @@ impl SettingsWindow {
     }
 
     /// Picks the banner colour `color` (`None`: no colour).
-    pub fn pick_banner(&mut self, color: Option<&str>, cx: &mut Context<Self>) {
-        self.profile.banner_color = color.map(str::to_owned);
+    pub fn pick_banner(
+        &mut self,
+        color: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let color = color.map(str::to_owned);
+        self.profile.show_banner(color, window, cx);
         self.profile.edited();
         cx.notify();
     }
@@ -553,6 +917,7 @@ impl SettingsWindow {
             .child(
                 div()
                     .debug_selector(|| "settings-search".into())
+                    .capture_key_down(cx.listener(Self::search_key))
                     .w(px(240.))
                     .h(px(28.))
                     .flex()
@@ -567,8 +932,29 @@ impl SettingsWindow {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .child(self.search.render_plain("settings-search-field".into())),
-                    ),
+                    )
+                    .when(!self.search.value(cx).is_empty(), |d| {
+                        let me = cx.entity().downgrade();
+                        d.child(
+                            div()
+                                .debug_selector(|| "settings-search-clear".into())
+                                .child(
+                                    Button::icon(
+                                        "settings-search-clear",
+                                        owncord_ui::kit::IconName::X,
+                                        Text::new(Key::SettingsSearchClear),
+                                    )
+                                    .small()
+                                    .on_click(
+                                        move |window, cx| {
+                                            me.update(cx, |s, cx| s.clear_search(window, cx)).ok();
+                                        },
+                                    ),
+                                ),
+                        )
+                    }),
             )
             .child(pages::key_chip("ESC", cx))
             .child(
@@ -875,7 +1261,11 @@ impl SettingsWindow {
     /// One tile per theme: a small picture of its surfaces and accent over
     /// its name; the chosen one has an accent ring (the current client's
     /// radio cards).
-    fn theme_tiles(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn theme_tiles(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let chosen = self.theme_choice();
@@ -1039,29 +1429,26 @@ impl SettingsWindow {
                             .text_color(c.text_muted)
                             .child(icon(owncord_ui::kit::IconName::X).size(px(14.))),
                     })
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.pick_banner(pick.as_deref(), cx)),
-                    )
-                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                            this.pick_banner(key_pick.as_deref(), cx);
-                            cx.stop_propagation();
-                        }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_banner(pick.as_deref(), window, cx);
                     }))
-            });
-        let none_label = Text::new(Key::ProfileBannerNone).resolve();
+                    .on_key_down(
+                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                this.pick_banner(key_pick.as_deref(), window, cx);
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
+            })
+            .collect::<Vec<_>>();
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.))
             .children(swatches)
-            .child(
-                div()
-                    .ml(px(4.))
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .when(chosen.is_none(), |d| d.child(none_label)),
-            )
+            .child(self.profile.banner_field.render("settings-banner-hex", cx))
     }
 
     fn field_label(label: Key, counter: Text, cx: &App) -> impl IntoElement + use<> {
@@ -1074,7 +1461,7 @@ impl SettingsWindow {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_normal)
-                    .child(Text::new(label).resolve()),
+                    .child(marked(Text::new(label).resolve(), cx)),
             )
             .child(
                 div()
@@ -1234,7 +1621,7 @@ impl SettingsWindow {
                             .text_size(t.text.sm)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
-                            .child(Text::new(Key::ProfileBannerColour).resolve()),
+                            .child(marked(Text::new(Key::ProfileBannerColour).resolve(), cx)),
                     )
                     .child(self.banner_swatches(window, cx)),
             )
@@ -1269,7 +1656,168 @@ impl SettingsWindow {
             .child(fields)
             .child(self.profile_preview(cx))
             .into_any_element();
-        section(Key::ProfileHeading, [body], cx)
+        let mut rows = vec![body];
+        if self.active_session_id(cx).is_some() {
+            rows.push(self.account.update(cx, |a, cx| a.username_row(cx)));
+        }
+        section(Key::ProfileHeading, rows, cx)
+    }
+
+    /// Sets the on/off setting `key`.
+    pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
+        self.actions.store().set(key, SettingValue::Bool(on)).ok();
+        cx.notify();
+    }
+
+    /// A squared On | Off segmented control for the setting `key` (UI-15).
+    pub(crate) fn switch(
+        &self,
+        key: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.switch_on(key);
+        let name = short_name(key);
+        let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
+        match self.switch_focus.get(key) {
+            Some(focus) => self.on_off(name, focus, on, true, set, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// Whether the on/off setting `key` is on.
+    pub(crate) fn switch_on(&self, key: &str) -> bool {
+        (self.actions.store().get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The slider for the number setting `key` and its value (or `shown`,
+    /// what the app draws when that differs), worded by `label` (`{value}`).
+    pub(crate) fn slider(
+        &self,
+        key: &'static str,
+        label: Key,
+        shown: Option<i64>,
+        cx: &App,
+    ) -> AnyElement {
+        let name = short_name(key);
+        let value = shown.unwrap_or_else(|| int_setting(&*self.actions, key));
+        div()
+            .flex()
+            .items_center()
+            .gap(Theme::of(cx).space.s3)
+            .children(self.sliders.get(key).map(|s| {
+                div()
+                    .debug_selector(move || format!("settings-{name}-slider"))
+                    .w(px(180.))
+                    .child(s.render())
+            }))
+            .child(self.value(name, label, value, cx))
+            .into_any_element()
+    }
+
+    /// The zoom slider, the level under the thumb, and Reset.
+    pub(crate) fn zoom_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let zoomed = int_setting(&*self.actions, registry::ZOOM) != registry::DEFAULT_ZOOM;
+        let under_thumb = (self.sliders.get(registry::ZOOM))
+            .map(|s| level_at(registry::ZOOM_LEVELS, s.value(cx)));
+        let reset = Button::new(
+            "settings-zoom-reset",
+            ButtonKind::Secondary,
+            Text::new(Key::AppearanceZoomReset),
+        )
+        .disabled(!zoomed)
+        .on_click({
+            let this = cx.weak_entity();
+            move |_, cx| {
+                this.update(cx, |this, cx| {
+                    this.set_int(registry::ZOOM, registry::DEFAULT_ZOOM, cx);
+                })
+                .ok();
+            }
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(Theme::of(cx).space.s3)
+            .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))
+            .child(
+                div()
+                    .debug_selector(|| "settings-zoom-reset".into())
+                    .child(reset),
+            )
+            .into_any_element()
+    }
+
+    /// Sets the number setting `key`; an invalid value changes nothing.
+    fn set_int(&mut self, key: &'static str, value: i64, cx: &mut Context<Self>) {
+        self.actions.store().set(key, SettingValue::Int(value)).ok();
+        cx.notify();
+    }
+
+    /// Moves the zoom slider when the level changed another way (the keys,
+    /// Reset); a thumb that is being dragged stays under the mouse.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let level = int_setting(&*self.actions, registry::ZOOM);
+        if self.zoom_shown != level {
+            self.zoom_shown = level;
+            if let Some(slider) = self.sliders.get(registry::ZOOM) {
+                slider.set_value(level_place(registry::ZOOM_LEVELS, level), window, cx);
+            }
+        }
+    }
+
+    /// A number drawn as text, `settings-<name>-value` for tests.
+    pub(crate) fn value(&self, name: &'static str, label: Key, value: i64, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
+        div()
+            .debug_selector(move || format!("settings-{name}-value"))
+            .min_w(px(48.))
+            .text_right()
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_muted)
+            .child(Text::new(label).arg("value", value.to_string()).resolve())
+            .into_any_element()
+    }
+
+    /// Sets the text setting `key`; an invalid value changes nothing.
+    pub fn set_text(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        let value = SettingValue::Text(Arc::from(value));
+        self.actions.store().set(key, value).ok();
+        cx.notify();
+    }
+
+    /// The text setting `key`.
+    pub(crate) fn text_setting(&self, key: &str) -> String {
+        (self.actions.store().get(key))
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// A squared segmented control for the choice setting `key`
+    /// (`settings-<name>-<value>`).
+    pub(crate) fn choice(
+        &self,
+        key: &'static str,
+        options: &[(&'static str, Key)],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = self.text_setting(key);
+        let at = options.iter().position(|(v, _)| *v == chosen).unwrap_or(0);
+        let Some(focus) = self.choice_focus.get(key) else {
+            return div().into_any_element();
+        };
+        let values: Vec<&'static str> = options.iter().map(|(v, _)| *v).collect();
+        let me = cx.entity().downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            let Some(value) = values.get(i) else {
+                return;
+            };
+            me.update(cx, |this, cx| this.set_text(key, value, cx)).ok();
+        });
+        pages::segments(short_name(key), options, focus, at, true, set, window, cx)
     }
 
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
@@ -1629,7 +2177,7 @@ impl SettingsWindow {
                 .py(px(6.))
                 .text_size(t.text.xs)
                 .text_color(c.text_muted)
-                .child(Text::new(Key::PrivacyBlockedDesc).resolve())
+                .child(marked(Text::new(Key::PrivacyBlockedDesc).resolve(), cx))
                 .into_any_element(),
         ];
         all.extend(rows);
@@ -1644,23 +2192,33 @@ impl SettingsWindow {
                 .chain(self.blocks_section(cx))
                 .collect(),
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
+            SettingsTab::Accessibility => accessibility::page(self, window, cx),
+            SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
-            SettingsTab::Account => vec![self.profile_page(window, cx)],
-            SettingsTab::Appearance => {
-                let tiles = self.theme_tiles(window, cx).into_any_element();
-                vec![section(Key::SettingsTheme, [tiles], cx)]
+            SettingsTab::MyUploads => self.uploads_page(window, cx),
+            SettingsTab::Logs => self.diagnostics_page(window, cx),
+            SettingsTab::Account => {
+                let mut page = vec![self.profile_page(window, cx)];
+                page.extend(self.account.update(cx, |a, cx| a.sections(cx)));
+                page
             }
+            SettingsTab::Appearance => appearance::page(self, window, cx),
             SettingsTab::VoiceVideo => {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
                 let output = self.device_picker(DeviceKind::AudioOutput, cx);
+                let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
+                let input_volume = volume(registry::INPUT_VOLUME);
+                let output_volume = volume(registry::OUTPUT_VOLUME);
                 vec![
                     section(
                         Key::SettingsDevices,
                         [
                             row(Key::SettingsInputDevice, note.clone(), input, cx),
+                            row(Key::SettingsInputVolume, None, input_volume, cx),
                             row(Key::SettingsOutputDevice, note, output, cx),
+                            row(Key::SettingsOutputVolume, None, output_volume, cx),
                         ],
                         cx,
                     )
@@ -1735,6 +2293,7 @@ impl Render for SettingsWindow {
         let Some(tab) = self.tab(cx) else {
             return div().id("settings-closed");
         };
+        self.follow_zoom(window, cx);
         // A tab that is not built yet (a deep link, an old state) shows the
         // first one that is.
         let tab = if BUILT.contains(&tab) {
@@ -1746,12 +2305,24 @@ impl Render for SettingsWindow {
         let c = t.colors;
         let area = window.viewport_size();
         let (w, h) = window_size(f32::from(area.width), f32::from(area.height));
-        let page = self.page(tab, window, cx);
+        let mut page = self.page(tab, window, cx);
+        // The sample chat stays in sight while the page scrolls, where there
+        // is room for both.
+        let mut pinned = (tab == SettingsTab::Appearance).then(|| appearance::preview(window, cx));
+        if h < PIN_PREVIEW_MIN {
+            page.splice(0..0, pinned.take());
+        }
         div()
             .id("settings-backdrop")
             .key_context(SETTINGS_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
+            .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
+                // A dialog over the window keeps the keys.
+                if this.overlay.read(cx).depth() == 0 {
+                    this.search.focus_all(window, cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .absolute()
@@ -1761,9 +2332,19 @@ impl Render for SettingsWindow {
             .items_center()
             .justify_center()
             .bg(c.bg_overlay)
+            // A click beside the window closes it. Not on the root itself:
+            // it has the focus, and Enter would count as a click there.
+            .child(
+                div()
+                    .id("settings-outside")
+                    .absolute()
+                    .inset_0()
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
             .child(
                 div()
                     .debug_selector(|| "settings-window".into())
+                    .occlude()
                     .w(Pixels::from(w))
                     .h(Pixels::from(h))
                     .flex()
@@ -1783,23 +2364,36 @@ impl Render for SettingsWindow {
                             .child(self.nav(tab, window, cx))
                             .child(
                                 div()
-                                    .id("settings-page")
-                                    .debug_selector(|| "settings-page".into())
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_y_scroll()
-                                    .px(px(18.))
+                                    .flex()
+                                    .flex_col()
                                     .pt(px(16.))
-                                    .pb(px(24.))
                                     .child(
                                         div()
-                                            .mb(px(12.))
+                                            .flex_none()
+                                            .px(px(18.))
+                                            .pb(px(12.))
                                             .text_size(t.text.lg)
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(c.header_primary)
                                             .child(Text::new(tab_label(tab)).resolve()),
                                     )
-                                    .children(page),
+                                    .children(
+                                        pinned.map(|p| div().flex_none().px(px(18.)).child(p)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-page")
+                                            .debug_selector(|| "settings-page".into())
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.scroll)
+                                            .px(px(18.))
+                                            .pb(px(24.))
+                                            .children(page),
+                                    ),
                             ),
                     ),
             )

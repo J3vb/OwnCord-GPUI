@@ -11,15 +11,21 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes: `docs/architecture-notes/session.md`.
 
+pub mod account;
 pub mod alert_queue;
 pub mod client;
 pub mod clips;
+pub mod connection_test;
+pub mod diagnostics;
 pub mod downloads;
 pub mod error;
+pub mod event_log;
 pub mod flow;
 pub mod images;
 pub mod import;
 pub mod layout;
+pub mod logs;
+pub mod my_uploads;
 pub mod notify;
 pub mod notify_choices;
 pub mod peer_volumes;
@@ -38,6 +44,7 @@ pub mod voice;
 pub mod voice_identity;
 pub mod warm;
 
+pub use account::{Account, AccountApi, AccountError, AccountHooks};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MicWatch, PinsReply,
@@ -55,7 +62,7 @@ pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
-pub use owncord_text::profile_input;
+pub use owncord_text::{profile_input, username_input};
 pub use peer_volumes::{PeerVolumeSink, PeerVolumeStore, ServerVolumes};
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{

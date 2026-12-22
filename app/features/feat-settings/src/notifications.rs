@@ -26,6 +26,7 @@ use owncord_viewmodel::ViewModels;
 use crate::SettingsActions;
 use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, row, section};
+use crate::search::marked;
 
 /// The silence between two sounds of one preview.
 pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
@@ -67,6 +68,23 @@ const STYLES: &[(&str, Key)] = &[
     ("classic", Key::SettingsSoundClassic),
 ];
 
+/// The headings and notes the settings search finds beside those.
+pub const SEARCH_NOTES: &[Key] = &[
+    Key::SettingsNotificationsHeading,
+    Key::SettingsLevelDesc,
+    Key::SettingsServerLevelDesc,
+    Key::SettingsChannelsHeading,
+    Key::SettingsMutedChannelsDesc,
+    Key::SettingsChannelLevelsDesc,
+    Key::SettingsDesktopNotificationsDesc,
+    Key::SettingsFlashTaskbarDesc,
+    Key::SettingsSuppressEveryoneDesc,
+    Key::SettingsUnreadBadgeDesc,
+    Key::SettingsSoundsHeading,
+    Key::SettingsSoundTiles,
+    Key::SettingsSoundTilesDesc,
+];
+
 /// What the settings search finds on this page.
 pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
@@ -79,7 +97,6 @@ pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
     (registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
     (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
-    ("", Key::SettingsSoundsHeading),
     (registry::SOUND_VOLUME, Key::SettingsSoundVolume),
     (registry::SOUND_STYLE, Key::SettingsSoundStyle),
     (registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
@@ -146,19 +163,20 @@ impl NotificationsPage {
             std::array::from_fn::<_, 2, _>(|_| cx.focus_handle().tab_stop(true))
         };
         let volume = SliderField::new(0, 100, 5, 100, cx);
-        let changed = volume.on_change(cx, |this, value, done, cx| {
-            this.set(registry::SOUND_VOLUME, SettingValue::Int(value.into()), cx);
-            if done {
-                // Lets the user hear how loud that is.
-                this.stop_preview(cx);
-                this.play_from(SoundSwitch::Message, 0, cx);
-            }
+        let changed = volume.subscribe(window, cx, |this: &mut Self, value, _, cx| {
+            this.set(registry::SOUND_VOLUME, SettingValue::Int(value), cx);
+        });
+        let let_go = volume.subscribe_released(window, cx, |this: &mut Self, _, _, cx| {
+            // Lets the user hear how loud that is.
+            this.stop_preview(cx);
+            this.play_from(SoundSwitch::Message, 0, cx);
         });
         let m = models.read(cx);
         let (levels, servers) = (m.notify_levels.clone(), m.servers.clone());
         let (tree, direct) = (m.tree.clone(), m.direct.clone());
         let subs = vec![
             changed,
+            let_go,
             cx.observe_in(&levels, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&servers, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&tree, window, |this, _, w, cx| this.sync_lists(w, cx)),
@@ -185,7 +203,6 @@ impl NotificationsPage {
             .store()
             .get(registry::SOUND_VOLUME)
             .and_then(|v| v.as_int())
-            .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(100);
         self.volume.set_value(saved, window, cx);
         self.sync_lists(window, cx);
@@ -323,7 +340,7 @@ impl NotificationsPage {
                 div()
                     .debug_selector(|| "settings-sound-volume".into())
                     .w(px(180.))
-                    .child(self.volume.render(cx)),
+                    .child(self.volume.render()),
             )
             .child(
                 div()
@@ -492,7 +509,7 @@ impl NotificationsPage {
                     .text_size(t.text.sm)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if on { c.text_normal } else { c.text_muted })
-                    .child(Text::new(label).resolve()),
+                    .child(marked(Text::new(label).resolve(), cx)),
             )
             .child(play)
             .child(div().size(px(16.)).flex_none().when(on, |d| {

@@ -2455,6 +2455,49 @@ fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContex
     );
 }
 
+/// Taking the consent back conceals every item again and the next press asks
+/// anew, also after "Load automatically"; pictures turned off leave the link
+/// as text only, and turned on again they wait for consent.
+#[gpui::test]
+fn taking_the_consent_back_conceals_everything_again(cx: &mut TestAppContext) {
+    use feat_chat::{ExternalContent, set_shown_embeds};
+    use owncord_viewmodel::embeds::EmbedKinds;
+
+    let (_, mut vcx, profiles) = with_image_links(cx);
+    let change = |vcx: &mut VisualTestContext, f: fn(&mut gpui::App)| {
+        vcx.update(|window, cx| {
+            f(cx);
+            window.refresh();
+        });
+        vcx.run_until_parked();
+    };
+    vcx.update(|_, cx| set_shown_embeds(EmbedKinds::default(), cx));
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-auto");
+    assert!(vcx.debug_bounds("external-image-13-0").is_some());
+
+    change(&mut vcx, ExternalContent::reset_all);
+    assert_eq!(profiles.external_content("chat.example:8443"), None);
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    click(&mut vcx, "external-load-12-0");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_some());
+    click(&mut vcx, "external-consent-ask");
+    assert!(vcx.debug_bounds("external-image-12-0").is_some());
+
+    change(&mut vcx, |cx| {
+        let kinds = EmbedKinds {
+            images: false,
+            ..EmbedKinds::default()
+        };
+        set_shown_embeds(kinds, cx);
+    });
+    for gone in ["external-image-12-0", "external-load-13-0"] {
+        assert!(vcx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    change(&mut vcx, |cx| set_shown_embeds(EmbedKinds::default(), cx));
+    assert!(vcx.debug_bounds("external-load-12-0").is_some());
+}
+
 /// A fake broker for links on a server without cards: a page with a
 /// title, a page with no usable metadata, a YouTube oEmbed answer, a site
 /// that is unreachable while `down`, and one the broker refuses.
