@@ -273,6 +273,16 @@ pub fn tray_live(cx: &App) -> bool {
         .is_some_and(|t| t.present && t.shown == Some(true))
 }
 
+/// Whether a quit would lose a recovery secret nobody saved yet; the window
+/// that shows it comes forward then. True once for each secret.
+pub fn held_for_secret(cx: &mut App) -> bool {
+    let held = running(cx) && feat_settings::KeptSecret::holds_quit(cx);
+    if held {
+        bring_forward(cx);
+    }
+    held
+}
+
 /// Whether no quit has started.
 pub fn running(cx: &App) -> bool {
     Quit::phase(cx).is_none_or(|p| p == QuitPhase::Running)
@@ -352,8 +362,7 @@ impl gpui::Global for InstanceListener {}
 ///
 /// A new recovery secret that waits to be saved is shown first, once.
 pub fn quit(cx: &mut App) {
-    if running(cx) && feat_settings::KeptSecret::holds_quit(cx) {
-        bring_forward(cx);
+    if held_for_secret(cx) {
         return;
     }
     // The tray goes first: nothing may reopen a window now.

@@ -18,7 +18,9 @@ pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
     Reply, ShutdownSwitch, Startup, launch_from_args,
 };
-pub use owncord_platform::process::{ErrorFile, can_open_files, memory_mib, show_message};
+pub use owncord_platform::process::{
+    ErrorFile, can_open_files, memory_mib, show_message, start_again,
+};
 pub use owncord_platform::scheme::Registration;
 pub use owncord_platform::taskbar::NativeWindow;
 pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};

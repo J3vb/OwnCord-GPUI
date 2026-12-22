@@ -344,6 +344,23 @@ impl SettingsStore {
         Ok(changed)
     }
 
+    /// Returns every setting but `keep` to its default, in one save. What a
+    /// newer version saved stays.
+    pub fn reset_all_but(&self, keep: &[&str]) {
+        let mut state = self.lock();
+        let mut changed = false;
+        for def in registry::all().iter().filter(|d| !keep.contains(&d.key)) {
+            changed |= state.saved.remove(def.key).is_some();
+            changed |= state.kept.remove(def.key).is_some();
+        }
+        if changed {
+            self.publish_all(&state);
+            if let Some(sink) = &state.sink {
+                sink.settings_changed(&state.to_json());
+            }
+        }
+    }
+
     /// The voice device selection.
     #[must_use]
     pub fn voice(&self) -> DeviceSelection {
@@ -522,6 +539,24 @@ mod tests {
         s.set(registry::FONT_SIZE, SettingValue::Int(18)).unwrap();
         let saved = sink.0.lock().unwrap().last().cloned().unwrap();
         assert_eq!(saved.get("appearance.font_size"), Some(&Value::from(18)));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_named_settings_and_a_newer_versions() {
+        let s = SettingsStore::new();
+        let sink = Arc::new(Recorder::default());
+        let file = json(serde_json::json!({
+            "appearance.font_size": 99,
+            "appearance.density": "compact",
+            "appearance.theme": "light",
+            "later.thing": 1,
+        }));
+        s.load(&file, Some(sink.clone()));
+        s.reset_all_but(&[registry::THEME]);
+        let left = json(serde_json::json!({ "appearance.theme": "light", "later.thing": 1 }));
+        assert_eq!(s.saved(), left);
+        s.reset_all_but(&[registry::THEME]);
+        assert_eq!(*sink.0.lock().unwrap(), [left], "one save");
     }
 
     /// A file at the entry cap with entries this build cannot read: a

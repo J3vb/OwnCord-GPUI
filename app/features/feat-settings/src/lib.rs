@@ -127,6 +127,14 @@ pub trait SettingsActions: 'static {
     /// when a file could not be removed.
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool>;
 
+    /// Deletes the log files. `false` when one could not be deleted.
+    fn clear_logs(&self, cx: &mut App) -> Task<bool>;
+
+    /// Both clears, then most settings go back to their defaults and the app
+    /// starts again. `false` when a file could not be removed: then no
+    /// setting changes and the app goes on.
+    fn clear_all(&self, cx: &mut App) -> Task<bool>;
+
     /// The account calls of the user signed in on `session`.
     fn account(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn AccountApi>>;
 

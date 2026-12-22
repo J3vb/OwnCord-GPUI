@@ -1,5 +1,5 @@
-//! Advanced (UI-15): the import from the current client again (UI-34) and
-//! Clear image cache. The current client's other rows join once this
+//! Advanced (UI-15): two switches, the import from the current client again
+//! (UI-34) and the clear buttons. The current client's other rows join once this
 //! client can do what they say (no dead UI).
 
 use std::time::Duration;
@@ -18,12 +18,28 @@ use crate::window::SettingsWindow;
 /// How long the clear button shows its result.
 pub const RESULT_SHOWN: Duration = Duration::from_secs(2);
 
-/// What the clear button shows.
+/// How long Clear & restart waits for the second click.
+pub const CONFIRM_SHOWN: Duration = Duration::from_secs(3);
+
+/// What a clear button removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clear {
+    /// The kept pictures.
+    Images,
+    /// The log files.
+    Logs,
+    /// Both and most settings; the app starts again.
+    All,
+}
+
+/// What a clear button shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClearState {
     /// Clear.
     #[default]
     Ready,
+    /// Clear & restart was clicked once.
+    Confirm,
     /// Files are being removed.
     Running,
     /// Every file went.
@@ -38,11 +54,12 @@ pub struct AdvancedState {
     /// The current client's servers, read each time the window opens.
     offer: Vec<ImportServer>,
     card: ImportCard,
-    clear: ClearState,
+    /// Each clear button, by [`Clear`].
+    clear: [ClearState; 3],
     /// Replaced by the next read, so an older one cannot land after it.
     read: Option<Task<()>>,
-    /// Kept when the window closes: a clear always finishes.
-    clearing: Option<Task<()>>,
+    /// Show how each clear goes; the clears themselves finish without them.
+    clearing: [Option<Task<()>>; 3],
 }
 
 impl AdvancedState {
@@ -52,10 +69,10 @@ impl AdvancedState {
         &self.card
     }
 
-    /// The clear button.
+    /// The button of `what`.
     #[must_use]
-    pub fn clear(&self) -> ClearState {
-        self.clear
+    pub fn clear(&self, what: Clear) -> ClearState {
+        self.clear[what as usize]
     }
 
     /// Whether the search `query` finds the import on `tab`; only while
@@ -113,14 +130,35 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Clears the image cache; one clear runs at a time.
-    pub fn clear_images(&mut self, cx: &mut Context<Self>) {
-        if self.advanced.clear != ClearState::Ready {
-            return;
+    /// Clears `what`; a button runs one clear at a time. Clear & restart
+    /// asks for a second click first.
+    pub fn clear(&mut self, what: Clear, cx: &mut Context<Self>) {
+        let slot = what as usize;
+        match self.advanced.clear[slot] {
+            ClearState::Ready if what == Clear::All => {
+                self.advanced.clear[slot] = ClearState::Confirm;
+                // The second click replaces this wait.
+                self.advanced.clearing[slot] = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(CONFIRM_SHOWN).await;
+                    this.update(cx, |this, cx| {
+                        this.advanced.clear[slot] = ClearState::Ready;
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+                cx.notify();
+                return;
+            }
+            ClearState::Ready | ClearState::Confirm => {}
+            _ => return,
         }
-        self.advanced.clear = ClearState::Running;
-        let clear = self.actions.clear_image_cache(cx);
-        self.advanced.clearing = Some(cx.spawn(async move |this, cx| {
+        self.advanced.clear[slot] = ClearState::Running;
+        let clear = match what {
+            Clear::Images => self.actions.clear_image_cache(cx),
+            Clear::Logs => self.actions.clear_logs(cx),
+            Clear::All => self.actions.clear_all(cx),
+        };
+        self.advanced.clearing[slot] = Some(cx.spawn(async move |this, cx| {
             let state = if clear.await {
                 ClearState::Cleared
             } else {
@@ -129,7 +167,7 @@ impl SettingsWindow {
             for (state, pause) in [(state, RESULT_SHOWN), (ClearState::Ready, Duration::ZERO)] {
                 if this
                     .update(cx, |this, cx| {
-                        this.advanced.clear = state;
+                        this.advanced.clear[slot] = state;
                         cx.notify();
                     })
                     .is_err()
@@ -205,35 +243,47 @@ impl SettingsWindow {
     }
 
     fn storage_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = [
+            (Clear::Images, Key::ClearImages, Key::ClearImagesDesc),
+            (Clear::Logs, Key::ClearLogs, Key::ClearLogsDesc),
+            (Clear::All, Key::ClearAll, Key::ClearAllDesc),
+        ]
+        .map(|(what, label, desc)| {
+            let button = self.clear_button(what, cx);
+            row(label, Some(Text::new(desc).resolve()), button, cx)
+        });
+        section(Key::StorageHeading, rows, cx)
+    }
+
+    fn clear_button(&self, what: Clear, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
-        let state = self.advanced.clear;
+        let state = self.advanced.clear(what);
         let label = match state {
+            ClearState::Ready if what == Clear::All => Key::CacheClearRestart,
             ClearState::Ready => Key::CacheClear,
+            ClearState::Confirm => Key::CacheClearConfirm,
             ClearState::Running => Key::CacheClearing,
             ClearState::Cleared => Key::CacheCleared,
             ClearState::Failed => Key::CacheClearFailed,
         };
-        let clear = Button::new(
-            "settings-clear-images",
-            ButtonKind::Secondary,
-            Text::new(label),
-        )
-        .disabled(state != ClearState::Ready)
-        .on_click(move |_, cx| {
-            me.update(cx, |v, cx| v.clear_images(cx)).ok();
-        });
-        let clear = div()
-            .debug_selector(|| "settings-clear-images".into())
-            .child(clear);
-        section(
-            Key::StorageHeading,
-            [row(
-                Key::ClearImages,
-                Some(Text::new(Key::ClearImagesDesc).resolve()),
-                clear,
-                cx,
-            )],
-            cx,
-        )
+        let kind = if state == ClearState::Confirm {
+            ButtonKind::Danger
+        } else {
+            ButtonKind::Secondary
+        };
+        let id = match what {
+            Clear::Images => "settings-clear-images",
+            Clear::Logs => "settings-clear-logs",
+            Clear::All => "settings-clear-all",
+        };
+        let button = Button::new(id, kind, Text::new(label))
+            .disabled(!matches!(state, ClearState::Ready | ClearState::Confirm))
+            .on_click(move |_, cx| {
+                me.update(cx, |v, cx| v.clear(what, cx)).ok();
+            });
+        div()
+            .debug_selector(move || id.into())
+            .child(button)
+            .into_any_element()
     }
 }

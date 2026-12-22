@@ -22,6 +22,7 @@ pub mod metrics;
 pub mod notifications;
 pub mod panics;
 pub mod platform;
+pub mod restart;
 pub mod settings;
 pub mod shell;
 pub mod sounds;

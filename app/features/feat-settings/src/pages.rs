@@ -110,6 +110,8 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::CLOSE_TO_TRAY, Key::CloseToTray),
             ("", Key::StorageHeading),
             ("", Key::ClearImages),
+            ("", Key::ClearLogs),
+            ("", Key::ClearAll),
         ],
         _ => &[],
     }
@@ -183,6 +185,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::DeveloperModeDesc,
             Key::CloseToTrayDesc,
             Key::ClearImagesDesc,
+            Key::ClearLogsDesc,
+            Key::ClearAllDesc,
         ],
         SettingsTab::Logs => &[
             Key::DiagIntro,

@@ -1577,6 +1577,18 @@ pub enum Key {
     ClearImages,
     /// What Clear image cache does.
     ClearImagesDesc,
+    /// Row label.
+    ClearLogs,
+    /// What Clear log files does.
+    ClearLogsDesc,
+    /// Row label.
+    ClearAll,
+    /// What Clear all cache & restart does.
+    ClearAllDesc,
+    /// The button of Clear all cache & restart.
+    CacheClearRestart,
+    /// That button after the first click.
+    CacheClearConfirm,
     /// The clear button.
     CacheClear,
     /// The clear button while it runs.
@@ -3011,6 +3023,14 @@ fn english(key: Key) -> &'static str {
         Key::ClearImagesDesc => {
             "Remove cached images and link previews. They will be re-downloaded as needed."
         }
+        Key::ClearLogs => "Clear log files",
+        Key::ClearLogsDesc => "Remove the log files and the event log from this PC.",
+        Key::ClearAll => "Clear all cache & restart",
+        Key::ClearAllDesc => {
+            "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept."
+        }
+        Key::CacheClearRestart => "Clear & restart",
+        Key::CacheClearConfirm => "Are you sure? Click again",
         Key::CacheClear => "Clear",
         Key::CacheClearing => "Clearing\u{2026}",
         Key::CacheCleared => "Cleared!",
