@@ -1699,8 +1699,8 @@ speaker and camera choices stay behind.
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
 checks, generated-code drift, workflow lint), secret scan, and voice when its
-paths changed. Expected PR wall clock: 12-14 min with warm caches, up to 25 min
-cold on Windows. Coverage floors, the duplication baseline, the quarantine list
+paths changed. Expected PR wall clock: about 9 min with warm caches, about 16
+without (D-400). Coverage floors, the duplication baseline, the quarantine list
 and the mutants score ratchet in one direction. Until the go/stop decision the
 spike runs the trimmed set in O-14; everything here is restored at phase 2
 entry.
@@ -1726,8 +1726,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   service, single-instance names, autostart). Display name "OwnCord (Native)"
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
-- **CI.** One job per OS for clippy then tests; `rust-cache` saved only from
-  `main`; libwebrtc archive cached by tag and SHA-256 and verified on restore;
+- **CI.** One Linux job for clippy then tests, two Windows jobs side by side
+  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
+  tag and SHA-256 and verified on restore;
   voice job path-filtered; nightly runs voice on both OS, advisories against an
   unlocked lockfile, packaging smoke and the update rehearsal.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from
