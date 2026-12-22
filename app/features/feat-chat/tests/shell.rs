@@ -3021,6 +3021,23 @@ fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
     );
 }
 
+/// A click into the field keeps the words of a message search, while they
+/// are typed and while their results are open.
+#[gpui::test]
+fn a_click_into_a_message_search_keeps_its_words(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("lobby");
+    click(&mut vcx, "search");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "lobby");
+    vcx.simulate_keystrokes("enter escape");
+    vcx.run_until_parked();
+    click(&mut vcx, "search");
+    assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "lobby");
+    assert!(vcx.debug_bounds("jump-results").is_none());
+}
+
 /// UI-09 and UI-32: Ctrl+F searches messages instead of jumping, and the
 /// results open in the right panel (380 px, in place of the member list),
 /// grouped by channel, with a chip for the filter and the count.

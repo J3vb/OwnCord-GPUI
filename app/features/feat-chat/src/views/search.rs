@@ -169,9 +169,12 @@ impl ServerShell {
     }
 
     /// Escape in message-search mode: the focus goes back to the composer;
-    /// the words stay in the field and the panel stays open.
+    /// the words stay in the field and the panel stays open. With results
+    /// open the field stays for messages, so a click into it edits them.
     fn leave_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_search_mode(SearchMode::Jump, window, cx);
+        if self.search_panel.is_none() {
+            self.set_search_mode(SearchMode::Jump, window, cx);
+        }
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -346,7 +349,14 @@ pub fn search_field(
                 d.w(px(360.)).flex_shrink(1.).min_w(px(120.)).pl(t.space.s3)
             }
         })
-        .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            // A click into the words of a message search edits them.
+            if this.search_mode == SearchMode::Messages || this.search_panel.is_some() {
+                this.focus_message_search(window, cx);
+            } else {
+                this.focus_search(window, cx);
+            }
+        }))
         .h(px(28.))
         .flex()
         .items_center()
