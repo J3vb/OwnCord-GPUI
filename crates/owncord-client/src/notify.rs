@@ -144,6 +144,8 @@ pub trait AlertView {
     fn main_channel(&self) -> Option<ChannelId>;
     /// The main pane shows the newest messages (not a jump into history).
     fn main_at_live_tail(&self) -> bool;
+    /// The DM open in the popup, and whether its newest messages are in view.
+    fn dm_popup(&self) -> Option<(ChannelId, bool)>;
     /// The newest message of `channel` the reader has read or the client has
     /// loaded: the larger of the unread pointer and the newest loaded row.
     fn watermark(&self, channel: ChannelId) -> Option<MessageId>;
@@ -243,17 +245,22 @@ struct Shown<'a> {
 }
 
 fn subject(view: &dyn AlertView, channel: ChannelId, place: Option<&PlaceInfo>) -> Subject {
-    let (authority, open, thread) = match place {
+    // Where it is open, and whether its newest messages are in view there.
+    let (authority, open, seen) = match place {
         Some(PlaceInfo::Thread {
             parent, watching, ..
-        }) => (*parent, *watching, true),
-        _ => (channel, view.main_channel() == Some(channel), false),
+        }) => (*parent, *watching, *watching),
+        _ if view.main_channel() == Some(channel) => (channel, true, view.main_at_live_tail()),
+        _ => match view.dm_popup() {
+            Some((dm, at_live_tail)) if dm == channel => (channel, true, at_live_tail),
+            _ => (channel, false, false),
+        },
     };
     let focused = view.window_focused();
     Subject {
         authority,
         is_dm: matches!(place, Some(PlaceInfo::Dm { .. })),
-        viewing: focused && open && (thread || view.main_at_live_tail()),
+        viewing: focused && seen,
         elsewhere: focused && !open,
     }
 }
@@ -716,6 +723,7 @@ mod tests {
         focused: bool,
         main: Option<ChannelId>,
         tail: bool,
+        popup: Option<(ChannelId, bool)>,
         marks: HashMap<ChannelId, MessageId>,
         streamer: bool,
         label: Option<String>,
@@ -741,6 +749,7 @@ mod tests {
                 focused: false,
                 main: Some(ch(OTHER)),
                 tail: true,
+                popup: None,
                 marks: HashMap::new(),
                 streamer: false,
                 label: None,
@@ -793,6 +802,9 @@ mod tests {
         }
         fn main_at_live_tail(&self) -> bool {
             self.tail
+        }
+        fn dm_popup(&self) -> Option<(ChannelId, bool)> {
+            self.popup
         }
         fn watermark(&self, channel: ChannelId) -> Option<MessageId> {
             self.marks.get(&channel).copied()
@@ -960,6 +972,20 @@ mod tests {
                 .popup
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_dm_read_in_the_popup_is_silent_until_it_is_scrolled_up() {
+        let mut r = Rig::new();
+        r.view.focused = true;
+        r.view.popup = Some((ch(DM), true));
+        assert!(r.msg(&message(DM, 5, ANA, "seen"), 0).is_none());
+        r.view.popup = Some((ch(DM), false));
+        let a = r.msg(&message(DM, 6, ANA, "below"), 5).unwrap();
+        assert!(a.popup.is_some());
+        r.view.popup = None;
+        let a = r.msg(&message(DM, 7, ANA, "closed"), 10).unwrap();
+        assert!(a.popup.is_none() && a.chime.is_some());
     }
 
     #[test]

@@ -9,8 +9,7 @@
 //!
 //! Channel names, levels and mutes are known for every signed-in session.
 //! The member list belongs to one session at a time, so in another one the
-//! user's roles and the authors of activity entries are unknown. DMs and
-//! threads are unknown places still.
+//! user's roles and the authors of activity entries are unknown.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,7 +26,7 @@ use owncord_client::types::{
     ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey, rich_of,
 };
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ViewModels, title_of};
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -313,9 +312,34 @@ impl AlertView for ModelView<'_> {
     }
 
     fn place(&self, channel: ChannelId) -> Option<PlaceInfo> {
-        let row = self.models.channel(self.session, channel)?;
-        Some(PlaceInfo::Channel {
-            name: row.name.to_string(),
+        let name = |id| {
+            let row = self.models.channel(self.session, id)?;
+            Some(row.name.to_string())
+        };
+        if let Some(name) = name(channel) {
+            return Some(PlaceInfo::Channel { name });
+        }
+        if let Some(dm) = self
+            .models
+            .direct
+            .read(self.cx)
+            .entry(self.session, channel)
+        {
+            return Some(PlaceInfo::Dm {
+                name: title_of(&dm.row).to_string(),
+            });
+        }
+        let thread = self
+            .models
+            .threads
+            .read(self.cx)
+            .get(self.session, channel)?;
+        let nav = self.navigator();
+        Some(PlaceInfo::Thread {
+            parent: thread.parent,
+            parent_name: name(thread.parent)?,
+            name: thread.name.to_string(),
+            watching: nav.session() == Some(self.session) && nav.thread_panel() == Some(channel),
         })
     }
 
@@ -359,6 +383,14 @@ impl AlertView for ModelView<'_> {
 
     fn main_at_live_tail(&self) -> bool {
         self.navigator().main_at_bottom()
+    }
+
+    fn dm_popup(&self) -> Option<(ChannelId, bool)> {
+        let nav = self.navigator();
+        let shown = nav
+            .open_dm()
+            .filter(|_| nav.session() == Some(self.session))?;
+        Some((shown, nav.dm_at_bottom()))
     }
 
     fn watermark(&self, channel: ChannelId) -> Option<MessageId> {

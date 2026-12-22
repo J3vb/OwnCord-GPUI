@@ -48,15 +48,15 @@ impl NotifyLevels {
 
     /// The level a server's admin default gives, while it is what counts for
     /// someone without a choice of their own; `None` when the global level
-    /// does (no default, or a louder one).
+    /// does (no default, or one louder than it).
     #[must_use]
     pub fn admin_default(&self, server: NotificationLevel) -> Option<Level> {
         let admin = AdminLevels {
             server,
             ..AdminLevels::NONE
         };
-        let level = default_level(self.global(), admin);
-        (level != self.global()).then_some(level)
+        let level = default_level(Level::All, admin);
+        (server != NotificationLevel::Unset && level <= self.global()).then_some(level)
     }
 
     /// Sets or clears the user's level for `server`.

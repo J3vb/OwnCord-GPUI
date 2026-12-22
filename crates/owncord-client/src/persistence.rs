@@ -232,6 +232,9 @@ pub struct Persistence {
     pub import_state: Arc<ImportState>,
     /// The user's notification levels and mutes per server.
     pub notify_choices: Arc<NotifyChoices>,
+    /// Its file did not load or is from a newer version: changes to the
+    /// choices last for this run only.
+    pub notify_blocked: bool,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -259,6 +262,7 @@ impl Persistence {
             peer_pins: PeerPinStore::in_memory(),
             import_state: Arc::new(ImportState::new(None, None)),
             notify_choices: Arc::default(),
+            notify_blocked: false,
             settings: Map::new(),
             settings_saver: None,
             stop: None,
@@ -300,7 +304,8 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
-        let notify_choices = load_notify_choices(&paths.notifications_file(), &outbox);
+        let (notify_choices, notify_blocked) =
+            load_notify_choices(&paths.notifications_file(), &outbox);
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -323,6 +328,7 @@ impl Persistence {
             peer_pins,
             import_state,
             notify_choices: Arc::new(notify_choices),
+            notify_blocked,
             settings,
             settings_saver,
             stop: Some(stop),
@@ -464,13 +470,14 @@ fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
 
 /// The saved notification choices. A file that does not load is left as it
 /// is: every server follows the global level, and changes last for this run
-/// only. Not one of [`Persistence::problems`]: nothing else depends on it.
-fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> NotifyChoices {
+/// only (the flag). Not one of [`Persistence::problems`]: only an import
+/// depends on it.
+fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> (NotifyChoices, bool) {
     let doc = match NotifyChoicesFile::load(path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::warn!(error = %e, "notification choices not loaded; the file is left as it is");
-            return NotifyChoices::default();
+            return (NotifyChoices::default(), true);
         }
     };
     let file = doc.value.clone();
@@ -480,7 +487,8 @@ fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> NotifyCh
             outbox: Arc::clone(outbox),
         }) as Arc<dyn NotifyChoicesSink>
     });
-    NotifyChoices::new(file, sink)
+    let blocked = sink.is_none();
+    (NotifyChoices::new(file, sink), blocked)
 }
 
 fn load_profiles(

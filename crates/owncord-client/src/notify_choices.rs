@@ -270,7 +270,7 @@ impl NotifyChoices {
     /// and each channel level and mute. Returns how many were taken.
     pub fn import(&self, from: &NotifyChoicesFile) -> usize {
         let mut taken = 0;
-        self.write(|file| {
+        let kept = self.write(|file| {
             for (key, theirs) in &from.servers {
                 let ours = file.servers.entry(key.clone()).or_default();
                 if ours.level.is_none() && theirs.level.is_some() {
@@ -291,7 +291,7 @@ impl NotifyChoices {
                 }
             }
         });
-        taken
+        if kept { taken } else { 0 }
     }
 
     fn change(&self, server: &str, f: impl FnOnce(&mut NotifyServerEntry)) {
@@ -301,24 +301,25 @@ impl NotifyChoices {
     }
 
     /// Changes the document and saves it. What would not fit the file (a
-    /// server or a channel too many) is refused as a whole.
-    fn write(&self, f: impl FnOnce(&mut NotifyChoicesFile)) {
+    /// server or a channel too many) is refused as a whole: `false`.
+    fn write(&self, f: impl FnOnce(&mut NotifyChoicesFile)) -> bool {
         let mut file = self.file.write().unwrap_or_else(PoisonError::into_inner);
         let mut next = file.clone();
         f(&mut next);
         next.servers
             .retain(|_, s| *s != NotifyServerEntry::default());
         if next == *file {
-            return;
+            return true;
         }
         if !next.within_bounds() {
             tracing::warn!("too many notification choices; the change is not kept");
-            return;
+            return false;
         }
         *file = next;
         if let Some(sink) = &self.sink {
             sink.choices_changed(&file);
         }
+        true
     }
 
     fn read(&self) -> RwLockReadGuard<'_, NotifyChoicesFile> {

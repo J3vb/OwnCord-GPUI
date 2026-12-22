@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Entity, Global, Subscription, Task};
+use gpui::{App, Entity, Global, Subscription, Task, WeakEntity};
 use owncord_client::notify::AlertPrefs;
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
@@ -34,10 +34,26 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// Takes ended mutes out of `levels` as they end, so what draws them
 /// changes, while the returned subscription lives.
 pub fn end_mutes(levels: &Entity<NotifyLevels>, cx: &mut App) -> Subscription {
+    // Those that ended while the app was closed.
+    levels.update(cx, |l, cx| l.end_mutes(cx));
+    cx.set_global(SavedLevels(levels.downgrade()));
     let mut timer = wait_for_end(levels, cx);
     cx.observe(levels, move |levels, cx| {
         drop(std::mem::replace(&mut timer, wait_for_end(&levels, cx)));
     })
+}
+
+struct SavedLevels(WeakEntity<NotifyLevels>);
+
+impl Global for SavedLevels {}
+
+/// Tells what draws or times the notification choices that an import changed
+/// them underneath.
+pub fn choices_imported(cx: &mut App) {
+    if let Some(SavedLevels(levels)) = cx.try_global::<SavedLevels>() {
+        let levels = levels.clone();
+        levels.update(cx, |_, cx| cx.notify()).ok();
+    }
 }
 
 /// Waits for each end and drops what ended, until no timed mute is left.

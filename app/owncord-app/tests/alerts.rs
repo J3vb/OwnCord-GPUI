@@ -20,7 +20,8 @@ use owncord_client::notify::Level;
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::types::{
     AlertSink as _, ChannelId, ChannelRow, DeltaGroup, DeltaKind, LiveAlert, MemberRow,
-    NotificationLevel, PresenceRow, Rev, ServerPolicies, SessionId, UserId, UserStatus,
+    NotificationLevel, PresenceRow, Rev, ServerPolicies, SessionId, ThreadInfo, ThreadRow, UserId,
+    UserStatus,
 };
 use owncord_client::{AlertQueue, NotifyChoices, SettingValue, SettingsStore, settings::registry};
 use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
@@ -278,6 +279,86 @@ fn each_signed_in_server_has_its_own_names_and_levels(cx: &mut TestAppContext) {
     rig.offer(2, chat(GAMES, 42, FOX), cx);
     assert_eq!(rig.recorder.notices().len(), 2);
     assert!(rig.alerts(GAMES, 43, cx), "only that server is quiet");
+}
+
+/// A DM passes every level, on a server that is not on screen too, and is
+/// named for the person.
+#[gpui::test]
+fn a_dm_alerts_at_every_level_under_its_own_name(cx: &mut TestAppContext) {
+    const DM: i64 = 60;
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    rig.models.update(cx, |m, cx| {
+        m.servers.update(cx, |s, _| {
+            s.signed_in("other.example", "Other", session(2));
+            s.set_user(session(2), UserId::new(1).unwrap());
+        });
+    });
+    cx.update(|cx| {
+        for s in [session(1), session(2)] {
+            fixtures::set_dms(&rig.models, s, vec![fixtures::dm(DM, "fox", FOX, "")], cx);
+        }
+    });
+    rig.levels(
+        |l, cx| {
+            l.set_server_level(SERVER, Some(Level::Nothing), cx);
+            l.set_server_level("other.example", Some(Level::Nothing), cx);
+        },
+        cx,
+    );
+    assert!(!rig.alerts(GAMES, 9, cx));
+    assert!(rig.alerts(DM, 10, cx));
+    rig.offer(2, chat(DM, 11, FOX), cx);
+    let notices = rig.recorder.notices();
+    assert_eq!(notices.len(), 2);
+    assert!(notices[0].title.starts_with("fox"), "{}", notices[0].title);
+    assert!(
+        !notices[0].title.contains("Channel"),
+        "{}",
+        notices[0].title
+    );
+}
+
+/// A thread takes its parent's level, mute and name.
+#[gpui::test]
+fn a_thread_alerts_as_its_parent_does(cx: &mut TestAppContext) {
+    const THREAD: i64 = 70;
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    let info: ThreadInfo = serde_json::from_value(serde_json::json!({
+        "id": THREAD, "parent_id": GAMES, "name": "plan", "starter_message_id": null,
+        "archived": false, "locked": false, "auto_archive_minutes": 1440,
+        "message_count": 0, "created_at": "2026-12-19T10:00:00Z"
+    }))
+    .unwrap();
+    let threads = vec![Arc::new(ThreadRow::from_wire(&info, Some(true)))].into();
+    rig.apply(1, DeltaKind::ThreadsChanged { threads }, cx);
+    rig.levels(
+        |l, cx| {
+            l.set_server_level(SERVER, Some(Level::Mentions), cx);
+            l.set_channel_level(SERVER, channel(GAMES), Some(Level::All), cx);
+        },
+        cx,
+    );
+    assert!(rig.alerts(THREAD, 10, cx));
+    let title = rig.recorder.notices()[0].title.clone();
+    assert!(title.contains("games") && title.contains("plan"), "{title}");
+    rig.levels(|l, cx| l.mute(SERVER, channel(GAMES), None, cx), cx);
+    assert!(!rig.alerts(THREAD, 11, cx));
+}
+
+/// Edge case: a mute that ended while the app was closed.
+#[gpui::test]
+fn a_mute_that_ended_before_the_start_is_dropped(cx: &mut TestAppContext) {
+    let choices = Arc::new(NotifyChoices::default());
+    let short = Some(Duration::from_secs(60));
+    choices.set_mute(SERVER, channel(GAMES), short, 1);
+    let levels = cx.new(|_| NotifyLevels::new(Arc::clone(&choices), Arc::default()));
+    let _sub = cx.update(|cx| notifications::end_mutes(&levels, cx));
+    assert!(
+        choices.mutes(SERVER, 1).is_empty(),
+        "even for an older clock"
+    );
 }
 
 /// The user's choices, then the admin's defaults, then the global level.

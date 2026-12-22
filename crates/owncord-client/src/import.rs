@@ -302,6 +302,7 @@ pub struct ImportTarget {
     servers_blocked: bool,
     pins_blocked: bool,
     settings_blocked: bool,
+    notify_blocked: bool,
 }
 
 impl ImportTarget {
@@ -323,6 +324,7 @@ impl ImportTarget {
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
             settings_blocked: blocked(SavedDoc::Settings),
+            notify_blocked: persistence.notify_blocked,
         }
     }
 
@@ -392,7 +394,14 @@ impl ImportTarget {
             }
         }
         // Counted with the settings: to the user they are.
-        report.settings += self.notify.import(&found.notify);
+        if !found.notify.servers.is_empty() {
+            let part = (ImportPart::Settings, ImportIssue::NotSaved);
+            if !self.notify_blocked {
+                report.settings += self.notify.import(&found.notify);
+            } else if !report.issues.contains(&part) {
+                report.issues.push(part);
+            }
+        }
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -996,6 +1005,32 @@ mod tests {
         );
         p.stop().await;
         assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), body);
+    }
+    /// Our own notification choices are from a newer build: none are taken
+    /// over (they would be lost at quit), and the report says so.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_newer_own_choices_file_takes_no_choices() {
+        let ours = Scratch::new("choices-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let prefs = BTreeMap::from([("mutedChannels:chat.example".into(), serde_json::json!([3]))]);
+        let found = Found {
+            notify: notify_choices::from_current_client(&prefs, |h| Some(h.to_owned()), 0),
+            ..Found::default()
+        };
+        let p = Persistence::open(&root);
+        assert_eq!(apply(&found, &p).settings, 1);
+        p.stop().await;
+
+        let file = owncord_persist::AppPaths::from_root(ours.path()).notifications_file();
+        std::fs::write(&file, br#"{"version":99,"servers":{}}"#).unwrap();
+        let p = Persistence::open(&root);
+        let report = apply(&found, &p);
+        assert_eq!(report.settings, 0);
+        assert_eq!(
+            report.issues,
+            vec![(ImportPart::Settings, ImportIssue::NotSaved)]
+        );
+        p.stop().await;
     }
     /// The answer is kept across runs, so the first-run offer shows once:
     /// an import counts, and so does Not now.

@@ -146,7 +146,7 @@ impl ConnectBackend for Shared {
     fn import_answered(&self) -> bool {
         self.0.answered.get()
     }
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         self.0.answered.set(true);
         let mut servers = self.0.servers.borrow_mut();
         let rows = self

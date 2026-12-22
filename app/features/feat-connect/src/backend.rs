@@ -185,7 +185,7 @@ pub trait ConnectBackend: 'static {
         true
     }
     /// Imports what [`Self::import_offer`] last read, with its pins.
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         None
     }
     /// Records Not now.
