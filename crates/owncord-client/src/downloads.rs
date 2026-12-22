@@ -254,6 +254,72 @@ pub async fn write_pieces(
     Ok(total)
 }
 
+/// File types the system runs rather than shows when they are opened.
+const PROGRAMS: &[&str] = &[
+    "app",
+    "appimage",
+    "application",
+    "appref-ms",
+    "bat",
+    "bin",
+    "chm",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "deb",
+    "desktop",
+    "dmg",
+    "exe",
+    "gadget",
+    "hta",
+    "inf",
+    "iso",
+    "img",
+    "jar",
+    "js",
+    "jse",
+    "lnk",
+    "msc",
+    "msh",
+    "msi",
+    "msix",
+    "msp",
+    "pif",
+    "pl",
+    "ps1",
+    "psm1",
+    "py",
+    "pyw",
+    "rb",
+    "reg",
+    "rpm",
+    "run",
+    "scf",
+    "scr",
+    "settingcontent-ms",
+    "sh",
+    "url",
+    "vb",
+    "vbe",
+    "vbs",
+    "vhd",
+    "vhdx",
+    "ws",
+    "wsf",
+    "wsh",
+];
+
+/// Whether opening the file at `path` would run it, or may.
+#[must_use]
+pub fn runs_when_opened(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        // Without an ending the system goes by the content.
+        return true;
+    };
+    PROGRAMS.iter().any(|p| ext.eq_ignore_ascii_case(p))
+}
+
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, owncord_persist::PersistError> + Send + 'static,
 ) -> Result<T, SaveError> {
@@ -292,6 +358,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_program_is_not_offered_to_open() {
+        for run in [
+            "setup.EXE",
+            "x.ps1",
+            "tool.AppImage",
+            "noending",
+            "a.pdf.lnk",
+        ] {
+            assert!(runs_when_opened(std::path::Path::new(run)), "{run}");
+        }
+        for show in ["report.pdf", "photo.JPG", "notes.txt", "clip.mp4"] {
+            assert!(!runs_when_opened(std::path::Path::new(show)), "{show}");
+        }
     }
 
     #[tokio::test]

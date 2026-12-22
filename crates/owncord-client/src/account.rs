@@ -34,7 +34,7 @@ pub type AccountResult<T> = Result<T, AccountError>;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 
 /// Deleting an account erases its messages and files before it answers.
-const DELETE_TIMEOUT: Duration = Duration::from_secs(60);
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 const ME: &str = "/api/v1/auth/me";
 const PASSWORD: &str = "/api/v1/users/me/password";
@@ -87,6 +87,9 @@ pub enum AccountError {
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,
+    /// No usable answer came for a change the server may have made.
+    #[error("the change may have been made")]
+    Unconfirmed,
 }
 
 /// Which route refused, for the answers that differ per route.
@@ -106,6 +109,10 @@ enum Route {
 
 fn refused(route: Route, e: &TransportError) -> AccountError {
     use owncord_proto::RestErrorCode as Code;
+    let changes = !matches!(route, Route::Read | Route::TotpEnable);
+    if changes && e.may_have_been_carried_out() {
+        return AccountError::Unconfirmed;
+    }
     let TransportError::Http { status, api_code } = e else {
         return AccountError::Failed;
     };
@@ -258,16 +265,17 @@ impl Account {
         }
     }
 
-    /// Whether the server says it does not know this sign-in any more.
-    async fn sign_in_gone(&self) -> bool {
-        let me = self.transport.get(ME, Some(&self.token), None).await;
-        matches!(
-            me,
+    /// Whether the server still knows this sign-in; `None` when it did not
+    /// say.
+    async fn sign_in_stands(&self) -> Option<bool> {
+        match self.transport.get(ME, Some(&self.token), None).await {
+            Ok(_) => Some(true),
             Err(TransportError::Http {
                 status: 401,
                 api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
-            })
-        )
+            }) => Some(false),
+            Err(_) => None,
+        }
     }
 
     async fn read(&self, path: &str) -> AccountResult<Vec<u8>> {
@@ -285,6 +293,19 @@ impl Account {
     ) -> AccountResult<Vec<u8>> {
         self.transport
             .post_json(path, body, Some(&self.token), None)
+            .await
+            .map_err(|e| refused(route, &e))
+    }
+
+    /// [`Self::post`] for a change: the server is given longer to answer.
+    async fn change<B: serde::Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+        route: Route,
+    ) -> AccountResult<Vec<u8>> {
+        self.transport
+            .post_json_within(path, body, Some(&self.token), CHANGE_TIMEOUT)
             .await
             .map_err(|e| refused(route, &e))
     }
@@ -338,7 +359,7 @@ impl AccountApi for Account {
             };
             let reply = self
                 .transport
-                .put_json(PASSWORD, &body, Some(&self.token), None)
+                .put_json_within(PASSWORD, &body, Some(&self.token), CHANGE_TIMEOUT)
                 .await
                 .map_err(|e| refused(Route::Password, &e))?;
             self.hooks.password_changed(&new).await;
@@ -367,9 +388,8 @@ impl AccountApi for Account {
     ) -> BoxFuture<'_, AccountResult<Changed>> {
         Box::pin(async move {
             let body = ConfirmTotpRequest { password, code };
-            let reply = self
-                .post(&format!("{TOTP}/confirm"), &body, Route::TotpConfirm)
-                .await?;
+            let path = format!("{TOTP}/confirm");
+            let reply = self.change(&path, &body, Route::TotpConfirm).await?;
             Ok(changed(&reply))
         })
     }
@@ -379,7 +399,7 @@ impl AccountApi for Account {
             let body = PasswordRequest { password };
             let reply = self
                 .transport
-                .delete_json(TOTP, &body, Some(&self.token), None)
+                .delete_json(TOTP, &body, Some(&self.token), Some(CHANGE_TIMEOUT))
                 .await
                 .map_err(|e| refused(Route::TotpDisable, &e))?;
             Ok(changed(&reply))
@@ -393,8 +413,10 @@ impl AccountApi for Account {
         Box::pin(async move {
             let body = PasswordRequest { password };
             let path = format!("{TOTP}/recovery-codes");
-            let reply = self.post(&path, &body, Route::Codes).await?;
-            let codes: RecoveryCodesReply = decode("recovery codes", &reply)?;
+            let reply = self.change(&path, &body, Route::Codes).await?;
+            // The server has made them, readable here or not.
+            let codes: RecoveryCodesReply =
+                decode("recovery codes", &reply).map_err(|_| AccountError::Unconfirmed)?;
             Ok(codes.backup_codes)
         })
     }
@@ -408,11 +430,11 @@ impl AccountApi for Account {
         password: SecretString,
     ) -> BoxFuture<'_, AccountResult<SecretString>> {
         Box::pin(async move {
-            let reply = self
-                .post(KIT, &PasswordRequest { password }, Route::Confirm)
-                .await?;
-            let kit: RecoveryKitReply = decode("recovery kit", &reply)?;
-            kit.kit_secret.ok_or(AccountError::Failed)
+            let body = PasswordRequest { password };
+            let reply = self.change(KIT, &body, Route::Confirm).await?;
+            let kit: Option<RecoveryKitReply> = decode("recovery kit", &reply).ok();
+            kit.and_then(|k| k.kit_secret)
+                .ok_or(AccountError::Unconfirmed)
         })
     }
 
@@ -480,15 +502,20 @@ impl AccountApi for Account {
                     "/api/v1/auth/account",
                     &PasswordRequest { password },
                     Some(&self.token),
-                    Some(DELETE_TIMEOUT),
+                    Some(CHANGE_TIMEOUT),
                 )
                 .await;
             if let Err(e) = answer {
                 // The answer can be lost while the server erases the account,
                 // also behind a proxy that gives up first and says so (5xx).
                 let answered = matches!(e, TransportError::Http { status, .. } if status < 500);
-                if answered || !self.sign_in_gone().await {
+                if answered {
                     return Err(refused(Route::Delete, &e));
+                }
+                match self.sign_in_stands().await {
+                    Some(false) => {}
+                    Some(true) => return Err(AccountError::Failed),
+                    None => return Err(refused(Route::Delete, &e)),
                 }
             }
             self.hooks.deleted().await;
@@ -578,8 +605,18 @@ mod tests {
         for (route, status, code, want) in cases {
             assert_eq!(refused(route, &http(status, code)), want, "{status}");
         }
+        // Sent, and no answer to go by: a change may have been made.
+        for route in [Route::Password, Route::Confirm, Route::TotpConfirm] {
+            for lost in [TransportError::Closed, http(500, None)] {
+                assert_eq!(refused(route, &lost), AccountError::Unconfirmed);
+            }
+            assert_eq!(
+                refused(route, &TransportError::Connect),
+                AccountError::Failed
+            );
+        }
         assert_eq!(
-            refused(Route::Confirm, &TransportError::Closed),
+            refused(Route::Read, &TransportError::Closed),
             AccountError::Failed
         );
     }

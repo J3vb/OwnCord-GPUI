@@ -527,10 +527,16 @@ impl ConnectView {
         true
     }
 
-    /// A click on a saved server: one that is signed in to is shown, another
-    /// one is picked for the form.
+    /// A click on a saved server: one that is signed in to is shown, one
+    /// with a remembered login is signed in to, another one is picked for
+    /// the form.
     fn click_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.show_open_server(Some(key), cx) {
+        let remembered = self.servers.iter().find(|s| s.key == key);
+        let user = remembered.and_then(|s| s.remembered);
+        if user.is_some() && !self.flow.is_busy() {
+            let server = key.into();
+            self.sign_in_to(&ComeBack { server, user }, window, cx);
+        } else if !self.show_open_server(Some(key), cx) {
             self.pick_server(key, window, cx);
         }
     }
@@ -1321,6 +1327,10 @@ impl ConnectView {
         };
         div()
             .id(gpui::ElementId::Name(id.clone()))
+            .debug_selector({
+                let id = id.clone();
+                move || id.to_string()
+            })
             .mx(t.space.s2)
             .px(t.space.s3)
             .py(t.space.s2)

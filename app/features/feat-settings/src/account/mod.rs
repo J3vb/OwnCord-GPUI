@@ -134,8 +134,8 @@ impl Form {
 pub enum Hold {
     /// Nothing.
     Free,
-    /// A request is out that answers with a secret, and the old secret
-    /// stopped working: stay until it is here.
+    /// A request is out whose secret is lost by leaving: stay until it
+    /// is answered.
     Waiting,
     /// A secret is on screen that cannot be shown again: ask first.
     Secret,
@@ -309,6 +309,9 @@ impl AccountPage {
     pub fn hold(&self) -> Hold {
         match &self.form {
             _ if self.awaits_secret => Hold::Waiting,
+            // The backup codes are on screen while the server turns
+            // two-factor on.
+            Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
             Some(Form::Codes(_) | Form::KitSecret(_)) => Hold::Secret,
             _ => Hold::Free,
         }
@@ -804,6 +807,21 @@ impl AccountPage {
             self.close_form(window, cx);
             self.finish(Row::TwoFactor, Key::AccountTwoFactorChanged, cx);
             self.load(Part::TwoFactor, window, cx);
+        } else if e == AccountError::Unconfirmed {
+            let (line, part) = match self.form {
+                Some(Form::Password) => (Key::AccountPasswordUnconfirmed, None),
+                Some(Form::TotpSetup(_)) => {
+                    (Key::AccountTwoFactorOnUnconfirmed, Some(Part::TwoFactor))
+                }
+                Some(Form::TotpOff) => (Key::AccountTwoFactorOffUnconfirmed, Some(Part::TwoFactor)),
+                Some(Form::NewCodes) => (Key::AccountCodesUnconfirmed, None),
+                Some(Form::KitStart) => (Key::AccountKitUnconfirmed, Some(Part::Kit)),
+                _ => (Key::AccountUnconfirmed, None),
+            };
+            self.refuse(line, cx);
+            if let Some(part) = part {
+                self.load(part, window, cx);
+            }
         } else {
             self.refuse(problem(e), cx);
         }
@@ -1223,6 +1241,7 @@ fn problem(e: AccountError) -> Key {
         AccountError::NameRefused => Key::AccountNameRefused,
         AccountError::TimedOut => Key::ProfileTimedOut,
         AccountError::RateLimited => Key::AccountSecurityTooMany,
+        AccountError::Unconfirmed => Key::AccountUnconfirmed,
         _ => Key::AccountSecurityFailed,
     }
 }

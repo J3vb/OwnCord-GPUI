@@ -286,10 +286,7 @@ impl DirectDock {
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)))
-                .child(
-                    Avatar::new(line.avatar_name.clone(), px(28.))
-                        .status(line.status, c.bg_secondary),
-                )
+                .child(dm_face(line, px(28.), c.bg_secondary))
                 .child(
                     div()
                         .flex_1()

@@ -14,6 +14,7 @@ mod common;
 use common::{bounds, click, open, open_now, open_tab};
 use feat_settings::pages::{self, BUILT};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use owncord_client::graphics::{CardLuid, GraphicsCard};
 use owncord_ui::Text;
 use owncord_viewmodel::SettingsTab;
 
@@ -242,4 +243,22 @@ fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
     assert!(open_now(&mut vcx, &models).is_some(), "only the sliders go");
     click(&mut vcx, "settings-banner-none");
     assert_eq!(banner(&mut vcx), None);
+}
+
+/// The row is there only where the computer offers a choice of cards.
+#[gpui::test]
+fn the_graphics_card_row_is_found_by_what_it_is_about(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    let card = GraphicsCard {
+        id: "a".into(),
+        name: "Fast card".into(),
+        luid: CardLuid { high: 0, low: 1 },
+    };
+    *fake.cards.borrow_mut() = (vec![card], None);
+    vcx.simulate_resize(size(px(1400.), px(2400.)));
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    search(&mut vcx, "gpu");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::VoiceVideo));
+    search(&mut vcx, "graphics card");
+    assert!(hit(&mut vcx, "Graphics card for video").is_some());
 }

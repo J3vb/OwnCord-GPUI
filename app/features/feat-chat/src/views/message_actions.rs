@@ -20,7 +20,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme, Toast,
     ToastKind,
 };
-use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
+use owncord_viewmodel::autocomplete::{
+    PickedMention, apply_picked_mentions, named_mentions, readable_mentions,
+};
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_box::MessageBox;
@@ -590,7 +592,9 @@ impl ServerShell {
         if row.is_server_row() {
             server_row_menu(row, &gates, shell)
         } else {
-            menu_items(row, &gates, shell)
+            let names = self.names.borrow();
+            let readable = named_mentions(&row.content, |token| names.token_name(token)).0;
+            menu_items(row, readable, &gates, shell)
         }
     }
 
@@ -816,8 +820,10 @@ pub(super) fn add_off(row: &MessageRow, gates: &Gates) -> Option<SharedString> {
 
 /// The message menu for `row` (right click or More): today's order, with
 /// what the viewer may do; what does not work right now is greyed out.
+/// `text` is what Copy Text copies.
 fn menu_items(
     row: &Arc<MessageRow>,
+    text: String,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
@@ -863,7 +869,6 @@ fn menu_items(
         items.push(usable(create, off, Some(MenuKey::Letter('T'))));
     }
     let copy = (!row.content.is_empty()).then(|| {
-        let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
@@ -1081,7 +1086,7 @@ pub(crate) fn hover_bar(
         );
     }
     let menu = menu_source(row, shell);
-    if buttons.is_empty() && menu_items(row, &all, shell).is_empty() {
+    if buttons.is_empty() && menu_items(row, String::new(), &all, shell).is_empty() {
         return None;
     }
     Some(HoverBar::new(buttons).more(id("more"), menu))

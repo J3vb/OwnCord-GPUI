@@ -129,6 +129,18 @@ fn a_second_click_while_downloading_starts_nothing(cx: &mut TestAppContext) {
     stop(cx);
 }
 
+#[gpui::test]
+fn a_saved_file_is_said_and_offered(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let saver = start(cx);
+    saver.release();
+    assert!(save(cx));
+    assert!(settled(cx).is_none());
+    let said = cx.update(|cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.last().map(|t| t.message.as_str()), Some("Saved x"));
+    stop(cx);
+}
+
 /// A download that failed shows as failed, and the next click tries again.
 #[gpui::test]
 fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {

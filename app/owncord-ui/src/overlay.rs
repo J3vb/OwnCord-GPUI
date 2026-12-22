@@ -68,6 +68,18 @@ impl OverlayHost {
         self.stack.len()
     }
 
+    /// The view on top, the one just pushed.
+    #[must_use]
+    pub fn top(&self) -> Option<gpui::EntityId> {
+        self.stack.last().map(|o| o.view.entity_id())
+    }
+
+    /// Whether `view` is still in the stack.
+    #[must_use]
+    pub fn shows(&self, view: gpui::EntityId) -> bool {
+        self.stack.iter().any(|o| o.view.entity_id() == view)
+    }
+
     /// Shows `view` on top and moves focus to the overlay layer. With
     /// `on_dismiss`, Escape and a scrim click close it and call it; without,
     /// only the overlay's own actions close it (through [`Self::close_top`]).
