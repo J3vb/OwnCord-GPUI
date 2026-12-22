@@ -74,6 +74,33 @@ impl KeyCode {
         allowed.then_some(Self(vk))
     }
 
+    /// The shortcut key a key press in our own window names: the lower-case
+    /// name GPUI gives a key (`m`, `5`, `f7`, `pageup`).
+    pub fn from_key_name(name: &str) -> Option<Self> {
+        let vk = match name {
+            "space" => SPACE,
+            "pageup" => 0x21,
+            "pagedown" => 0x22,
+            "end" => 0x23,
+            "home" => 0x24,
+            "left" => 0x25,
+            "up" => 0x26,
+            "right" => 0x27,
+            "down" => 0x28,
+            "insert" => 0x2D,
+            "delete" => 0x2E,
+            _ => match (name.as_bytes(), name.strip_prefix('f')) {
+                ([c], _) if c.is_ascii_alphanumeric() => c.to_ascii_uppercase(),
+                (_, Some(n)) => {
+                    let n = n.parse::<u8>().ok().filter(|n| (1..=12).contains(n))?;
+                    F1 + n - 1
+                }
+                _ => return None,
+            },
+        };
+        Self::shortcut(i32::from(vk))
+    }
+
     /// The code as stored.
     pub fn vk(self) -> i32 {
         i32::from(self.0)
@@ -358,6 +385,23 @@ mod tests {
         }
         for vk in [0x7C, 0x10, 0x14, 0xC0, 0x05] {
             assert!(KeyCode::shortcut(vk).is_none(), "{vk:#x}");
+        }
+    }
+
+    #[test]
+    fn a_key_press_in_our_window_names_the_same_key() {
+        for (name, vk) in [
+            ("m", 0x4D),
+            ("5", 0x35),
+            ("f1", 0x70),
+            ("f12", 0x7B),
+            ("space", 0x20),
+            ("up", 0x26),
+        ] {
+            assert_eq!(KeyCode::from_key_name(name).map(KeyCode::vk), Some(vk));
+        }
+        for name in ["f0", "f13", "f", "é", "+", "shift", "enter", ""] {
+            assert_eq!(KeyCode::from_key_name(name), None, "{name}");
         }
     }
 

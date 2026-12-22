@@ -13,6 +13,7 @@ pub use owncord_desktop::{
     PlatformEvents, SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem,
     TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
+pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,

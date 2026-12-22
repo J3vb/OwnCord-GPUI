@@ -172,9 +172,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             Box::new(exit_after_hang),
             cx,
         );
+        let (key_changes, key_calls) = crate::voice_keys::start(handle.clone(), &models, cx);
+        watchers.push(key_calls);
+        let mut tasks = vec![pump, key_changes];
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
+            // Other apps' key presses belong to a real run only.
+            tasks.push(crate::voice_keys::start_global(cx));
         }
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
@@ -184,7 +189,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
-        keep_for_app_lifetime(vec![pump, dispatch, idle_poll], watchers, cx);
+        tasks.extend([dispatch, idle_poll]);
+        keep_for_app_lifetime(tasks, watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }

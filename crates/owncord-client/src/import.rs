@@ -438,6 +438,12 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
+    // A key that can go with Ctrl+Shift here too; its codes are the same.
+    let shortcut_key = |name: &str| {
+        let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        Some(SettingValue::Int(i64::from(key.vk())))
+    };
     // The size it showed: Large font raises the floor to 18.
     let font = (pref("fontSize").is_some() || pref("largeFont").is_some()).then(|| {
         let large = pref("largeFont").and_then(|v| v.as_bool()) == Some(true);
@@ -483,6 +489,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.output_volume",
             number("outputVolume", 0.0, 200.0).map(int),
         ),
+        ("voice.mute_key", shortcut_key("globalMuteVk")),
+        ("voice.deafen_key", shortcut_key("globalDeafenVk")),
         ("notifications.desktop", flag("desktopNotifications")),
         ("notifications.sounds", flag("notificationSounds")),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
@@ -1068,6 +1076,8 @@ mod tests {
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
+            ("owncord:settings:globalMuteVk", "27"),
+            ("owncord:settings:globalDeafenVk", "119"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1078,6 +1088,7 @@ mod tests {
                 ("appearance.font_size", SettingValue::Int(18)),
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
                 ("voice.input_volume", SettingValue::Int(200)),
+                ("voice.deafen_key", SettingValue::Int(119)),
             ]
         );
         let log: BTreeMap<String, String> = [

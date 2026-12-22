@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window, div,
+    AnyView, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_ui::chrome::window_frame;
@@ -106,6 +106,11 @@ impl Render for AppShell {
             div()
                 .relative()
                 .size_full()
+                .capture_key_down(|event, _, cx| {
+                    if crate::voice_keys::key_down(event, cx) {
+                        cx.stop_propagation();
+                    }
+                })
                 .children(content)
                 .children(settings.map(|v| div().absolute().inset_0().child(v))),
         )

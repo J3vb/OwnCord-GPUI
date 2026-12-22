@@ -317,6 +317,8 @@ pub enum Key {
     Mute,
     /// "Deafen".
     Deafen,
+    /// The push-to-talk key, as the desktop lists it.
+    PushToTalk,
     /// "Settings".
     Settings,
     /// "User" (settings breadcrumb).
@@ -1340,6 +1342,7 @@ fn english(key: Key) -> &'static str {
         Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
+        Key::PushToTalk => "Push to Talk",
         Key::Settings => "Settings",
         Key::SettingsCrumbUser => "User",
         Key::SettingsCrumbApp => "App",

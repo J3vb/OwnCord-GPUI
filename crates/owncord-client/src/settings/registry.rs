@@ -208,6 +208,10 @@ pub const CAMERA_DEVICE: &str = "voice.camera_device";
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
 pub const OUTPUT_VOLUME: &str = "voice.output_volume";
+/// `voice.mute_key`: with Ctrl+Shift, as a Windows virtual-key code.
+pub const MUTE_KEY: &str = "voice.mute_key";
+/// `voice.deafen_key`: as [`MUTE_KEY`].
+pub const DEAFEN_KEY: &str = "voice.deafen_key";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.sounds`.
@@ -338,6 +342,22 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(100),
                 "settings.output_volume",
                 &["speakers", "loudness"],
+            ),
+            def(
+                MUTE_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x4D),
+                "settings.mute_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DEAFEN_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x44),
+                "settings.deafen_key",
+                &["shortcut", "hotkey", "keybind"],
             ),
             def(
                 DESKTOP_NOTIFICATIONS,
