@@ -295,14 +295,16 @@ mod tests {
         let popout = views.open(session(), source());
         popout.show(Some(size(64, 64)));
         assert_eq!(next(&popout).await.size, size(64, 32));
-        // Three frames come before the tile takes one: it gets the first
-        // that was made, then the newest.
+        // Three frames come before the tile takes one. It may get one that
+        // was already in the making (G-744), but always ends on the newest.
         for luma in [16, 16, 235] {
             frames.push(frame(luma));
         }
         let mut last = next(&tile).await;
-        if last.bgra[0] == 0 {
-            last = next(&tile).await;
+        for _ in 0..2 {
+            if last.bgra[0] == 0 {
+                last = next(&tile).await;
+            }
         }
         assert_eq!(last.bgra[0], 255);
         painter.close().await;
