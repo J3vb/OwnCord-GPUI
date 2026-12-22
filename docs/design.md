@@ -240,9 +240,6 @@ time, so the current client is also the reference for any state not drawn.
 | UI-32 | Search results | Right panel, grouped by channel |
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
-| UI-35 | Short messages (toasts) | Cards with an icon in the bottom right corner |
-| UI-36 | Channel and category menus | A right-click menu with submenus |
-| UI-37 | Notifications settings: sounds | A tile per sound |
 
 ## UI-15 Settings window
 
@@ -462,65 +459,3 @@ time, so the current client is also the reference for any state not drawn.
   the row back (picked 2026-12-22).
 
 ![UI-34 in Settings](design/34E-import-in-settings.png)
-
-## UI-35 Short messages (toasts)
-
-![UI-35](design/35B-toasts-corner.png)
-
-- Cards 340 px wide in the bottom right corner, 16 px above the bottom bar,
-  the newest lowest. The icon gives the kind: info (accent), it worked
-  (green), watch out (yellow), it failed (red).
-- With the DM popup open the cards sit left of it, so its message box stays
-  free.
-- A toast leaves after 5 seconds. An error stays until its x is clicked. The
-  pointer over a toast, or the keyboard in it, holds it.
-- The same toast again adds to a count. At most five show: the oldest that
-  would leave by itself gives way first.
-- Optional: a second, quieter line and one button.
-
-## UI-36 Channel and category menus
-
-![UI-36](design/36A-channel-menu.png)
-
-- Right click on a channel: a heading ("CHANNEL #games"), then Mark as Read
-  (grey when there is nothing to read), Mute Channel, Notification Settings
-  and Copy Link.
-- Mute Channel opens the lengths beside the menu: 15 minutes, 1, 3, 8 and 24
-  hours, and Until I turn it back on. While muted the entry is Unmute Channel
-  with the end of a timed mute under it.
-- Notification Settings opens four radio entries: Use Server Default (with the
-  level that gives), All messages, Only @mentions, Nothing.
-- A voice channel's menu holds only Mark as Read, while its row shows a
-  mention.
-- A muted channel's row is dimmed and shows no plain unread; a mention still
-  brightens it.
-- Click on a category to fold it (its arrow turns right). Folded, it still
-  shows the open channel, channels with mentions, unread channels that are not
-  muted, and rooms with people in them. Folds are kept per server and survive
-  a restart; the next and previous channel keys pass over a folded category.
-- Right click on a category: Mark Category as Read, Expand or Collapse
-  Category, Collapse All Categories.
-
-## UI-37 Notifications settings: sounds
-
-![UI-37](design/37B-notifications-tiles.png)
-
-- Two sections: ALERTS (one On | Off row each: Desktop notifications, Flash
-  taskbar, Suppress @everyone and @here, Unread badge) and SOUNDS. Wayland has
-  no Flash taskbar row: a window cannot ask for attention there.
-- SOUNDS: the App sounds volume slider with its percentage, Sound style as a
-  Modern | Classic segmented control, then "Play a sound for" with the tiles,
-  three to a row: Messages, Mentions, Join and leave, Mute and deafen,
-  Connection.
-- A tile is an icon, a name, a play arrow and a check. On: accent border,
-  icon and check. Off: grey, no check. A click on the tile turns the sound on
-  or off; the arrow plays it either way and turns into a stop square while it
-  plays.
-- ALERTS starts with Notification level (All messages | Only @mentions |
-  Nothing) and "Level for <server>", a menu for the server on screen: Follow
-  global setting, or Use server default (its level) while the admin's default
-  counts, then the three levels.
-- CHANNELS, for the server on screen: Muted channels, one line each with the
-  end of a timed mute and Unmute; Channel notification overrides, one line
-  each with the level and Reset. A channel that is gone stays listed by its
-  number.
