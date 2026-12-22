@@ -63,6 +63,18 @@ impl DirectDock {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, text));
         self.composer.set_value("", window, cx);
+        self.own_typing.put("");
+    }
+
+    /// Tells the others the viewer types in the DM, when a change of the
+    /// composer's text is theirs.
+    pub(super) fn tell_typing(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.value(cx);
+        if self.own_typing.typed(&text)
+            && let Some(open) = &self.popup
+        {
+            self.chat.typing(open.session, open.channel, cx);
+        }
     }
 
     fn show_popup(
@@ -141,7 +153,8 @@ impl DirectDock {
         let drafts = self.models.read(cx).drafts.clone();
         let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
         if !draft.is_empty() {
-            self.composer.set_value(draft, window, cx);
+            self.composer.insert(&draft, window, cx);
+            self.own_typing.put(&draft);
         }
         self.composer.focus(window, cx);
     }
@@ -161,6 +174,8 @@ impl DirectDock {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
+            // Jumps open in the main pane.
+            MessageListEvent::Jumped { .. } => {}
         }
     }
 
@@ -209,6 +224,7 @@ impl DirectDock {
         }
         if self.chat.send_message(session, channel, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
+            self.own_typing.put("");
         }
     }
 
