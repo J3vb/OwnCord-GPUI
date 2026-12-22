@@ -43,6 +43,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   connect, Sign in (accent), the register and account-recovery links.
 - Picking a row fills the form. Removing a server confirms first and never
   touches the account on the server.
+- A remembered account signs in with its running session, without its password
+  or a two-factor code, until the server ends that session.
 - Add server opens a dialog for a name and an address, as the current client
   does. A server is also saved when a sign-in to it reaches a session.
 
@@ -52,9 +54,15 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 
 - Replaces the form in the same place. One monospace field for a 6-digit code
   or an 11-character recovery code (`000000 or XXXXX-XXXXX`).
-- A 6-digit code submits by itself after the sixth digit; a recovery code
+- A 6-digit code submits by itself 0.4 s after the last digit, as a recovery
+  code typed without its dash can start with six digits; a recovery code
   submits with Enter or Verify. Back to sign in returns to the form.
-- After a recovery code is used, the remaining count shows as today.
+- A wrong code keeps the step. When the server dropped the sign-in the code
+  belongs to (too late, or too many wrong codes), the form comes back and says
+  so.
+- After a recovery code is used, a toast says how many are left, until it is
+  closed. Another says when a password that was to be remembered could not be
+  saved.
 
 ## UI-03 Certificate prompts
 

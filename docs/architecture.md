@@ -792,10 +792,10 @@ reach participants whatever they focus.
 - Profiles are a list of `ServerProfile { key, display, last_user,
   last_known_epoch, order }`.
 - Several `ServerSession`s are live at once, one per signed-in server, and one
-  is shown (O-02, revised 2026-12-22; it holds only while B3 does). Switching
-  servers signs nobody out. Servers that are not shown keep only channel tree,
-  read state, unread counters and voice roster; no message bodies. One voice
-  call at a time, whatever the server.
+  is shown (O-02, revised 2026-12-22, D-244; it holds only while B3 does).
+  Switching servers signs nobody out. Servers that are not shown keep only
+  channel tree, members, read state, unread counters and voice roster; no
+  message bodies. One voice call at a time, whatever the server.
 - Per (server, account): secrets, caches, outbox, settings overrides. Per
   server: TLS pins. Per peer: identity pins.
 

@@ -1510,6 +1510,31 @@ impl ClientHandle {
             .command(SessionCommand::NetworkUp)?)
     }
 
+    /// The user answered the certificate question of `session`
+    /// ([`ConnectionState::Paused`]): it dials again. A certificate that is
+    /// still not pinned pauses it again.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn resume_after_certificate(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ResumeAfterCert)?)
+    }
+
+    /// Marks every channel of `session`'s server as read; DMs keep their
+    /// counters. The server hears it a few channels a second.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_server_read(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::MarkServerRead)?)
+    }
+
     /// Opens (or creates) the 1:1 DM with `user` in `session`. Answers once
     /// the session's DM list holds it (a `DmsChanged` delta went out first).
     ///

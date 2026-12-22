@@ -7,9 +7,11 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{App, Hsla, SharedString};
+use owncord_client::platform::deep_link::LinkHost;
+use owncord_client::platform::server_key_for;
 use owncord_client::types::{ChannelId, RoleId, UserId};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Resolve, Text, TimestampStyle};
+use owncord_ui::{Key, NoResolve, Resolve, Text, TimestampStyle};
 use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
 
 /// What message bodies look up, indexed once per change of the names in
@@ -28,6 +30,8 @@ pub(crate) struct NameIndex {
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
+    /// The keys of the servers signed in to.
+    servers: HashSet<Arc<str>>,
 }
 
 impl NameIndex {
@@ -47,6 +51,9 @@ impl NameIndex {
         }
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
+        }
+        for key in signed_in(m, cx) {
+            key.hash(&mut h);
         }
         h.finish()
     }
@@ -90,6 +97,7 @@ impl NameIndex {
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
             me,
+            servers: signed_in(m, cx).cloned().collect(),
             ..Self::default()
         };
         for member in members.members() {
@@ -125,6 +133,12 @@ impl NameIndex {
         }
         index
     }
+}
+
+/// The keys of the servers with a live session.
+fn signed_in<'a>(m: &ViewModels, cx: &'a App) -> impl Iterator<Item = &'a Arc<str>> + use<'a> {
+    let servers = m.servers.read(cx).entries().iter();
+    servers.filter(|e| e.session.is_some()).map(|e| &e.key)
 }
 
 fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
@@ -192,6 +206,14 @@ impl Resolve for ChatResolve<'_> {
 
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
         timestamp_text(unix, style, self.tz, self.times, self.now)
+    }
+
+    fn invite(&self, host: Option<&LinkHost>) -> SharedString {
+        let key = host.and_then(server_key_for);
+        if key.is_some_and(|k| self.index.servers.contains(k.as_str())) {
+            return Text::new(Key::InviteAlreadyIn).resolve();
+        }
+        NoResolve.invite(host)
     }
 }
 

@@ -85,6 +85,13 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
     fn send_reply(
         &self,
         session: SessionId,

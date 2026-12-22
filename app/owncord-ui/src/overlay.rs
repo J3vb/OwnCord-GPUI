@@ -41,6 +41,7 @@ struct Overlay {
 pub struct OverlayHost {
     stack: Vec<Overlay>,
     focus: FocusHandle,
+    held: bool,
 }
 
 impl std::fmt::Debug for OverlayHost {
@@ -57,6 +58,7 @@ impl OverlayHost {
         Self {
             stack: Vec::new(),
             focus: cx.focus_handle(),
+            held: false,
         }
     }
 
@@ -78,6 +80,12 @@ impl OverlayHost {
         self.stack.push(Overlay { view, on_dismiss });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// While held, Escape and a scrim click leave the overlays open: a step
+    /// that cannot be taken back runs in the top one.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// Closes the top overlay without calling its dismiss handler.
@@ -109,7 +117,7 @@ impl OverlayHost {
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dismissable = self.stack.last().is_some_and(|o| o.on_dismiss.is_some());
-        if !dismissable {
+        if !dismissable || self.held {
             return;
         }
         if let Some(Overlay {

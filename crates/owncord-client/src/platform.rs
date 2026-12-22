@@ -126,6 +126,13 @@ pub fn server_key_for(host: &LinkHost) -> Option<ServerKey> {
         .map(|a| a.key().clone())
 }
 
+/// The server key of an address as typed, when it is a valid one.
+pub fn server_key_of(address: &str) -> Option<ServerKey> {
+    ServerAddr::parse(address.trim(), AddrPolicy::default())
+        .ok()
+        .map(|a| a.key().clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

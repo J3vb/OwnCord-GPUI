@@ -9,6 +9,7 @@
 //! gets its [`SignedIn`] back and may try again (the UI shows "Signing
 //! out").
 
+use std::cmp::Ordering;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,17 +18,22 @@ use owncord_core::Warm;
 use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
-use owncord_proto::payloads::HealthReply;
-use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_proto::payloads::{HealthReply, ServerInfo};
+use owncord_proto::{ChannelId, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId};
+use owncord_text::username_input::{UsernameError, check_new_username};
+use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
-    AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
-    TransportError, TransportOptions, typed_address,
+    AddrError, AddrPolicy, PendingCert, PinError, PinStore, Refusal, ServerAddr, ServerKey,
+    Transport, TransportError, TransportOptions, typed_address,
 };
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
-use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
+use crate::signin::{
+    KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge,
+    check_kept_session, recover, register, sign_in,
+};
 use crate::unsent::SavedDraft;
 use crate::warm::WarmFiles;
 
@@ -45,12 +51,75 @@ pub enum FlowError {
     /// The request failed or the server refused it.
     #[error(transparent)]
     Transport(TransportError),
+    /// The server refused a sign-in step and said why.
+    #[error("{error}")]
+    Refused {
+        /// The refusal.
+        error: TransportError,
+        /// What the server said, ready to show.
+        said: Box<RefusalText>,
+    },
+    /// A registration or recovery was sent but its answer never arrived:
+    /// the server may have carried it out.
+    #[error("no answer to a request that may have been carried out: {0}")]
+    Unconfirmed(TransportError),
+    /// The username of a new account breaks a rule; nothing was sent.
+    #[error(transparent)]
+    Username(#[from] UsernameError),
     /// Pinning the confirmed certificate failed.
     #[error(transparent)]
     Pin(#[from] PinError),
     /// The client refused the session.
     #[error(transparent)]
     Client(#[from] ClientError),
+}
+
+/// Most characters of a refusal shown, as in the current client.
+const MAX_REFUSAL_CHARS: usize = 200;
+
+/// What a server said when it refused a sign-in step, sanitised for display
+/// as plain text on one line. `Debug` gives sizes only (LOG-3).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RefusalText {
+    /// The refusal; `None` when the server sent no text.
+    pub message: Option<String>,
+    /// With a ban: where the owner takes appeals.
+    pub appeal_contact: Option<String>,
+    /// How long the server asks to wait before the next try.
+    pub retry_after: Option<Duration>,
+}
+
+impl std::fmt::Debug for RefusalText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefusalText")
+            .field("message_len", &self.message.as_ref().map(String::len))
+            .field(
+                "appeal_contact_len",
+                &self.appeal_contact.as_ref().map(String::len),
+            )
+            .field("retry_after", &self.retry_after)
+            .finish()
+    }
+}
+
+impl From<Refusal> for RefusalText {
+    fn from(r: Refusal) -> Self {
+        let shown = |text: &str, max_chars| {
+            let limits = PlainTextLimits {
+                max_chars,
+                ..PlainTextLimits::NOTICE
+            };
+            let text = sanitize_plain(text.trim(), limits);
+            (!owncord_text::is_blank(&text)).then(|| text.into_owned())
+        };
+        Self {
+            message: shown(&r.message, MAX_REFUSAL_CHARS),
+            appeal_contact: r
+                .appeal_contact
+                .and_then(|c| shown(&c, PlainTextLimits::NOTICE.max_chars)),
+            retry_after: r.retry_after,
+        }
+    }
 }
 
 /// A saved server's health line (UI-01): `GET /api/v1/health`.
@@ -69,6 +138,10 @@ pub enum ServerHealth {
     Unreachable,
     /// Its certificate is not pinned yet (or changed): nothing was asked.
     Untrusted,
+    /// It is up and speaks a newer protocol than this client.
+    NeedsAppUpdate,
+    /// It is up and speaks an older protocol than this client.
+    NeedsServerUpdate,
 }
 
 /// What the sign-in screen tells the user about a [`FlowError`].
@@ -83,6 +156,25 @@ pub enum FailureKind {
     InvalidCredentials,
     /// The server asked us to slow down.
     RateLimited,
+    /// The server has no room for another password check now: the same
+    /// request can be sent again after a short wait.
+    Busy,
+    /// The server does not let this account or person in (banned, waiting
+    /// for approval, registration closed): [`FlowError::said`] has its words.
+    Refused,
+    /// The server took a field as invalid, such as a weak password.
+    InvalidInput,
+    /// The invite is not valid, or the username is taken (one answer for
+    /// both, by design).
+    RegistrationRejected,
+    /// The server accepts no new accounts for now.
+    RegistrationPaused,
+    /// The recovery worked but no session started: sign in with the new
+    /// password. The recovery secret is spent.
+    RecoveredSignInRequired,
+    /// The answer to a registration or recovery was lost; it may have
+    /// worked. Signing in tells.
+    Unconfirmed,
     /// No connection to the server.
     Unreachable,
     /// The server failed the request.
@@ -93,6 +185,8 @@ pub enum FailureKind {
     Session,
     /// The saved password is no longer in the keychain.
     SavedPasswordGone,
+    /// The session to come back to is over and no password is saved.
+    SignInAgain,
     /// The keychain did not answer (locked, or no Secret Service).
     Keychain,
 }
@@ -114,17 +208,38 @@ impl FlowError {
         match self {
             Self::Address(_) => FailureKind::Address,
             Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
-            Self::Transport(t) => transport_kind(t),
+            Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
+            Self::Unconfirmed(_) => FailureKind::Unconfirmed,
+            Self::Username(_) => FailureKind::InvalidInput,
             Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
             Self::Client(_) => FailureKind::Session,
+        }
+    }
+
+    /// What the server said, when it refused a sign-in step with words. Kinds
+    /// with a text of their own (a wrong password, a rate limit) have words
+    /// too: show these for a refusal only the server can explain.
+    pub fn said(&self) -> Option<&RefusalText> {
+        match self {
+            Self::Refused { said, .. } => Some(said),
+            _ => None,
+        }
+    }
+
+    /// The failure of a call that changes the account: a lost answer is not
+    /// "no connection", as the server may have carried the call out.
+    fn of_change(e: SignInError) -> Self {
+        if e.error.may_have_been_carried_out() {
+            Self::Unconfirmed(e.error)
+        } else {
+            e.into()
         }
     }
 }
 
 fn transport_kind(e: &TransportError) -> FailureKind {
     match e {
-        TransportError::Http { status: 401, .. } => FailureKind::InvalidCredentials,
-        TransportError::Http { status: 429, .. } => FailureKind::RateLimited,
+        TransportError::Http { status, api_code } => http_kind(*status, *api_code),
         TransportError::Address(_) => FailureKind::Address,
         TransportError::PinRejected(_) => FailureKind::Certificate,
         TransportError::Dns
@@ -135,6 +250,20 @@ fn transport_kind(e: &TransportError) -> FailureKind {
         | TransportError::Io(_)
         | TransportError::Closed
         | TransportError::WebPage => FailureKind::Unreachable,
+        _ => FailureKind::Server,
+    }
+}
+
+fn http_kind(status: u16, code: Option<RestErrorCode>) -> FailureKind {
+    match (status, code) {
+        (_, Some(RestErrorCode::RecoveredSignInRequired)) => FailureKind::RecoveredSignInRequired,
+        (400, Some(RestErrorCode::InvalidCredentials)) => FailureKind::RegistrationRejected,
+        (400, _) => FailureKind::InvalidInput,
+        (401, _) => FailureKind::InvalidCredentials,
+        (403, Some(RestErrorCode::RegistrationPaused)) => FailureKind::RegistrationPaused,
+        (403, _) => FailureKind::Refused,
+        (429, Some(RestErrorCode::AuthBusy)) => FailureKind::Busy,
+        (429, _) => FailureKind::RateLimited,
         _ => FailureKind::Server,
     }
 }
@@ -150,8 +279,15 @@ impl From<TransportError> for FlowError {
 
 impl From<SignInError> for FlowError {
     fn from(e: SignInError) -> Self {
-        match e {
-            SignInError::Transport(t) => t.into(),
+        let said = RefusalText::from(*e.refusal);
+        match e.error {
+            error @ TransportError::Http { .. } if said != RefusalText::default() => {
+                Self::Refused {
+                    error,
+                    said: Box::new(said),
+                }
+            }
+            error => error.into(),
         }
     }
 }
@@ -180,6 +316,10 @@ impl Target {
     /// The server's key (TLS-3).
     pub fn key(&self) -> &ServerKey {
         self.transport.addr().key()
+    }
+
+    fn api(&self) -> Arc<dyn SignInApi> {
+        Arc::clone(&self.transport) as _
     }
 
     /// The address to keep: as typed, without the rest of a pasted link.
@@ -367,6 +507,30 @@ impl SignInFlow {
         }
     }
 
+    /// The session kept in the keychain for `user` at `target`, when the
+    /// server still accepts it: signing in again needs no password and no
+    /// code, and the server lists no new device. A token the server ended is
+    /// removed; `None` then, and when none was kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::password`], when the server did not say whether the
+    /// session still runs. The token stays.
+    pub async fn kept_session(
+        &self,
+        target: &Target,
+        user: UserId,
+    ) -> Result<Option<SignedIn>, FlowError> {
+        let Some(keychain) = &self.keychain else {
+            return Ok(None);
+        };
+        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, target.key().as_str())
+        else {
+            return Ok(None);
+        };
+        kept_session(keychain, &account, &*target.api(), user).await
+    }
+
     /// Remembers `password` for `user` at the server `key` (read back
     /// before it counts). Call only after `connect` returned `Ok` for that
     /// profile (section 3.5). Without a keychain nothing is saved.
@@ -399,13 +563,14 @@ impl SignInFlow {
     }
 
     /// Asks the server at `address` how it is, timing the answer. No token
-    /// is sent; an unpinned certificate is not offered for trust here.
-    pub async fn health(&self, address: &str) -> ServerHealth {
+    /// is sent; an unpinned certificate is not offered for trust here. With
+    /// what the server says about itself, when it answered that too.
+    pub async fn health(&self, address: &str) -> (ServerHealth, Option<ServerInfo>) {
         let Ok(target) = self.target(address) else {
-            return ServerHealth::Unreachable;
+            return (ServerHealth::Unreachable, None);
         };
         let started = std::time::Instant::now();
-        match target
+        let health = match target
             .transport
             .get("/api/v1/health", None, Some(4096))
             .await
@@ -415,16 +580,24 @@ impl SignInFlow {
                 .and_then(|text| decode_json::<HealthReply>("health", text).ok())
             {
                 None => ServerHealth::Unreachable,
-                Some(reply) if reply.status == "ok" => ServerHealth::Up {
-                    online: reply.online_users,
-                    latency: started.elapsed(),
-                },
+                Some(reply) if reply.status == "ok" => {
+                    let latency = started.elapsed();
+                    // Advisory: the refusal at the WebSocket is what counts.
+                    let info = self.server_info(&target).await.ok();
+                    let epoch = info.as_ref().and_then(|i| i.protocol_epoch);
+                    let up = ServerHealth::Up {
+                        online: reply.online_users,
+                        latency,
+                    };
+                    return (needs_update(epoch).unwrap_or(up), info);
+                }
                 Some(_) => ServerHealth::Degraded,
             },
             Err(TransportError::Http { status: 503, .. }) => ServerHealth::Degraded,
             Err(TransportError::PinRejected(_)) => ServerHealth::Untrusted,
             Err(_) => ServerHealth::Unreachable,
-        }
+        };
+        (health, None)
     }
 
     /// Parses `address` and builds its transport.
@@ -454,8 +627,66 @@ impl SignInFlow {
         username: String,
         password: SecretString,
     ) -> Result<SignInStep, FlowError> {
-        let api = Arc::clone(&target.transport) as Arc<dyn crate::signin::SignInApi>;
-        Ok(sign_in(api, username, password).await?)
+        Ok(sign_in(target.api(), username, password).await?)
+    }
+
+    /// Creates an account at `target`, once its username passes
+    /// [`check_new_username`].
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Username`] before anything is sent, otherwise as
+    /// [`SignInFlow::password`], and [`FlowError::Unconfirmed`] when the
+    /// answer was lost.
+    pub async fn register(
+        &self,
+        target: &Target,
+        mut registration: Registration,
+    ) -> Result<RegisterStep, FlowError> {
+        registration.username = check_new_username(&registration.username)?;
+        register(target.api(), registration)
+            .await
+            .map_err(FlowError::of_change)
+    }
+
+    /// Recovers an account at `target` with a recovery kit secret or an
+    /// owner-issued credential, giving it `new_password`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::register`].
+    pub async fn recover(
+        &self,
+        target: &Target,
+        username: String,
+        secret: SecretString,
+        new_password: SecretString,
+    ) -> Result<SignedIn, FlowError> {
+        recover(target.api(), username, secret, new_password)
+            .await
+            .map_err(FlowError::of_change)
+    }
+
+    /// What `target` says about itself before sign-in, its name sanitised.
+    /// No token is sent.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Certificate`] when the certificate is not trusted yet
+    /// (nothing was asked), otherwise the transport failure.
+    pub async fn server_info(&self, target: &Target) -> Result<ServerInfo, FlowError> {
+        let mut info = target.transport.server_info().await?;
+        info.name = sanitize_plain(info.name.trim(), PlainTextLimits::NAME).into_owned();
+        Ok(info)
+    }
+
+    /// The icon of `target`. No token is sent.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::server_info`].
+    pub async fn server_icon(&self, target: &Target) -> Result<Vec<u8>, FlowError> {
+        Ok(target.transport.server_icon().await?)
     }
 
     /// The TOTP step. A refused code keeps the challenge for another try.
@@ -557,6 +788,8 @@ impl SignInFlow {
             }
             _ => None,
         };
+        let kept = signed.kept;
+        let account = account.filter(|_| !kept);
         let token = signed.token.clone();
         match connect_then_remember(client, self.keychain.as_ref(), params, account, token).await {
             Ok((session, token_saved)) => Ok(Connected {
@@ -564,7 +797,7 @@ impl SignInFlow {
                 server: key,
                 user,
                 user_name,
-                token_saved,
+                token_saved: token_saved || kept,
                 last_channel,
                 drafts: client.drafts(session),
             }),
@@ -581,6 +814,39 @@ pub fn profile_key(server: &str, user: Option<UserId>) -> String {
     match user {
         Some(u) => format!("{server}#{}", u.get()),
         None => server.to_owned(),
+    }
+}
+
+/// [`SignInFlow::kept_session`] over the entry `account` of `keychain`.
+async fn kept_session(
+    keychain: &Keychain,
+    account: &KeychainAccount,
+    api: &dyn SignInApi,
+    user: UserId,
+) -> Result<Option<SignedIn>, FlowError> {
+    let token = match keychain.get(account).await {
+        Ok(Some(token)) => token,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            tracing::warn!(error = %e, "the kept session could not be read");
+            return Ok(None);
+        }
+    };
+    match check_kept_session(api, token.clone(), user).await? {
+        KeptSession::Live(signed) => Ok(Some(signed)),
+        KeptSession::Refused => Ok(None),
+        KeptSession::Ended => {
+            // Another window may have signed in and saved its token by now.
+            let now = keychain.get(account).await;
+            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
+            if !matches!(now, Ok(Some(t)) if same(&t)) {
+                return Ok(None);
+            }
+            if let Err(e) = keychain.delete(account).await {
+                tracing::warn!(error = %e, "an ended session's token was not removed");
+            }
+            Ok(None)
+        }
     }
 }
 
@@ -611,6 +877,16 @@ pub async fn connect_then_remember(
     Ok((session, saved))
 }
 
+/// Which side is too old, from the epoch the server says it speaks. Servers
+/// that do not say it pass.
+fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
+    match server?.cmp(&PROTOCOL_EPOCH) {
+        Ordering::Greater => Some(ServerHealth::NeedsAppUpdate),
+        Ordering::Less => Some(ServerHealth::NeedsServerUpdate),
+        Ordering::Equal => None,
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -618,9 +894,19 @@ pub async fn connect_then_remember(
 )]
 mod tests {
     use owncord_platform::KeyringBackend;
-    use secrecy::ExposeSecret as _;
 
     use super::*;
+    use crate::test_support::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
+
+    #[test]
+    fn a_saved_server_says_which_side_is_too_old() {
+        assert_eq!(needs_update(None), None);
+        assert_eq!(needs_update(Some(PROTOCOL_EPOCH)), None);
+        let older = needs_update(Some(PROTOCOL_EPOCH - 1));
+        assert_eq!(older, Some(ServerHealth::NeedsServerUpdate));
+        let newer = needs_update(Some(PROTOCOL_EPOCH + 1));
+        assert_eq!(newer, Some(ServerHealth::NeedsAppUpdate));
+    }
 
     #[tokio::test]
     async fn a_remembered_password_reads_back_until_dropped() {
@@ -658,6 +944,36 @@ mod tests {
             ),
             "no keychain is not the same as no entry"
         );
+    }
+
+    /// A kept token signs in while the server accepts it. One the server
+    /// ended, or another account's, is removed; that of an account that may
+    /// not sign in now stays, and the sign-in says why.
+    #[tokio::test]
+    async fn a_kept_session_lasts_until_the_server_ends_it() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let other = UserId::new(8).unwrap();
+        let check = async |user: UserId, token: Option<&str>| {
+            let account = KeychainAccount::new(AccountKind::Token, user, "s:443").unwrap();
+            if let Some(token) = token {
+                keychain.set(&account, token.into()).await.unwrap();
+            }
+            let found = kept_session(&keychain, &account, &FakeSignIn::default(), user).await;
+            (found, keychain.get(&account).await.unwrap().is_some())
+        };
+        let (found, stays) = check(FAKE_USER, None).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
+        let (found, stays) = check(FAKE_USER, Some(FAKE_TOKEN)).await;
+        let signed = found.unwrap().unwrap();
+        assert_eq!(signed.token.expose_secret(), FAKE_TOKEN);
+        assert_eq!(signed.user.unwrap().id, FAKE_USER);
+        assert!(signed.kept && stays);
+        let (found, stays) = check(FAKE_USER, Some(SUSPENDED_TOKEN)).await;
+        assert!(matches!(found, Ok(None)) && stays, "{found:?}");
+        let (found, stays) = check(FAKE_USER, Some("ended")).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
+        let (found, stays) = check(other, Some(FAKE_TOKEN)).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
     }
 
     /// A server removed after a restart: its stored sign-ins end there too,
@@ -736,6 +1052,29 @@ mod tests {
         assert_eq!(http(401).kind(), FailureKind::InvalidCredentials);
         assert_eq!(http(429).kind(), FailureKind::RateLimited);
         assert_eq!(http(500).kind(), FailureKind::Server);
+        let coded = |status, code| http_kind(status, Some(code));
+        use RestErrorCode as C;
+        for (status, code, kind) in [
+            (
+                400,
+                C::InvalidCredentials,
+                FailureKind::RegistrationRejected,
+            ),
+            (400, C::InvalidInput, FailureKind::InvalidInput),
+            (401, C::Unauthorized, FailureKind::InvalidCredentials),
+            (403, C::RegistrationPaused, FailureKind::RegistrationPaused),
+            (403, C::Forbidden, FailureKind::Refused),
+            (429, C::AuthBusy, FailureKind::Busy),
+            (429, C::RateLimited, FailureKind::RateLimited),
+            (
+                500,
+                C::RecoveredSignInRequired,
+                FailureKind::RecoveredSignInRequired,
+            ),
+            (500, C::InternalError, FailureKind::Server),
+        ] {
+            assert_eq!(coded(status, code), kind, "{status} {code:?}");
+        }
         assert_eq!(
             FlowError::from(TransportError::Connect).kind(),
             FailureKind::Unreachable
@@ -748,6 +1087,89 @@ mod tests {
             FlowError::from(ClientError::ProfileLive).kind(),
             FailureKind::Session
         );
+    }
+
+    fn refused(status: u16, message: &str, appeal: Option<&str>) -> FlowError {
+        FlowError::from(SignInError {
+            error: TransportError::Http {
+                status,
+                api_code: None,
+            },
+            refusal: Box::new(Refusal {
+                message: message.to_owned(),
+                appeal_contact: appeal.map(str::to_owned),
+                retry_after: None,
+            }),
+        })
+    }
+
+    #[test]
+    fn a_refusal_shows_the_servers_words_on_one_clean_line() {
+        let e = refused(
+            403,
+            " your account\nhas been \u{202E}suspended ",
+            Some("mail mods@example.org"),
+        );
+        assert_eq!(e.kind(), FailureKind::Refused);
+        let said = e.said().unwrap();
+        assert_eq!(
+            said.message.as_deref(),
+            Some("your account has been suspended")
+        );
+        assert_eq!(
+            said.appeal_contact.as_deref(),
+            Some("mail mods@example.org")
+        );
+        assert!(!format!("{e:?} {e}").contains("suspended"), "LOG-3");
+
+        let long = refused(400, &"x".repeat(5000), Some(" \u{200B}"));
+        let said = long.said().unwrap();
+        assert_eq!(
+            said.message.as_ref().unwrap().chars().count(),
+            MAX_REFUSAL_CHARS
+        );
+        assert_eq!(said.appeal_contact, None, "blank text is no text");
+        assert!(refused(403, "", None).said().is_none());
+    }
+
+    /// Edge case: the connection drops after a registration or recovery was
+    /// sent. That is not "no connection": the account may exist, or the
+    /// recovery secret may be spent.
+    #[test]
+    fn a_lost_answer_to_a_change_is_unconfirmed() {
+        let lost = |e: TransportError| FlowError::of_change(e.into()).kind();
+        assert_eq!(
+            lost(TransportError::Timeout(owncord_transport::Phase::Request)),
+            FailureKind::Unconfirmed
+        );
+        assert_eq!(
+            lost(TransportError::Io(std::io::ErrorKind::ConnectionReset)),
+            FailureKind::Unconfirmed
+        );
+        assert_eq!(lost(TransportError::Connect), FailureKind::Unreachable);
+        assert_eq!(
+            lost(TransportError::Http {
+                status: 401,
+                api_code: None
+            }),
+            FailureKind::InvalidCredentials
+        );
+    }
+
+    /// A name that breaks a rule never reaches the server.
+    #[tokio::test]
+    #[allow(clippy::disallowed_methods, reason = "G-070")]
+    async fn a_new_username_is_checked_before_anything_is_sent() {
+        let flow = SignInFlow::in_memory();
+        let target = flow.target("127.0.0.1:1").unwrap();
+        let registration = Registration {
+            username: "everyone".to_owned(),
+            password: SecretString::from("password"),
+            invite: None,
+        };
+        let e = flow.register(&target, registration).await.unwrap_err();
+        assert!(matches!(e, FlowError::Username(UsernameError::Reserved)));
+        assert_eq!(e.kind(), FailureKind::InvalidInput);
     }
 
     #[test]

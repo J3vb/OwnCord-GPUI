@@ -13,11 +13,12 @@ use owncord_ui::components::{
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
 
+use super::server_menu::server_items;
 use super::shell::ServerShell;
 
 fn glyph(kind: ChannelKind) -> ChannelGlyph {
@@ -43,6 +44,10 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let activity = m.activity.read(cx);
     let session = tree.session();
     let open = shell.open_channel();
+    let members = m.members.read(cx);
+    // Unknown until the member list came.
+    let online = (members.session() == session && !members.members().is_empty())
+        .then(|| online_count(members.groups()));
     let me = cx.entity().downgrade();
     let server_key = session.and_then(|s| m.server_key(s, cx));
     let call = m.voice.read(cx).place();
@@ -137,6 +142,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         }
     }
 
+    let header = session.map(|s| server_header(shell, s, server, online, cx));
     div()
         .debug_selector(|| "sidebar".into())
         .w(t.layout.sidebar_width)
@@ -150,19 +156,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .overflow_hidden()
         .child(
             div()
+                .debug_selector(|| "server-menu".into())
                 .h(t.layout.header_height)
                 .flex_none()
-                .px(t.space.s4)
-                .flex()
-                .items_center()
-                .justify_between()
                 .border_b_1()
                 .border_color(c.border)
-                .font_weight(FontWeight::BOLD)
-                .text_size(t.text.lg)
-                .text_color(c.header_primary)
-                .child(div().truncate().child(server))
-                .child(icon(IconName::ChevronDown).size(px(16.))),
+                .children(header),
         )
         .child(
             div()
@@ -176,6 +175,78 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
         .child(shell.voice_panel.clone())
+}
+
+/// How many members are not offline.
+fn online_count(groups: &[MemberGroup]) -> usize {
+    let present = groups.iter().filter(|g| g.kind != GroupKind::Offline);
+    present.map(|g| g.entries.len()).sum()
+}
+
+/// The server's name over the channels, with how many are online: the
+/// button of the server menu (UI-48).
+fn server_header(
+    shell: &ServerShell,
+    session: SessionId,
+    server: SharedString,
+    online: Option<usize>,
+    cx: &Context<ServerShell>,
+) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let models = shell.models.clone();
+    let me = cx.entity().downgrade();
+    let content = div()
+        .w_full()
+        .px(t.space.s2)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(t.space.s2)
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(t.text.lg)
+                        .line_height(px(20.))
+                        .text_color(c.header_primary)
+                        .child(server),
+                )
+                .children(online.map(|n| {
+                    div()
+                        .debug_selector(|| "server-online".into())
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(t.text.xs)
+                        .line_height(px(14.))
+                        .text_color(c.text_muted)
+                        .child(
+                            Text::new(Key::ServerOnline)
+                                .arg("count", n.to_string())
+                                .resolve(),
+                        )
+                })),
+        )
+        .child(
+            icon(IconName::ChevronDown)
+                .size(px(16.))
+                .flex_none()
+                .text_color(c.header_primary),
+        );
+    // The line under it takes the last pixel.
+    Button::filled_by(
+        "server-menu",
+        t.layout.header_height - px(1.),
+        t.radius.lg,
+        content,
+    )
+    .with_menu_from(move |cx| server_items(&models, &me, session, cx))
 }
 
 /// A group's header: a click folds it, a right click opens its menu. The

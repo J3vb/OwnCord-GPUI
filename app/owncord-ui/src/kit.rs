@@ -80,6 +80,12 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         AtSign,
         Megaphone,
+        Ban,
+        MonitorSmartphone,
+        ServerCog,
+        Plus,
+        Link,
+        CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
@@ -828,6 +834,26 @@ impl Button {
             KitButton::new(id)
                 .icon(KitIcon::new(icon))
                 .tooltip(label.resolve()),
+            ButtonKind::Ghost,
+        )
+    }
+
+    /// A quiet button as wide as its parent and `height` high, its top
+    /// corners rounded by `top`, that shows `content` (the server's name over
+    /// the channels).
+    pub fn filled_by(
+        id: impl Into<ElementId>,
+        height: gpui::Pixels,
+        top: gpui::Pixels,
+        content: impl IntoElement,
+    ) -> Self {
+        Self::styled(
+            KitButton::new(id)
+                .w_full()
+                .h(height)
+                .rounded(gpui::px(0.))
+                .rounded_t(top)
+                .child(gpui::div().w_full().child(content)),
             ButtonKind::Ghost,
         )
     }

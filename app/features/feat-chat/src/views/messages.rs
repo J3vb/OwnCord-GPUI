@@ -443,8 +443,11 @@ fn on_action(
                     .update(cx, |shell, cx| shell.select_channel(channel, cx)),
             );
         }
-        // Profiles and invites are screens of later lanes.
-        RichAction::User(_) | RichAction::Invite { .. } => {}
+        RichAction::Invite(invite) => {
+            ViewModels::open_invite(&ctx.models, invite, cx);
+        }
+        // Profiles are a screen of a later lane.
+        RichAction::User(_) => {}
     }
 }
 

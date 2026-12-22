@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WeakEntity, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::{
     APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
     SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
@@ -459,9 +460,14 @@ fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Atte
                 None => Attempt::NotYet,
             }
         }
-        // Registration invites pre-fill the registration screen once it
-        // exists (docs/parity.md); until then the window only comes forward.
-        DeepLink::Invite { .. } => Attempt::Done,
+        DeepLink::Invite { code, host } => {
+            let invite = InviteInput {
+                code: code.clone(),
+                host: host.clone(),
+            };
+            ViewModels::open_invite(models, invite, cx);
+            Attempt::Done
+        }
     }
 }
 

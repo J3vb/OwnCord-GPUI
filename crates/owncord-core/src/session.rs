@@ -526,6 +526,8 @@ pub enum SessionCommand {
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
+    /// The user marked the server as read: every channel, no DM.
+    MarkServerRead,
     /// Opens (or creates) the 1:1 DM with a user over REST, then reads the
     /// fresh DM list (a reopen sends the caller no frame). Answered with
     /// the DM once the list holds it.
@@ -668,6 +670,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Away(_) => "Away",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::MarkServerRead => "MarkServerRead",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",
             Self::GroupDm { .. } => "GroupDm",
@@ -3424,6 +3427,13 @@ impl Task {
                 query,
                 reply,
             } => self.load_threads(channel, query, reply),
+            SessionCommand::MarkServerRead => {
+                let d = self.domain.mark_channels_read();
+                self.emit(d);
+                if let Some(l) = live {
+                    self.send_marks(l);
+                }
+            }
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
@@ -3545,7 +3555,9 @@ impl Task {
     fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
         if panes.session_id.is_some_and(|s| s != self.id) {
             // Another server is on screen: this one keeps its subscriptions
-            // but nothing of it is being read.
+            // but nothing of it is being read, and it holds no messages
+            // (section 4.9).
+            self.domain.close_windows();
             let p = self.subs.panes();
             let read = ReadPanes {
                 reading: [None, None],

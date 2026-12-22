@@ -18,11 +18,11 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PendingCert, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
-use owncord_client::{DmError, PeerSound};
+use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -265,6 +265,24 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// The saved servers, as the sign-in screen lists them.
+    fn saved_servers(&self) -> Vec<SavedServer>;
+
+    /// Marks every channel of `session` as read; its DMs stay as they are.
+    fn mark_server_read(&self, session: SessionId, cx: &mut App);
+
+    /// Closes `session` and keeps everything saved, its sign-in included.
+    /// The shell returns to sign-in when the session's end arrives.
+    fn close_server(&self, session: SessionId, cx: &mut App);
+
+    /// Removes the server of `session` from this app after the user
+    /// confirmed; nothing on the server changes.
+    fn remove_server(&self, session: SessionId, cx: &mut App);
+
+    /// Trusts the changed certificate `pending` the user accepted, and lets
+    /// `session`, which waits for that answer, connect again.
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App);
 
     /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
     /// "Message" button in the Direct panel, UI-12). The answer is not

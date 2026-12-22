@@ -3,8 +3,9 @@
 //! client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `servers.*`).
 
 use gpui::{
-    App, Context, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::ProfileError;
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
@@ -32,7 +33,7 @@ fn title(key: Key, cx: &App) -> impl IntoElement + use<> {
         .child(Text::new(key).resolve())
 }
 
-fn label(key: Key, cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn label(key: Key, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     div()
         .mt(t.space.s3)
@@ -41,6 +42,68 @@ fn label(key: Key, cx: &App) -> impl IntoElement + use<> {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(Text::new(key).resolve().to_uppercase())
+}
+
+/// A dialog with a form longer than a small window may show: the title and
+/// the buttons stay, the fields between them scroll.
+pub(crate) fn frame(
+    heading: Key,
+    body: Vec<AnyElement>,
+    buttons: gpui::Div,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    card(cx)
+        .max_h(window.viewport_size().height - px(48.))
+        .flex()
+        .flex_col()
+        .child(title(heading, cx))
+        .child(
+            div()
+                .id("dialog-body")
+                // Room for a focused field's ring, which the scroll area
+                // would cut off.
+                .mx(px(-4.))
+                .px(px(4.))
+                .pb(px(4.))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(body),
+        )
+        .child(buttons)
+        .into_any_element()
+}
+
+/// The row of buttons under a dialog.
+pub(crate) fn footer(cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .flex_none()
+        .mt(t.space.s5)
+        .flex()
+        .justify_end()
+        .gap(t.space.s2)
+}
+
+/// The lines of an error under a dialog's fields.
+pub(crate) fn error_text(lines: Vec<SharedString>, cx: &App) -> Option<AnyElement> {
+    if lines.is_empty() {
+        return None;
+    }
+    let t = Theme::of(cx);
+    Some(
+        div()
+            .debug_selector(|| "dialog-error".into())
+            .mt(t.space.s3)
+            .flex()
+            .flex_col()
+            .gap(t.space.s1)
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_danger)
+            .children(lines)
+            .into_any_element(),
+    )
 }
 
 /// The text for a refused add.
