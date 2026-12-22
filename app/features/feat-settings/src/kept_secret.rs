@@ -40,7 +40,13 @@ impl Global for Shelf {}
 #[derive(Default)]
 pub struct KeptSecret {
     kept: VecDeque<Kept>,
+    /// Asked for and not answered yet.
+    coming: usize,
+    /// A closed or reopened window hides it again: others may look on.
+    shown: bool,
     copied: bool,
+    /// Quit was held back for what is kept now.
+    asked: bool,
 }
 
 impl KeptSecret {
@@ -48,7 +54,29 @@ impl KeptSecret {
     pub fn install(cx: &mut App) -> Entity<Self> {
         let shelf = cx.new(|_| Self::default());
         cx.set_global(Shelf(shelf.clone()));
+        let hide = shelf.downgrade();
+        cx.on_window_closed(move |cx, _| {
+            hide.update(cx, |s, _| s.shown = false).ok();
+        })
+        .detach();
         shelf
+    }
+
+    /// Whether to show the window in place of quitting, because a secret
+    /// would be lost. Only once for each: a second quit goes through.
+    pub fn holds_quit(cx: &mut App) -> bool {
+        let Some(Shelf(shelf)) = cx.try_global::<Shelf>() else {
+            return false;
+        };
+        shelf.clone().update(cx, |s, _| {
+            let waits = s.coming > 0 || !s.kept.is_empty();
+            waits && !std::mem::replace(&mut s.asked, true)
+        })
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        self.shown = true;
+        cx.notify();
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -62,21 +90,33 @@ impl KeptSecret {
 
     fn saved(&mut self, cx: &mut Context<Self>) {
         self.kept.pop_front();
+        self.shown = false;
         self.copied = false;
         cx.notify();
     }
 }
 
 /// Keeps `text` until the user saved it.
-pub(crate) fn keep(kind: SecretKind, whose: SharedString, text: SecretString, cx: &mut App) {
-    // The app installs it before any window opens.
+pub fn keep(kind: SecretKind, whose: SharedString, text: SecretString, cx: &mut App) {
     let Some(Shelf(shelf)) = cx.try_global::<Shelf>() else {
+        // The app installs it before any window opens.
         return;
     };
     shelf.clone().update(cx, |s, cx| {
         s.kept.push_back(Kept { kind, whose, text });
+        s.asked = false;
         cx.notify();
     });
+}
+
+/// `change` more secrets are asked for now, or fewer once answered.
+pub(crate) fn expect(change: isize, cx: &mut App) {
+    if let Some(Shelf(shelf)) = cx.try_global::<Shelf>() {
+        shelf.clone().update(cx, |s, _| {
+            s.coming = s.coming.saturating_add_signed(change);
+            s.asked &= change < 0;
+        });
+    }
 }
 
 /// A secret in a box, one line per line of `value`.
@@ -165,7 +205,10 @@ impl Render for KeptSecret {
                             .text_color(c.text_warning)
                             .child(Text::new(save).resolve()),
                     )
-                    .child(code_box("kept-secret-text", kept.text.expose_secret(), cx))
+                    .children(
+                        self.shown
+                            .then(|| code_box("kept-secret-text", kept.text.expose_secret(), cx)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -177,12 +220,22 @@ impl Render for KeptSecret {
                                 copy,
                                 Self::copy,
                             ))
-                            .child(button(
-                                "kept-secret-done",
-                                ButtonKind::Primary,
-                                Key::AccountSecurityDone,
-                                Self::saved,
-                            )),
+                            .children((!self.shown).then(|| {
+                                button(
+                                    "kept-secret-show",
+                                    ButtonKind::Secondary,
+                                    Key::AccountSecretShow,
+                                    Self::show,
+                                )
+                            }))
+                            .children((self.shown || self.copied).then(|| {
+                                button(
+                                    "kept-secret-done",
+                                    ButtonKind::Primary,
+                                    Key::AccountSecurityDone,
+                                    Self::saved,
+                                )
+                            })),
                     ),
             )
     }

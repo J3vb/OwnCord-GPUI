@@ -478,8 +478,9 @@ impl AccountApi for Account {
                 )
                 .await;
             if let Err(e) = answer {
-                let answered = matches!(e, TransportError::Http { .. });
-                // The answer can be lost while the server erases the account.
+                // The answer can be lost while the server erases the account,
+                // also behind a proxy that gives up first and says so (5xx).
+                let answered = matches!(e, TransportError::Http { status, .. } if status < 500);
                 if answered || !self.sign_in_gone().await {
                     return Err(refused(Route::Delete, &e));
                 }

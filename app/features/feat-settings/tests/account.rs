@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::{Fake, bounds, click, open_now, open_tab};
-use feat_settings::SettingsWindow;
 use feat_settings::account::Hold;
+use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use owncord_client::account::AccountError;
 use owncord_viewmodel::{SettingsTab, ViewModels};
@@ -321,7 +321,7 @@ fn kept_text(kept: &mut VisualTestContext) -> Option<String> {
 fn a_secret_outlives_its_window(cx: &mut TestAppContext) {
     for in_flight in [false, true] {
         let mut p = Page::open(cx, |_| {});
-        let mut kept = beside(cx, feat_settings::KeptSecret::install);
+        let mut kept = beside(cx, KeptSecret::install);
         if in_flight {
             p.fake.account.hold();
         }
@@ -346,9 +346,19 @@ fn a_secret_outlives_its_window(cx: &mut TestAppContext) {
         vcx.update(|window, _| window.remove_window());
         kept.run_until_parked();
         fake.account.release();
+        kept.run_until_parked();
+        // Others may look on: the text and Done come after Show or Copy.
+        assert!(kept.debug_bounds("kept-secret").is_some());
+        assert!(kept.debug_bounds("kept-secret-done").is_none());
+        click(&mut kept, "kept-secret-show");
+        assert!(kept.debug_bounds("kept-secret-text").is_some());
         assert_eq!(kept_text(&mut kept).as_deref(), Some("kit-secret"));
+        // Quit shows it first, once.
+        assert!(kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
         click(&mut kept, "kept-secret-done");
         assert!(kept.debug_bounds("kept-secret").is_none());
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
         drop(models);
     }
 }
@@ -384,7 +394,7 @@ fn front(
 fn a_secret_outlives_a_server_switch(cx: &mut TestAppContext) {
     for in_flight in [false, true] {
         let mut p = Page::open(cx, |f| f.account.two_factor(true));
-        let mut kept = beside(cx, feat_settings::KeptSecret::install);
+        let mut kept = beside(cx, KeptSecret::install);
         if in_flight {
             p.fake.account.hold();
         }

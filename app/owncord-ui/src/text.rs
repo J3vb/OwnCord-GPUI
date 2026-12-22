@@ -595,8 +595,10 @@ pub enum Key {
     AccountCodesAbout,
     /// "Make new recovery codes".
     AccountCodesNew,
-    /// "Save these recovery codes now. You won't see them again:".
+    /// "Recovery codes": the title over codes that still have to be saved.
     AccountCodesTitle,
+    /// "Show": the hidden secret that still has to be saved.
+    AccountSecretShow,
     /// "Save these recovery codes now. You won't see them again:".
     AccountCodesSave,
     /// "Recovery kit".
@@ -1840,6 +1842,7 @@ fn english(key: Key) -> &'static str {
         }
         Key::AccountCodesNew => "Make new recovery codes",
         Key::AccountCodesTitle => "Recovery codes",
+        Key::AccountSecretShow => "Show",
         Key::AccountCodesSave => "Save these recovery codes now. You won't see them again:",
         Key::AccountKitTitle => "Recovery kit",
         Key::AccountKitReady => "Set up",

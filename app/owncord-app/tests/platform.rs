@@ -12,13 +12,15 @@
 
 use std::rc::Rc;
 
+use feat_settings::KeptSecret;
+use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::platform::{
     MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_mentions,
     watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
-    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayText, deep_link,
+    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayCommand, TrayText, deep_link,
 };
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::{ServerList, TimeZone, ViewModels, fixtures};
@@ -206,6 +208,26 @@ fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
     cx.update(|cx| {
         MainWindow::opened(Some(window.into()), cx);
         apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
+}
+
+/// A new recovery kit that nobody saved yet: Quit opens the window with it
+/// and keeps the tray; the next Quit goes through.
+#[gpui::test]
+fn quit_shows_a_kept_secret_first(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let quit = || PlatformEvent::Tray(TrayCommand::Quit);
+    cx.update(|cx| {
+        let _shelf = KeptSecret::install(cx);
+        set_tray_present(cx);
+        keep(SecretKind::Kit, "nora".into(), "kit".into(), cx);
+        apply(quit(), &models, cx);
+        assert!(tray_live(cx), "not quitting");
+        assert_eq!(reopened.get(), 1);
+        apply(quit(), &models, cx);
+        assert!(!tray_live(cx), "asked once");
     });
     assert_eq!(reopened.get(), 1);
 }

@@ -489,7 +489,7 @@ Picked by @J3vb on 2026-12-22, with UI-41 to UI-43.
 - A form scrolls into view when it opens. While a one-time secret shows, the
   other buttons are off, and leaving the page asks first. One that the page
   could not hand over (the window closed, another server) waits in a dialog
-  over the app until Done.
+  over the app, hidden until Show, and Quit shows it first.
 - After a sign-in from another device that was not looked at yet, a notice at
   the bottom of the window names the device, address and time for 12 seconds;
   Review devices opens the list. New sign-ins have a New badge there, and the

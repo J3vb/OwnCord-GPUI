@@ -32,7 +32,7 @@ use owncord_ui::qr::QrCode;
 use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
-use crate::kept_secret::{SecretKind, keep};
+use crate::kept_secret::{SecretKind, expect, keep};
 use crate::privacy::Load;
 use crate::{SettingsActions, ask};
 
@@ -175,6 +175,8 @@ pub struct AccountPage {
     busy: bool,
     /// That request answers with a secret.
     awaits_secret: bool,
+    /// Whose secret is on screen, known when it arrived.
+    secret_of: SharedString,
     /// What is wrong with the open form.
     problem: Option<Key>,
     /// The line under a row after its form did its work.
@@ -249,6 +251,7 @@ impl AccountPage {
             form: None,
             busy: false,
             awaits_secret: false,
+            secret_of: SharedString::default(),
             problem: None,
             done: None,
             done_count: 0,
@@ -338,12 +341,14 @@ impl AccountPage {
                 return;
             }
         };
-        keep(kind, self.whose(cx), text, cx);
+        keep(kind, self.secret_of.clone(), text, cx);
     }
 
     /// The devices list goes out of sight: what was new in it is reviewed.
     fn leave_devices(&mut self, cx: &mut App) {
-        if let (Some(Form::Devices { .. }), Some(session)) = (&self.form, self.session) {
+        let seen = matches!(self.devices, Load::Ready(_));
+        if let (Some(Form::Devices { .. }), Some(session), true) = (&self.form, self.session, seen)
+        {
             crate::sign_in_notice::reviewed(session, cx);
         }
     }
@@ -742,6 +747,7 @@ impl AccountPage {
         self.awaits_secret = true;
         let task = ask(&*self.actions, work(Arc::clone(api)), cx);
         let (visit, whose, handle) = (self.visit, self.whose(cx), window.window_handle());
+        expect(1, cx);
         cx.spawn(async move |this, cx| {
             let mut answer = Some(task.await);
             handle
@@ -765,6 +771,7 @@ impl AccountPage {
             if let Some(Ok(secret)) = answer {
                 cx.update(|cx| keep(kind, whose, secret, cx));
             }
+            cx.update(|cx| expect(-1, cx));
         })
         .detach();
     }
@@ -786,6 +793,7 @@ impl AccountPage {
                 Form::KitSecret(secret)
             }
         };
+        self.secret_of = self.whose(cx);
         self.open(form, window, cx);
     }
 

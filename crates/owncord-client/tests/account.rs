@@ -304,6 +304,8 @@ async fn a_lost_deletion_answer_is_settled_by_asking() {
         (200, r#"{"id":1,"username":"nora"}"#),
         (0, ""),
         (401, r#"{"error":"UNAUTHORIZED","message":"x"}"#),
+        (504, "gateway timeout"),
+        (401, r#"{"error":"UNAUTHORIZED","message":"x"}"#),
     ])
     .await;
     let gone = rig.account.delete(secret("pw")).await;
@@ -312,4 +314,6 @@ async fn a_lost_deletion_answer_is_settled_by_asking() {
     rig.account.delete(secret("pw")).await.unwrap();
     assert_eq!(rig.hooks(), ["deleted"]);
     assert_eq!(rig.seen()[3], "GET /api/v1/auth/me");
+    rig.account.delete(secret("pw")).await.unwrap();
+    assert_eq!(rig.hooks(), ["deleted", "deleted"], "a proxy gave up");
 }
