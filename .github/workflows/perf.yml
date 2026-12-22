@@ -79,14 +79,17 @@ jobs:
         # mirror) draw about half again slower than EC2 hosts, so they get
         # a backstop that only a large regression trips (G-468).
         run: |
-          mirror=$(grep -rhoE 'https?://[a-z0-9.-]*archive\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | head -n1 || true)
+          # The runner image lists its mirrors in apt-mirrors.txt, the one it
+          # uses first; its sources files only point there.
+          mirror=$(cat /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null |
+            grep -oE 'https?://[a-z0-9.-]*archive\.ubuntu\.com' | head -n1 || true)
           if [[ "$mirror" == *azure* ]]; then
             export SCROLL_GATE_P99_MS=10
           else
             export SCROLL_GATE_P99_MS=6
           fi
           cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -n1)
-          echo "host: ${mirror:-unknown} ($cpu), gate p99 <= ${SCROLL_GATE_P99_MS} ms" >> "$GITHUB_STEP_SUMMARY"
+          echo "host: ${mirror:-unknown} ($cpu), gate p99 <= ${SCROLL_GATE_P99_MS} ms" | tee -a "$GITHUB_STEP_SUMMARY"
           for run in 1 2 3; do
             if xvfb-run -a -s "-screen 0 1920x1080x24" \
               target/release/examples/scroll | tee "$RUNNER_TEMP/b5-$run.txt"; then

@@ -1617,8 +1617,8 @@ Neutral, factual wording only: this repository is public.
 ### G-468 The B5 scroll gate fails on whole runner hosts, not single runs
 - Symptom: from the evening of 2026-12-19 every Perf run of several branches failed all three B5 tries (p99 7 to 8.3 ms, mean layout about 0.8 ms against 0.43), whatever the diff, while the same commits passed on a re-run (about 5 ms).
 - Cause: `ubuntu-24.04` jobs land on two kinds of host. The job log's package mirror tells them apart: on `*.ec2.archive.ubuntu.com` hosts B5 measured 4.9 to 5.2 ms in every run; on `azure.archive.ubuntu.com` hosts 6.3 to 8.3 ms, nearly always over the 6 ms gate. The three tries of G-381 run on the same host, so they do not help.
-- Fix: the Perf job reads the host's package mirror and keeps the 6 ms gate on EC2 hosts; on Azure hosts it gates at 10 ms, a backstop only a large regression trips. The job summary names the mirror, the CPU and the gate used. If GitHub adds another host kind, it gets the strict gate until measured.
-- Date: 2026-12-19; Status: fixed (2026-12-19).
+- Fix: the Perf job reads the host's package mirror (the first in `/etc/apt/apt-mirrors.txt`, which the image's sources files point to) and keeps the 6 ms gate on EC2 hosts; on Azure hosts it gates at 10 ms, a backstop only a large regression trips. The job summary names the mirror, the CPU and the gate used. If GitHub adds another host kind, it gets the strict gate until measured.
+- Date: 2026-12-19; Status: fixed (2026-12-22).
 - Refs: `.github/workflows/perf.yml`, G-381.
 
 ## Rich content (lane R)
