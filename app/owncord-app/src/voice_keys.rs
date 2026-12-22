@@ -81,6 +81,9 @@ struct TalkKeyState {
     armed: Option<u16>,
     /// What the gate was last told.
     told: TalkGate,
+    /// Counts the releases that closed the gate. The UI may see a press and
+    /// its release only when both are over.
+    releases: u64,
 }
 
 impl TalkKey {
@@ -100,6 +103,9 @@ impl TalkKey {
             Some(delay_ms) => TalkGate::Released { delay_ms },
         };
         if gate != state.told {
+            if state.told == TalkGate::Held && gate != TalkGate::Off {
+                state.releases += 1;
+            }
             state.told = gate;
             (self.gate)(gate);
         }
@@ -111,6 +117,12 @@ impl TalkKey {
 
     fn arm(&self, armed: Option<u16>) {
         self.change(|s| s.armed = armed);
+    }
+
+    /// Whether the gate is held open, and how often a release closed it.
+    fn now(&self) -> (bool, u64) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        (state.told == TalkGate::Held, state.releases)
     }
 }
 
@@ -127,6 +139,8 @@ struct VoiceKeys {
     failing: bool,
     /// The last release still waits out its delay.
     closing: Option<Task<()>>,
+    /// The releases of `talk` shown so far.
+    released: u64,
     /// The operating system's side, in a real run.
     global: Option<Arc<GlobalKeys>>,
     /// What it was last told to watch.
@@ -251,7 +265,8 @@ fn follow(cx: &mut App) {
 
 /// Puts push-to-talk in use, or out of it. Out of it the sensitivity
 /// decides again, as in the current client; a user who picked push-to-talk
-/// is told once per call, as their microphone is open against that choice.
+/// is told each time it stops working in a call, as their microphone is open
+/// against that choice.
 fn arm(cx: &mut App) {
     let Some(keys) = cx.try_global::<VoiceKeys>() else {
         return;
@@ -278,25 +293,27 @@ fn set_talk(talk: Talk, cx: &mut App) {
     });
 }
 
-/// Follows the key: open at once, closed when the release delay is over, as
-/// the microphone itself.
+/// Follows the gate: open at once, closed when the delay of the last release
+/// is over, never before the microphone itself.
 fn show_talk(cx: &mut App) {
     let keys = cx.global_mut::<VoiceKeys>();
-    if !keys.armed || keys.seen.push_to_talk {
+    let (held, releases) = keys.talk.now();
+    let again = std::mem::replace(&mut keys.released, releases) != releases;
+    if !keys.armed || held {
         let talk = if keys.armed { Talk::Open } else { Talk::Off };
         keys.closing = None;
         return set_talk(talk, cx);
     }
-    if keys.closing.is_some() {
+    if keys.closing.is_some() && !again {
         return;
     }
-    let models = keys.models.clone();
     let delay = keys.settings.group(SettingGroup::Voice);
     let delay = u64::try_from(delay.int(registry::PUSH_TO_TALK_RELEASE_MS)).unwrap_or(0);
-    // Only an open microphone waits.
-    if delay == 0 || models.read(cx).voice.read(cx).talk() != Talk::Open {
+    // Only a release waits.
+    if delay == 0 || !again {
         return set_talk(Talk::Closed, cx);
     }
+    set_talk(Talk::Open, cx);
     let closing = cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(Duration::from_millis(delay))
@@ -381,6 +398,7 @@ pub(crate) fn start_with(
         armed: false,
         failing: false,
         closing: None,
+        released: 0,
         global: None,
         watched: Watched::default(),
         down: None,
@@ -907,6 +925,44 @@ mod tests {
         push_to_talk(&store, false);
         cx.run_until_parked();
         assert_eq!((took(), shown(cx)), (vec![TalkGate::Off], Talk::Off));
+    }
+
+    /// Edge case: the UI is busy during a whole press, and hears of it only
+    /// after the release; and a second one ends while the first still waits.
+    #[gpui::test]
+    fn a_press_the_ui_missed_is_shown_as_long_as_the_microphone_is_open(cx: &mut TestAppContext) {
+        let (models, store, ..) = started_gated(cx);
+        let shown = |cx: &mut TestAppContext| models.read_with(cx, |m, cx| m.voice.read(cx).talk());
+        let tap = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let talk = Arc::clone(&cx.global::<VoiceKeys>().talk);
+                talk.key(true);
+                talk.key(false);
+                see(Held::default(), cx);
+            });
+        };
+        let later = |ms, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+        };
+        for (key, to) in [
+            (registry::PUSH_TO_TALK_KEY, 0x05),
+            (registry::PUSH_TO_TALK_RELEASE_MS, 200),
+        ] {
+            store.set(key, SettingValue::Int(to)).unwrap();
+        }
+        push_to_talk(&store, true);
+        cx.update(|cx| show_status(polling(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Talk::Closed);
+        tap(cx);
+        assert_eq!(shown(cx), Talk::Open);
+        later(150, cx);
+        tap(cx);
+        later(150, cx);
+        assert_eq!(shown(cx), Talk::Open, "the delay of the second release");
+        later(60, cx);
+        assert_eq!(shown(cx), Talk::Closed);
     }
 
     /// Edge case: the operating system's side goes away while the

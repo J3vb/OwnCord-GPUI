@@ -63,6 +63,8 @@ pub(crate) struct CaptureShared {
     /// A mute on its way: no frame is sent from the moment it is set,
     /// before the stream is closed.
     muted: AtomicBool,
+    /// Counts the unmutes.
+    unmutes: AtomicU64,
     events: mpsc::Sender<AudioEvent>,
     stage: StageFactory,
     pub(crate) processing: Arc<Processing>,
@@ -79,6 +81,7 @@ impl CaptureShared {
         Self {
             sink: Mutex::new(None),
             muted: AtomicBool::new(false),
+            unmutes: AtomicU64::new(0),
             events,
             stage,
             processing,
@@ -105,6 +108,9 @@ impl CaptureShared {
     }
 
     pub(crate) fn set_muted(&self, muted: bool) {
+        if !muted && self.muted() {
+            self.unmutes.fetch_add(1, Ordering::Release);
+        }
         self.muted.store(muted, Ordering::Release);
     }
 
@@ -233,12 +239,15 @@ fn send_loop(
     // The verdict the engine was last told; `None` before the first, as the
     // last report of the stream before may not have reached it.
     let mut told: Option<Option<bool>> = None;
-    let mut sending = false;
+    // The unmute the sending began after; `None` while nothing is sent. A
+    // mute shorter than the frames it stopped shows only there.
+    let mut sending: Option<u64> = None;
     loop {
         frames.drain(&mut ring, |frame| {
             work.copy_from_slice(frame);
-            let sends = !shared.muted() && shared.has_sink();
-            if sends && !sending {
+            let sends = (!shared.muted() && shared.has_sink())
+                .then(|| shared.unmutes.load(Ordering::Acquire));
+            if sends.is_some() && sends != sending {
                 stage.sending_starts();
             }
             sending = sends;
@@ -250,7 +259,7 @@ fn send_loop(
             }
             // A stopped sender's last drain sends nothing: the sink may
             // already belong to the next stream or call.
-            if sending
+            if sending.is_some()
                 && !shared.muted()
                 && !stop.load(Ordering::Acquire)
                 && let Some(sink) = shared.sink()

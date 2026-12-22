@@ -184,6 +184,11 @@ impl Poller {
         std::thread::Builder::new()
             .name("global-keys".into())
             .spawn(move || {
+                let _gone = OnPanic {
+                    sink: Arc::clone(&sink),
+                    status: status.clone(),
+                    held: held.clone(),
+                };
                 let Some(mut keyboard) = open() else {
                     tracing::info!("global keys: the keyboard cannot be read here");
                     return;
@@ -214,6 +219,24 @@ impl Poller {
         lock(&self.asked).capture = Some(reply);
         let _ = self.wake.try_send(());
         rx
+    }
+}
+
+/// Says that the keys are gone when the thread panics: a microphone that
+/// waits for a release, or for a press, would wait for good.
+struct OnPanic {
+    sink: Sink,
+    status: watch::Sender<KeysStatus>,
+    held: watch::Sender<Held>,
+}
+
+impl Drop for OnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            (self.sink)(KeyEvent::PushToTalk(false));
+            say_held(&self.held, Held::default());
+            self.status.send_replace(KeysStatus::default());
+        }
     }
 }
 
@@ -405,6 +428,41 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*light.borrow(), Held::default());
+    }
+
+    /// Edge case: the thread panics while the key is down.
+    #[tokio::test]
+    async fn a_panic_releases_the_key_and_says_so() {
+        struct Breaks(u8);
+        impl Keyboard for Breaks {
+            fn down(&mut self, keys: &[KeyCode]) -> Option<Vec<KeyCode>> {
+                self.0 += 1;
+                assert!(self.0 < 3, "a broken keyboard");
+                Some(keys.to_vec())
+            }
+        }
+        let (seen_tx, mut seen) = tokio::sync::mpsc::channel(4);
+        let (status_tx, mut status) = watch::channel(KeysStatus::default());
+        let poller = Poller::start(
+            || Some(Breaks(0)),
+            Arc::new(move |e| seen_tx.try_send(e).unwrap()),
+            status_tx,
+            watch::channel(Held::default()).0,
+        )
+        .unwrap();
+        poller.watch(Watched {
+            push_to_talk: Some(F9),
+            ..Watched::default()
+        });
+        for down in [true, false] {
+            let event = tokio::time::timeout(Duration::from_secs(10), seen.recv());
+            assert_eq!(event.await.unwrap(), Some(KeyEvent::PushToTalk(down)));
+        }
+        let gone = status.wait_for(|s| s.backend == Backend::None);
+        tokio::time::timeout(Duration::from_secs(10), gone)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// The light shows a shortcut that is down, also one that was down
