@@ -860,6 +860,32 @@ fn junk_offers_from_a_non_holder_leave_the_wait_alone() {
     assert!(c.m.is_secured());
 }
 
+/// A lower id that is only listed (away for the moment) hands out no key:
+/// the holder goes on until that member's announce verified.
+#[test]
+fn a_holder_goes_on_while_a_lower_id_is_only_listed() {
+    let (mut c, _) = joined_holder(5, &[3, 5, 7]);
+    assert_eq!(c.m.role(), Some(KeyRole::Holder));
+    let peer = FakePeer::new(7);
+    let out = c.m.handle(t0(), Input::Announce(peer.announce(true, true)));
+    let out: Vec<Action> = out
+        .into_iter()
+        .chain(c.m.handle(t0(), Input::Tick))
+        .collect();
+    assert_eq!(offer_targets(&out), vec![uid(7)]);
+    // The peer leaves again: still this client's rotation.
+    let out = c.m.handle(t0(), Input::PeerLeft(uid(7)));
+    assert_eq!(set_keys(&out).len(), 1);
+
+    let mut forged = FakePeer::new(3).announce(true, true);
+    forged.signature = FakePeer::new(3).announce(true, true).signature;
+    c.m.handle(t0(), Input::Announce(forged));
+    assert_eq!(c.m.role(), Some(KeyRole::Holder));
+    let back = FakePeer::new(3);
+    c.m.handle(t0(), Input::Announce(back.announce(true, true)));
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+}
+
 #[test]
 fn a_member_elected_while_waiting_makes_the_key_itself() {
     let (mut c, _) = joined_member(2, &[1, 2, 3]);
@@ -1555,6 +1581,7 @@ enum RosterOp {
     Join(i64),
     Leave(i64),
     Snapshot(Vec<i64>),
+    Announce(i64),
 }
 
 fn roster_op(max: i64) -> impl Strategy<Value = RosterOp> {
@@ -1562,6 +1589,7 @@ fn roster_op(max: i64) -> impl Strategy<Value = RosterOp> {
         (1..max).prop_map(RosterOp::Join),
         (1..max).prop_map(RosterOp::Leave),
         proptest::collection::vec(1..max, 0..12).prop_map(RosterOp::Snapshot),
+        (1..max).prop_map(RosterOp::Announce),
     ]
 }
 
@@ -1569,7 +1597,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     #[test]
-    fn the_holder_is_the_lowest_id_once_the_roster_is_known(
+    fn the_lowest_id_takes_the_key_and_keeps_it_until_a_lower_one_is_verified(
         me in 1i64..20,
         first in proptest::collection::vec(1i64..20, 0..8),
         ops in proptest::collection::vec(roster_op(20), 0..30),
@@ -1579,8 +1607,17 @@ proptest! {
         c.m.handle(now, Input::JoinStarted { role: KeyRole::Member });
         c.m.handle(now, Input::Roster(first.iter().map(|i| uid(*i)).collect()));
         let mut model: BTreeSet<i64> = first.into_iter().filter(|i| *i != me).collect();
+        let people: BTreeMap<i64, FakePeer> = (1..20).map(|i| (i, FakePeer::new(i))).collect();
+        let (mut keyed, mut retired) = (BTreeSet::<i64>::new(), BTreeSet::<i64>::new());
+        let mut holder = model.first().is_none_or(|l| me < *l);
         for op in ops {
             match op {
+                RosterOp::Announce(i) => {
+                    let announce = people[&i].announce(true, true);
+                    c.m.handle(now, Input::Announce(announce));
+                    // A key from before its owner left is not taken again.
+                    if i != me && !retired.contains(&i) { keyed.insert(i); }
+                }
                 RosterOp::Join(i) => {
                     c.m.handle(now, Input::PeerJoined(uid(i)));
                     if i != me { model.insert(i); }
@@ -1588,13 +1625,20 @@ proptest! {
                 RosterOp::Leave(i) => {
                     c.m.handle(now, Input::PeerLeft(uid(i)));
                     model.remove(&i);
+                    if keyed.remove(&i) { retired.insert(i); }
                 }
                 RosterOp::Snapshot(list) => {
                     c.m.handle(now, Input::Roster(list.iter().map(|i| uid(*i)).collect()));
                     model = list.into_iter().filter(|i| *i != me).collect();
+                    let gone: Vec<i64> = keyed.difference(&model).copied().collect();
+                    for i in gone { keyed.remove(&i); retired.insert(i); }
                 }
             }
-            let holder = model.first().is_none_or(|l| me < *l);
+            if keyed.first().is_some_and(|l| *l < me) {
+                holder = false;
+            } else if model.first().is_none_or(|l| me < *l) {
+                holder = true;
+            }
             let want = if holder { KeyRole::Holder } else { KeyRole::Member };
             prop_assert_eq!(c.m.role(), Some(want));
         }

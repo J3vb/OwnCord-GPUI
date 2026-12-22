@@ -411,6 +411,14 @@ pub enum VoiceDirective {
         /// New token.
         token: VoiceToken,
     },
+    /// The bit rate the server wants the microphone sent with
+    /// (`voice_config`); used from the next publish on.
+    SetMicBitrate {
+        /// The call.
+        owner: VoiceOwner,
+        /// Bit/s, as the server sent it.
+        bitrate: u32,
+    },
     /// Mute or unmute the microphone (a call starts muted).
     SetMuted {
         /// The call.
@@ -663,6 +671,10 @@ pub enum VoiceOutputKind {
     Speaking(Arc<[UserId]>),
     /// A device class failed, was replaced or works again.
     Device(DeviceReport),
+    /// Whether the media server takes no microphone from this user now
+    /// (no permission to speak, the AFK channel, a moderator's mute). A
+    /// call starts with `false`; sent when it changes.
+    ListenOnly(bool),
 }
 
 /// One engine output, tagged with the call it belongs to.
