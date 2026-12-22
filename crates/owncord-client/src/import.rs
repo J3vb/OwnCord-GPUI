@@ -515,6 +515,12 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("notifications.sounds", flag("notificationSounds")),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
         ("notifications.unread_badge", flag("unreadBadge")),
+        (
+            "logs.min_level",
+            name("logs_min_level").as_deref().map(text),
+        ),
+        ("logs.show", name("logs_filter_level").as_deref().map(text)),
+        ("logs.events", flag("diagnosticEventLog")),
     ];
     candidates
         .into_iter()

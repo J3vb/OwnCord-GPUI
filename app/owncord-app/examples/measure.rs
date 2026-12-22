@@ -188,7 +188,7 @@ fn report(cx: &mut App) {
 
 fn main() {
     metrics::mark_start();
-    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env());
+    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env(), None);
     let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
     let config = RunConfig {
         window_size: window_size(),
@@ -215,7 +215,7 @@ fn main() {
             report(cx);
         })),
         instance: None,
-        persist: None,
+        ..RunConfig::default()
     };
     if let Err(e) = owncord_app::run(config) {
         println!("ERROR {e}");

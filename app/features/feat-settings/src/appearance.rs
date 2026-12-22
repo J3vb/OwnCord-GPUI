@@ -13,6 +13,7 @@ use owncord_ui::message_row::{MessageRowView, RowLook};
 use owncord_ui::{Key, RichTextView, Text, Theme, ThemeTokens, UserText, parse_hex};
 
 use crate::pages::{row, section};
+use crate::search::marked;
 use crate::window::SettingsWindow;
 
 /// The page's settings, for the search.
@@ -35,19 +36,6 @@ const DENSITIES: &[(&str, Key)] = &[
     ("compact", Key::AppearanceCompact),
     ("log", Key::AppearanceLog),
 ];
-
-/// The accent a hex field holds: `#rrggbb` once six digits are in it
-/// (with or without the `#`), empty for an empty field, `None` while it is
-/// neither.
-pub(crate) fn typed_accent(text: &str) -> Option<String> {
-    let text = text.trim();
-    let hex = text.strip_prefix('#').unwrap_or(text);
-    if hex.is_empty() {
-        return Some(String::new());
-    }
-    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| format!("#{}", hex.to_ascii_lowercase()))
-}
 
 /// The sample chat over the page: who, the name's role colour, the text and
 /// whether the row starts a group.
@@ -195,16 +183,8 @@ fn accent_row(
         .children(swatches)
         .child(
             div()
-                .debug_selector(|| "settings-accent-hex".into())
                 .ml(px(8.))
-                .w(px(132.))
-                .px(px(4.))
-                .border_1()
-                .border_color(c.border_control)
-                .rounded(t.radius.sm)
-                .bg(c.bg_input)
-                .font_family(owncord_ui::theme::MONO_FONT)
-                .child(view.accent_hex.render_plain("settings-accent-field".into())),
+                .child(view.accent_field.render("settings-accent-hex", cx)),
         );
     div()
         .py(px(10.))
@@ -216,14 +196,14 @@ fn accent_row(
                 .text_size(t.text.sm)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c.text_normal)
-                .child(Text::new(Key::AppearanceAccent).resolve()),
+                .child(marked(Text::new(Key::AppearanceAccent).resolve(), cx)),
         )
         .child(control)
         .child(
             div()
                 .text_size(t.text.xs)
                 .text_color(c.text_muted)
-                .child(Text::new(Key::AppearanceAccentDesc).resolve()),
+                .child(marked(Text::new(Key::AppearanceAccentDesc).resolve(), cx)),
         )
         .into_any_element()
 }
@@ -260,7 +240,7 @@ impl SettingsWindow {
     /// shows it in the hex field.
     pub fn pick_accent(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_text(registry::ACCENT, value, cx);
-        self.accent_hex.set_value(value.to_owned(), window, cx);
+        self.accent_field.set_value(value, window, cx);
     }
 
     /// Picks the swatch `step` places after `from` and moves the focus to
@@ -285,16 +265,6 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_typed_accent_counts_once_it_is_whole() {
-        assert_eq!(typed_accent("#FF7a45").as_deref(), Some("#ff7a45"));
-        assert_eq!(typed_accent(" ff7a45 ").as_deref(), Some("#ff7a45"));
-        assert_eq!(typed_accent("").as_deref(), Some(""), "the theme's own");
-        for part in ["#ff7", "ff7a4", "ff7a45a", "zzzzzz", "é7a45"] {
-            assert_eq!(typed_accent(part), None, "{part}");
-        }
-    }
 
     #[test]
     fn every_preset_and_density_is_a_valid_setting() {

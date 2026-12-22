@@ -3,6 +3,7 @@
 //! and shutdown.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,15 +12,19 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
 };
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
+use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
+use owncord_client::settings::registry as setting;
 use owncord_client::types::{CallStatus, ConnectionState, SessionId};
-use owncord_client::{ClientHandle, PersistRoot, Persistence};
+use owncord_client::{ClientHandle, PersistRoot, Persistence, SettingGroup, SettingsStore};
 use owncord_ui::DestinationRegistry;
+use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
+use crate::logging::Logs;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
 use crate::settings::ClientSettings;
 use crate::shell::AppShell;
@@ -41,6 +46,8 @@ pub struct RunConfig {
     /// Where pins and saved servers are kept; `None` keeps them in memory
     /// for this run (tests, measurements).
     pub persist: Option<PersistRoot>,
+    /// The installed log; by default none is written (tests, measurements).
+    pub logs: Logs,
 }
 
 impl Default for RunConfig {
@@ -50,6 +57,7 @@ impl Default for RunConfig {
             on_started: None,
             instance: None,
             persist: None,
+            logs: Logs::default(),
         }
     }
 }
@@ -134,6 +142,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     };
     let (client, persistence) = client;
     let handle = client.handle();
+    let logs = std::mem::take(&mut config.logs);
+    let history = Arc::new(EventLog::new(logs.dir.as_deref()));
+    handle.set_event_log(Arc::clone(&history));
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
     let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
@@ -143,6 +154,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_ui::init(cx);
         crate::appearance::follow(handle.settings(), cx);
         crate::notifications::follow(handle.settings(), cx);
+        crate::logging::follow(logs.clone(), &handle.settings(), cx);
+        follow_event_switch(&handle.settings(), Arc::clone(&history), cx);
+        history.record(Event::Started {
+            version: env!("CARGO_PKG_VERSION"),
+            os: std::env::consts::OS,
+        });
+        let health = crate::health::start(Arc::clone(&history), logs.errors.clone(), cx);
         Tokio::init(cx, slot);
         feat_chat::init_pictures(handle.media_fetch(), cx);
         feat_chat::init_downloads(handle.file_saver(), cx);
@@ -172,6 +190,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             handle.clone(),
             connect.clone(),
             models.downgrade(),
+            logs.clone(),
         ));
         let notices: Rc<[gpui::AnyView]> = Rc::new([
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
@@ -184,6 +203,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             Box::new(exit_after_hang),
             cx,
         );
+        Quit::on_start(cx, move || {
+            history.record(Event::Quit);
+            history.flush(crate::logging::FLUSH);
+        });
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
@@ -196,11 +219,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
-        keep_for_app_lifetime(vec![pump, dispatch, idle_poll], watchers, cx);
+        keep_for_app_lifetime(vec![pump, dispatch, idle_poll, health], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
-        open_main_window(config, models, registry, notices, handle, cx);
+        open_main_window(config, models, registry, notices, handle, logs.dir, cx);
         if with_tray {
             start_tray(events_tx.clone(), cx);
             start_notifier(events_tx.clone(), cx);
@@ -209,6 +232,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     // Keep the client (and its output router) alive for the whole run.
     drop(client);
     Ok(())
+}
+
+/// Follows `logs.events` in `store`: off stops the event log and deletes it.
+fn follow_event_switch(store: &SettingsStore, events: Arc<EventLog>, cx: &mut App) {
+    let mut rx = store.subscribe(SettingGroup::Logs);
+    events.set_on(rx.borrow_and_update().bool(setting::EVENT_LOG));
+    cx.spawn(async move |_| {
+        while rx.changed().await.is_ok() {
+            let on = rx.borrow_and_update().bool(setting::EVENT_LOG);
+            events.set_on(on);
+        }
+    })
+    .detach();
 }
 
 fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
@@ -281,6 +317,48 @@ fn publish_navigation(
     vec![publish, follow]
 }
 
+/// Writes a session's connection changes into the logs.
+struct LinkNotes {
+    events: Arc<EventLog>,
+    session: u64,
+    last: Option<Link>,
+}
+
+impl LinkNotes {
+    fn new(events: Arc<EventLog>, session: SessionId) -> Self {
+        Self {
+            events,
+            session: session.get(),
+            last: None,
+        }
+    }
+
+    fn note(&mut self, state: &ConnectionState) {
+        let link = Link::of(state);
+        if self.last.replace(link) != Some(link) {
+            let session = self.session;
+            tracing::info!(session, ?link, "server connection");
+            self.events.record(Event::Server { session, link });
+        }
+    }
+}
+
+/// Writes the call's changes into the logs.
+struct CallNotes {
+    events: Arc<EventLog>,
+    last: CallPhase,
+}
+
+impl CallNotes {
+    fn note(&mut self, status: &CallStatus) {
+        let phase = CallPhase::now(status);
+        if std::mem::replace(&mut self.last, phase) != phase {
+            tracing::info!(?phase, "call");
+            self.events.record(Event::Call { phase });
+        }
+    }
+}
+
 fn watch_state(
     client: &ClientHandle,
     session: SessionId,
@@ -291,6 +369,8 @@ fn watch_state(
         return;
     };
     let first = rx.borrow().clone();
+    let mut noted = LinkNotes::new(client.event_log(), session);
+    noted.note(&first);
     servers.update(cx, |s, cx| {
         if s.set_state(session, &first) {
             cx.notify();
@@ -309,6 +389,7 @@ fn watch_state(
                 return;
             };
             rx = back;
+            noted.note(&state);
             servers.update(cx, |s, cx| {
                 if s.set_state(session, &state) {
                     cx.notify();
@@ -327,6 +408,11 @@ fn watch_state(
 fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
     let mut rx = client.call_status();
     let first = rx.borrow().clone();
+    let mut noted = CallNotes {
+        events: client.event_log(),
+        last: CallPhase::Left,
+    };
+    noted.note(&first);
     models.update(cx, |m, cx| {
         m.set_call_status(first, std::time::Instant::now(), cx);
     });
@@ -344,6 +430,7 @@ fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) 
                 return;
             };
             rx = back;
+            noted.note(&status);
             let Some(models) = models.upgrade() else {
                 return;
             };
@@ -387,6 +474,8 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
 /// The watchdog's action (section 3.6 step 6).
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
+    // The log has its own writer thread.
+    std::thread::park_timeout(crate::logging::FLUSH);
     std::process::exit(1);
 }
 
@@ -428,6 +517,7 @@ fn open_main_window(
     registry: Rc<DestinationRegistry>,
     notices: Rc<[gpui::AnyView]>,
     client: ClientHandle,
+    logs: Option<PathBuf>,
     cx: &mut App,
 ) {
     let size = config.window_size;
@@ -465,13 +555,18 @@ fn open_main_window(
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
         let opened = opened.await;
-        if opened.is_err() {
-            tracing::error!("the main window did not open");
-            cx.update(Quit::request);
-            return;
-        }
-        let Ok((window, _)) = opened else {
-            return;
+        let window = match opened {
+            Ok((window, _)) => window,
+            Err(e) => {
+                tracing::error!(error = %e, "the main window did not open");
+                let reason = Text::new(Key::StartNoWindow).resolve();
+                // It waits for the user, so not on the UI thread.
+                cx.background_executor()
+                    .spawn(async move { crate::failure::show(&reason, logs.as_deref()) })
+                    .await;
+                cx.update(Quit::request);
+                return;
+            }
         };
         cx.update(|cx| MainWindow::opened(Some(window), cx));
         if let Some(f) = on_started {
@@ -500,6 +595,7 @@ fn open_shell(
         owncord_ui::chrome::request_client_decorations(window);
         cx.new(|cx| {
             crate::appearance::follow_os(window, cx);
+            crate::health::follow_window(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })
     })
@@ -551,7 +647,6 @@ fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
 const TRAY_ICON: &[u8; 32 * 32 * 4] = include_bytes!("../assets/icon-32.rgba");
 
 fn tray_text() -> os::TrayText {
-    use owncord_ui::text::{Key, Text};
     os::TrayText {
         open: Text::new(Key::TrayShowHide).resolve().to_string(),
         quit: Text::new(Key::TrayQuit).resolve().to_string(),

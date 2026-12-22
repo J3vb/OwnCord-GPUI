@@ -15,6 +15,7 @@ use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
@@ -83,6 +84,8 @@ gpui_kit::assets::icon_assets!(
         ZoomOut,
         TriangleAlert,
         CircleCheck,
+        CircleX,
+        CircleDashed,
         ShieldAlert
     ]
 );
@@ -316,6 +319,14 @@ impl TextField {
         self.state.update(cx, |s, cx| {
             let value = s.value();
             replace_before(s, &value, start, with, window, cx);
+        });
+    }
+
+    /// Moves keyboard focus here with the whole text selected.
+    pub fn focus_all(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
         });
     }
 
@@ -655,6 +666,30 @@ impl SliderField {
     pub fn render(&self) -> impl IntoElement + use<> {
         Slider::new(&self.state)
     }
+
+    /// The thumb without a bar, for a slider over a drawn one.
+    pub(crate) fn render_bare(&self) -> impl IntoElement + use<> {
+        Slider::new(&self.state).bg(gpui::transparent_black())
+    }
+}
+
+/// A small button that shows `face` and opens `content` under it; Escape or
+/// a click outside closes it.
+pub(crate) fn swatch_popover<E: IntoElement>(
+    id: impl Into<ElementId>,
+    face: impl IntoElement,
+    label: Text,
+    content: impl Fn(&App) -> E + 'static,
+) -> impl IntoElement {
+    let id = id.into();
+    let button = KitButton::new(id.clone())
+        .ghost()
+        .xsmall()
+        .tooltip(label.resolve())
+        .child(face);
+    Popover::new(ElementId::Name(format!("{id}-popover").into()))
+        .trigger(button)
+        .content(move |_, _, cx| content(cx))
 }
 
 #[expect(

@@ -5,12 +5,17 @@ use std::sync::Arc;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::SettingsActions;
+use feat_settings::{SettingsActions, StepHeard};
 use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus};
+use owncord_client::diagnostics::{self, AppFacts};
+use owncord_client::event_log::Event;
 use owncord_client::images::ImageState;
+use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
+use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -21,14 +26,17 @@ use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::ViewModels;
 
 use crate::connect_backend::ClientConnect;
+use crate::logging::Logs;
 
 /// The production settings actions: values go to the client's store; Log
 /// out goes through the sign-in backend, which owns the saved sign-ins.
-/// The view models are for redrawing the messages.
+/// The view models are for redrawing the messages, the log is what
+/// Diagnostics & logs shows.
 pub struct ClientSettings(
     pub ClientHandle,
     pub ClientConnect,
     pub WeakEntity<ViewModels>,
+    pub Logs,
 );
 
 impl SettingsActions for ClientSettings {
@@ -152,6 +160,53 @@ impl SettingsActions for ClientSettings {
             // A runtime that is gone leaves the work without an answer.
             let _ = task.await;
         })
+    }
+
+    fn log(&self) -> Arc<LogRing> {
+        Arc::clone(&self.3.kept)
+    }
+
+    fn open_log_folder(&self, cx: &mut App) -> bool {
+        let Some(dir) = self.3.dir.as_deref().filter(|_| can_open_files()) else {
+            return false;
+        };
+        cx.open_with_system(dir);
+        true
+    }
+
+    fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: bool,
+        heard: StepHeard,
+    ) -> BoxFuture<'static, ()> {
+        let microphone =
+            microphone.then(|| Arc::new(crate::voice::Microphone) as Arc<dyn MicrophoneProbe>);
+        let test = self.0.connection_test(session, microphone);
+        let events = self.0.event_log();
+        Box::pin(test.run(move |r: StageResult| {
+            if r.status != StageStatus::Running {
+                events.record(Event::Test {
+                    stage: r.stage,
+                    status: r.status,
+                    detail: r.detail,
+                });
+            }
+            heard(r);
+        }))
+    }
+
+    fn voice_state(&self) -> String {
+        diagnostics::voice_state(&self.0)
+    }
+
+    fn diagnostics_report(&self, tests: &[StageResult]) -> String {
+        let app = AppFacts {
+            version: env!("CARGO_PKG_VERSION"),
+            running_s: crate::metrics::since_start().as_secs(),
+            memory_mib: memory_mib(),
+        };
+        diagnostics::report(&self.0, app, tests)
     }
 
     fn version(&self) -> SharedString {

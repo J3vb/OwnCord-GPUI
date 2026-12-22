@@ -19,12 +19,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{SettingsActions, SettingsWindow};
+use feat_settings::{SettingsActions, SettingsWindow, StepHeard};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, RenderImage, SharedString, Subscription, Task,
     TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::connection_test::StageResult;
+use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
@@ -48,6 +50,13 @@ pub struct Fake {
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
     pub uploads: Arc<FakeUploads>,
+    pub log: Arc<LogRing>,
+    pub no_folder: std::cell::Cell<bool>,
+    /// The connection tests asked for: the server, and with a microphone.
+    pub tests: RefCell<Vec<(Option<SessionId>, bool)>>,
+    /// What the next one finds; it goes on for ever after them if held.
+    pub steps: RefCell<Vec<StageResult>>,
+    pub test_hold: std::cell::Cell<bool>,
 }
 
 pub struct Actions(pub Rc<Fake>);
@@ -155,6 +164,35 @@ impl SettingsActions for Actions {
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
         cx.background_executor().spawn(work)
     }
+    fn log(&self) -> Arc<LogRing> {
+        Arc::clone(&self.0.log)
+    }
+    fn open_log_folder(&self, _: &mut App) -> bool {
+        !self.0.no_folder.get()
+    }
+    fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: bool,
+        heard: StepHeard,
+    ) -> BoxFuture<'static, ()> {
+        self.0.tests.borrow_mut().push((session, microphone));
+        let (steps, hold) = (self.0.steps.borrow().clone(), self.0.test_hold.get());
+        Box::pin(async move {
+            for step in steps {
+                heard(step);
+            }
+            if hold {
+                std::future::pending::<()>().await;
+            }
+        })
+    }
+    fn voice_state(&self) -> String {
+        "{ \"call\": \"left\" }".to_owned()
+    }
+    fn diagnostics_report(&self, tests: &[StageResult]) -> String {
+        format!("report with {} steps", tests.len())
+    }
     fn version(&self) -> SharedString {
         "9.9.9".into()
     }
@@ -187,6 +225,11 @@ pub fn fake() -> Fake {
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
         uploads: Arc::default(),
+        log: Arc::default(),
+        no_folder: std::cell::Cell::default(),
+        tests: RefCell::default(),
+        steps: RefCell::default(),
+        test_hold: std::cell::Cell::default(),
     }
 }
 

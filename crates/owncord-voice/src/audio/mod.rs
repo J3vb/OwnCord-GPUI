@@ -18,6 +18,7 @@ mod clip;
 mod frames;
 mod host;
 mod mixer;
+mod probe;
 mod resample;
 mod system;
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey};
+pub use probe::{MicProbe, probe_microphone};
 pub use system::SystemAudio;
 
 /// Capacity of the audio side's event queue to the engine.

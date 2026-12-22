@@ -26,11 +26,20 @@ pub(crate) struct Packets {
     pub(crate) arrived: u64,
 }
 
+/// What was decoded of one incoming audio stream since it started.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Decoded {
+    /// Samples that came from the stream itself, not from filling a gap.
+    pub(crate) samples: u64,
+    /// The sound's energy; stands still in silence.
+    pub(crate) energy: f64,
+}
+
 /// Audio streams by their stats id.
 type Streams = HashMap<String, Packets>;
 
 /// What one look at the room's connections counted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct RoomCounters {
     /// Round trip to the media server.
     pub(crate) rtt_ms: Option<u32>,
@@ -40,6 +49,8 @@ pub(crate) struct RoomCounters {
     pub(crate) inbound: Streams,
     /// What the media server receives from this client.
     pub(crate) outbound: Streams,
+    /// What was decoded of each incoming stream.
+    pub(crate) decoded: HashMap<String, Decoded>,
 }
 
 /// Reads the counters out of the SDK's reports (both peer connections).
@@ -65,6 +76,14 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
                     Packets {
                         lost: u64::try_from(s.received.packets_lost).unwrap_or(0),
                         arrived: s.received.packets_received,
+                    },
+                );
+                out.decoded.insert(
+                    s.rtc.id.clone(),
+                    Decoded {
+                        samples: (s.inbound.total_samples_received)
+                            .saturating_sub(s.inbound.concealed_samples),
+                        energy: s.inbound.total_audio_energy,
                     },
                 );
             }
@@ -106,6 +125,8 @@ pub(crate) struct StatsMeter {
     /// The streams of the last polls, oldest first; starts with none, so a
     /// stream seen for the first time counts from zero.
     history: VecDeque<(Streams, Streams)>,
+    /// What was decoded up to the last poll.
+    decoded: HashMap<String, Decoded>,
 }
 
 impl StatsMeter {
@@ -114,6 +135,7 @@ impl StatsMeter {
         Self {
             last: (now, 0),
             history: VecDeque::from([Default::default()]),
+            decoded: HashMap::new(),
         }
     }
 
@@ -128,6 +150,12 @@ impl StatsMeter {
         let loss = recent_loss(self.history.iter().map(|h| &h.0), &counters.inbound).max(
             recent_loss(self.history.iter().map(|h| &h.1), &counters.outbound),
         );
+        // A stream seen for the first time says nothing yet.
+        let audio_heard = counters.decoded.iter().any(|(id, now)| {
+            (self.decoded.get(id))
+                .is_some_and(|then| now.samples > then.samples && now.energy > then.energy)
+        });
+        self.decoded = counters.decoded;
         self.history
             .push_back((counters.inbound, counters.outbound));
         if self.history.len() > LOSS_HISTORY_POLLS {
@@ -137,6 +165,7 @@ impl StatsMeter {
             rtt_ms: counters.rtt_ms,
             packet_loss_permille: loss,
             audio_send_bps,
+            audio_heard,
         }
     }
 }
@@ -201,6 +230,9 @@ mod tests {
         heard.stream.kind = "audio".into();
         heard.received.packets_received = 50;
         heard.received.packets_lost = -2;
+        heard.inbound.total_samples_received = 480;
+        heard.inbound.concealed_samples = 80;
+        heard.inbound.total_audio_energy = 0.5;
         let got = read(&[
             RtcStats::RemoteInboundRtp(far),
             pair(0.0),
@@ -215,7 +247,27 @@ mod tests {
         let packets = |lost, arrived| Packets { lost, arrived };
         assert_eq!(got.outbound["far"], packets(10, 90));
         assert_eq!(got.inbound["in"], packets(0, 50));
+        assert_eq!(got.decoded["in"].samples, 400, "without the filled gaps");
         assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
+    }
+
+    #[test]
+    fn sound_is_heard_only_when_real_samples_carry_energy() {
+        let t0 = Instant::now();
+        let mut m = StatsMeter::new(t0);
+        let mut poll = |samples, energy| {
+            let decoded = HashMap::from([("in".to_owned(), Decoded { samples, energy })]);
+            let counters = RoomCounters {
+                decoded,
+                ..RoomCounters::default()
+            };
+            m.next(counters, t0).audio_heard
+        };
+        assert!(!poll(100, 1.0), "nothing to compare with yet");
+        assert!(poll(200, 2.0));
+        assert!(!poll(300, 2.0), "silence");
+        assert!(!poll(300, 3.0), "only filled gaps");
+        assert!(poll(400, 4.0));
     }
 
     #[test]

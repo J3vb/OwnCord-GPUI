@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use owncord_core::ThreadQuery;
@@ -52,7 +52,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
+use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
+use crate::event_log::{CallTrouble, Event, EventLog};
 use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -357,6 +359,8 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
+    /// The diagnostic event log; in memory and off until the app sets one.
+    events: Arc<OnceLock<Arc<EventLog>>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
     /// Content from other sites (D-159): one partition per session in
@@ -463,6 +467,7 @@ impl Client {
         let root = CancellationToken::new();
         let wake = Arc::new(wake);
         let alerts_wake = Arc::clone(&wake);
+        let events = Arc::new(OnceLock::new());
         let inner = Arc::new(Inner {
             deltas: Arc::new(SharedAccumulator::new(move || wake())),
             alerts: Arc::new(AlertQueue::new(move || alerts_wake())),
@@ -480,6 +485,7 @@ impl Client {
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
             peer_volumes: Mutex::default(),
+            events: Arc::clone(&events),
             servers,
             broker: Arc::new(Broker::new()),
             #[cfg(test)]
@@ -487,7 +493,7 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
-        let output_router = rt.spawn(route_outputs(voice, outputs, root));
+        let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
@@ -565,6 +571,7 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
+    events: Arc<OnceLock<Arc<EventLog>>>,
     stop: CancellationToken,
 ) {
     loop {
@@ -577,12 +584,28 @@ async fn route_outputs(
                     if matches!(o.kind, VoiceOutputKind::Frame(_)) {
                         voice.send_frame(&o);
                     } else {
-                        let _accepted = voice.accept_output(&o);
+                        let accepted = voice.accept_output(&o);
+                        if let (true, Some(events)) = (accepted, events.get()) {
+                            note_output(events, &o.kind);
+                        }
                     }
                 }
                 None => return,
             },
         }
+    }
+}
+
+/// Trouble in the call and with its devices, for the event log.
+fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
+    match kind {
+        VoiceOutputKind::Device(report) => {
+            events.record(Event::device(report.kind, report.status));
+        }
+        VoiceOutputKind::Error(e) => events.record(Event::Trouble {
+            what: CallTrouble::of(e),
+        }),
+        _ => {}
     }
 }
 
@@ -997,6 +1020,33 @@ impl ClientHandle {
         *lock(&self.inner.peer_volumes) = volumes;
     }
 
+    /// Sets the diagnostic event log; call it once at start.
+    pub fn set_event_log(&self, events: Arc<EventLog>) {
+        let _ = self.inner.events.set(events);
+    }
+
+    /// The diagnostic event log.
+    #[must_use]
+    pub fn event_log(&self) -> Arc<EventLog> {
+        Arc::clone(
+            self.inner
+                .events
+                .get_or_init(|| Arc::new(EventLog::new(None))),
+        )
+    }
+
+    /// Every live session's connection, oldest first.
+    #[must_use]
+    pub fn links(&self) -> Vec<(SessionId, ConnectionState)> {
+        let mut all: Vec<_> = lock(&self.inner.registry)
+            .sessions
+            .iter()
+            .map(|(id, entry)| (*id, entry.session.handle().state().borrow().clone()))
+            .collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
+    }
+
     /// Publishes what the user sees (section 4.7). Latest value wins.
     pub fn navigate(&self, panes: VisiblePanes) {
         self.inner.panes.send_replace(panes);
@@ -1217,6 +1267,45 @@ impl ClientHandle {
                 reply,
             })?;
         Ok(rx)
+    }
+
+    /// Whether the server answers a sign of life on `session`'s live
+    /// connection within `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub async fn ping(&self, session: SessionId, wait: Duration) -> Result<bool, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::Ping { reply })?;
+        Ok(matches!(tokio::time::timeout(wait, rx).await, Ok(Ok(()))))
+    }
+
+    /// The connection test (UI-43) of `session`'s server; without one the
+    /// steps about the server and the account say so. `microphone` is left
+    /// out when the user did not want it opened.
+    pub fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: Option<Arc<dyn MicrophoneProbe>>,
+    ) -> ConnectionTest {
+        let server = session.and_then(|session| {
+            let reg = lock(&self.inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some(Arc::new(SessionServer {
+                client: self.clone(),
+                session,
+                transport: Arc::clone(entry.media.as_ref()?),
+                token: entry.token.clone(),
+            }) as Arc<dyn ServerChecks>)
+        });
+        ConnectionTest::new(
+            server,
+            microphone,
+            self.call_status(),
+            self.settings().voice().input,
+        )
     }
 
     /// Sets the viewer's own status in `session` (`None` keeps the one

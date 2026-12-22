@@ -193,7 +193,8 @@ impl SettingsStore {
                 SettingGroup::Network => publish(&self.network, network_view(&values)),
                 SettingGroup::Appearance
                 | SettingGroup::TextImages
-                | SettingGroup::Notifications => {}
+                | SettingGroup::Notifications
+                | SettingGroup::Logs => {}
             }
             publish(&self.groups[g.index()], values);
         }

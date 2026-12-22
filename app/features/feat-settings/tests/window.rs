@@ -33,10 +33,10 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
     bounds(&mut vcx, "settings-profile-name");
-    open_tab(&mut vcx, &models, SettingsTab::Logs);
+    open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
     bounds(&mut vcx, "settings-profile-name");
     assert!(
-        vcx.debug_bounds("settings-tab-logs").is_none(),
+        vcx.debug_bounds("settings-tab-streamermode").is_none(),
         "no dead tab"
     );
 

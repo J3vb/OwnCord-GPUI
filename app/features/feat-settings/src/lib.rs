@@ -10,12 +10,14 @@ pub mod account;
 pub mod actions;
 pub mod advanced;
 pub mod appearance;
+pub mod diagnostics;
 pub mod kept_secret;
 pub mod keybinds;
 pub mod my_uploads;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
+pub mod search;
 pub mod sign_in_notice;
 pub mod text_images;
 pub mod window;
@@ -26,6 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
 use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
+use owncord_client::connection_test::StageResult;
+use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
@@ -36,6 +40,9 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 pub use kept_secret::KeptSecret;
 pub use sign_in_notice::SignInNotice;
 pub use window::SettingsWindow;
+
+/// Hears the steps of a connection test, on any thread.
+pub type StepHeard = Box<dyn Fn(StageResult) + Send + Sync>;
 
 /// What the settings window asks of the app.
 pub trait SettingsActions: 'static {
@@ -123,6 +130,29 @@ pub trait SettingsActions: 'static {
     /// Runs `work` where the account calls can reach the network.
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
 
+    /// The newest lines of the app's log.
+    fn log(&self) -> Arc<LogRing>;
+
+    /// Shows the log folder in the system's file manager; `false` when
+    /// there is none to show.
+    fn open_log_folder(&self, cx: &mut App) -> bool;
+
+    /// One connection test of `session`'s server, for [`Self::run`]; it ends
+    /// when dropped. `heard` gets each step when it starts and ends.
+    fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: bool,
+        heard: StepHeard,
+    ) -> BoxFuture<'static, ()>;
+
+    /// The voice engine's state now, as JSON.
+    fn voice_state(&self) -> String;
+
+    /// The report for asking for help, as JSON, with the results of the
+    /// last connection test.
+    fn diagnostics_report(&self, tests: &[StageResult]) -> String;
+
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
 }
@@ -176,6 +206,3 @@ pub fn register(
             .into()
     });
 }
-
-// The bridge arrives in this crate with pages that follow live values.
-use owncord_bridge as _;

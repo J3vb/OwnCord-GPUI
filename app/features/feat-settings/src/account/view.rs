@@ -21,6 +21,7 @@ use crate::kept_secret::code_box;
 use crate::pages::{section, section_with};
 use crate::privacy::Load;
 use crate::profile::counter;
+use crate::search::marked;
 
 /// Widest a form's fields get (the 41A drawing).
 const FIELD_WIDTH: f32 = 360.;
@@ -86,7 +87,7 @@ fn note(key: Key, cx: &Cx) -> AnyElement {
     div()
         .text_size(t.text.xs)
         .text_color(t.colors.text_muted)
-        .child(text(key))
+        .child(marked(text(key), cx))
         .into_any_element()
 }
 
@@ -163,7 +164,7 @@ impl AccountPage {
                         div()
                             .text_size(t.text.sm)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(text(Key::UsernameLabel)),
+                            .child(marked(text(Key::UsernameLabel), cx)),
                     )
                     .child(
                         div()
@@ -413,7 +414,7 @@ impl AccountPage {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.text_normal)
-                                    .child(text(line.title)),
+                                    .child(marked(text(line.title), cx)),
                             )
                             .child(
                                 div()

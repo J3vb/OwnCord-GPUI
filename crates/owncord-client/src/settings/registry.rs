@@ -108,16 +108,19 @@ pub enum SettingGroup {
     Notifications,
     /// Developer network options.
     Network,
+    /// The client's log and event log.
+    Logs,
 }
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Voice,
         Self::TextImages,
         Self::Notifications,
         Self::Network,
+        Self::Logs,
     ];
 
     /// Position in [`Self::ALL`].
@@ -129,6 +132,7 @@ impl SettingGroup {
             Self::TextImages => 2,
             Self::Notifications => 3,
             Self::Network => 4,
+            Self::Logs => 5,
         }
     }
 }
@@ -265,6 +269,13 @@ pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 /// `network.allow_plain_loopback` (developer setting NET-2).
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 
+/// `logs.min_level`: the least serious lines the log takes.
+pub const LOG_MIN_LEVEL: &str = "logs.min_level";
+/// `logs.show`: the one level the log view shows, or `all`.
+pub const LOG_SHOW: &str = "logs.show";
+/// `logs.events`: keep the diagnostic event log.
+pub const EVENT_LOG: &str = "logs.events";
+
 const fn def(
     key: &'static str,
     group: SettingGroup,
@@ -292,7 +303,7 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Network, Notifications, TextImages, Voice};
+    use SettingGroup::{Appearance, Logs, Network, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -513,6 +524,30 @@ pub fn all() -> &'static [SettingDef] {
                 "settings.allow_plain_loopback",
                 &["developer", "http", "localhost"],
             ),
+            def(
+                LOG_MIN_LEVEL,
+                Logs,
+                Choice(&["debug", "info", "warn", "error"]),
+                text("info"),
+                "settings.log_min_level",
+                &["debug", "verbose", "troubleshoot"],
+            ),
+            def(
+                LOG_SHOW,
+                Logs,
+                Choice(&["all", "info", "warn", "error"]),
+                text("all"),
+                "settings.log_show",
+                &["filter", "errors", "warnings"],
+            ),
+            def(
+                EVENT_LOG,
+                Logs,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.event_log",
+                &["diagnostics", "record", "history"],
+            ),
         ]
     })
 }
@@ -538,6 +573,7 @@ mod tests {
                 SettingGroup::TextImages => "text_images.",
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
+                SettingGroup::Logs => "logs.",
             };
             assert!(d.key.starts_with(prefix), "{} is not in its group", d.key);
             assert!(
