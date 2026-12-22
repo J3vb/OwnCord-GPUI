@@ -19,10 +19,8 @@ pub(crate) const RING_REPEAT: Duration = Duration::from_secs(1);
 /// due again.
 #[derive(Debug, Default)]
 pub(crate) struct RingAnnouncer {
-    /// The last state sent; `None` before the first report.
+    /// The last report; `None` before the first one.
     told: Option<Option<bool>>,
-    /// The last report as sent (no verdict goes out as dark).
-    sent: Option<bool>,
     repeat_at: Option<Instant>,
 }
 
@@ -33,15 +31,14 @@ impl RingAnnouncer {
     }
 
     /// The ring is now `state` (`None`: no verdict of this client's own);
-    /// `repeat` when the repeat timer fired. Returns the report to send.
-    /// "No verdict" after a report goes out as dark: the voice API carries
-    /// a boolean only (`OutboundSignal::Speak`).
+    /// `repeat` when the repeat timer fired. Returns the report to send: a
+    /// ring, or `None` for "no verdict any more".
     pub(crate) fn update(
         &mut self,
         state: Option<bool>,
         now: Instant,
         repeat: bool,
-    ) -> Option<bool> {
+    ) -> Option<Option<bool>> {
         if state == Some(true) {
             if repeat || self.repeat_at.is_none() {
                 self.repeat_at = Some(now + RING_REPEAT);
@@ -60,12 +57,7 @@ impl RingAnnouncer {
             return None;
         }
         self.told = Some(state);
-        let out = state == Some(true);
-        if !out && self.sent == Some(false) {
-            return None;
-        }
-        self.sent = Some(out);
-        Some(out)
+        Some(state)
     }
 }
 
@@ -79,23 +71,31 @@ mod tests {
         let mut r = RingAnnouncer::default();
         assert_eq!(r.update(None, t, false), None);
         assert_eq!(r.update(Some(false), t, false), None);
-        assert_eq!(r.update(Some(true), t, false), Some(true));
+        assert_eq!(r.update(Some(true), t, false), Some(Some(true)));
         assert_eq!(r.deadline(), Some(t + RING_REPEAT));
         assert_eq!(r.update(Some(true), t, false), None);
-        assert_eq!(r.update(Some(true), t + RING_REPEAT, true), Some(true));
-        assert_eq!(r.update(Some(false), t, false), Some(false));
+        assert_eq!(
+            r.update(Some(true), t + RING_REPEAT, true),
+            Some(Some(true))
+        );
+        assert_eq!(r.update(Some(false), t, false), Some(Some(false)));
         assert_eq!(r.deadline(), None);
         assert_eq!(r.update(Some(false), t, false), None);
-        // No verdict after dark: nothing new.
-        assert_eq!(r.update(None, t, false), None);
     }
 
     #[test]
-    fn a_gate_that_stops_deciding_while_lit_reports_dark() {
+    fn a_gate_that_stops_deciding_hands_the_ring_back_once() {
         let t = Instant::now();
         let mut r = RingAnnouncer::default();
-        assert_eq!(r.update(Some(true), t, false), Some(true));
-        assert_eq!(r.update(None, t, false), Some(false));
-        assert_eq!(r.update(None, t, false), None);
+        for ring in [true, false] {
+            assert_eq!(r.update(Some(true), t, false), Some(Some(true)));
+            if !ring {
+                assert_eq!(r.update(Some(false), t, false), Some(Some(false)));
+            }
+            assert_eq!(r.update(None, t, false), Some(None));
+            assert_eq!(r.update(None, t, false), None);
+            // As silence before the first report: only a lit ring is news.
+            assert_eq!(r.update(Some(false), t, false), None);
+        }
     }
 }

@@ -20,6 +20,7 @@ pub mod flow;
 pub mod images;
 pub mod import;
 pub mod notify;
+pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
 pub mod profiles;
@@ -51,6 +52,7 @@ pub use owncord_persist::AppPaths;
 pub use owncord_text::profile_input;
 /// The check of a new account's name.
 pub use owncord_text::username_input;
+pub use peer_volumes::{PeerVolumeSink, PeerVolumeStore, ServerVolumes};
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,
@@ -64,7 +66,9 @@ pub use signin::{
     RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge,
     recover, register, sign_in,
 };
-pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
+pub use voice::{
+    CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceNotice, VoiceOrchestrator,
+};
 pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,
     load_identity,

@@ -1,0 +1,102 @@
+//! The saved call volumes, `<config>/peer_volumes.json`: how loud this
+//! device plays each person, per server (user ids are per server).
+//!
+//! Persistence only: `owncord-client` decides what a volume means.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::{DocFile, Document, Migration};
+use crate::error::{PersistError, file_name};
+
+/// Most servers kept.
+pub const MAX_VOLUME_SERVERS: usize = 256;
+/// Most people kept per server.
+pub const MAX_VOLUMES_PER_SERVER: usize = 1_024;
+/// Longest server key in bytes.
+pub const MAX_VOLUME_SERVER_KEY_BYTES: usize = 330;
+
+/// One person's volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedVolume {
+    /// The user id on that server.
+    pub user: i64,
+    /// In percent.
+    pub percent: u16,
+}
+
+/// The volumes that differ from the default, by server key; in each list
+/// the least recently set comes first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerVolumeFile {
+    /// Server key to its people.
+    #[serde(default)]
+    pub servers: BTreeMap<String, Vec<SavedVolume>>,
+}
+
+impl Document for PeerVolumeFile {
+    const VERSION: u32 = 1;
+    const KEYS: &'static [&'static str] = &["servers"];
+
+    fn migrations() -> &'static [Migration] {
+        &[]
+    }
+}
+
+impl PeerVolumeFile {
+    /// Whether the lists are within the caps.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        self.servers.len() <= MAX_VOLUME_SERVERS
+            && self.servers.iter().all(|(k, v)| {
+                k.len() <= MAX_VOLUME_SERVER_KEY_BYTES && v.len() <= MAX_VOLUMES_PER_SERVER
+            })
+    }
+
+    /// Loads the file, treating an out-of-bounds file as corrupt.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
+    /// exceeded.
+    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
+        let doc = DocFile::<Self>::load(path)?;
+        if doc.value.within_bounds() {
+            Ok(doc)
+        } else {
+            Err(PersistError::Corrupt {
+                file: file_name(path),
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_refuses_an_oversized_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("peer_volumes.json");
+        let mut doc = PeerVolumeFile::load(&file).unwrap();
+        assert!(doc.value.servers.is_empty());
+        let one = |user| SavedVolume { user, percent: 40 };
+        doc.value
+            .servers
+            .insert("chat.example.com".into(), vec![one(7), one(3)]);
+        doc.save().unwrap();
+        let mut back = PeerVolumeFile::load(&file).unwrap();
+        assert_eq!(back.value, doc.value);
+        back.value
+            .servers
+            .insert("b".into(), (0..=1_024).map(one).collect());
+        back.save().unwrap();
+        assert!(matches!(
+            PeerVolumeFile::load(&file),
+            Err(PersistError::Corrupt { .. })
+        ));
+    }
+}

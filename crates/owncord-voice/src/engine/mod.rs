@@ -6,6 +6,7 @@
 //! lock with that task.
 
 mod ring;
+mod speakers;
 mod task;
 #[cfg(test)]
 mod tests;

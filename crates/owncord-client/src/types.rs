@@ -3,7 +3,7 @@
 //! (section 2.4, "client (types)").
 
 pub use crate::flow::FailureKind;
-pub use crate::voice::{CallMedia, CallStatus};
+pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
 pub use owncord_core::threads::{
@@ -32,7 +32,7 @@ pub use owncord_proto::{
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{
-    CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceSelection, DisconnectReason,
-    E2eeFailure, EngineState, JoinAttempt, VoiceError, VoiceOwner,
+    CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
+    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, PeerVolume, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};
