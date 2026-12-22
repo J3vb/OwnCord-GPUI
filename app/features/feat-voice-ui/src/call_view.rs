@@ -277,7 +277,7 @@ impl CallView {
         // The first click of a double click moves the tiles, so the second
         // one may land on another.
         let source = if clicks >= 2 {
-            self.clicked.unwrap_or(source)
+            self.clicked.take().unwrap_or(source)
         } else {
             self.clicked = Some(source);
             source

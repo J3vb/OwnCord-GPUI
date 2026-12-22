@@ -1113,10 +1113,11 @@ impl ClientConnect {
                             flow.forget_accounts(key, &dropped).await;
                         }
                         Ok(_) => {}
-                        // A server that is not listed could never be removed.
+                        // A server that is not listed could never be removed:
+                        // its sign-in lasts this run only.
                         Err(()) => {
                             if let Some(user) = done.user {
-                                flow.forget_token(key, user).await;
+                                flow.keep_for_run(key, user).await;
                             }
                         }
                     }
