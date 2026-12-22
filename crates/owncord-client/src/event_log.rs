@@ -59,7 +59,6 @@ impl Link {
             ConnectionState::Connected { .. } => Self::Connected,
             ConnectionState::Reconnecting { .. }
             | ConnectionState::ServerBusy
-            | ConnectionState::RestartCountdown { .. }
             | ConnectionState::Unreadable { .. } => Self::Waiting,
             ConnectionState::Paused(_) => Self::NeedsUser,
             // Ended for good, or torn down.

@@ -65,6 +65,8 @@ struct Sent(
     RefCell<Vec<(&'static str, ClientMessageId)>>,
     /// Drafts handed over to keep, in order.
     RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
+    /// Marks as read, in order.
+    RefCell<Vec<Vec<ChannelId>>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,9 @@ impl ChatActions for Chat {
         _: &mut App,
     ) {
         self.0.21.borrow_mut().push((channel, draft));
+    }
+    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        self.0.22.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -175,7 +180,6 @@ impl ChatActions for Chat {
         _: SessionId,
         status: Option<UserStatus>,
         custom: Option<String>,
-        _: UserStatus,
         _: &mut App,
     ) {
         self.0.3.borrow_mut().push((status, custom));
@@ -1305,6 +1309,12 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(
+        said[0].message,
+        "You no longer have access to this channel, or it was deleted"
+    );
 }
 
 fn composer_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
@@ -1615,7 +1625,7 @@ fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext)
 /// custom status, and Escape closes the menu.
 #[gpui::test]
 fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
-    use owncord_client::types::UserId;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId};
 
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     vcx.update(|_, cx| {
@@ -1637,7 +1647,25 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
         "closes on a pick"
     );
     assert_eq!(sent.3.borrow().as_slice(), &[(Some(UserStatus::Dnd), None)]);
-    // The bar shows the pick at once, before any echo.
+    // The session puts the pick in the viewer's member row at once; the bar
+    // reads it there.
+    let row = owncord_client::types::PresenceRow::new(UserStatus::Dnd);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::PresenceChanged {
+                        user: UserId::new(1).unwrap(),
+                        presence: Arc::new(row),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| shell.read(cx).own_presence(cx).status);
     assert_eq!(shown, UserStatus::Dnd);
 
@@ -1668,7 +1696,11 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
     use owncord_client::types::{AttemptId, ConnectionState};
-    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let online = placeholder(&mut vcx);
     assert!(vcx.debug_bounds("offline-banner").is_none());
     let set = |vcx: &mut VisualTestContext, state: ConnectionState| {
         vcx.update(|_, cx| {
@@ -1690,6 +1722,7 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert_ne!(placeholder(&mut vcx), online);
     let retry = bounds(&mut vcx, "offline-retry-now");
     vcx.simulate_click(retry.center(), gpui::Modifiers::none());
     assert_eq!(sent.4.borrow().as_slice(), [session()]);
@@ -1698,9 +1731,23 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         &mut vcx,
         ConnectionState::Connected {
             attempt: AttemptId(2),
+            restart_at: None,
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_none());
+
+    // An announced restart is told, and everything still works.
+    let at = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    set(
+        &mut vcx,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+            restart_at: Some(at),
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert!(vcx.debug_bounds("offline-retry-now").is_none());
+    assert_eq!(placeholder(&mut vcx), online);
 }
 
 fn click(vcx: &mut VisualTestContext, name: &'static str) {
@@ -1728,6 +1775,7 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
                 CallStatus::Joining {
                     session: session(),
                     channel: lounge,
+                    moved: false,
                 },
                 std::time::Instant::now(),
                 cx,
@@ -1846,6 +1894,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     Rev(50),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
+                        resyncs: 0,
                     }],
                 ),
                 cx,
@@ -2893,6 +2942,116 @@ fn thread_shown(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Opt
     vcx.read_entity(shell, |s, cx| s.thread_panel().read(cx).thread())
 }
 
+/// The sample's channels where the viewer's `can_send` in General is
+/// `general` and elsewhere `elsewhere`, and the viewer's timeout.
+fn posting(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    (general, elsewhere): (bool, bool),
+    timeout_until_ms: Option<i64>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MemberTimeout, Rev, UserId};
+    let channels = fixtures::channels()
+        .iter()
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.can_send = Some(if c.id == ch(fixtures::GENERAL) {
+                general
+            } else {
+                elsewhere
+            });
+            Arc::new(c)
+        })
+        .collect();
+    let timeouts = timeout_until_ms
+        .map(|ms| MemberTimeout::new(UserId::new(1).unwrap(), ms))
+        .into_iter()
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![
+                        DeltaKind::ChannelTreeChanged { channels },
+                        DeltaKind::TimeoutsChanged { timeouts },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// Where the viewer may not post, the box takes nothing and says why; what
+/// was typed stays, with the reason above it, and goes out once they may.
+#[gpui::test]
+fn a_box_where_the_viewer_may_not_post_is_locked(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let open_text = placeholder(&mut vcx);
+    vcx.simulate_input("half");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert_eq!(
+        placeholder(&mut vcx),
+        "You don't have permission to send messages here"
+    );
+    assert!(vcx.debug_bounds("posting-reason").is_some());
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    assert!(sent.0.borrow().is_empty());
+
+    // Another channel is open, and the draft comes back into the locked box.
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_input("elsewhere");
+    assert_eq!(composer_text(&shell, &mut vcx), "elsewhere");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+
+    posting(&models, &mut vcx, 3, (true, true), None);
+    assert_eq!(placeholder(&mut vcx), open_text);
+    assert!(vcx.debug_bounds("posting-reason").is_none());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().last().cloned(),
+        Some((session(), ch(1), "half".to_owned()))
+    );
+}
+
+/// A timeout locks the thread's box as well, which follows its channel, and
+/// both say when it ends.
+#[gpui::test]
+fn a_timeout_locks_the_thread_too(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    click(&mut vcx, "thread-chip-3");
+    let until = 4_102_444_800_000; // 2100-01-01 00:00 UTC
+    posting(&models, &mut vcx, 3, (false, false), Some(until));
+    let texts = vcx.read_entity(&shell, |s, cx| {
+        let thread = s.thread_panel().read(cx).composer().placeholder(cx);
+        [s.composer().placeholder(cx), thread]
+    });
+    for t in texts {
+        assert_eq!(t, "You can't send messages until 2100-01-01 00:00");
+    }
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    // Over, and the server says so.
+    posting(&models, &mut vcx, 4, (true, true), None);
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().len(), 1);
+}
+
 /// The starter's chip opens the thread in place of the members: the
 /// starter and its reply count on top, Follow sends the follow, Enter
 /// sends to the thread and Escape closes it (UI-31).
@@ -3072,6 +3231,19 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     let (weak, started) = (shell.downgrade(), Arc::new(started));
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &started, cx));
     assert!(!has(&menu, "Create Thread"), "one thread per message");
+}
+
+/// Copy Text puts the message on the clipboard and says so.
+#[gpui::test]
+fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Copy Text");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert!(copied.is_some_and(|text| !text.is_empty()));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message, "Copied");
 }
 
 /// A refused create keeps the dialog, the name and says why; an empty name
@@ -4068,6 +4240,175 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
         cx.opened_url().as_deref(),
         Some("https://i.example.net/cat.png")
     );
+}
+
+fn labels(items: &[owncord_ui::kit::MenuItem]) -> Vec<String> {
+    items.iter().map(|i| i.label().to_owned()).collect()
+}
+
+/// Runs the entry `path` names, a submenu's entry after its parent.
+fn choose(vcx: &mut VisualTestContext, items: &[owncord_ui::kit::MenuItem], path: &[&str]) {
+    let (first, rest) = path.split_first().unwrap();
+    let item = items.iter().find(|i| i.label() == *first);
+    let item = item.unwrap_or_else(|| panic!("no {first} in {:?}", labels(items)));
+    if rest.is_empty() {
+        assert!(item.is_enabled(), "{first} is greyed out");
+        vcx.update(|window, cx| item.activate(window, cx));
+        vcx.run_until_parked();
+    } else {
+        choose(vcx, item.items(), rest);
+    }
+}
+
+fn right_click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = bounds(vcx, name).center();
+    vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// UI-36: the channel's menu reads it, mutes it, sets its level and copies
+/// its link; each entry shows the state of the moment it opens.
+#[gpui::test]
+fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu =
+        |vcx: &mut VisualTestContext| shell.read_with(vcx, |s, cx| s.channel_menu(ch(2), cx));
+    let items = menu(&mut vcx);
+    assert_eq!(
+        labels(&items),
+        [
+            "#games",
+            "Mark as Read",
+            "Mute Channel",
+            "Notification Settings",
+            "Copy Link"
+        ]
+    );
+    assert!(!items[1].is_enabled(), "nothing to read");
+    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 2, 3, 0, cx));
+    let items = menu(&mut vcx);
+    choose(&mut vcx, &items, &["Mark as Read"]);
+    assert_eq!(sent.22.borrow().as_slice(), [vec![ch(2)]]);
+
+    choose(&mut vcx, &items, &["Mute Channel", "For 1 Hour"]);
+    let items = menu(&mut vcx);
+    let unmute = &items[2];
+    assert_eq!(unmute.label(), "Unmute Channel");
+    assert!(unmute.detail_text().unwrap().starts_with("Until "));
+    choose(&mut vcx, &items, &["Unmute Channel"]);
+
+    let picked = |items: &[owncord_ui::kit::MenuItem]| {
+        let on = items[3].items().iter().filter(|i| i.is_picked());
+        on.map(|i| i.label().to_owned()).collect::<Vec<_>>()
+    };
+    let items = menu(&mut vcx);
+    assert_eq!(items[2].label(), "Mute Channel");
+    assert_eq!(picked(&items), ["Use Server Default (Only @mentions)"]);
+    choose(&mut vcx, &items, &["Notification Settings", "Nothing"]);
+    assert_eq!(picked(&menu(&mut vcx)), ["Nothing"]);
+
+    choose(&mut vcx, &items, &["Copy Link"]);
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("owncord://channel/2?host=chat.example%3A8443")
+    );
+    // A voice row has a menu only while it shows a mention.
+    let voice = |vcx: &mut VisualTestContext| {
+        labels(&shell.read_with(vcx, |s, cx| s.channel_menu(ch(10), cx)))
+    };
+    assert!(voice(&mut vcx).is_empty());
+    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
+    assert_eq!(voice(&mut vcx), ["Lounge", "Mark as Read"]);
+}
+
+/// The menu opens on a right click, its submenu from the keyboard.
+#[gpui::test]
+fn the_channel_menu_opens_and_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    right_click(&mut vcx, "channel-2");
+    // Mark as Read is greyed out, so the first entry is Mute Channel.
+    vcx.simulate_keystrokes("down right enter");
+    vcx.run_until_parked();
+    let muted = |vcx: &mut VisualTestContext| {
+        models.read_with(vcx, |m, cx| m.muted(session(), ch(2), cx).is_some())
+    };
+    assert!(muted(&mut vcx));
+}
+
+/// Folding a category hides its quiet channels, keeps those that need the
+/// user, and Alt+Down passes it over.
+#[gpui::test]
+fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let text =
+        owncord_viewmodel::GroupKey::Category(owncord_client::types::CategoryId::new(1).unwrap());
+    let drawn = |vcx: &mut VisualTestContext| {
+        let names = [
+            "channel-1",
+            "channel-2",
+            "channel-3",
+            "channel-10",
+            "channel-11",
+        ];
+        names.map(|n| vcx.debug_bounds(n).is_some())
+    };
+    let at = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, false, false, true, true],
+        "the open one stays"
+    );
+
+    vcx.update(|_, cx| {
+        fixtures::set_unread(&models, session(), 2, 1, 0, cx);
+        fixtures::set_unread(&models, session(), 3, 1, 0, cx);
+    });
+    models.update(&mut vcx, |m, cx| {
+        let key = m.server_key(session(), cx).cloned().unwrap();
+        m.notify_levels
+            .clone()
+            .update(cx, |l, cx| l.mute(&key, ch(3), None, cx));
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, true, false, true, true],
+        "a muted one is quiet"
+    );
+
+    let menu =
+        |vcx: &mut VisualTestContext| shell.read_with(vcx, |s, cx| s.category_menu(&text, cx));
+    let items = menu(&mut vcx);
+    assert_eq!(
+        labels(&items),
+        [
+            "Mark Category as Read",
+            "Expand Category",
+            "Collapse All Categories"
+        ]
+    );
+    choose(&mut vcx, &items, &["Mark Category as Read"]);
+    assert_eq!(sent.22.borrow().as_slice(), [vec![ch(2), ch(3)]]);
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(
+        open_channel(&shell, &mut vcx),
+        Some(ch(1)),
+        "all are folded"
+    );
+
+    choose(&mut vcx, &items, &["Collapse All Categories"]);
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, true, false, true, false],
+        "a room with people in it stays"
+    );
+    choose(&mut vcx, &items, &["Expand Category"]);
+    assert_eq!(drawn(&mut vcx), [true, true, true, true, false]);
+    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse Category");
 }
 
 /// A message that was not sent says why under it, with Retry and Delete;

@@ -43,7 +43,8 @@ use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
+    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -88,7 +89,7 @@ pub struct ClientTimings {
     /// How long `connect` waits for the UI to acknowledge the previous
     /// session's `SessionEnded` barrier (5 s).
     pub barrier: Duration,
-    /// Step 4 of a sign-out: the logout call (2 s).
+    /// Step 4 of a sign-out or forget: the logout call (2 s).
     pub logout: Duration,
     /// Process shutdown step 2 as a whole: every teardown, then the voice
     /// engine closed and joined (3 s, section 3.6).
@@ -337,12 +338,43 @@ impl Registry {
     }
 }
 
+/// Shows what the microphone hears ([`ClientHandle::watch_microphone`]);
+/// dropping the last one closes a microphone no call uses.
+#[must_use = "dropping it stops watching"]
+pub struct MicWatch {
+    inner: Arc<Inner>,
+}
+
+impl MicWatch {
+    /// The loudest level since the last reading; `None` while the
+    /// microphone is not open. Quick: made for a timer on the UI thread.
+    pub fn level(&self) -> Option<owncord_voice_api::MicLevel> {
+        self.inner.engine.mic_level()
+    }
+}
+
+impl std::fmt::Debug for MicWatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MicWatch").finish_non_exhaustive()
+    }
+}
+
+impl Drop for MicWatch {
+    fn drop(&mut self) {
+        self.inner
+            .mic_watchers
+            .send_modify(|n| *n = n.saturating_sub(1));
+    }
+}
+
 struct Inner {
     deltas: Arc<SharedAccumulator>,
     alerts: Arc<AlertQueue>,
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
+    /// How many [`MicWatch`]es live.
+    mic_watchers: watch::Sender<usize>,
     panes: watch::Sender<VisiblePanes>,
     timings: ClientTimings,
     root: CancellationToken,
@@ -401,6 +433,7 @@ pub struct Client {
     output_router: JoinHandle<()>,
     engine_retry: JoinHandle<()>,
     voice_timers: JoinHandle<()>,
+    audio_settings: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -414,6 +447,7 @@ impl Drop for Client {
         self.output_router.abort();
         self.engine_retry.abort();
         self.voice_timers.abort();
+        self.audio_settings.abort();
     }
 }
 
@@ -474,6 +508,7 @@ impl Client {
             voice: Arc::clone(&voice),
             engine,
             settings,
+            mic_watchers: watch::Sender::new(0),
             panes: watch::Sender::new(VisiblePanes::default()),
             timings,
             root: root.clone(),
@@ -493,6 +528,13 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
+        let audio_settings = rt.spawn(follow_audio_settings(
+            Arc::clone(&inner.engine),
+            inner.settings.subscribe_voice(),
+            inner.settings.subscribe_processing(),
+            inner.mic_watchers.subscribe(),
+            root.clone(),
+        ));
         let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
@@ -502,6 +544,7 @@ impl Client {
             output_router,
             engine_retry,
             voice_timers,
+            audio_settings,
         })
     }
 
@@ -561,6 +604,59 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
             () = stop.cancelled() => return,
             () = voice.timers_changed() => {}
             () = due => voice.run_timers(),
+        }
+    }
+}
+
+/// Hands the engine every change of the voice devices, the audio processing
+/// and whether the microphone is watched, so they apply in a running call.
+/// An engine starts with the default devices and processing; a new call
+/// brings its devices with it.
+async fn follow_audio_settings(
+    engine: Arc<dyn VoiceEngine>,
+    mut devices: watch::Receiver<DeviceSelection>,
+    mut processing: watch::Receiver<AudioProcessing>,
+    mut mic_watchers: watch::Receiver<usize>,
+    stop: CancellationToken,
+) {
+    let mut told_devices = DeviceSelection::default();
+    let mut told_processing = AudioProcessing::default();
+    let mut told_watch = false;
+    loop {
+        let (d, p) = (
+            devices.borrow_and_update().clone(),
+            *processing.borrow_and_update(),
+        );
+        let mut busy = false;
+        if d != told_devices {
+            match engine.submit(VoiceDirective::SetDevices(d.clone())) {
+                Ok(()) => told_devices = d,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        if p != told_processing {
+            match engine.submit(VoiceDirective::SetProcessing(p)) {
+                Ok(()) => told_processing = p,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        // After the devices, so that it opens on the chosen one.
+        let watched = *mic_watchers.borrow_and_update() > 0;
+        if watched != told_watch {
+            match engine.submit(VoiceDirective::WatchMicrophone(watched)) {
+                Ok(()) => told_watch = watched,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        // Cancel safety: `cancelled`, `watch::Receiver::changed` and `sleep`
+        // lose nothing.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return,
+            r = devices.changed() => if r.is_err() { return },
+            r = processing.changed() => if r.is_err() { return },
+            r = mic_watchers.changed() => if r.is_err() { return },
+            () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
         }
     }
 }
@@ -716,6 +812,16 @@ impl ClientHandle {
         self.inner.engine.devices()
     }
 
+    /// Keeps the microphone open for its level until the result is dropped,
+    /// in a call or not. Nothing is sent, and in a muted call the
+    /// microphone stays closed.
+    pub fn watch_microphone(&self) -> MicWatch {
+        self.inner.mic_watchers.send_modify(|n| *n += 1);
+        MicWatch {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
     /// Removes the pictures kept on disk: those of the live sessions, whose
     /// caches stay open, and those of every other account under `paths`.
     /// Pictures already on screen stay in memory. Reports whether every
@@ -755,6 +861,12 @@ impl ClientHandle {
     /// Follows the call status (the voice panel, UI-11).
     pub fn call_status(&self) -> watch::Receiver<crate::voice::CallStatus> {
         self.inner.voice.subscribe_call()
+    }
+
+    /// Whether `session` still runs. `false` from the first step of its
+    /// teardown on, before its call ends and long before `SessionEnded`.
+    pub fn has_session(&self, session: SessionId) -> bool {
+        lock(&self.inner.registry).sessions.contains_key(&session)
     }
 
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
@@ -1159,6 +1271,22 @@ impl ClientHandle {
             .command(SessionCommand::Typing { channel })?)
     }
 
+    /// Marks `channels` as read without opening them (channels, DMs or
+    /// threads); asked for while offline, the marks go out once connected.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_read(
+        &self,
+        session: SessionId,
+        channels: Vec<ChannelId>,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::MarkRead { channels })?)
+    }
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. The
     /// receiver answers once the server applied or refused it (see
     /// [`owncord_core::actions`]); a reaction shows at once.
@@ -1308,11 +1436,11 @@ impl ClientHandle {
         )
     }
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`, the one the server last sent) and, when
-    /// `custom_status` is `Some`, its custom status line (`""` clears it).
-    /// Changes wait for the server's one-per-10-s budget; the member list
-    /// shows the new status once the server's `presence` comes back (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `custom_status` is `Some`, its custom status line
+    /// (`""` clears it). Changes wait for the server's one-per-10-s budget;
+    /// the viewer's member row shows the new status at once, the line once
+    /// the server's `presence` comes back (UI-14).
     /// [`UserStatus::Offline`] is not a choice and is ignored.
     ///
     /// # Errors
@@ -1323,7 +1451,6 @@ impl ClientHandle {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
     ) -> Result<(), ClientError> {
         let status = status.filter(|s| *s != UserStatus::Offline);
         if status.is_none() && custom_status.is_none() {
@@ -1334,7 +1461,6 @@ impl ClientHandle {
             .command(SessionCommand::SetPresence(PresenceChange {
                 status,
                 custom_status,
-                current,
             }))?)
     }
 
@@ -2125,8 +2251,8 @@ async fn teardown_steps(
     report
 }
 
-/// Removes the account's keychain entries and directories, then (sign-out)
-/// asks the server to end the sign-in with the session's token.
+/// Removes the account's keychain entries and directories, then asks the
+/// server to end the sign-in with the session's token.
 async fn remove_account(
     timings: &ClientTimings,
     kind: TeardownKind,
@@ -2161,13 +2287,11 @@ async fn remove_account(
     .await
     .unwrap_or(false);
     report.cleanup_failed |= !removed;
-    if kind == TeardownKind::SignOut {
-        let logout = account.api.logout(token);
-        report.logout_failed = !matches!(
-            tokio::time::timeout(timings.logout, logout).await,
-            Ok(Ok(()))
-        );
-    }
+    let logout = account.api.logout(token);
+    report.logout_failed = !matches!(
+        tokio::time::timeout(timings.logout, logout).await,
+        Ok(Ok(()))
+    );
 }
 
 /// Opens the account's blob cache off the async threads; a cache that does

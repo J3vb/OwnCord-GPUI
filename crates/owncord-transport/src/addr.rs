@@ -1,6 +1,7 @@
 //! Server addresses (NET-1, NET-2) and the pin-store key (TLS-3).
 
 use std::fmt;
+use std::net::Ipv6Addr;
 
 use url::{Host, Url};
 
@@ -142,6 +143,15 @@ impl ServerAddr {
         })
     }
 
+    /// Parses what a user typed or pasted (see [`typed_address`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`ServerAddr::parse`].
+    pub fn parse_typed(input: &str, policy: AddrPolicy) -> Result<Self, AddrError> {
+        Self::parse(&typed_address(input, policy)?, policy)
+    }
+
     /// The pin and secrets key (TLS-3).
     #[must_use]
     pub fn key(&self) -> &ServerKey {
@@ -219,6 +229,48 @@ impl ServerAddr {
     }
 }
 
+/// The server a user typed or pasted, as an address to keep: spaces around
+/// it, `https://`, `http://` (the connection is `https` all the same, except
+/// under NET-2) and a link's path go, and an IPv6 address without brackets
+/// gets them.
+///
+/// # Errors
+///
+/// As [`ServerAddr::parse`].
+pub fn typed_address(input: &str, policy: AddrPolicy) -> Result<String, AddrError> {
+    let input = input.trim();
+    let (scheme, rest) = input.split_once("://").unwrap_or(("https", input));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() {
+        return Err(AddrError::Empty);
+    }
+    let bare = authority.trim_end_matches(':');
+    if ["http", "https"]
+        .iter()
+        .any(|s| bare.eq_ignore_ascii_case(s))
+    {
+        // "https:/host", "https//host": the scheme mistyped, not a server.
+        return Err(AddrError::Invalid);
+    }
+    let mut address = if authority.parse::<Ipv6Addr>().is_ok() {
+        format!("[{authority}]")
+    } else {
+        authority.to_owned()
+    };
+    if scheme.eq_ignore_ascii_case("http") {
+        let plain = format!("http://{address}");
+        if ServerAddr::parse(&plain, policy).is_ok() {
+            return Ok(plain);
+        }
+        if let Some(host) = address.strip_suffix(":80") {
+            address = host.to_owned();
+        }
+    } else if !scheme.eq_ignore_ascii_case("https") {
+        return Err(AddrError::Scheme);
+    }
+    ServerAddr::parse(&address, policy).map(|_| address)
+}
+
 fn is_loopback_ip(url: &Url) -> bool {
     match url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
@@ -282,6 +334,80 @@ mod tests {
         assert_eq!(err("https://"), AddrError::Invalid);
         assert_eq!(err("chat.example.org:0"), AddrError::Invalid);
         assert_eq!(err("chat.example.org:99999"), AddrError::Invalid);
+    }
+
+    #[test]
+    fn typed_and_pasted_addresses_lead_to_the_server() {
+        let typed = |s: &str| ServerAddr::parse_typed(s, AddrPolicy::default());
+        for s in [
+            " chat.example.org ",
+            "http://chat.example.org",
+            "HTTPS://chat.example.org/invite/abcd?x=1#f",
+            "chat.example.org/invite/abcd",
+            "chat.example.org?x",
+        ] {
+            let a = typed(s).unwrap();
+            assert_eq!(a.origin().as_str(), "https://chat.example.org/", "{s}");
+        }
+        assert_eq!(
+            typed("http://chat.example.org:8443/")
+                .unwrap()
+                .origin()
+                .as_str(),
+            "https://chat.example.org:8443/"
+        );
+        for s in [
+            "2001:db8::1",
+            "http://[2001:db8::1]/x",
+            "https://2001:db8::1",
+        ] {
+            assert_eq!(typed(s).unwrap().key().as_str(), "2001:db8::1", "{s}");
+        }
+        for s in [
+            "https:/chat.example.org",
+            "https//chat.example.org",
+            "http:/chat.example.org/x",
+            "https://https://chat.example.org",
+        ] {
+            assert_eq!(typed(s).unwrap_err(), AddrError::Invalid, "{s}");
+        }
+        assert_eq!(
+            typed("http://chat.example.org:80/").unwrap().port(),
+            443,
+            "the port of plain http goes with it"
+        );
+        let kept = |s: &str| typed_address(s, AddrPolicy::default()).unwrap();
+        assert_eq!(
+            kept(" https://Bücher.example:8443/i/abcd "),
+            "Bücher.example:8443"
+        );
+        assert_eq!(kept("fd00::1"), "[fd00::1]");
+        assert_eq!(typed("::443").unwrap().port(), 443);
+        assert_eq!(typed("fd00::443").unwrap().key().as_str(), "fd00::443");
+        assert_eq!(typed("  ").unwrap_err(), AddrError::Empty);
+        assert_eq!(typed("https:///x").unwrap_err(), AddrError::Empty);
+        assert_eq!(
+            typed("ftp://chat.example.org").unwrap_err(),
+            AddrError::Scheme
+        );
+        assert_eq!(
+            typed("https://u:p@chat.example.org/x").unwrap_err(),
+            AddrError::Userinfo
+        );
+        assert_eq!(typed("chat example").unwrap_err(), AddrError::BadCharacters);
+        let dev = AddrPolicy {
+            allow_plain_loopback: true,
+        };
+        assert!(
+            !ServerAddr::parse_typed("http://127.0.0.1:8080/", dev)
+                .unwrap()
+                .is_tls()
+        );
+        assert!(
+            ServerAddr::parse_typed("http://chat.example.org", dev)
+                .unwrap()
+                .is_tls()
+        );
     }
 
     #[test]

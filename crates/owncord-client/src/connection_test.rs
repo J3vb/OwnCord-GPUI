@@ -422,7 +422,7 @@ impl ConnectionTest {
 /// The connected call and how often sound was heard in it.
 fn connected(status: &CallStatus) -> Option<(owncord_voice_api::VoiceOwner, u32)> {
     match status {
-        CallStatus::Held { owner, media }
+        CallStatus::Held { owner, media, .. }
             if matches!(media.state, Some(EngineState::Connected { .. })) =>
         {
             Some((*owner, media.heard))
@@ -497,6 +497,7 @@ mod tests {
                 heard,
                 ..CallMedia::default()
             },
+            moved: false,
         }
     }
 

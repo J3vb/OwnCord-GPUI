@@ -14,6 +14,8 @@ pub mod diagnostics;
 pub mod kept_secret;
 pub mod keybinds;
 pub mod my_uploads;
+pub mod notifications;
+mod notify_lists;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
@@ -25,12 +27,14 @@ pub mod window;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
 use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
 use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
@@ -95,13 +99,21 @@ pub trait SettingsActions: 'static {
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
 
+    /// Plays `sound` as it is set up now, whatever its switch says: its id
+    /// and how long it sounds. `None` when it would not be heard.
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)>;
+
+    /// Cuts the sound `id` of [`Self::play_sound`]; one that ended is left
+    /// alone.
+    fn stop_sound(&self, id: u64, cx: &mut App);
+
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>>;
 
     /// Imports what [`Self::import_offer`] last read; `None` when there is
     /// nothing to import.
-    fn import_now(&self) -> Option<ImportDone>;
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone>;
 
     /// Removes the pictures kept on this PC, of every account. `false`
     /// when a file could not be removed.

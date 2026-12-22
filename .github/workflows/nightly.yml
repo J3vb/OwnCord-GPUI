@@ -16,6 +16,7 @@ on:
       - ".github/workflows/nightly.yml"
       - "scripts/measure.sh"
       - "scripts/measure.ps1"
+      - "scripts/measure-b3.sh"
       - "scripts/webrtc-toolchain.sh"
 
 permissions: {}
@@ -212,7 +213,8 @@ jobs:
           retention-days: 30
 
   measure:
-    # B1, B1c, B2 and B7 on a release build, 10 minutes each. The runners have
+    # B1, B1c, B2 and B7 on a release build, 10 minutes each, then B3 from two
+    # runs of 3 minutes with one and five populated servers. The runners have
     # no GPU (lavapipe on Linux, WARP on Windows), so the numbers are a trend
     # to catch regressions, not the GPU-machine pass mark. Report only.
     name: Release-build measurements (${{ matrix.os }})
@@ -254,6 +256,25 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: scripts/measure.ps1 -Binary target/release/examples/measure.exe -Out "$env:RUNNER_TEMP/measure"
+      - name: Measure one and five servers (Linux)
+        if: runner.os == 'Linux'
+        env:
+          MEASURE_SECS: "180"
+        run: |
+          for n in 1 5; do
+            MEASURE_SERVERS=$n scripts/measure.sh target/release/examples/measure "$RUNNER_TEMP/measure/servers-$n"
+          done
+      - name: Measure one and five servers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($n in 1, 5) {
+            $env:MEASURE_SERVERS = "$n"
+            scripts/measure.ps1 -Binary target/release/examples/measure.exe -Out "$env:RUNNER_TEMP/measure/servers-$n" -Secs 180
+          }
+      - name: B3 from both runs
+        shell: bash
+        run: bash scripts/measure-b3.sh "$RUNNER_TEMP/measure/servers-1" "$RUNNER_TEMP/measure/servers-5" "$RUNNER_TEMP/measure"
       - name: Step summary
         if: always()
         shell: bash

@@ -39,3 +39,7 @@ required-features = ["test-support"]
 [[test]]
 name = "rich_text"
 required-features = ["test-support"]
+
+[[test]]
+name = "toast"
+required-features = ["test-support"]

@@ -379,6 +379,7 @@ fn front(
             s.signed_in("other.example", "other.example", other());
             let state = owncord_client::types::ConnectionState::Connected {
                 attempt: owncord_client::types::AttemptId(1),
+                restart_at: None,
             };
             s.set_state(other(), &state);
             s.activate(session);

@@ -252,6 +252,19 @@ pub const CAMERA_DEVICE: &str = "voice.camera_device";
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
 pub const OUTPUT_VOLUME: &str = "voice.output_volume";
+/// `voice.auto_sensitivity`: the engine decides when the microphone opens.
+pub const AUTO_SENSITIVITY: &str = "voice.auto_sensitivity";
+/// `voice.sensitivity` (0 strictest, 100 no gate), used when
+/// [`AUTO_SENSITIVITY`] is off.
+pub const SENSITIVITY: &str = "voice.sensitivity";
+/// `voice.echo_cancellation`.
+pub const ECHO_CANCELLATION: &str = "voice.echo_cancellation";
+/// `voice.noise_suppression`.
+pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
+/// `voice.enhanced_suppression` (works with [`NOISE_SUPPRESSION`] on).
+pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
+/// `voice.auto_gain`.
+pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `text_images.link_previews`: cards of linked pages.
 pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 /// `text_images.embeds`: video cards.
@@ -260,8 +273,25 @@ pub const EMBEDS: &str = "text_images.embeds";
 pub const INLINE_MEDIA: &str = "text_images.inline_media";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
-/// `notifications.sounds`.
-pub const NOTIFICATION_SOUNDS: &str = "notifications.sounds";
+/// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
+pub const SUPPRESS_EVERYONE: &str = "notifications.suppress_everyone";
+/// `notifications.level`: how much a server without a level of its own may
+/// interrupt.
+pub const NOTIFICATION_LEVEL: &str = "notifications.level";
+/// `notifications.sound_volume` (percent; 100 is the sounds' own level).
+pub const SOUND_VOLUME: &str = "notifications.sound_volume";
+/// `notifications.sound_style`.
+pub const SOUND_STYLE: &str = "notifications.sound_style";
+/// `notifications.sound_message`: the chime of a new message.
+pub const SOUND_MESSAGE: &str = "notifications.sound_message";
+/// `notifications.sound_mention`: the chime of a mention.
+pub const SOUND_MENTION: &str = "notifications.sound_mention";
+/// `notifications.sound_join_leave`: joins, leaves and moves in a call.
+pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
+/// `notifications.sound_mute_deafen`: the user's own mute and deafen.
+pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
+/// `notifications.sound_connection`: the call dropping and coming back.
+pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
 pub const FLASH_TASKBAR: &str = "notifications.flash_taskbar";
 /// `notifications.unread_badge`.
@@ -461,6 +491,54 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "loudness"],
             ),
             def(
+                AUTO_SENSITIVITY,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_sensitivity",
+                &["microphone", "gate", "threshold", "automatic"],
+            ),
+            def(
+                SENSITIVITY,
+                Voice,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(50),
+                "settings.sensitivity",
+                &["microphone", "gate", "threshold"],
+            ),
+            def(
+                ECHO_CANCELLATION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.echo_cancellation",
+                &["microphone", "feedback"],
+            ),
+            def(
+                NOISE_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.noise_suppression",
+                &["microphone", "background"],
+            ),
+            def(
+                ENHANCED_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.enhanced_suppression",
+                &["microphone", "noise", "keyboard", "pets"],
+            ),
+            def(
+                AUTO_GAIN,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_gain",
+                &["microphone", "volume", "automatic"],
+            ),
+            def(
                 LINK_PREVIEWS,
                 TextImages,
                 Bool,
@@ -493,12 +571,12 @@ pub fn all() -> &'static [SettingDef] {
                 &["popup", "toast"],
             ),
             def(
-                NOTIFICATION_SOUNDS,
+                NOTIFICATION_LEVEL,
                 Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                "settings.notification_sounds",
-                &["sound", "ping"],
+                Choice(&["all", "mentions", "nothing"]),
+                text("mentions"),
+                "settings.notification_level",
+                &["alerts", "mentions", "quiet", "server"],
             ),
             def(
                 FLASH_TASKBAR,
@@ -509,12 +587,76 @@ pub fn all() -> &'static [SettingDef] {
                 &["taskbar", "blink"],
             ),
             def(
+                SUPPRESS_EVERYONE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.suppress_everyone",
+                &["@everyone", "@here", "mention"],
+            ),
+            def(
                 UNREAD_BADGE,
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
                 "settings.unread_badge",
                 &["badge", "tray", "count"],
+            ),
+            def(
+                SOUND_VOLUME,
+                Notifications,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(100),
+                "settings.sound_volume",
+                &["loudness"],
+            ),
+            def(
+                SOUND_STYLE,
+                Notifications,
+                Choice(&["modern", "classic"]),
+                text("modern"),
+                "settings.sound_style",
+                &["modern", "classic", "tones"],
+            ),
+            def(
+                SOUND_MESSAGE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_message",
+                &["ping", "chime"],
+            ),
+            def(
+                SOUND_MENTION,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_mention",
+                &["ping", "chime"],
+            ),
+            def(
+                SOUND_JOIN_LEAVE,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_join_leave",
+                &["voice", "call"],
+            ),
+            def(
+                SOUND_MUTE_DEAFEN,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_mute_deafen",
+                &["voice", "microphone"],
+            ),
+            def(
+                SOUND_CONNECTION,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_connection",
+                &["voice", "call"],
             ),
             def(
                 ALLOW_PLAIN_LOOPBACK,

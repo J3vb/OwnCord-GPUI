@@ -18,6 +18,7 @@ pub use fake_uploads::FakeUploads;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use feat_settings::{SettingsActions, SettingsWindow, StepHeard};
 use gpui::{
@@ -28,10 +29,14 @@ use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{NotifyLevels, SettingsTab, TimeZone, ViewModels, fixtures};
+
+/// How long each fake preview sounds.
+pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
 
 pub struct Fake {
     pub store: Arc<SettingsStore>,
@@ -43,6 +48,9 @@ pub struct Fake {
     pub dm: std::cell::Cell<DmPrivacy>,
     pub dm_unavailable: std::cell::Cell<bool>,
     pub blocked: RefCell<Vec<UserId>>,
+    /// The previews asked for; the n-th has id n.
+    pub played: RefCell<Vec<AppSound>>,
+    pub stopped: RefCell<Vec<u64>>,
     pub privacy_fails: RefCell<Option<PrivacyError>>,
     pub offer: RefCell<Vec<ImportServer>>,
     pub imports: std::cell::Cell<u32>,
@@ -123,10 +131,17 @@ impl SettingsActions for Actions {
         self.0.blocked.borrow_mut().retain(|u| *u != user);
         Task::ready(Ok(()))
     }
+    fn play_sound(&self, sound: AppSound, _: &mut App) -> Option<(u64, Duration)> {
+        self.0.played.borrow_mut().push(sound);
+        Some((self.0.played.borrow().len() as u64, SOUND_LENGTH))
+    }
+    fn stop_sound(&self, id: u64, _: &mut App) {
+        self.0.stopped.borrow_mut().push(id);
+    }
     fn import_offer(&self, _: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
     }
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _: &mut App) -> Option<ImportDone> {
         self.0.imports.set(self.0.imports.get() + 1);
         let offer = self.0.offer.borrow();
         (!offer.is_empty()).then(|| ImportDone {
@@ -141,9 +156,7 @@ impl SettingsActions for Actions {
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
         self.0.clears.set(self.0.clears.get() + 1);
         let ok = !self.0.clear_fails.get();
-        let timer = cx
-            .background_executor()
-            .timer(std::time::Duration::from_secs(1));
+        let timer = cx.background_executor().timer(Duration::from_secs(1));
         cx.background_executor().spawn(async move {
             timer.await;
             ok
@@ -218,6 +231,8 @@ pub fn fake() -> Fake {
         }),
         dm_unavailable: std::cell::Cell::new(false),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        played: RefCell::default(),
+        stopped: RefCell::default(),
         privacy_fails: RefCell::default(),
         offer: RefCell::default(),
         imports: std::cell::Cell::default(),
@@ -253,6 +268,11 @@ pub fn open(
         m
     });
     let fake = Rc::new(fake());
+    models.update(cx, |m, cx| {
+        m.notify_levels.update(cx, |l, _| {
+            *l = NotifyLevels::new(Arc::default(), Arc::clone(&fake.store));
+        });
+    });
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
         owncord_ui::testing::open_window(cx, size(px(1280.), px(800.)), move |w, cx| {
@@ -278,7 +298,31 @@ pub fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels>
         .unwrap_or_else(|| panic!("{name} was not drawn"))
 }
 
+/// Scrolls the open page until `name` is in view.
+pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
+    let Some(pane) = vcx.debug_bounds("settings-window") else {
+        return;
+    };
+    let b = bounds(vcx, name);
+    let low = b.bottom() + px(24.) - pane.bottom();
+    let high = pane.top() + px(66.) - b.top();
+    let dy = if low > px(0.) {
+        -low
+    } else if high > px(0.) {
+        high
+    } else {
+        return;
+    };
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: pane.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), dy)),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+}
+
 pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    reveal(vcx, name);
     let b = bounds(vcx, name);
     vcx.simulate_click(b.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
@@ -286,4 +330,16 @@ pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
 
 pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {
     vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings())
+}
+
+/// Presses and lets go of `key`: a focused control acts on the release.
+pub fn press(vcx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    vcx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    vcx.run_until_parked();
 }

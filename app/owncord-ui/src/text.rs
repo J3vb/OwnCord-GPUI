@@ -99,6 +99,10 @@ pub enum Key {
     OfflineReconnecting,
     /// "The server is restarting. Retrying in {seconds} s".
     OfflineRestart,
+    /// Offline banner, before an announced restart. Argument: seconds.
+    RestartIn,
+    /// Offline banner, at the end of the restart countdown.
+    RestartNow,
     /// "The server is busy. Reconnecting soon".
     OfflineBusy,
     /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
@@ -107,6 +111,16 @@ pub enum Key {
     OfflineRetryNow,
     /// "Message waits until you are back online" (the composer offline).
     ComposerOffline,
+    /// "You can't send messages until {time}" (a timeout; the composer).
+    PostTimedOut,
+    /// "New members can post in {time}" (a countdown; the composer).
+    PostNewMember,
+    /// "Text chat is turned off in this voice channel".
+    PostVoiceChatOff,
+    /// "Only moderators can post in announcement channels".
+    PostAnnouncementOnly,
+    /// "You don't have permission to send messages here".
+    PostNotAllowed,
     /// "Welcome to #{channel}" (an empty channel).
     ChannelWelcome,
     /// "This is the start of the channel. Say hi!".
@@ -739,6 +753,48 @@ pub enum Key {
     SettingsTheme,
     /// Notifications section heading.
     SettingsNotificationsHeading,
+    /// Which messages alert you.
+    SettingsLevel,
+    /// Its description.
+    SettingsLevelDesc,
+    /// "Level for {server}".
+    SettingsServerLevel,
+    /// Its description.
+    SettingsServerLevelDesc,
+    /// Every message alerts.
+    NotifyLevelAll,
+    /// Only mentions alert.
+    NotifyLevelMentions,
+    /// Nothing alerts.
+    NotifyLevelNothing,
+    /// A server without a level of its own.
+    NotifyFollowGlobal,
+    /// The same, while the server admin's "{level}" counts.
+    NotifyFollowServer,
+    /// The Notifications page's channels section.
+    SettingsChannelsHeading,
+    /// The list of muted channels.
+    SettingsMutedChannels,
+    /// What a mute does.
+    SettingsMutedChannelsDesc,
+    /// No channel is muted.
+    SettingsMutedChannelsEmpty,
+    /// Ends a mute.
+    SettingsUnmute,
+    /// "Until {time}": the end of a mute, today.
+    NotifyMutedUntil,
+    /// The same on another day.
+    NotifyMutedUntilDate,
+    /// A listed channel that is gone, by its number.
+    NotifyUnknownChannel,
+    /// The list of channels with their own level.
+    SettingsChannelLevels,
+    /// What such a level does.
+    SettingsChannelLevelsDesc,
+    /// No channel has one.
+    SettingsChannelLevelsEmpty,
+    /// Takes a channel's own level away.
+    SettingsLevelReset,
     /// Desktop notifications switch.
     SettingsDesktopNotifications,
     /// Its description.
@@ -747,6 +803,44 @@ pub enum Key {
     SettingsUnreadBadge,
     /// Its description.
     SettingsUnreadBadgeDesc,
+    /// Flash taskbar switch.
+    SettingsFlashTaskbar,
+    /// Its description.
+    SettingsFlashTaskbarDesc,
+    /// Suppress @everyone and @here switch.
+    SettingsSuppressEveryone,
+    /// Its description.
+    SettingsSuppressEveryoneDesc,
+    /// The Notifications page's sounds section.
+    SettingsSoundsHeading,
+    /// The app sounds' volume.
+    SettingsSoundVolume,
+    /// "{percent}%".
+    SettingsPercent,
+    /// Which set of sounds plays.
+    SettingsSoundStyle,
+    /// The musical set.
+    SettingsSoundModern,
+    /// The plain set.
+    SettingsSoundClassic,
+    /// Over the sound tiles.
+    SettingsSoundTiles,
+    /// How the tiles work.
+    SettingsSoundTilesDesc,
+    /// The message sound's tile.
+    SettingsSoundMessage,
+    /// The mention sound's tile.
+    SettingsSoundMention,
+    /// The tile of joins, leaves and moves.
+    SettingsSoundJoinLeave,
+    /// The tile of mute and deafen.
+    SettingsSoundMuteDeafen,
+    /// The tile of a call dropping and coming back.
+    SettingsSoundConnection,
+    /// "Play" (a tile's arrow).
+    SettingsSoundPlay,
+    /// "Stop" (the same, while it plays).
+    SettingsSoundStop,
     /// A switch's on segment.
     SettingOn,
     /// "Edit".
@@ -1119,6 +1213,28 @@ pub enum Key {
     VoiceUnknownMember,
     /// "Close".
     Close,
+    /// "Dismiss notification" (a toast's close button).
+    ToastDismiss,
+    /// "Copied" (a message's text).
+    ToastCopied,
+    /// "User ID copied".
+    ToastUserIdCopied,
+    /// "Failed to create DM".
+    DmCreateFailed,
+    /// "You can't message this user right now."
+    DmRefused,
+    /// "You no longer have access to this channel, or it was deleted"
+    ChatChannelGone,
+    /// "This conversation was closed"
+    DmClosedElsewhere,
+    /// "You're no longer in this group conversation"
+    DmGroupLeft,
+    /// "Mark As Read" (a DM's menu).
+    DmMarkRead,
+    /// "Mute Conversation"
+    DmMute,
+    /// "Unmute Conversation"
+    DmUnmute,
     /// "Show/Hide" (tray menu).
     TrayShowHide,
     /// "Quit" (tray menu).
@@ -1127,7 +1243,7 @@ pub enum Key {
     TrayTooltip,
     /// "OwnCord — 1 unread mention".
     TrayTooltipUnreadOne,
-    /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
+    /// "OwnCord — {count} unread mentions".
     TrayTooltipUnread,
     /// "{author} in {place}" (notification title).
     NoticeInPlace,
@@ -1589,6 +1705,36 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// The channel menu's heading, before the channel's name.
+    MenuChannel,
+    /// The channel menu's entry that reads the channel.
+    MenuMarkRead,
+    /// The channel menu's entry that opens the mute lengths.
+    MenuMute,
+    /// The channel menu's entry that ends a mute.
+    MenuUnmute,
+    /// A mute length: `{count}` minutes.
+    MenuMuteMinutes,
+    /// A mute length: one hour.
+    MenuMuteHour,
+    /// A mute length: `{count}` hours.
+    MenuMuteHours,
+    /// A mute without an end.
+    MenuMuteForever,
+    /// The channel menu's entry that opens its notification levels.
+    MenuNotifySettings,
+    /// The channel follows the server; `{level}` is what that gives.
+    MenuNotifyDefault,
+    /// The channel menu's entry that copies a link to it.
+    MenuCopyLink,
+    /// The category menu's entry that reads its channels.
+    MenuMarkCategoryRead,
+    /// The category menu's entry that unfolds it.
+    MenuExpandCategory,
+    /// The category menu's entry that folds it.
+    MenuCollapseCategory,
+    /// The category menu's entry that folds every category.
+    MenuCollapseAll,
     /// The message menu's Pin Message.
     MenuPin,
     /// The message menu's Unpin Message.
@@ -1899,12 +2045,19 @@ fn english(key: Key) -> &'static str {
         Key::OfflineRetryIn => "Connection lost. Retrying in {seconds} s",
         Key::OfflineReconnecting => "Connection lost. Reconnecting…",
         Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
+        Key::RestartIn => "Server restarting in {seconds} seconds…",
+        Key::RestartNow => "Server restarting…",
         Key::OfflineBusy => "The server is busy. Reconnecting soon",
         Key::OfflineUnreadable => {
             "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s"
         }
         Key::OfflineRetryNow => "Retry now",
         Key::ComposerOffline => "Message waits until you are back online",
+        Key::PostTimedOut => "You can't send messages until {time}",
+        Key::PostNewMember => "New members can post in {time}",
+        Key::PostVoiceChatOff => "Text chat is turned off in this voice channel",
+        Key::PostAnnouncementOnly => "Only moderators can post in announcement channels",
+        Key::PostNotAllowed => "You don't have permission to send messages here",
         Key::ChannelWelcome => "Welcome to #{channel}",
         Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
         Key::DayToday => "Today",
@@ -2269,12 +2422,58 @@ fn english(key: Key) -> &'static str {
         Key::SettingsDevices => "Devices",
         Key::SettingsTheme => "Theme",
         Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsLevel => "Notification level",
+        Key::SettingsLevelDesc => "Which messages alert you",
+        Key::SettingsServerLevel => "Level for {server}",
+        Key::SettingsServerLevelDesc => "Only for this server",
+        Key::NotifyLevelAll => "All messages",
+        Key::NotifyLevelMentions => "Only @mentions",
+        Key::NotifyLevelNothing => "Nothing",
+        Key::NotifyFollowGlobal => "Follow global setting",
+        Key::NotifyFollowServer => "Use server default ({level})",
+        Key::SettingsChannelsHeading => "Channels",
+        Key::SettingsMutedChannels => "Muted channels",
+        Key::SettingsMutedChannelsDesc => {
+            "A muted channel only alerts you when a message mentions you"
+        }
+        Key::SettingsMutedChannelsEmpty => "Nothing is muted.",
+        Key::SettingsUnmute => "Unmute",
+        Key::NotifyMutedUntil => "Until {time}",
+        Key::NotifyMutedUntilDate => "Until {date}, {time}",
+        Key::NotifyUnknownChannel => "Channel {id}",
+        Key::SettingsChannelLevels => "Channel notification overrides",
+        Key::SettingsChannelLevelsDesc => {
+            "Channels with their own level, whatever the server level is"
+        }
+        Key::SettingsChannelLevelsEmpty => "No channel has its own level.",
+        Key::SettingsLevelReset => "Reset",
         Key::SettingsDesktopNotifications => "Desktop notifications",
         Key::SettingsDesktopNotificationsDesc => {
             "A popup for messages and mentions while the app is not in front"
         }
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingsFlashTaskbar => "Flash taskbar",
+        Key::SettingsFlashTaskbarDesc => {
+            "The taskbar button lights up for messages while the app is not in front"
+        }
+        Key::SettingsSuppressEveryone => "Suppress @everyone and @here",
+        Key::SettingsSuppressEveryoneDesc => "Messages that name you still alert you",
+        Key::SettingsSoundsHeading => "Sounds",
+        Key::SettingsSoundVolume => "App sounds volume",
+        Key::SettingsPercent => "{percent}%",
+        Key::SettingsSoundStyle => "Sound style",
+        Key::SettingsSoundModern => "Modern",
+        Key::SettingsSoundClassic => "Classic",
+        Key::SettingsSoundTiles => "Play a sound for",
+        Key::SettingsSoundTilesDesc => "Click to turn one on or off, the arrow plays it",
+        Key::SettingsSoundMessage => "Messages",
+        Key::SettingsSoundMention => "Mentions",
+        Key::SettingsSoundJoinLeave => "Join and leave",
+        Key::SettingsSoundMuteDeafen => "Mute and deafen",
+        Key::SettingsSoundConnection => "Connection",
+        Key::SettingsSoundPlay => "Play",
+        Key::SettingsSoundStop => "Stop",
         Key::SettingOn => "On",
         Key::AccountNameEdit => "Edit",
         Key::AccountNameSave => "Save",
@@ -2499,6 +2698,17 @@ fn english(key: Key) -> &'static str {
         Key::VoiceNotAvailable => "Not available yet",
         Key::VoiceUnknownMember => "Unknown member",
         Key::Close => "Close",
+        Key::ToastDismiss => "Dismiss notification",
+        Key::ToastCopied => "Copied",
+        Key::ToastUserIdCopied => "User ID copied",
+        Key::DmCreateFailed => "Failed to create DM",
+        Key::DmRefused => "You can't message this user right now.",
+        Key::ChatChannelGone => "You no longer have access to this channel, or it was deleted",
+        Key::DmClosedElsewhere => "This conversation was closed",
+        Key::DmGroupLeft => "You're no longer in this group conversation",
+        Key::DmMarkRead => "Mark As Read",
+        Key::DmMute => "Mute Conversation",
+        Key::DmUnmute => "Unmute Conversation",
         Key::TrayShowHide => "Show/Hide",
         Key::TrayQuit => "Quit",
         Key::TrayTooltip => "OwnCord",
@@ -2756,6 +2966,21 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::MenuChannel => "Channel",
+        Key::MenuMarkRead => "Mark as Read",
+        Key::MenuMute => "Mute Channel",
+        Key::MenuUnmute => "Unmute Channel",
+        Key::MenuMuteMinutes => "For {count} Minutes",
+        Key::MenuMuteHour => "For 1 Hour",
+        Key::MenuMuteHours => "For {count} Hours",
+        Key::MenuMuteForever => "Until I turn it back on",
+        Key::MenuNotifySettings => "Notification Settings",
+        Key::MenuNotifyDefault => "Use Server Default ({level})",
+        Key::MenuCopyLink => "Copy Link",
+        Key::MenuMarkCategoryRead => "Mark Category as Read",
+        Key::MenuExpandCategory => "Expand Category",
+        Key::MenuCollapseCategory => "Collapse Category",
+        Key::MenuCollapseAll => "Collapse All Categories",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",
         Key::MenuDelete => "Delete Message",

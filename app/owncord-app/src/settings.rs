@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
@@ -16,6 +17,7 @@ use owncord_client::images::ImageState;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{can_open_files, memory_mib};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -116,12 +118,20 @@ impl SettingsActions for ClientSettings {
         privacy_task(cx, async move { client.unblock(session, user).await })
     }
 
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
+        crate::sounds::preview(sound, cx)
+    }
+
+    fn stop_sound(&self, id: u64, cx: &mut App) {
+        crate::sounds::stop(id, cx);
+    }
+
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>> {
         self.1.import_offer(cx)
     }
 
-    fn import_now(&self) -> Option<ImportDone> {
-        self.1.import_now()
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
+        self.1.import_now(cx)
     }
 
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {

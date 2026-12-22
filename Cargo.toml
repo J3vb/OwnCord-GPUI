@@ -114,6 +114,9 @@ livekit-net = { version = "=0.2.0", default-features = false }
 # Windows; on Linux the pure-Rust PulseAudio protocol host with ALSA as the
 # fallback (needs libasound2-dev to build). The current client's line.
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
+# RNNoise in pure Rust (D-258): the enhanced suppression and the voice
+# gate's verdict. The current client's line; its command line tool stays off.
+nnnoiseless = { version = "0.5.2", default-features = false }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.

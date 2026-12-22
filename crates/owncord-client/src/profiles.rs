@@ -10,7 +10,7 @@ use owncord_persist::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };
 use owncord_proto::UserId;
-use owncord_transport::{AddrPolicy, ServerAddr};
+use owncord_transport::{AddrPolicy, ServerAddr, typed_address};
 
 /// Whether content from other sites loads on a server (UI-21, D-210).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -237,7 +237,8 @@ impl ProfileStore {
     /// [`ProfileError::Address`], [`ProfileError::Duplicate`],
     /// [`ProfileError::Full`] or [`ProfileError::Invalid`].
     pub fn add(&self, name: &str, address: &str) -> Result<String, ProfileError> {
-        let address = address.trim();
+        let address =
+            &typed_address(address, AddrPolicy::default()).map_err(|_| ProfileError::Address)?;
         let key = ServerAddr::parse(address, AddrPolicy::default())
             .map_err(|_| ProfileError::Address)?
             .key()

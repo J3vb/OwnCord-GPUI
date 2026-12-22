@@ -13,8 +13,9 @@
 //! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
 //! voice [`identity_pins`] document, the saved-server [`profiles`]
 //! document (section 4.9), the [`settings`] document (section 10.6), the
-//! saved call volumes ([`peer_volumes`]), the warm-start [`snapshot`]
-//! (O-08) and the [`unsent`] text document (section 11.3).
+//! [`notify_choices`] document, the saved call volumes ([`peer_volumes`]),
+//! the warm-start [`snapshot`] (O-08) and the [`unsent`] text document
+//! (section 11.3).
 
 pub mod atomic;
 pub mod blobs;
@@ -22,7 +23,9 @@ pub mod document;
 mod error;
 pub mod identity_pins;
 pub mod import_state;
+pub mod layout;
 pub mod logs;
+pub mod notify_choices;
 pub mod part_file;
 pub mod paths;
 pub mod peer_volumes;
@@ -49,7 +52,14 @@ pub use identity_pins::{
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
+pub use layout::{
+    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, ServerLayout,
+};
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
+pub use notify_choices::{
+    MAX_NOTIFY_CHANNELS, MAX_NOTIFY_FIELD_BYTES, MAX_NOTIFY_SERVERS, NotifyChoicesFile,
+    NotifyServerEntry,
+};
 pub use part_file::PartFile;
 pub use paths::{
     AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,

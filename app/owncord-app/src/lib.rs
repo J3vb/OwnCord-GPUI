@@ -24,6 +24,7 @@ pub mod panics;
 pub mod platform;
 pub mod settings;
 pub mod shell;
+pub mod sounds;
 pub mod text_images;
 pub mod voice;
 pub mod zoom;

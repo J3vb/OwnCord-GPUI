@@ -11,13 +11,19 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use common::{Fake, bounds, click, open, open_now, open_tab, session};
-use feat_settings::SettingsWindow;
+use common::{Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press, reveal, session};
 use feat_settings::advanced::{ClearState, RESULT_SHOWN};
+use feat_settings::{SettingsWindow, notifications};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use owncord_client::notify::Level;
 use owncord_client::settings::registry;
-use owncord_client::types::{DeltaGroup, DeltaKind, DeviceKind, MemberRow, Rev, UserId};
+use owncord_client::sounds::AppSound;
+use owncord_client::types::{
+    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, NotificationLevel, Rev,
+    ServerPolicies, UserId,
+};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
 use owncord_viewmodel::{SettingsTab, ViewModels};
@@ -514,10 +520,113 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
         fake.store.get(registry::DESKTOP_NOTIFICATIONS),
         Some(SettingValue::Bool(false))
     );
-    assert!(
-        vcx.debug_bounds("settings-sounds-on").is_none(),
-        "no switch for what this client does not do yet"
+    click(&mut vcx, "settings-flash_taskbar-off");
+    click(&mut vcx, "settings-suppress_everyone-on");
+    assert_eq!(
+        fake.store.get(registry::FLASH_TASKBAR),
+        Some(SettingValue::Bool(false))
     );
+    assert_eq!(
+        fake.store.get(registry::SUPPRESS_EVERYONE),
+        Some(SettingValue::Bool(true))
+    );
+}
+
+#[gpui::test]
+fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let on = |fake: &Fake| fake.store.get(registry::SOUND_JOIN_LEAVE);
+
+    click(&mut vcx, "settings-sound_join_leave");
+    assert_eq!(on(&fake), Some(SettingValue::Bool(false)));
+    assert!(fake.played.borrow().is_empty());
+    press(&mut vcx, "space");
+    assert_eq!(on(&fake), Some(SettingValue::Bool(true)));
+    press(&mut vcx, "enter");
+    assert_eq!(on(&fake), Some(SettingValue::Bool(false)));
+    press(&mut vcx, "enter");
+
+    // Off or not, the arrow plays the tile's sounds one after another.
+    click(&mut vcx, "settings-sound_join_leave");
+    click(&mut vcx, "settings-sound_join_leave-play");
+    assert_eq!(
+        on(&fake),
+        Some(SettingValue::Bool(false)),
+        "the arrow is not the switch"
+    );
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Join]);
+    let step = SOUND_LENGTH + notifications::PREVIEW_GAP;
+    vcx.executor().advance_clock(step);
+    vcx.run_until_parked();
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Join, AppSound::Leave]);
+
+    // Another arrow cuts this one; its own arrow stops it for good.
+    click(&mut vcx, "settings-sound_message-play");
+    assert_eq!(*fake.stopped.borrow(), vec![2]);
+    click(&mut vcx, "settings-sound_message-play");
+    assert_eq!(*fake.stopped.borrow(), vec![2, 3]);
+    vcx.executor().advance_clock(step * 5);
+    vcx.run_until_parked();
+    assert_eq!(fake.played.borrow().len(), 3, "nothing goes on in the back");
+
+    // The arrow from the keyboard: one press plays, the next one stops.
+    press(&mut vcx, "enter");
+    assert_eq!(fake.played.borrow().len(), 4);
+    assert_eq!(fake.stopped.borrow().len(), 2);
+    press(&mut vcx, "space");
+    assert_eq!(fake.played.borrow().len(), 4);
+    assert_eq!(fake.stopped.borrow().len(), 3);
+}
+
+#[gpui::test]
+fn a_preview_ends_with_the_page(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    click(&mut vcx, "settings-sound_mute_deafen-play");
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(*fake.stopped.borrow(), vec![1]);
+
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    click(&mut vcx, "settings-sound_mute_deafen-play");
+    vcx.simulate_keystrokes("escape");
+    vcx.executor().advance_clock(Duration::from_secs(10));
+    vcx.run_until_parked();
+    assert_eq!(*fake.stopped.borrow(), vec![1, 2]);
+    assert_eq!(fake.played.borrow().len(), 2);
+}
+
+#[gpui::test]
+fn volume_and_style_save_at_once_and_the_slider_opens_where_it_was(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    fake.store
+        .set(registry::SOUND_VOLUME, SettingValue::Int(20))
+        .unwrap();
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let volume = |fake: &Fake| fake.store.get(registry::SOUND_VOLUME);
+    assert_eq!(
+        volume(&fake),
+        Some(SettingValue::Int(20)),
+        "opening is no change"
+    );
+
+    reveal(&mut vcx, "settings-sound-volume");
+    let bar = bounds(&mut vcx, "settings-sound-volume");
+    vcx.simulate_click(bar.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(volume(&fake), Some(SettingValue::Int(50)));
+    assert_eq!(
+        *fake.played.borrow(),
+        vec![AppSound::Message],
+        "letting go plays the new volume"
+    );
+
+    click(&mut vcx, "settings-sound-style-classic");
+    let style = |fake: &Fake| fake.store.get(registry::SOUND_STYLE);
+    assert_eq!(style(&fake), Some(SettingValue::Text("classic".into())));
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    assert_eq!(style(&fake), Some(SettingValue::Text("modern".into())));
 }
 
 #[gpui::test]
@@ -648,6 +757,99 @@ fn accessibility_settings_save_at_once(cx: &mut TestAppContext) {
         fake.store.get(registry::SATURATION),
         Some(SettingValue::Int(100))
     );
+}
+
+const SERVER: &str = "chat.example:8443";
+
+fn channel(id: i64) -> ChannelId {
+    ChannelId::new(id).unwrap()
+}
+
+#[gpui::test]
+fn the_levels_save_at_once_and_the_server_row_names_what_counts(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    click(&mut vcx, "settings-level-all");
+    let global = fake.store.get(registry::NOTIFICATION_LEVEL);
+    assert_eq!(global, Some(SettingValue::Text("all".into())));
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let page = view.read_with(vcx, |v, _| v.notifications().clone());
+        page.read_with(vcx, |p, cx| p.server_level_shown(cx).unwrap().to_string())
+    };
+    assert_eq!(shown(&mut vcx), "Follow global setting");
+
+    let mut policies = ServerPolicies::default();
+    policies.notification_default = NotificationLevel::Mentions;
+    let kind = DeltaKind::PoliciesChanged {
+        policies: Arc::new(policies),
+    };
+    models.update(&mut vcx, |m, cx| {
+        m.apply_group(DeltaGroup::new(session(), Rev(9), vec![kind]), cx);
+    });
+    assert_eq!(shown(&mut vcx), "Use server default (Only @mentions)");
+    click(&mut vcx, "settings-level-nothing");
+    assert_eq!(shown(&mut vcx), "Follow global setting", "the louder one");
+
+    // The menu: the third entry is "Only @mentions".
+    click(&mut vcx, "settings-server-level");
+    vcx.simulate_keystrokes("down down down enter");
+    assert_eq!(shown(&mut vcx), "Only @mentions");
+    click(&mut vcx, "settings-server-level");
+    vcx.simulate_keystrokes("down enter");
+    assert_eq!(shown(&mut vcx), "Follow global setting");
+}
+
+/// Edge cases: a channel that is gone is still listed, and a list that gets
+/// shorter under the keyboard keeps the focus.
+#[gpui::test]
+fn muted_channels_and_overrides_are_listed_with_a_way_back(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let page = view.read_with(&vcx, |v, _| v.notifications().clone());
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        page.read_with(vcx, |p, _| p.listed())
+    };
+    assert_eq!(listed(&mut vcx), [vec![], vec![]]);
+
+    let levels = models.read_with(&vcx, |m, _| m.notify_levels.clone());
+    let hour = Some(Duration::from_secs(3600));
+    levels.update(&mut vcx, |l, cx| {
+        l.mute(SERVER, channel(1), hour, cx);
+        l.mute(SERVER, channel(2), None, cx);
+        l.mute(SERVER, channel(900), None, cx);
+        l.mute("other.example", channel(1), None, cx);
+        l.set_channel_level(SERVER, channel(2), Some(Level::Nothing), cx);
+    });
+    let [muted, own] = listed(&mut vcx);
+    let names: Vec<&str> = muted.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["#general", "#games", "Channel 900"]);
+    assert!(muted[0].1.as_ref().unwrap().starts_with("Until "));
+    assert_eq!(muted[1].1, None);
+    assert_eq!(own, [("#games".to_owned(), Some("Nothing".to_owned()))]);
+
+    // Enter on one button after the other: the focus moves on by itself.
+    let focused = |vcx: &mut VisualTestContext| {
+        vcx.update(|w, cx| page.read(cx).focused_row(w).map(ChannelId::get))
+    };
+    for _ in 0..80 {
+        if focused(&mut vcx) == Some(2) {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+    }
+    for next in [Some(900), Some(1), None] {
+        press(&mut vcx, "enter");
+        assert_eq!(focused(&mut vcx), next);
+    }
+    assert!(listed(&mut vcx)[0].is_empty());
+    click(&mut vcx, "settings-level-reset-2");
+    assert_eq!(listed(&mut vcx), [vec![], vec![]]);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), None, "the window has the keys");
 }
 
 /// UI-34: Advanced offers the import again, only while the current client

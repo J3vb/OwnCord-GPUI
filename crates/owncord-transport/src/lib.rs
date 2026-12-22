@@ -25,7 +25,7 @@ pub mod test_support;
 mod tls;
 mod ws;
 
-pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey};
+pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};
 pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
 pub use error::{Phase, TransportError};
 pub use livekit::{

@@ -9,8 +9,10 @@ use gpui::{
     AnyView, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Window, div,
 };
+use owncord_client::types::SessionId;
 use owncord_ui::DestinationRegistry;
 use owncord_ui::chrome::window_frame;
+use owncord_ui::toast::{self, Toasts};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 use crate::metrics;
@@ -22,6 +24,8 @@ pub struct AppShell {
     views: HashMap<RouteKind, AnyView>,
     /// Drawn over everything: notices that belong to no screen.
     notices: Rc<[AnyView]>,
+    /// The server on screen as last seen.
+    shown: Option<SessionId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -42,7 +46,15 @@ impl AppShell {
             }
         });
         let subs = vec![
-            cx.observe(&navigator, |_, _, cx| cx.notify()),
+            cx.observe(&navigator, |this, navigator, cx| {
+                let server = navigator.read(cx).session();
+                let before = std::mem::replace(&mut this.shown, server);
+                if before.is_some() && before != server {
+                    // Left the server: what the toasts said was about it.
+                    toast::clear(cx);
+                }
+                cx.notify();
+            }),
             // Closed (to the tray, D-42): nothing is being read, whatever
             // the last activation callback said.
             cx.on_release(|this: &mut Self, cx| {
@@ -66,9 +78,11 @@ impl AppShell {
                 });
             }),
         ];
+        let shown = navigator.read(cx).session();
         Self {
             models,
             registry,
+            shown,
             views: HashMap::new(),
             notices: Rc::default(),
             _subscriptions: subs,
@@ -118,7 +132,9 @@ impl Render for AppShell {
                 .size_full()
                 .children(content)
                 .children(settings.map(|v| div().absolute().inset_0().child(v)))
-                .children(self.notices.iter().cloned()),
+                .children(self.notices.iter().cloned())
+                // Last: the toasts lie over the route, settings and dialogs.
+                .children(Toasts::global(cx)),
         )
     }
 }

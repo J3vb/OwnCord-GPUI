@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
@@ -22,6 +23,42 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
+  # The two long jobs are left out for a draft (`ci-ok` stays red, so it can't
+  # merge) and for a tree this PR already passed with: after the PR below it
+  # merges, a stacked PR takes main in and holds the same files as before.
+  plan:
+    name: Plan checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # On a PR this is the merge with main, the state that would land.
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - id: passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ci-passed
+          key: ci-passed-${{ steps.tree.outputs.tree }}
+          lookup-only: true
+      - id: mode
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          PASSED: ${{ steps.passed.outputs.cache-hit }}
+        run: |
+          mode=full
+          if [ "$PASSED" = "true" ]; then mode=passed; fi
+          if [ "$DRAFT" = "true" ]; then mode=draft; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
   fmt:
     name: Format
     runs-on: ubuntu-24.04
@@ -39,6 +76,8 @@ jobs:
 
   rust:
     name: Clippy and tests (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +209,8 @@ jobs:
 
   realserver:
     name: Real-server scenarios (Linux)
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -211,19 +252,36 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, rust, deny, xtask, workflow-lint, secret-scan, realserver]
+    needs: [plan, fmt, rust, deny, xtask, workflow-lint, secret-scan, realserver]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: All required jobs passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          LONG: ${{ needs.rust.result }} ${{ needs.realserver.result }}
+          SHORT: ${{ needs.plan.result }} ${{ needs.fmt.result }} ${{ needs.deny.result }} ${{ needs.xtask.result }} ${{ needs.workflow-lint.result }} ${{ needs.secret-scan.result }}
         run: |
-          echo "results: $RESULTS"
-          for r in $RESULTS; do
-            if [ "$r" != "success" ]; then
-              echo "a required job did not succeed"
-              exit 1
-            fi
+          echo "mode: $MODE; long jobs: $LONG; short jobs: $SHORT"
+          if [ "$MODE" = "draft" ]; then
+            echo "A draft runs the short checks only. Mark it ready to run the rest."
+            exit 1
+          fi
+          want=success
+          if [ "$MODE" = "passed" ]; then want=skipped; fi
+          for r in $SHORT; do
+            if [ "$r" != "success" ]; then echo "a required job did not succeed"; exit 1; fi
           done
+          for r in $LONG; do
+            if [ "$r" != "$want" ]; then echo "a required job did not succeed"; exit 1; fi
+          done
+          mkdir ci-passed
+          echo "$GITHUB_RUN_ID" > ci-passed/run
+      - name: Remember the tree that passed
+        if: needs.plan.outputs.mode == 'full' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ci-passed
+          key: ci-passed-${{ needs.plan.outputs.tree }}

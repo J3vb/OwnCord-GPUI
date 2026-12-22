@@ -37,6 +37,7 @@ use crate::advanced::AdvancedState;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
 use crate::my_uploads::UploadsPage;
+use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
@@ -91,12 +92,8 @@ fn short_name(key: &'static str) -> &'static str {
     key.rsplit('.').next().unwrap_or(key)
 }
 
-/// What a segmented control does with the value picked.
-type SetSegment<V> = Rc<dyn Fn(&mut SettingsWindow, V, &mut Context<SettingsWindow>)>;
 /// What an On | Off control does with the value picked.
-type SetSwitch = SetSegment<bool>;
-/// One segment: its value, the end of its element id and its label.
-type Segment<V> = (V, &'static str, Key);
+type SetSwitch = Rc<dyn Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>)>;
 
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +134,8 @@ pub struct SettingsWindow {
     sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
     zoom_shown: i64,
+    /// The Notifications page.
+    notifications: Entity<NotificationsPage>,
     /// Privacy & safety, for one session.
     privacy: PrivacyState,
     /// Counts privacy loads, so a late reply from an earlier one is dropped.
@@ -241,6 +240,9 @@ impl SettingsWindow {
                 }
                 this.load_privacy_if_shown(cx);
                 this.sync_pages(window, cx);
+                if this.shown_tab(cx) != Some(SettingsTab::Notifications) {
+                    this.notifications.update(cx, |n, cx| n.stop_preview(cx));
+                }
                 cx.notify();
             }),
             // Its rows are drawn as part of this window's page.
@@ -299,6 +301,10 @@ impl SettingsWindow {
             sliders.insert(*key, slider);
         }
         let zoom_shown = int_setting(&*actions, registry::ZOOM);
+        let notifications = {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
+        };
         let mut this = Self {
             models,
             actions,
@@ -343,6 +349,7 @@ impl SettingsWindow {
             accent_field,
             consent_reset: false,
             sliders,
+            notifications,
             theme_focus: pages::THEME_TILES
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -381,6 +388,7 @@ impl SettingsWindow {
         self.searched(cx);
         self.consent_reset = false;
         self.reload_devices(cx);
+        self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
         self.sync_profile(window, cx);
         // An import may have changed them since the sliders were made.
@@ -606,16 +614,21 @@ impl SettingsWindow {
     /// My uploads with its Newest | Largest control.
     fn uploads_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sort = self.uploads.read(cx).sort();
+        const SORTS: [UploadSort; 2] = [UploadSort::Newest, UploadSort::Largest];
         let options = [
-            (UploadSort::Newest, "newest", Key::UploadsNewest),
-            (UploadSort::Largest, "largest", Key::UploadsLargest),
+            ("newest", Key::UploadsNewest),
+            ("largest", Key::UploadsLargest),
         ];
-        let at = options.iter().position(|(v, ..)| *v == sort);
-        let set: SetSegment<UploadSort> = Rc::new(|this, sort, cx| {
-            this.uploads.update(cx, |u, cx| u.set_sort(sort, cx));
+        let at = SORTS.iter().position(|s| *s == sort).unwrap_or(0);
+        let uploads = self.uploads.downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            let Some(sort) = SORTS.get(i) else {
+                return;
+            };
+            uploads.update(cx, |u, cx| u.set_sort(*sort, cx)).ok();
         });
         let focus = &self.uploads_sort_focus;
-        let sort = self.segments("uploads", focus, &options, at, true, set, window, cx);
+        let sort = pages::segments("uploads", &options, focus, at, true, set, window, cx);
         (self.uploads).update(cx, |u, cx| u.page(sort, window, cx))
     }
 
@@ -814,6 +827,11 @@ impl SettingsWindow {
                 .arg("name", id)
                 .resolve(),
         }
+    }
+
+    /// The Notifications page (tests).
+    pub fn notifications(&self) -> &Entity<NotificationsPage> {
+        &self.notifications
     }
 
     /// The active server's live session and name.
@@ -1787,17 +1805,19 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chosen = self.text_setting(key);
-        let options: Vec<Segment<&'static str>> =
-            options.iter().map(|&(v, label)| (v, v, label)).collect();
-        let at = options.iter().position(|(v, ..)| *v == chosen);
-        let set: SetSegment<&'static str> =
-            Rc::new(move |this, value, cx| this.set_text(key, value, cx));
-        match self.choice_focus.get(key) {
-            Some(focus) => {
-                self.segments(short_name(key), focus, &options, at, true, set, window, cx)
-            }
-            None => div().into_any_element(),
-        }
+        let at = options.iter().position(|(v, _)| *v == chosen).unwrap_or(0);
+        let Some(focus) = self.choice_focus.get(key) else {
+            return div().into_any_element();
+        };
+        let values: Vec<&'static str> = options.iter().map(|(v, _)| *v).collect();
+        let me = cx.entity().downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            let Some(value) = values.get(i) else {
+                return;
+            };
+            me.update(cx, |this, cx| this.set_text(key, value, cx)).ok();
+        });
+        pages::segments(short_name(key), options, focus, at, true, set, window, cx)
     }
 
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
@@ -1814,105 +1834,20 @@ impl SettingsWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let options = [
-            (true, "on", Key::SettingOn),
-            (false, "off", Key::SettingOff),
-        ];
-        let at = Some(usize::from(!on));
-        self.segments(name, focus, &options, at, enabled, set, window, cx)
-    }
-
-    /// The segments behind [`Self::choice`] and [`Self::on_off`]: `at` is
-    /// the chosen one. Left and Right pick the one beside it.
-    #[allow(clippy::too_many_arguments, reason = "one drawing helper")]
-    fn segments<V: Copy + 'static>(
-        &self,
-        name: &str,
-        focus: &[FocusHandle],
-        options: &[Segment<V>],
-        at: Option<usize>,
-        enabled: bool,
-        set: SetSegment<V>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let count = options.len();
-        let beside = |step: usize| {
-            let next = at.map_or(0, |i| (i + step) % count);
-            (options[next].0, focus.get(next).cloned())
-        };
-        let (left, right) = (beside(count - 1), beside(1));
-        let segments =
-            options
-                .iter()
-                .zip(focus)
-                .enumerate()
-                .map(|(j, (&(value, tail, label), focus))| {
-                    let chosen = at == Some(j);
-                    let focus = focus.clone();
-                    let id = SharedString::from(format!("settings-{name}-{tail}"));
-                    let sel = id.to_string();
-                    let (click, key_set) = (Rc::clone(&set), Rc::clone(&set));
-                    let (left, right) = (left.clone(), right.clone());
-                    div()
-                        .id(id)
-                        .debug_selector(move || sel.clone())
-                        .min_w(px(52.))
-                        .h(px(28.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(t.text.sm)
-                        .when(j > 0, |d| d.border_l_1().border_color(c.border))
-                        .map(|d| {
-                            if chosen {
-                                d.bg(c.accent).text_color(c.on_accent)
-                            } else {
-                                d.text_color(c.text_muted)
-                            }
-                        })
-                        .when(!enabled, |d| d.opacity(0.5))
-                        .when(enabled, |d| {
-                            d.track_focus(&focus)
-                                .cursor_pointer()
-                                .when(!chosen, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                                .when(focus.is_focused(window), |d| {
-                                    d.border_1().border_color(c.focus_ring)
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| click(this, value, cx)))
-                                .on_key_down(cx.listener(
-                                    move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                                        let beside = match ev.keystroke.key.as_str() {
-                                            "enter" | "space" => {
-                                                key_set(this, value, cx);
-                                                None
-                                            }
-                                            "left" => Some(&left),
-                                            "right" => Some(&right),
-                                            _ => return,
-                                        };
-                                        if let Some((value, focus)) = beside {
-                                            key_set(this, *value, cx);
-                                            if let Some(f) = focus {
-                                                window.focus(f, cx);
-                                            }
-                                        }
-                                        cx.stop_propagation();
-                                    },
-                                ))
-                        })
-                        .child(Text::new(label).resolve())
-                });
-        div()
-            .flex()
-            .overflow_hidden()
-            .border_1()
-            .border_color(c.border)
-            .children(segments)
-            .into_any_element()
+        let me = cx.entity().downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            me.update(cx, |this, cx| set(this, i == 0, cx)).ok();
+        });
+        pages::segments(
+            name,
+            pages::ON_OFF,
+            focus,
+            usize::from(!on),
+            enabled,
+            set,
+            window,
+            cx,
+        )
     }
 
     /// Asks the server for the privacy page of the active session when it
@@ -2256,21 +2191,7 @@ impl SettingsWindow {
                 .into_iter()
                 .chain(self.blocks_section(cx))
                 .collect(),
-            SettingsTab::Notifications => {
-                let descriptions = [
-                    Key::SettingsDesktopNotificationsDesc,
-                    Key::SettingsUnreadBadgeDesc,
-                ];
-                let rows: Vec<AnyElement> = pages::NOTIFICATION_SWITCHES
-                    .iter()
-                    .zip(descriptions)
-                    .map(|(&(key, label), desc)| {
-                        let control = self.switch(key, window, cx);
-                        row(label, Some(Text::new(desc).resolve()), control, cx)
-                    })
-                    .collect();
-                vec![section(Key::SettingsNotificationsHeading, rows, cx)]
-            }
+            SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),

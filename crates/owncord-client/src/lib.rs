@@ -23,9 +23,11 @@ pub mod event_log;
 pub mod flow;
 pub mod images;
 pub mod import;
+pub mod layout;
 pub mod logs;
 pub mod my_uploads;
 pub mod notify;
+pub mod notify_choices;
 pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
@@ -33,6 +35,7 @@ pub mod profiles;
 pub mod servers;
 pub mod settings;
 pub mod signin;
+pub mod sounds;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;
@@ -44,8 +47,8 @@ pub mod warm;
 pub use account::{Account, AccountApi, AccountError, AccountHooks};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, ReactionUsersReply,
-    TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MicWatch, PinsReply,
+    ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
 };
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
@@ -54,6 +57,8 @@ pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use layout::{LayoutFile, LayoutSink};
+pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
