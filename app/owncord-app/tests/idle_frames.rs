@@ -15,7 +15,9 @@ use feat_chat::ChatActions;
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext, px, size};
 use owncord_app::metrics;
 use owncord_app::shell::AppShell;
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageId, SearchFailure, SearchPage, SearchRequest, SessionId, WindowKey,
+};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
@@ -121,6 +123,15 @@ impl ChatActions for NoChat {
         _: &mut App,
     ) {
     }
+    fn search(
+        &self,
+        _: SessionId,
+        _: SearchRequest,
+        _: &mut App,
+    ) -> gpui::Task<Result<SearchPage, SearchFailure>> {
+        gpui::Task::ready(Err(SearchFailure::Other))
+    }
+    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

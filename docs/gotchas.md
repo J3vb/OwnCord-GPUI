@@ -1724,6 +1724,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: make the test window tall enough for the whole page (`simulate_resize`) before clicking lower rows.
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-settings/tests/window.rs` (`accessibility_settings_save_at_once`).
+### G-480 A search hit cannot be built in a test outside the proto crate
+- Symptom: a `feat-chat` test that needs a `SearchPage` with hits has no way to make a `SearchHit`; its `user` and `timestamp` fields have types the app crates cannot name.
+- Cause: `owncord_client::types` re-exported `SearchHit` and `SearchPage` but not `SearchUser` or `Timestamp`, and the app crates must not depend on `owncord-proto`.
+- Fix: `types` re-exports both, and `owncord_viewmodel::fixtures::search_hit` and `search_page` build the sample hits tests use.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/types.rs`, `app/owncord-viewmodel/src/fixtures.rs`.
+
 ### G-455 GPUI's Linux clipboards take text only
 - Symptom: on Linux, an image written with `cx.write_to_clipboard(ClipboardItem::new_image(..))` never reaches other apps; X11 even replaces the clipboard with an empty string.
 - Cause: in `gpui_platform_linux` 0.3.0 the X11 client writes `item.text().unwrap_or_default()` and the Wayland client offers only text MIME types plus GPUI's own; neither offers an image type. Windows writes the image (and a PNG copy).
