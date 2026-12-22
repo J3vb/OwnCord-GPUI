@@ -277,12 +277,25 @@ fn regroup(hits: &mut [SearchHit]) {
 }
 
 /// The preview a result row shows for a hit's message `content` (markup):
-/// its plain text cut to a window around the first matched word.
-pub fn hit_preview(content: &str, terms: &[String]) -> Preview {
+/// its plain text cut to a window around the first matched word. Each
+/// spoiler reads as the word `spoiler`.
+pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
     let rich = owncord_text::parse(content);
+    let mut shown = String::new();
+    let mut at = 0;
+    let mut last = None;
+    for run in rich.runs().iter().filter(|r| r.spoiler.is_some()) {
+        let range = run.range.start as usize..run.range.end as usize;
+        if last != run.spoiler {
+            shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
+            shown.push_str(spoiler);
+            last = run.spoiler;
+        }
+        at = range.end;
+    }
+    shown.push_str(rich.text().get(at..).unwrap_or(""));
     // One line of words: a line break reads as a space.
-    let flat: String = rich
-        .text()
+    let flat: String = shown
         .chars()
         .map(|c| {
             if matches!(
@@ -533,15 +546,28 @@ mod tests {
 
     #[test]
     fn a_preview_marks_the_words_in_plain_text() {
-        let p = hit_preview("The **lobby** link", &["lobby".to_owned()]);
+        let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
         assert_eq!(p.text, "The lobby link");
         assert_eq!(p.hits.len(), 1);
         assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
     }
 
     #[test]
+    fn a_spoiler_stays_hidden_in_a_preview() {
+        let terms = ["lobby".to_owned()];
+        let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+        assert_eq!(p.text, "a Spoiler b Spoiler lobby");
+        assert_eq!(p.hits.len(), 1, "no mark inside");
+        assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+    }
+
+    #[test]
     fn line_breaks_in_a_preview_become_spaces() {
-        let p = hit_preview("one\ntwo\r\nlobby\u{2028}end", &["lobby".to_owned()]);
+        let p = hit_preview(
+            "one\ntwo\r\nlobby\u{2028}end",
+            &["lobby".to_owned()],
+            "Spoiler",
+        );
         assert_eq!(p.text, "one two  lobby end");
         assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
     }

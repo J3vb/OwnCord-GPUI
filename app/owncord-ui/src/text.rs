@@ -523,7 +523,8 @@ pub enum Key {
     NoticeInThread,
     /// "Channel {id}": the name of a channel the client does not know.
     NoticeChannelFallback,
-    /// "Spoiler": what a hidden spoiler shows in a notification body.
+    /// "Spoiler": what a hidden spoiler shows in a notification
+    /// body and in a search result.
     NoticeSpoiler,
     /// "sent an attachment" (notification body).
     NoticeAttachmentOne,

@@ -874,7 +874,7 @@ fn hit_list(
             } else {
                 hit.content.as_str()
             };
-            let preview = hit_preview(content, terms);
+            let preview = hit_preview(content, terms, &Text::new(Key::NoticeSpoiler).resolve());
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()
