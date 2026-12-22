@@ -263,8 +263,11 @@ the engine's, as it needs state.
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
   only while a view wants them (see "Video"). Music is not received.
-- libwebrtc starts with the first `Room::connect`; building the engine and
-  `devices` never touch it.
+- Every received frame has to decrypt with the call's key, the media
+  server's own filler frames (for a muted microphone, a paused camera) too:
+  those are dropped, and the mixer and the painter fill the gap.
+- libwebrtc starts with the first call, which asks it for its video formats
+  before it joins; building the engine and `devices` never touch it.
 
 ## Video (D-280, D-281)
 
@@ -279,10 +282,13 @@ the engine's, as it needs state.
 - `MediaRoom::receive_video` takes the whole wish. In the LiveKit room the
   engine's call and the event forwarder (new publications, tracks that
   arrive) apply it under one lock, so the last one applied is the latest.
+  A source has one publication: the newest of a sender that has more.
   Subscribing is the first step; the size and the pause go out once the
   track arrives, both in one message (`update_video_dimensions` after
   switching the track on or off). `set_enabled` is not used: it sends its own
-  message from a task of its own, which can overtake the size (G-641).
+  message from a task of its own, which can overtake the size. The same can
+  happen to two sizes, so 300 ms after the last change every track's settings
+  are sent once more (G-641).
 - A source that arrived once stays subscribed until its publication ends:
   closing its last view only pauses it. The SDK does not report a track
   again that was unsubscribed and asked for anew (G-643).
@@ -293,7 +299,10 @@ the engine's, as it needs state.
   with the first track, makes the pictures and parks when no view is ready.
   The engine's close stops and joins it.
 - A paused track drops its frames: the SDK turns what still comes from a
-  switched-off track black (G-642).
+  switched-off track black (G-642). One its sender switched off (muted)
+  makes its views wait.
+- A track that ends takes its pictures with it at once
+  (`VideoFeed::end`), also the one being made.
 
 ## Audio (D-57)
 

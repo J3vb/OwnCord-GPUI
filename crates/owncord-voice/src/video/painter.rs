@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{JoinHandle, Thread};
+use std::thread::JoinHandle;
 
 use owncord_voice_api::{VideoFeed, VideoStage};
 
@@ -23,8 +23,17 @@ struct Newest {
     /// Frames are dropped: the media server was asked to stop sending, and
     /// the SDK blacks out what still comes.
     paused: bool,
-    /// A frame past the size ceiling was logged.
-    oversized: bool,
+    /// A frame that cannot be drawn was logged.
+    logged: bool,
+}
+
+impl Newest {
+    /// Logs a frame that cannot be drawn, once per track.
+    fn cannot_draw(&mut self, why: &'static str) {
+        if !std::mem::replace(&mut self.logged, true) {
+            tracing::warn!(target: "owncord_voice", why, "a received video frame is not shown");
+        }
+    }
 }
 
 /// One received track.
@@ -50,30 +59,23 @@ pub(crate) struct Painter {
 }
 
 /// Where the frames of one track go.
-pub(crate) struct TrackFrames {
-    track: Arc<Track>,
-    painter: Option<Thread>,
-}
+pub(crate) struct TrackFrames(Arc<Track>);
 
 impl TrackFrames {
     /// Keeps `frame` as the track's newest one.
     pub(crate) fn push(&self, frame: Frame) {
-        let mut newest = self.track.newest();
+        let mut newest = self.0.newest();
         if newest.paused {
             return;
         }
         if !convert::fits(&frame) {
-            if !std::mem::replace(&mut newest.oversized, true) {
-                tracing::warn!(target: "owncord_voice", "a received video frame is too large: not shown");
-            }
+            newest.cannot_draw("too large");
             return;
         }
         newest.number += 1;
         newest.frame = Some(Arc::new(frame));
         drop(newest);
-        if let Some(painter) = &self.painter {
-            painter.unpark();
-        }
+        self.0.feed.wake_painter();
     }
 }
 
@@ -94,16 +96,27 @@ impl Painter {
             feed,
             newest: Mutex::default(),
         });
-        self.tracks().insert(id, track.clone());
-        TrackFrames {
-            track,
-            painter: self.thread.as_ref().map(|t| t.thread().clone()),
+        let old = self.tracks().insert(id, track.clone());
+        if let Some(old) = old {
+            old.feed.end();
+        }
+        TrackFrames(track)
+    }
+
+    /// Stops painting track `id`: its views wait again, at once, also when a
+    /// picture of it is being made.
+    pub(crate) fn remove(&self, id: &str) {
+        let removed = self.tracks().remove(id);
+        if let Some(track) = removed {
+            track.feed.end();
         }
     }
 
-    /// Stops painting track `id`: its views wait again.
-    pub(crate) fn remove(&self, id: &str) {
-        self.tracks().remove(id);
+    /// The views of track `id` wait until its next frame.
+    pub(crate) fn hold(&self, id: &str) {
+        if let Some(track) = self.tracks().get(id) {
+            track.feed.hold();
+        }
     }
 
     /// Drops the frames of track `id` from now on and forgets the newest
@@ -120,7 +133,8 @@ impl Painter {
 
     /// Ends the thread and waits for it: at most one picture.
     pub(crate) async fn close(&mut self) {
-        self.tracks().clear();
+        let tracks = std::mem::take(&mut *self.tracks());
+        tracks.values().for_each(|t| t.feed.end());
         self.stop.store(true, Ordering::Release);
         self.stage.set_painter(None);
         if let Some(thread) = self.thread.take() {
@@ -134,7 +148,7 @@ impl Painter {
     }
 
     fn start(&mut self) {
-        if self.thread.is_some() {
+        if self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
             return;
         }
         let (tracks, stop) = (self.tracks.clone(), self.stop.clone());
@@ -194,7 +208,15 @@ fn paint(tracks: &Tracks, stop: &AtomicBool) -> bool {
             if let Ok(Some(picture)) = made {
                 track.feed.deliver(view, size, number, picture);
                 painted = true;
+                continue;
             }
+            // Not again for this frame.
+            let mut newest = track.newest();
+            newest.cannot_draw("it cannot be converted");
+            if newest.number == number {
+                newest.frame = None;
+            }
+            break;
         }
     }
     painted
@@ -284,6 +306,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_picture_in_the_making_does_not_outlive_its_track() {
+        let (views, stage) = video_channel();
+        let mut painter = Painter::new(stage.clone());
+        let tile = views.open(session(), source());
+        tile.show(Some(size(16, 16)));
+        let frames = painter.add("TR_a".into(), stage.feed(session(), source()));
+        frames.push(frame(235));
+        next(&tile).await;
+        assert_eq!(tile.state(), VideoState::Showing);
+        // The reader and the painting thread still hold the track.
+        painter.remove("TR_a");
+        assert_eq!(tile.state(), VideoState::Waiting);
+        frames.push(frame(235));
+        let late = Picture {
+            size: size(16, 8),
+            bgra: Vec::new(),
+        };
+        let feed = &frames.0.feed;
+        assert_eq!(feed.ready(9), []);
+        feed.deliver(1, size(16, 16), 9, late);
+        assert!(tile.take().is_none());
+        assert_eq!(tile.state(), VideoState::Waiting);
+        painter.close().await;
+    }
+
+    #[tokio::test]
     async fn a_paused_track_drops_the_frames_the_sdk_blacks_out() {
         let (views, stage) = video_channel();
         let mut painter = Painter::new(stage.clone());
@@ -296,11 +344,6 @@ mod tests {
         painter.pause("TR_a", false);
         frames.push(frame(235));
         assert_eq!(next(&tile).await.bgra[0], 255);
-        painter.remove("TR_a");
-        drop(frames);
-        while tile.state() != VideoState::Waiting {
-            tile.changed().await;
-        }
         painter.close().await;
     }
 }

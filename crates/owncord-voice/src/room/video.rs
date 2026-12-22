@@ -5,15 +5,17 @@ use std::collections::HashMap;
 use std::fmt;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use futures_util::Stream;
-use livekit::Room;
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::{
-    RemoteParticipant, RemoteTrackPublication, RemoteVideoTrack, TrackDimension, TrackSource,
+    RemoteParticipant, RemoteTrackPublication, RemoteVideoTrack, TrackDimension, TrackKind,
+    TrackSource,
 };
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use owncord_voice_api::{PictureSize, VideoKind, VideoSource};
+use tokio::task::AbortHandle;
 
 use super::identity_user;
 use super::livekit::{Subscription, classify_subscription};
@@ -34,8 +36,16 @@ pub(crate) enum VideoSignal {
         /// The track's id in the room.
         sid: Arc<str>,
         source: VideoSource,
+        /// Its sender switched it off for now.
+        muted: bool,
         /// Its decoded frames; ends when the track does.
         frames: FrameStream,
+    },
+    /// A track was switched off by its sender, or on again.
+    Muted {
+        /// The track's id.
+        sid: Arc<str>,
+        muted: bool,
     },
     /// A source this client asked for is not frame-encrypted with the call's
     /// scheme: not received (E2E-5).
@@ -57,6 +67,11 @@ impl fmt::Debug for VideoSignal {
                 .field("sid", sid)
                 .field("source", source)
                 .finish_non_exhaustive(),
+            Self::Muted { sid, muted } => f
+                .debug_struct("Muted")
+                .field("sid", sid)
+                .field("muted", muted)
+                .finish(),
             Self::Refused(source) => f.debug_tuple("Refused").field(source).finish(),
             Self::Ended { sid } => f.debug_struct("Ended").field("sid", sid).finish(),
             Self::Gone(source) => f.debug_tuple("Gone").field(source).finish(),
@@ -65,11 +80,12 @@ impl fmt::Debug for VideoSignal {
 }
 
 /// What to do with one publication.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     /// Nothing to change now.
     Leave,
-    /// Asked for, but not encrypted with the call's scheme.
+    /// Asked for, but not encrypted with the call's scheme: not received,
+    /// or no longer.
     Refuse,
     Subscribe,
     /// Received: in this size, or paused.
@@ -101,6 +117,7 @@ pub(super) fn source(
     publication: &RemoteTrackPublication,
 ) -> Option<VideoSource> {
     let kind = match publication.source() {
+        _ if publication.kind() != TrackKind::Video => return None,
         TrackSource::Camera => VideoKind::Camera,
         TrackSource::Screenshare => VideoKind::Screen,
         _ => return None,
@@ -109,46 +126,102 @@ pub(super) fn source(
     Some(VideoSource { user, kind })
 }
 
+/// How long after the last change the settings of every track are sent once
+/// more (G-641).
+const SETTLED_AFTER: Duration = Duration::from_millis(300);
+
 /// What this client wants to see. The engine changes it while the room's
 /// event forwarder meets new publications, so both apply it under one lock:
 /// the last to apply always applies the latest. Applying is synchronous.
 #[derive(Default)]
-pub(super) struct VideoReceiver(Mutex<WantedVideo>);
+pub(super) struct VideoReceiver(Arc<Mutex<Receiving>>);
+
+#[derive(Default)]
+struct Receiving {
+    wanted: WantedVideo,
+    /// The newest publication of each source. A sender with more than one
+    /// (it changes its video format) is received once.
+    published: HashMap<VideoSource, RemoteTrackPublication>,
+    /// Sends the settings once more.
+    settle: Option<AbortHandle>,
+}
+
+impl Drop for Receiving {
+    fn drop(&mut self) {
+        if let Some(settle) = &self.settle {
+            settle.abort();
+        }
+    }
+}
+
+impl Receiving {
+    fn wants(&self, source: VideoSource) -> Option<Option<PictureSize>> {
+        self.wanted.get(&source).copied()
+    }
+
+    fn is_newest(&self, source: VideoSource, publication: &RemoteTrackPublication) -> bool {
+        let newest = self.published.get(&source);
+        newest.is_some_and(|p| p.sid() == publication.sid())
+    }
+}
 
 impl VideoReceiver {
-    fn lock(&self) -> MutexGuard<'_, WantedVideo> {
+    fn lock(&self) -> MutexGuard<'_, Receiving> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Receives exactly `wanted` from now on. The answer lists the sources
     /// that are refused.
-    pub(super) fn want(&self, room: &Room, wanted: WantedVideo) -> Vec<VideoSource> {
-        let mut current = self.lock();
-        let old = std::mem::replace(&mut *current, wanted);
+    pub(super) fn want(&self, wanted: WantedVideo) -> Vec<VideoSource> {
+        let mut receiving = self.lock();
+        let old = std::mem::replace(&mut receiving.wanted, wanted);
         let mut refused = Vec::new();
-        for participant in room.remote_participants().into_values() {
-            for publication in participant.track_publications().into_values() {
-                let Some(source) = source(&participant, &publication) else {
-                    continue;
-                };
-                let now = current.get(&source).copied();
-                if now != old.get(&source).copied() && !apply(now, &publication) {
-                    refused.push(source);
-                }
+        let mut drawn = false;
+        for (source, publication) in &receiving.published {
+            let now = receiving.wants(*source);
+            if now == old.get(source).copied() {
+                continue;
             }
+            match apply(now, publication) {
+                Step::Refuse => refused.push(*source),
+                Step::Draw(_) => drawn = true,
+                Step::Leave | Step::Subscribe => {}
+            }
+        }
+        if drawn {
+            self.settle(&mut receiving);
         }
         refused
     }
 
-    /// Treats a publication that is new, or that now arrives, as wanted or
-    /// not. The signal says it was refused.
+    /// Treats a new publication as wanted or not, in place of an older one
+    /// of the same source. The signal says it was refused.
     pub(super) fn meet(
         &self,
         source: VideoSource,
         publication: &RemoteTrackPublication,
     ) -> Option<VideoSignal> {
-        let wanted = self.lock();
-        (!apply(wanted.get(&source).copied(), publication)).then_some(VideoSignal::Refused(source))
+        let mut receiving = self.lock();
+        let old = receiving.published.insert(source, publication.clone());
+        if let Some(old) = old.filter(|old| old.sid() != publication.sid()) {
+            give_up(&old);
+        }
+        let step = apply(receiving.wants(source), publication);
+        (step == Step::Refuse).then_some(VideoSignal::Refused(source))
+    }
+
+    /// A publication ended.
+    pub(super) fn gone(
+        &self,
+        source: VideoSource,
+        publication: &RemoteTrackPublication,
+    ) -> Option<VideoSignal> {
+        let mut receiving = self.lock();
+        if !receiving.is_newest(source, publication) {
+            return None;
+        }
+        receiving.published.remove(&source);
+        Some(VideoSignal::Gone(source))
     }
 
     /// A track that arrives: its frames, when they are really decrypted.
@@ -159,24 +232,57 @@ impl VideoReceiver {
         publication: &RemoteTrackPublication,
         track: &RemoteVideoTrack,
         cryptor: bool,
-    ) -> VideoSignal {
+    ) -> Option<VideoSignal> {
+        let mut receiving = self.lock();
+        if !receiving.is_newest(source, publication) {
+            give_up(publication);
+            return None;
+        }
         if classify_subscription(publication.encryption_type(), cryptor) == Subscription::Refuse {
             // Never show media the publisher did not encrypt.
-            publication.set_subscribed(false);
-            return VideoSignal::Refused(source);
+            give_up(publication);
+            return Some(VideoSignal::Refused(source));
         }
-        let wanted = self.lock();
-        apply(wanted.get(&source).copied(), publication);
-        VideoSignal::Started {
+        if let Step::Draw(_) = apply(receiving.wants(source), publication) {
+            self.settle(&mut receiving);
+        }
+        Some(VideoSignal::Started {
             sid: Arc::from(publication.sid().to_string()),
             source,
+            muted: publication.is_muted(),
             frames: Box::pin(NativeVideoStream::new(track.rtc_track())),
+        })
+    }
+
+    /// Sends what every track is set to once more when nothing changed for a
+    /// while: the SDK sends each setting from a task of its own, so an older
+    /// one can reach the media server last (G-641).
+    fn settle(&self, receiving: &mut Receiving) {
+        let state = Arc::downgrade(&self.0);
+        let settle = tokio::spawn(async move {
+            tokio::time::sleep(SETTLED_AFTER).await;
+            let Some(state) = state.upgrade() else { return };
+            let receiving = state.lock().unwrap_or_else(PoisonError::into_inner);
+            for publication in receiving.published.values() {
+                publication.update_video_dimensions(publication.dimension());
+            }
+        });
+        if let Some(old) = receiving.settle.replace(settle.abort_handle()) {
+            old.abort();
         }
     }
 }
 
-/// Carries out the [`Step`] for one publication; `false` when it is refused.
-fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublication) -> bool {
+/// Stops receiving a publication for good (G-643).
+fn give_up(publication: &RemoteTrackPublication) {
+    if let Some(track) = publication.track() {
+        track.disable();
+    }
+    publication.set_subscribed(false);
+}
+
+/// Carries out the [`Step`] for one publication, and says which it was.
+fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublication) -> Step {
     let step = step(
         wanted,
         publication.encryption_type(),
@@ -185,11 +291,15 @@ fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublicati
     );
     match step {
         Step::Leave => {}
-        Step::Refuse => return false,
+        Step::Refuse => {
+            if publication.is_desired() {
+                give_up(publication);
+            }
+        }
         Step::Subscribe => publication.set_subscribed(true),
         Step::Draw(size) => {
             let Some(track) = publication.track() else {
-                return true;
+                return Step::Leave;
             };
             // One message carries both: whether to send at all, read from
             // the track, and the size. The media server picks the smallest
@@ -205,7 +315,7 @@ fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublicati
             publication.update_video_dimensions(size);
         }
     }
-    true
+    step
 }
 
 #[cfg(test)]

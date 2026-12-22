@@ -11,6 +11,7 @@ use owncord_voice_api::{PictureSize, VideoSource, VideoStage};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
+use super::task::LiveRoom;
 use crate::room::{FrameStream, VideoSignal, WantedVideo};
 use crate::video::{Painter, TrackFrames};
 
@@ -40,6 +41,8 @@ struct Asked {
 
 struct Track {
     source: VideoSource,
+    /// Its sender switched it off for now.
+    muted: bool,
     reader: AbortHandle,
 }
 
@@ -83,6 +86,14 @@ impl LiveVideo {
     pub(super) fn deadline(&self) -> Option<Instant> {
         let due = self.asked.values().filter_map(|a| a.less_since);
         due.min().map(|since| since + LESS_AFTER)
+    }
+}
+
+impl LiveVideo {
+    /// Whether the frames of `track` go to the screen now.
+    fn shows(&self, track: &Track) -> bool {
+        let asked = self.asked.get(&track.source);
+        !track.muted && asked.is_some_and(|a| a.size.is_some())
     }
 }
 
@@ -140,23 +151,41 @@ impl Video {
         self.stage.changed().await;
     }
 
-    /// What to ask of the live room of a call in `session`, when that
-    /// changes now.
-    pub(super) fn plan(&self, session: SessionId, live: &mut LiveVideo) -> Option<WantedVideo> {
-        let plan = live.plan(&self.stage.wanted(session), Instant::now())?;
-        for (sid, track) in &live.tracks {
-            // Not visible: nothing is sent, and what still comes is black.
-            let shown = plan.get(&track.source).copied().flatten().is_some();
-            self.painter.pause(sid, !shown);
+    /// Asks the live `room` of a call in `session` for what the views want,
+    /// when that changes now.
+    pub(super) fn ask(&self, session: SessionId, live: &mut LiveVideo, room: &LiveRoom) {
+        let Some(plan) = live.plan(&self.stage.wanted(session), Instant::now()) else {
+            return;
+        };
+        // What still comes of a hidden source is black: dropped from before
+        // the room hears of it until after.
+        self.pause_hidden(live);
+        let refused = room.receive_video(plan);
+        self.show_visible(live);
+        for source in refused {
+            self.refused(session, source);
         }
-        Some(plan)
     }
 
-    /// Marks the sources the room refused.
-    pub(super) fn refused(&self, session: SessionId, sources: &[VideoSource]) {
-        for source in sources {
-            tracing::warn!("a remote video track is not end-to-end encrypted: not shown");
-            self.stage.refuse(session, *source, true);
+    fn pause_hidden(&self, live: &LiveVideo) {
+        for (sid, track) in &live.tracks {
+            if !live.shows(track) {
+                self.painter.pause(sid, true);
+            }
+        }
+    }
+
+    fn show_visible(&self, live: &LiveVideo) {
+        for (sid, track) in &live.tracks {
+            if live.shows(track) {
+                self.painter.pause(sid, false);
+            }
+        }
+    }
+
+    fn refused(&self, session: SessionId, source: VideoSource) {
+        if self.stage.refuse(session, source, true) {
+            tracing::warn!(target: "owncord_voice", "a remote video track is not end-to-end encrypted: not shown");
         }
     }
 
@@ -171,19 +200,44 @@ impl Video {
             VideoSignal::Started {
                 sid,
                 source,
+                muted,
                 frames,
             } => {
-                self.ended(live, &sid);
+                // One track per source: a newer one replaces the old, and a
+                // sender with more costs no more.
+                let old = live
+                    .tracks
+                    .iter()
+                    .filter(|(s, t)| **s == sid || t.source == source);
+                let old: Vec<_> = old.map(|(sid, _)| sid.clone()).collect();
+                old.iter().for_each(|sid| self.ended(live, sid));
                 let feed = self.stage.feed(session, source);
                 let to = self.painter.add(sid.clone(), feed);
-                let shown = live.asked.get(&source).is_some_and(|a| a.size.is_some());
-                self.painter.pause(&sid, !shown);
                 let reader = readers.spawn(read_frames(frames, to));
-                live.tracks.insert(sid, Track { source, reader });
+                let track = Track {
+                    source,
+                    muted,
+                    reader,
+                };
+                self.painter.pause(&sid, !live.shows(&track));
+                live.tracks.insert(sid, track);
             }
             VideoSignal::Ended { sid } => self.ended(live, &sid),
-            VideoSignal::Refused(source) => self.refused(session, &[source]),
-            VideoSignal::Gone(source) => self.stage.refuse(session, source, false),
+            VideoSignal::Muted { sid, muted } => {
+                let Some(track) = live.tracks.get_mut(&sid) else {
+                    return;
+                };
+                track.muted = muted;
+                let shown = live.tracks.get(&sid).is_some_and(|t| live.shows(t));
+                self.painter.pause(&sid, !shown);
+                if muted {
+                    self.painter.hold(&sid);
+                }
+            }
+            VideoSignal::Refused(source) => self.refused(session, source),
+            VideoSignal::Gone(source) => {
+                self.stage.refuse(session, source, false);
+            }
         }
     }
 

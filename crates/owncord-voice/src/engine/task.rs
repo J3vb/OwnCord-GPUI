@@ -183,7 +183,7 @@ async fn read_track(mut pcm: PcmStream, mut feed: PeerFeed) {
 /// close in flight was dropped with the task set) starts the room's close
 /// on the runtime, so the media server never keeps a session this client
 /// no longer drives.
-struct LiveRoom(Option<Box<dyn MediaRoom>>);
+pub(super) struct LiveRoom(Option<Box<dyn MediaRoom>>);
 
 impl LiveRoom {
     fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
@@ -207,7 +207,7 @@ impl LiveRoom {
         self.0.as_ref().map(|r| r.publish_microphone(bitrate))
     }
 
-    fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
+    pub(super) fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
         self.0
             .as_ref()
             .map_or_else(Vec::new, |r| r.receive_video(wanted))
@@ -406,7 +406,11 @@ impl EngineTask {
                 signal = room_signal(&mut self.call) => self.room_signal(signal).await,
                 () = self.video.changed() => self.want_video(),
                 Some(event) = audio_event(&mut self.audio_events) => self.audio_event(event).await,
-                Some(_) = self.readers.join_next(), if !self.readers.is_empty() => {}
+                Some(read) = self.readers.join_next(), if !self.readers.is_empty() => {
+                    if read.is_err_and(|e| e.is_panic()) {
+                        tracing::error!(target: "owncord_voice", "reading a remote track failed");
+                    }
+                }
                 () = sleep_until(deadline) => self.tick().await,
             }
         }
@@ -1165,10 +1169,8 @@ impl EngineTask {
             media: Media::Live { room, video, .. },
             ..
         }) = self.call.as_mut()
-            && let Some(wanted) = self.video.plan(owner.session_id, video)
         {
-            let refused = room.receive_video(wanted);
-            self.video.refused(owner.session_id, &refused);
+            self.video.ask(owner.session_id, video, room);
         }
     }
 

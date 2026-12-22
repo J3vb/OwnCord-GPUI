@@ -12,7 +12,8 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
     LocalAudioTrack, LocalTrack, LocalTrackPublication, Participant, RemoteParticipant,
-    RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions, TrackSid, TrackSource,
+    RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions, TrackKind, TrackPublication,
+    TrackSid, TrackSource,
 };
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -199,6 +200,9 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let (room, events) = Room::connect(url.as_str(), token.0.expose_secret(), options)
         .await
         .map_err(|_| JoinFailed)?;
+    // Every frame has to decrypt, the media server's own filler too. Nothing
+    // is received yet.
+    provider.set_sif_trailer(Vec::new());
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
     let send = Arc::new(SendSlot::new(send));
@@ -345,10 +349,21 @@ async fn forward(
             RoomEvent::TrackUnpublished {
                 publication,
                 participant,
-            } => match video::source(&participant, &publication) {
-                Some(source) => RoomSignal::Video(VideoSignal::Gone(source)),
-                None => continue,
-            },
+            } => {
+                let source = video::source(&participant, &publication);
+                match source.and_then(|s| video.gone(s, &publication)) {
+                    Some(gone) => RoomSignal::Video(gone),
+                    None => continue,
+                }
+            }
+            RoomEvent::TrackMuted {
+                publication: TrackPublication::Remote(p),
+                ..
+            } if p.kind() == TrackKind::Video => muted(&p, true),
+            RoomEvent::TrackUnmuted {
+                publication: TrackPublication::Remote(p),
+                ..
+            } if p.kind() == TrackKind::Video => muted(&p, false),
             RoomEvent::LocalTrackUnpublished { .. } => {
                 gate.set(None);
                 continue;
@@ -411,7 +426,15 @@ async fn forward(
                     .e2ee_manager()
                     .frame_cryptors()
                     .contains_key(&(participant.identity(), publication.sid()));
-                RoomSignal::Video(video.arrived(source, &publication, &track, cryptor))
+                match video.arrived(source, &publication, &track, cryptor) {
+                    Some(signal) => RoomSignal::Video(signal),
+                    None => continue,
+                }
+            }
+            // Nothing here plays it.
+            RoomEvent::TrackSubscribed { publication, .. } => {
+                publication.set_subscribed(false);
+                continue;
             }
             // The event lists only the speakers of the update at hand, not
             // everyone still speaking (G-610): the participants know.
@@ -443,6 +466,14 @@ async fn forward(
             return;
         }
     }
+}
+
+/// A camera or screen that its sender switched off or on.
+fn muted(publication: &RemoteTrackPublication, muted: bool) -> RoomSignal {
+    RoomSignal::Video(VideoSignal::Muted {
+        sid: Arc::from(publication.sid().to_string()),
+        muted,
+    })
 }
 
 /// The identity of every participant whose speaking flag is set.
@@ -612,7 +643,7 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
-        self.video.want(&self.room, wanted)
+        self.video.want(wanted)
     }
 
     fn counters(&self) -> BoxFuture<Option<RoomCounters>> {

@@ -297,8 +297,8 @@ impl VideoStage {
         }
     }
 
-    /// Marks `source` as refused, or no longer.
-    pub fn refuse(&self, session: SessionId, source: VideoSource, refused: bool) {
+    /// Marks `source` as refused, or no longer. Whether that is new.
+    pub fn refuse(&self, session: SessionId, source: VideoSource, refused: bool) -> bool {
         let key = (session, source);
         let mut state = self.0.state();
         let changed = if refused {
@@ -309,6 +309,7 @@ impl VideoStage {
         if changed {
             state.views_of(key).for_each(|v| v.wake.notify_one());
         }
+        changed
     }
 
     /// Forgets every refusal (the room is left).
@@ -323,9 +324,9 @@ impl VideoStage {
     }
 }
 
-/// The pictures of one source while it is received. Dropping it ends them:
-/// its views wait again. One replaced by a newer feed of the same source no
-/// longer reaches the views.
+/// The pictures of one source while it is received. [`VideoFeed::end`] or
+/// dropping it ends them: its views wait again. One replaced by a newer feed
+/// of the same source no longer reaches the views.
 #[derive(Debug)]
 pub struct VideoFeed {
     shared: Arc<Shared>,
@@ -364,13 +365,33 @@ impl VideoFeed {
     }
 }
 
-impl Drop for VideoFeed {
-    fn drop(&mut self) {
+impl VideoFeed {
+    /// Has the painting thread look for a new frame.
+    pub fn wake_painter(&self) {
+        self.shared.state().wake_painter();
+    }
+
+    /// The views wait for the next picture (the source is off for now).
+    pub fn hold(&self) {
+        let mut state = self.shared.state();
+        if state.feeds.get(&self.key) == Some(&self.id) {
+            state.restart(self.key);
+        }
+    }
+
+    /// Ends the feed for good, also for a picture that is being made now.
+    pub fn end(&self) {
         let mut state = self.shared.state();
         if state.feeds.get(&self.key) == Some(&self.id) {
             state.feeds.remove(&self.key);
             state.restart(self.key);
         }
+    }
+}
+
+impl Drop for VideoFeed {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 

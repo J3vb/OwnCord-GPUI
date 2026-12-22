@@ -2276,6 +2276,7 @@ mod video {
         let started = VideoSignal::Started {
             sid: Arc::from(sid),
             source,
+            muted: false,
             frames: Box::pin(frames),
         };
         (RoomSignal::Video(started), tx)
@@ -2393,6 +2394,19 @@ mod video {
                 RoomSignal::Video(VideoSignal::Ended { sid: "TR_a".into() }),
             )
             .await;
+        again.send(white()).await.unwrap();
+        until(&tile, VideoState::Showing).await;
+        assert!(frames.is_closed(), "the old track is no longer read");
+
+        // Switched off and on by its sender.
+        let muted = |muted| {
+            let sid = "TR_b".into();
+            RoomSignal::Video(VideoSignal::Muted { sid, muted })
+        };
+        h.script.signal(1, muted(true)).await;
+        until(&tile, VideoState::Waiting).await;
+        h.script.signal(1, muted(false)).await;
+        h.settle().await;
         again.send(white()).await.unwrap();
         until(&tile, VideoState::Showing).await;
 
