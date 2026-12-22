@@ -861,3 +861,34 @@ fn an_import_keeps_a_typed_form(cx: &mut TestAppContext) {
     assert_eq!(host.as_ref(), "typed.example");
     assert_eq!(selected, None);
 }
+
+/// The screen is kept while a server is open: servers imported in Settings
+/// meanwhile are listed when it shows again, and the answered card is gone.
+#[gpui::test]
+fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        offer: vec![offered("home.example", "Home")],
+        ..Fake::default()
+    });
+    fake.health
+        .borrow_mut()
+        .insert("home.example:8443".into(), ServerHealth::Unreachable);
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(card(&view, &mut vcx), ImportCard::Offer);
+    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    navigator.update(&mut vcx, |n, cx| {
+        n.open_server(session());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    Shared(Rc::clone(&fake)).import_now();
+    navigator.update(&mut vcx, |n, cx| {
+        n.show_connect();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
+    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
+    assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
+}

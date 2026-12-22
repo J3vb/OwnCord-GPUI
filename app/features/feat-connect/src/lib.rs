@@ -10,7 +10,6 @@
 pub mod backend;
 pub mod cert;
 pub mod flow;
-pub mod import_card;
 pub mod servers;
 pub mod view;
 
@@ -25,6 +24,7 @@ pub use backend::{
     SavedFileNotice, SignInRequest, SignedInfo, StepTask,
 };
 pub use flow::{ConnectFlow, MAX_SIGN_OUT_WAITS, Next, Stage};
+pub use owncord_ui::import_card;
 pub use view::ConnectView;
 
 /// Registers the sign-in screen as the `Connect` destination.

@@ -16,6 +16,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::atomic::{read_capped, write_atomic};
 use crate::error::{PersistError, io_err};
+use crate::paths::AppPaths;
+
+/// The folder of the blob cache inside an account's cache folder.
+pub const BLOBS_DIR: &str = "blobs";
 
 /// Default cap of one account's blob cache, in bytes.
 pub const DEFAULT_BLOB_CACHE_BYTES: u64 = 256 * 1024 * 1024;
@@ -36,6 +40,62 @@ pub fn valid_blob_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Deletes the blobs in `dir`; other files and links stay. A missing folder
+/// is empty. Returns whether every blob went.
+fn delete_blobs(dir: &Path) -> bool {
+    let list = match std::fs::read_dir(dir) {
+        Ok(list) => list,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let mut all = true;
+    for entry in list {
+        let Ok(entry) = entry else {
+            all = false;
+            continue;
+        };
+        let is_blob = entry.file_type().is_ok_and(|t| t.is_file())
+            && valid_blob_key(&entry.file_name().to_string_lossy());
+        if is_blob && let Err(e) = std::fs::remove_file(entry.path()) {
+            all &= e.kind() == std::io::ErrorKind::NotFound;
+        }
+    }
+    all
+}
+
+/// The folders in `dir`, links not followed, and whether it could be read;
+/// a missing `dir` has none.
+fn folders(dir: &Path) -> (Vec<PathBuf>, bool) {
+    match std::fs::read_dir(dir) {
+        Ok(list) => (
+            list.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.path())
+                .collect(),
+            true,
+        ),
+        Err(e) => (Vec::new(), e.kind() == std::io::ErrorKind::NotFound),
+    }
+}
+
+/// Deletes the blobs of every account under `paths` except in the folders
+/// `open`, which their [`BlobCache::clear`] empties. An account whose cache
+/// opens meanwhile sees the deleted blobs as missing. Returns whether every
+/// blob went.
+pub fn clear_blob_folders(paths: &AppPaths, open: &[&Path]) -> bool {
+    let (servers, mut all) = folders(&paths.cache_dir().join("accounts"));
+    for server in servers {
+        let (accounts, read) = folders(&server);
+        all &= read;
+        for account in accounts {
+            let dir = account.join(BLOBS_DIR);
+            if !open.contains(&dir.as_path()) {
+                all &= delete_blobs(&dir);
+            }
+        }
+    }
+    all
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -240,6 +300,23 @@ impl BlobCache {
         }
     }
 
+    /// Deletes every blob; the cache stays open. A write under way finishes
+    /// first and its blob goes too. A closed cache deletes nothing: its
+    /// folder may be gone or belong to a newer cache. Returns whether every
+    /// blob went.
+    pub fn clear(&self) -> bool {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut index = self.lock();
+            if !index.open {
+                return true;
+            }
+            index.entries.clear();
+            index.used = 0;
+        }
+        delete_blobs(&self.dir)
+    }
+
     /// Stops all reads and writes; a write under way finishes first. Call
     /// before removing the account's directory.
     pub fn close(&self) {
@@ -365,6 +442,55 @@ mod tests {
         std::fs::remove_file(dir.join("a")).unwrap();
         assert_eq!(c.get("a"), None);
         assert_eq!(c.used(), 0);
+    }
+
+    #[test]
+    fn a_clear_empties_the_folder_and_the_cache_goes_on() {
+        let t = temp();
+        let dir = t.path().join("blobs");
+        let c = BlobCache::open(dir.clone(), 1024).unwrap();
+        assert!(c.clear(), "a missing folder is empty");
+        c.put("a", b"xyz").unwrap();
+        c.put("b", b"xyz").unwrap();
+        std::fs::write(dir.join("not a blob"), b"x").unwrap();
+        assert!(c.clear());
+        assert_eq!((c.get("a"), c.used()), (None, 0));
+        assert!(!dir.join("b").exists());
+        assert!(dir.join("not a blob").exists(), "only blobs go");
+        c.put("a", b"new").unwrap();
+        assert_eq!(c.get("a").as_deref(), Some(b"new".as_slice()));
+        c.close();
+        assert!(c.clear());
+        assert!(dir.join("a").exists(), "a closed cache deletes nothing");
+    }
+
+    /// Edge case: an account signs in while its folder is cleared.
+    #[test]
+    fn clearing_the_folders_skips_open_ones_and_a_cache_opened_meanwhile_recovers() {
+        let t = temp();
+        let paths = AppPaths::from_root(t.path());
+        let blobs = |server: &str, user| {
+            let [_, cache] = paths.account_dirs(server, user).unwrap();
+            cache.join(BLOBS_DIR)
+        };
+        let caches = [blobs("aa", 1), blobs("aa", 2), blobs("bb", 1)].map(|dir| {
+            let c = BlobCache::open(dir, 1024).unwrap();
+            c.put("a", b"xyz").unwrap();
+            c
+        });
+        let other = caches[2].dir().parent().unwrap().join("opened");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(clear_blob_folders(&paths, &[caches[0].dir()]));
+        assert!(caches[0].get("a").is_some());
+        assert!(!caches[2].dir().join("a").exists());
+        assert!(other.exists(), "other files of the account stay");
+        assert_eq!((caches[1].get("a"), caches[1].used()), (None, 0));
+        caches[1].put("a", b"new").unwrap();
+        assert!(caches[1].get("a").is_some());
+        assert!(clear_blob_folders(
+            &AppPaths::from_root(&t.path().join("none")),
+            &[]
+        ));
     }
 
     /// Edge case: a connect that opens the cache while a sign-out removes

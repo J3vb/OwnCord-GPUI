@@ -15,7 +15,7 @@
 //! reverse).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -33,7 +33,7 @@ use owncord_core::{
     SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
     WallClock, Warm, WindowKey, new_request_id,
 };
-use owncord_persist::BlobCache;
+use owncord_persist::{AppPaths, BlobCache};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
@@ -683,6 +683,27 @@ impl ClientHandle {
     /// UI thread.
     pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
         self.inner.engine.devices()
+    }
+
+    /// Removes the pictures kept on disk: those of the live sessions, whose
+    /// caches stay open, and those of every other account under `paths`.
+    /// Pictures already on screen stay in memory. Reports whether every
+    /// file went. Blocking file I/O: call it off the UI thread.
+    pub fn clear_image_cache(&self, paths: Option<&AppPaths>) -> bool {
+        let live: Vec<Arc<BlobCache>> = lock(&self.inner.registry)
+            .sessions
+            .values()
+            .filter_map(|e| e.blobs.clone())
+            .collect();
+        let mut all = true;
+        for blobs in &live {
+            all &= blobs.clear();
+        }
+        if let Some(paths) = paths {
+            let open: Vec<&Path> = live.iter().map(|b| b.dir()).collect();
+            all &= owncord_persist::clear_blob_folders(paths, &open);
+        }
+        all
     }
 
     /// The voice orchestrator (diagnostics and tests).

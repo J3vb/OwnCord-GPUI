@@ -13,6 +13,7 @@ pub mod chrome;
 pub mod components;
 pub mod confirm;
 pub mod destinations;
+pub mod import_card;
 pub mod kit;
 pub mod logo;
 pub mod message_list;

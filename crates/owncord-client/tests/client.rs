@@ -924,6 +924,9 @@ async fn sign_out_and_forget_remove_the_account_data() {
             .expect("the picture cache opened");
         blobs.put("f-1", b"picture").unwrap();
         assert!(dir.join("blobs").join("f-1").exists());
+        assert!(h.clear_image_cache(None));
+        assert_eq!(blobs.get("f-1"), None, "a live session's pictures go");
+        blobs.put("f-1", b"picture").unwrap();
         let report = h.teardown(sid, kind).await;
         // A write that comes after any teardown creates nothing.
         blobs.put("f-2", b"late").unwrap();
