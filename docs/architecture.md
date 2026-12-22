@@ -628,7 +628,9 @@ Rules:
   `max(server-corrected now, ready.capabilities.message_retry_floor_ms)`;
   minted once per logical message, never re-minted.
 - States: `Pending` -> `Sent` on `chat_send_ok` or the matching `chat_message`
-  (either order; both idempotent), reconciled into the server row in place.
+  (either order; both idempotent), reconciled into the server row in place
+  (below any server rows with lower ids, when the confirmation came after
+  them; a row the window already holds is not shown twice).
   `Pending` -> `Failed` on `error` or after 15 s; a `Failed` entry stays
   reconcilable: a late `chat_send_ok`, a `chat_message` with its
   `client_message_id`, or (after a history refetch, which does not carry
@@ -722,6 +724,16 @@ reach participants whatever they focus.
   reach the resident rows. When that does not reach them, the rows up to the
   newest fetched one are replaced by the newest page instead of merged, so the
   window never shows a hole; rows delivered live while the fetch ran stay.
+- The `after` pages start at the newest row the window was complete up to,
+  noted when frames stop (a dropped connection, a lost subscription), not at
+  the newest row held: live rows can arrive above a gap (G-770).
+- After a lost subscription or a full resync, the revalidation reads
+  `before` pages down to the oldest held row instead (at most the pages
+  those rows need plus five), so missed edits and deletes reach it; rows it
+  does not read again are dropped.
+- A `channel_activity` hint for the channel on screen that names a message
+  the window does not hold starts a revalidation: the message was stored
+  before the focus took hold.
 - A failed revalidation is tried again after 1, 2 and 4 s; after that the
   window stays stale until the next `auth_ok`. A newer revalidation of a
   window stops the one still running for it.

@@ -152,3 +152,30 @@ async fn older_pages_reach_the_first_message_with_a_live_message_between() {
     .await;
     h.finish().await;
 }
+
+/// A full resync replays nothing: rows the reader paged back to are read
+/// again, so a delete missed meanwhile reaches them and nothing else moves.
+#[tokio::test(start_paused = true)]
+async fn a_full_resync_reads_the_older_rows_again() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    for i in 0..250 {
+        server.post(1, 2, &format!("m{i}"));
+    }
+    let mut want = server.message_ids(1)[50..].to_vec();
+    let mut h = Harness::new(&server);
+    h.until("newest page", |h| h.ids().len() == 100).await;
+    h.handle
+        .command(SessionCommand::LoadOlder { window: w() })
+        .unwrap();
+    h.until("first older page", |h| h.ids() == want).await;
+
+    server.restart_process(1);
+    let gone = want.remove(20);
+    server.delete(1, gone);
+    want.push(server.post(1, 2, "after"));
+    h.until("the delete and the new message", |h| h.ids() == want)
+        .await;
+    assert_eq!(h.older(), Some(HistoryEdge::More));
+    h.finish().await;
+}

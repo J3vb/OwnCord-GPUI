@@ -20,8 +20,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Byline, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey, MessageRow, Rev,
-    SessionId, UserId, WindowKey,
+    Byline, ClientMessageId, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey,
+    MessageRow, Rev, SessionId, UserId, WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -356,6 +356,56 @@ impl MessageWindow {
         self.regroup(i + 1, true);
     }
 
+    fn remove_at(&mut self, i: usize) {
+        self.rows.remove(i);
+        self.changes.push(ListChange::Splice {
+            range: i..i + 1,
+            count: 0,
+        });
+        self.regroup(i, true);
+    }
+
+    /// An echo became `row`. A message history already brought in is not
+    /// shown twice, and one confirmed after later messages (a retry) moves
+    /// below them, where the server has it.
+    fn reconcile(&mut self, local: ClientMessageId, row: &Arc<MessageRow>) -> bool {
+        let echo = self.position(&MessageKey::Local(local));
+        let shown = self.position(&row.key);
+        let Some(echo) = echo else {
+            if let Some(i) = shown {
+                self.replace_at(i, Arc::clone(row));
+            }
+            return shown.is_some();
+        };
+        if shown.is_some() {
+            self.remove_at(echo);
+            if let Some(i) = self.position(&row.key) {
+                self.replace_at(i, Arc::clone(row));
+            }
+            return true;
+        }
+        let id = row.server_id();
+        let last_older = self
+            .rows
+            .iter()
+            .rposition(|r| r.row.server_id().is_some_and(|x| Some(x) < id));
+        match last_older {
+            Some(after) if after > echo => {
+                self.remove_at(echo);
+                let entry = self.entry(Arc::clone(row));
+                self.rows.insert(after, entry);
+                self.changes.push(ListChange::Splice {
+                    range: after..after,
+                    count: 1,
+                });
+                self.regroup(after, false);
+                self.regroup(after + 1, true);
+            }
+            _ => self.replace_at(echo, Arc::clone(row)),
+        }
+        true
+    }
+
     /// Applies one delta. Returns whether the window changed. Deltas for
     /// other windows are ignored; a delta of a new session starts over.
     pub fn apply(&mut self, delta: &Delta) -> bool {
@@ -448,29 +498,13 @@ impl MessageWindow {
                 }
                 None => false,
             },
-            DeltaKind::EchoReconciled { local, row, .. } => {
-                let at = self
-                    .position(&MessageKey::Local(*local))
-                    .or_else(|| self.position(&row.key));
-                match at {
-                    Some(i) => {
-                        self.replace_at(i, Arc::clone(row));
-                        true
-                    }
-                    None => false,
-                }
-            }
+            DeltaKind::EchoReconciled { local, row, .. } => self.reconcile(*local, row),
             DeltaKind::MessageRemoved { key, .. } => match self.position(key) {
                 Some(i) => {
                     if let MessageKey::Server(id) = key {
                         self.deleted.insert(*id);
                     }
-                    self.rows.remove(i);
-                    self.changes.push(ListChange::Splice {
-                        range: i..i + 1,
-                        count: 0,
-                    });
-                    self.regroup(i, true);
+                    self.remove_at(i);
                     true
                 }
                 None => false,
@@ -511,9 +545,7 @@ pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::{
-        Byline, ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of,
-    };
+    use owncord_client::types::{Byline, ChannelId, MessageId, RowState, UserId, rich_of};
     use proptest::prelude::*;
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
@@ -867,6 +899,62 @@ mod tests {
             window: W,
             stale: false
         })));
+    }
+
+    fn echo(id: i64, minute: u32) -> (ClientMessageId, Arc<MessageRow>) {
+        let local =
+            ClientMessageId::parse("1800000000000:6f1c2b9e-3d4a-4b5c-8d6e-7f8091a2b3c4").unwrap();
+        let mut echo = (*msg(id, 7, minute)).clone();
+        echo.key = MessageKey::Local(local);
+        echo.state = RowState::Pending;
+        (local, Arc::new(echo))
+    }
+
+    fn ids(w: &MessageWindow) -> Vec<Option<i64>> {
+        w.rows()
+            .iter()
+            .map(|r| r.row.server_id().map(MessageId::get))
+            .collect()
+    }
+
+    #[test]
+    fn a_confirmed_message_history_already_holds_is_shown_once() {
+        let mut w = win();
+        let (local, sending) = echo(2, 1);
+        w.apply(&d(DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(1),
+            rows: Arc::from(vec![msg(1, 7, 0), msg(2, 7, 1), sending]),
+            stale: false,
+        }));
+        let mut model = Vec::new();
+        replay(&mut model, &mut w);
+        assert!(w.apply(&d(DeltaKind::EchoReconciled {
+            window: W,
+            local,
+            row: msg(2, 7, 1),
+        })));
+        assert_eq!(ids(&w), [Some(1), Some(2)]);
+        replay(&mut model, &mut w);
+    }
+
+    #[test]
+    fn a_retried_message_moves_below_the_ones_stored_before_it() {
+        let mut w = win();
+        let (local, failed) = echo(5, 1);
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), failed, msg(3, 8, 2), msg(4, 8, 3)],
+        }));
+        let mut model = Vec::new();
+        replay(&mut model, &mut w);
+        assert!(w.apply(&d(DeltaKind::EchoReconciled {
+            window: W,
+            local,
+            row: msg(5, 7, 4),
+        })));
+        assert_eq!(ids(&w), [Some(1), Some(3), Some(4), Some(5)]);
+        replay(&mut model, &mut w);
     }
 
     #[test]

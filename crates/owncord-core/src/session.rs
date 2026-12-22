@@ -49,7 +49,7 @@ use crate::connection::{
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
 use crate::dm_api::DmSource;
 use crate::error::{Busy, TerminalReason};
-use crate::history::{HistoryQuery, HistorySource};
+use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
 use crate::members::ReadyMembers;
 use crate::outbox::{Delivery, MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
@@ -2394,6 +2394,7 @@ impl Task {
         drop(live.out);
         self.pings.clear();
         while live.tasks.join_next().await.is_some() {}
+        self.domain.connection_lost();
         // Read again after the reconnect's revalidation.
         let lost = self.actions.connection_lost();
         self.recheck_unanswered(lost, false);
@@ -2752,6 +2753,11 @@ impl Task {
     /// after a full resync (`full`) every window is, DMs included, because
     /// nothing was replayed.
     fn revalidate_all(&mut self, full: bool) {
+        if full {
+            self.domain.frames_lost();
+        } else {
+            self.domain.dms_replayed();
+        }
         for w in self.domain.window_keys() {
             if full
                 || !self.domain.is_dm(w)
@@ -2918,6 +2924,17 @@ impl Task {
                     .into();
                 let d = self.domain.apply_channel_activity(&a.channels);
                 self.emit(d);
+                // The server sends a hint for a channel on screen when the
+                // message was stored before the focus took hold.
+                for e in a.channels.iter() {
+                    let w = WindowKey(e.channel_id);
+                    if self.subs.is_live(w) && !self.domain.is_dm(w) {
+                        self.domain.hint_activity(w, e.message_id);
+                        if self.domain.take_behind(w) {
+                            self.start_fetch(w);
+                        }
+                    }
+                }
                 if !fresh.is_empty() {
                     self.alert(LiveAlert::Activity(fresh));
                 }
@@ -3993,15 +4010,18 @@ impl Task {
         {
             self.emit(vec![d]);
         }
-        let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
         let anchor = ticket.anchor;
+        let gap_from = ticket.gap_from;
+        let recheck = ticket
+            .recheck_from
+            .map(|floor| (floor, ticket.held.div_ceil(PAGE_LIMIT as usize)));
         let task = self.aux.spawn(async move {
             let read = || async {
                 match anchor {
                     Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
-                    None => fetch_window(history.as_ref(), w.0, newest)
+                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck)
                         .await
                         .map(FetchReply::Tail),
                 }
@@ -4105,6 +4125,11 @@ impl Task {
                 );
                 self.emit(d);
                 self.start_rechecks();
+                if !online {
+                    self.domain.connection_lost();
+                } else if self.domain.take_behind(ticket.window) {
+                    self.start_fetch(ticket.window);
+                }
             }
             Ok(FetchReply::Around(page)) => {
                 let next = self.rev.next();
@@ -4114,6 +4139,11 @@ impl Task {
                     self.start_fetch(ticket.window);
                 }
                 self.start_rechecks();
+                if !online {
+                    self.domain.connection_lost();
+                } else if self.domain.take_behind(ticket.window) {
+                    self.start_fetch(ticket.window);
+                }
             }
             Err(_) if ticket.anchor.is_some() && !online => {
                 // The connection is gone: the jump stays owed and the
@@ -4189,13 +4219,48 @@ async fn fetch_window(
     history: &dyn HistorySource,
     channel: ChannelId,
     newest: Option<owncord_proto::MessageId>,
+    recheck: Option<(owncord_proto::MessageId, usize)>,
 ) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
     let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
+    let has_more = latest.has_more;
     let mut pages = vec![latest];
+    let Some(oldest) = oldest_in_page else {
+        return Ok(Fetched {
+            pages,
+            contiguous: true,
+        });
+    };
+    if let Some((floor, held_pages)) = recheck {
+        // Read down through the held rows, so that edits and deletes reach
+        // them. Rows the read does not get to are dropped, so it never
+        // leaves a hole, and a failed older page keeps what was read. Rows
+        // further down than the limit are given up: the newest page alone.
+        let (mut before, mut more) = (oldest, has_more);
+        let mut left = held_pages + MAX_GAP_PAGES;
+        while before > floor && more {
+            if left == 0 {
+                pages.truncate(1);
+                break;
+            }
+            left -= 1;
+            let Ok(page) = history.fetch(channel, HistoryQuery::Before(before)).await else {
+                break;
+            };
+            let Some(min) = page.messages.iter().map(|m| m.id).min() else {
+                break;
+            };
+            (before, more) = (min, page.has_more);
+            pages.push(page);
+        }
+        return Ok(Fetched {
+            pages,
+            contiguous: true,
+        });
+    }
     // Fill a gap between what we hold and the newest page, at most
     // MAX_GAP_PAGES pages.
-    let (Some(mut after), Some(oldest)) = (newest, oldest_in_page) else {
+    let Some(mut after) = newest else {
         return Ok(Fetched {
             pages,
             contiguous: true,

@@ -615,8 +615,23 @@ impl DeltaView {
                     if let Some(slot) = list.iter_mut().find(|x| x.key == row.key) {
                         *slot = Arc::clone(row);
                     }
-                } else if let Some(slot) = list.iter_mut().find(|x| x.key == local_key) {
-                    *slot = Arc::clone(row);
+                } else if let Some(echo) = list.iter().position(|x| x.key == local_key) {
+                    let id = row.server_id();
+                    let after = list
+                        .iter()
+                        .rposition(|x| x.server_id().is_some_and(|x| Some(x) < id))
+                        .filter(|at| *at > echo);
+                    match after {
+                        Some(at) => {
+                            list.remove(echo);
+                            list.insert(at, Arc::clone(row));
+                        }
+                        None => {
+                            if let Some(slot) = list.get_mut(echo) {
+                                *slot = Arc::clone(row);
+                            }
+                        }
+                    }
                 } else {
                     list.push(Arc::clone(row));
                 }
