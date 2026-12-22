@@ -10,9 +10,10 @@ use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
     ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
     EngineState, GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind,
-    MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState,
-    SearchHit, SearchPage, SearchUser, SessionId, Timestamp as WireTimestamp, UnreadRow, UserId,
-    UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
+    MessageRow, NotificationLevel, PresenceRow, RequestId, RequestPreview, RequestRow,
+    RequestSender, Rev, RowState, SearchHit, SearchPage, SearchUser, SessionId,
+    Timestamp as WireTimestamp, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow,
+    WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -51,12 +52,16 @@ fn channel(
         position: n,
         topic: topic.map(Arc::from),
         can_send: None,
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
         can_delete_others: None,
         can_pin: None,
         can_react: None,
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
+        notification_default: NotificationLevel::Unset,
     })
 }
 
@@ -210,6 +215,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
                 screenshare: false,
             })
             .collect(),
+        resyncs: 0,
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -232,6 +238,7 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
                 session,
                 &ConnectionState::Connected {
                     attempt: AttemptId(1),
+                    restart_at: None,
                 },
             );
         });
@@ -273,11 +280,20 @@ pub fn call(
             CallStatus::Joining {
                 session,
                 channel: owner.channel,
+                moved: false,
             },
             started,
             cx,
         );
-        m.set_call_status(CallStatus::Held { owner, media }, started, cx);
+        m.set_call_status(
+            CallStatus::Held {
+                owner,
+                media,
+                moved: false,
+            },
+            started,
+            cx,
+        );
     });
 }
 

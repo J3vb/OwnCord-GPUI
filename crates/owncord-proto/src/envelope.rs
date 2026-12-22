@@ -19,6 +19,10 @@ use std::fmt;
 /// transport refuses bigger messages before anything is parsed.
 pub const MAX_WS_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 
+/// Largest `ready` or `auth_ok` accepted: `ready` names every member, role
+/// and channel of the server, so it grows with the server.
+pub const MAX_SIGN_IN_BYTES: usize = 32 * 1024 * 1024;
+
 /// One server-to-client frame, parsed once with the payload left raw.
 #[derive(Clone, Copy)]
 pub struct Envelope<'a> {
@@ -51,12 +55,22 @@ struct WireEnvelope<'a> {
 
 impl<'a> Envelope<'a> {
     /// Parses a frame. Unknown envelope keys are ignored. Refuses text above
-    /// [`MAX_WS_MESSAGE_BYTES`] without reading it.
+    /// [`MAX_WS_MESSAGE_BYTES`] unless it is a `ready` or `auth_ok` of at
+    /// most [`MAX_SIGN_IN_BYTES`].
     pub fn parse(text: &'a str) -> Result<Self, DecodeError> {
-        if text.len() > MAX_WS_MESSAGE_BYTES {
-            return Err(DecodeError::new("envelope", DecodeErrorKind::TooLarge, ""));
+        let too_large = || DecodeError::new("envelope", DecodeErrorKind::TooLarge, "");
+        if text.len() > MAX_SIGN_IN_BYTES {
+            return Err(too_large());
         }
         let wire: WireEnvelope<'a> = crate::error::decode_str("envelope", text)?;
+        if text.len() > MAX_WS_MESSAGE_BYTES
+            && !matches!(
+                ServerMsgType::from_wire(wire.kind),
+                Some(ServerMsgType::Ready | ServerMsgType::AuthOk)
+            )
+        {
+            return Err(too_large());
+        }
         Ok(Self {
             kind: wire.kind,
             id: wire.id.as_deref().and_then(RequestId::parse),
@@ -192,6 +206,22 @@ mod tests {
         assert!(env.id.is_none());
         assert!(env.server_type().is_none());
         assert_eq!(env.kind, "brand_new");
+    }
+
+    #[test]
+    fn a_large_server_signs_in() {
+        let frame = |kind: &str, bytes: usize| {
+            format!(r#"{{"type":"{kind}","payload":"{}"}}"#, "a".repeat(bytes))
+        };
+        for kind in ["ready", "auth_ok"] {
+            let text = frame(kind, MAX_WS_MESSAGE_BYTES);
+            assert_eq!(Envelope::parse(&text).unwrap().kind, kind);
+            let text = frame(kind, MAX_SIGN_IN_BYTES);
+            assert_eq!(
+                Envelope::parse(&text).unwrap_err().kind(),
+                DecodeErrorKind::TooLarge
+            );
+        }
     }
 
     #[test]

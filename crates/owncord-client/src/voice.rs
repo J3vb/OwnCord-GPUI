@@ -256,6 +256,8 @@ pub enum CallStatus {
         session: SessionId,
         /// The voice channel.
         channel: ChannelId,
+        /// The server moved the user there; they did not pick it.
+        moved: bool,
     },
     /// This client holds the call.
     Held {
@@ -263,6 +265,8 @@ pub enum CallStatus {
         owner: VoiceOwner,
         /// What the engine reported for it.
         media: CallMedia,
+        /// The server moved the user there; they did not pick it.
+        moved: bool,
     },
 }
 
@@ -377,6 +381,8 @@ struct Outstanding {
     request: RequestId,
     channel: ChannelId,
     attempt: JoinAttempt,
+    /// A moderator (or the server) moved the user there.
+    moved: bool,
     why: JoinWhy,
     /// Given up when no answer came by then.
     answer_by: Instant,
@@ -460,6 +466,8 @@ struct State {
     sessions: HashMap<SessionId, SessionVoice>,
     /// The process's one call.
     held: Option<VoiceOwner>,
+    /// The server moved the user into `held`'s channel.
+    held_moved: bool,
     attempt: JoinAttempt,
     /// Call signals of the held call the engine refused.
     resync: Option<OwedResync>,
@@ -695,6 +703,7 @@ impl VoiceOrchestrator {
             state: Mutex::new(State {
                 sessions: HashMap::new(),
                 held: None,
+                held_moved: false,
                 attempt: JoinAttempt(0),
                 resync: None,
                 pending: VecDeque::new(),
@@ -787,7 +796,11 @@ impl VoiceOrchestrator {
             } else {
                 CallMedia::default()
             };
-            return CallStatus::Held { owner, media };
+            return CallStatus::Held {
+                owner,
+                media,
+                moved: st.held_moved,
+            };
         }
         st.sessions
             .iter()
@@ -797,6 +810,7 @@ impl VoiceOrchestrator {
                     .map(|o| CallStatus::Joining {
                         session: *id,
                         channel: o.channel,
+                        moved: o.moved,
                     })
             })
             .unwrap_or_default()
@@ -1554,6 +1568,7 @@ impl VoiceOrchestrator {
                 request,
                 channel,
                 attempt,
+                moved: false,
                 why,
                 answer_by: Instant::now() + JOIN_ANSWER_WAIT,
                 leave_on_refusal,
@@ -2122,6 +2137,15 @@ impl VoiceOrchestrator {
                 }
                 if held_here.is_some() || left.is_some() || outstanding {
                     self.rejoin(st, session, held_here, to, JoinWhy::Moved);
+                    if let Some(o) = st
+                        .sessions
+                        .get_mut(&session)
+                        .and_then(|s| s.outstanding.as_mut())
+                    {
+                        // Without a call before it, this is the user's own
+                        // click on a join-to-create channel.
+                        o.moved = held_here.is_some() || left.is_some();
+                    }
                 }
             }
             VoiceSignal::Disconnected {
@@ -2422,6 +2446,7 @@ impl VoiceOrchestrator {
             s.ownership = CallOwnership::HeldHere(owner);
         }
         st.held = Some(owner);
+        st.held_moved = out.moved;
         st.refresh = Some(Refresh {
             due: now + REFRESH_EVERY,
             awaited: false,

@@ -1,6 +1,7 @@
 //! The app's saved state on disk (section 11): certificate pins
 //! (`pins.json`), saved servers (`profiles.json`), voice peer pins
-//! (`identity_pins.json`, [`PeerPinStore`]), call volumes
+//! (`identity_pins.json`, [`PeerPinStore`]), notification choices
+//! (`notifications.json`, [`NotifyChoices`]), call volumes
 //! (`peer_volumes.json`, [`PeerVolumeStore`]) and settings (`settings.json`,
 //! [`Persistence::attach_settings`]), loaded at start and written through
 //! one [`PersistWriter`]. Settings and volume changes wait
@@ -24,14 +25,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, PeerVolumeFile, PersistWriter, PinFile, ProfileFile,
-    SettingsFile, WriterHandle,
+    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistWriter, PinFile,
+    ProfileFile, SettingsFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::import::{ImportState, ImportStateSink};
+use crate::layout::{LayoutFile, LayoutSink};
+use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
@@ -102,6 +105,18 @@ impl ImportStateSink for DocSink<ImportStateFile> {
         self.changed(ImportStateFile {
             answered_at: Some(at),
         });
+    }
+}
+
+impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
+    fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
+    }
+}
+
+impl LayoutSink for DocSink<LayoutFile> {
+    fn layout_changed(&self, file: &LayoutFile) {
+        self.changed(file.clone());
     }
 }
 
@@ -250,6 +265,13 @@ pub struct Persistence {
     pub peer_pins: Arc<PeerPinStore>,
     /// Whether the one-time import was answered (`import.json`).
     pub import_state: Arc<ImportState>,
+    /// The user's notification levels and mutes per server.
+    pub notify_choices: Arc<NotifyChoices>,
+    /// Its file did not load or is from a newer version: changes to the
+    /// choices last for this run only.
+    pub notify_blocked: bool,
+    /// The window layout as loaded, and where its changes are saved.
+    pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -281,6 +303,9 @@ impl Persistence {
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
             import_state: Arc::new(ImportState::new(None, None)),
+            notify_choices: Arc::default(),
+            notify_blocked: false,
+            layout: (LayoutFile::default(), None),
             settings: Map::new(),
             settings_saver: None,
             peer_volumes: Arc::default(),
@@ -324,6 +349,9 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
+        let layout = load_layout(&paths.layout_file(), &outbox);
+        let (notify_choices, notify_blocked) =
+            load_notify_choices(&paths.notifications_file(), &outbox);
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -343,6 +371,9 @@ impl Persistence {
             profiles: Arc::new(profiles),
             peer_pins,
             import_state,
+            notify_choices: Arc::new(notify_choices),
+            notify_blocked,
+            layout,
             settings,
             settings_saver,
             peer_volumes: Arc::new(peer_volumes),
@@ -486,6 +517,52 @@ fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
             ImportState::new(Some(0), None)
         }
     }
+}
+
+/// The saved notification choices. A file that does not load is left as it
+/// is: every server follows the global level, and changes last for this run
+/// only (the flag). Not one of [`Persistence::problems`]: only an import
+/// depends on it.
+fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> (NotifyChoices, bool) {
+    let doc = match NotifyChoicesFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "notification choices not loaded; the file is left as it is");
+            return (NotifyChoices::default(), true);
+        }
+    };
+    let file = doc.value.clone();
+    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Arc<dyn NotifyChoicesSink>
+    });
+    let blocked = sink.is_none();
+    (NotifyChoices::new(file, sink), blocked)
+}
+
+/// The saved window layout. A file that does not load is left as it is and
+/// the window starts unfolded; changes last for this run only.
+fn load_layout(
+    path: &std::path::Path,
+    outbox: &Arc<Outbox>,
+) -> (LayoutFile, Option<Arc<dyn LayoutSink>>) {
+    let doc = match LayoutFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "window layout not loaded; the file is left as it is");
+            return (LayoutFile::default(), None);
+        }
+    };
+    let file = doc.value.clone();
+    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Arc<dyn LayoutSink>
+    });
+    (file, sink)
 }
 
 fn load_profiles(
@@ -643,6 +720,8 @@ mod tests {
                 .remember("a", "a:8443", "alice", None, 1)
                 .unwrap();
             p.profiles.remember("b", "b", "bob", None, 2).unwrap();
+            let channel = owncord_proto::ChannelId::new(4).unwrap();
+            p.notify_choices.set_mute("b", channel, None, 1);
             assert!(p.profiles.forget("a").is_some());
             p.stop().await;
             // After the stop, a change stays in memory only.
@@ -652,6 +731,7 @@ mod tests {
             let again = Persistence::open(&root);
             let keys: Vec<String> = again.profiles.list().into_iter().map(|s| s.key).collect();
             assert_eq!(keys, vec!["b".to_owned()]);
+            assert_eq!(again.notify_choices.mutes("b", 1).len(), 1);
             again.stop().await;
         }
     }

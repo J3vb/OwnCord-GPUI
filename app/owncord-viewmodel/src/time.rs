@@ -108,6 +108,11 @@ pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// The current Unix time in milliseconds.
+pub fn now_unix_ms() -> i64 {
+    Timestamp::now().as_millisecond()
+}
+
 /// The label of `local` seen on `today`.
 pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     let clock = clock(local);
@@ -118,12 +123,20 @@ pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     if today.yesterday().is_ok_and(|y| y == date) {
         return TimeLabel::Yesterday(clock);
     }
-    TimeLabel::Other(format!(
-        "{:04}-{:02}-{:02} {clock}",
-        date.year(),
-        date.month(),
-        date.day()
-    ))
+    TimeLabel::Other(format!("{} {clock}", iso_date(date)))
+}
+
+/// The clock time at `unix_ms` in `tz`, and its date unless that is today
+/// (the end of a mute).
+pub fn time_and_day(unix_ms: i64, tz: &TimeZone) -> Option<(String, Option<String>)> {
+    let local = tz.to_datetime(Timestamp::from_millisecond(unix_ms).ok()?);
+    let date = local.date();
+    let shown = (date != today(tz)).then(|| iso_date(date));
+    Some((clock(local), shown))
+}
+
+fn iso_date(date: Date) -> String {
+    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
 /// A day divider's day, split so the UI layer words "Today" and

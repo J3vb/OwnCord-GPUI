@@ -14,9 +14,11 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, TestAppContext};
 use owncord_bridge::Wake;
+use owncord_client::notify::Level;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
-    MessageKey, MessageRow, Rev, RowState, SessionId, SharedAccumulator, UserId, WindowKey,
+    MessageKey, MessageRow, NotificationLevel, Rev, RowState, SessionId, SharedAccumulator,
+    UnreadRow, UserId, WindowKey,
 };
 use owncord_client::types::{
     CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
@@ -42,12 +44,16 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         position: id,
         topic: None,
         can_send: None,
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
         can_delete_others: None,
         can_pin: None,
         can_react: None,
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
+        notification_default: NotificationLevel::Unset,
     })
 }
 
@@ -333,6 +339,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
+                resyncs: 0,
             }],
         )
     };
@@ -378,6 +385,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             speaking: speaking.iter().filter_map(|u| UserId::new(*u)).collect(),
             ..CallMedia::default()
         },
+        moved: false,
     };
     let set = |cx: &mut TestAppContext, status: CallStatus| {
         cx.update(|cx| {
@@ -428,6 +436,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
+                resyncs: 0,
             }],
         )
     };
@@ -481,6 +490,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
                 CallStatus::Held {
                     owner,
                     media: CallMedia::default(),
+                    moved: false,
                 },
                 std::time::Instant::now(),
                 cx,
@@ -521,6 +531,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                     Rev(2),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: Arc::from(vec![in_voice(7, 2)]),
+                        resyncs: 0,
                     }],
                 ),
                 cx,
@@ -554,6 +565,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                             rtt_ms: Some(rtt),
                             ..CallMedia::default()
                         },
+                        moved: false,
                     },
                     std::time::Instant::now(),
                     cx,
@@ -659,4 +671,49 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         let m = models.read(cx);
         assert_eq!(m.requests.read(cx).count(sid(1)), 0);
     });
+}
+
+/// A muted channel leaves the tab's dot, never its mentions; a level of
+/// "nothing" drops a channel's mentions. A change of either counts again, on
+/// a server that is not shown too.
+#[gpui::test]
+fn mutes_and_levels_decide_what_the_tab_shows(cx: &mut TestAppContext) {
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let _levels = cx.update(|cx| ViewModels::follow_levels(&models, cx));
+    let tab = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let e = &models.read(cx).servers.read(cx).entries()[0];
+            (e.unread, e.mentions)
+        })
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |s, _| {
+                s.signed_in("a", "A", sid(1));
+                s.signed_in("b", "B", sid(2));
+            });
+            m.apply_group(tree(sid(2)), cx);
+            m.apply_group(tree(sid(1)), cx);
+        });
+        let mut unread = UnreadRow::default();
+        unread.unread = 3;
+        unread.mentions = 2;
+        let channel = ch(1);
+        let waits = vec![DeltaKind::UnreadChanged { channel, unread }];
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(sid(1), Rev(9), waits), cx)
+        });
+    });
+    assert_eq!(tab(cx), (true, 2));
+    let levels = cx.update(|cx| models.read(cx).notify_levels.clone());
+    levels.update(cx, |l, cx| l.mute("a", ch(1), None, cx));
+    assert_eq!(tab(cx), (false, 2), "a mention passes the mute");
+    levels.update(cx, |l, cx| {
+        l.unmute("a", ch(1), cx);
+        l.set_channel_level("a", ch(1), Some(Level::Nothing), cx);
+    });
+    assert_eq!(tab(cx), (true, 0));
+    levels.update(cx, |l, cx| l.set_channel_level("a", ch(1), None, cx));
+    assert_eq!(tab(cx), (true, 2));
 }

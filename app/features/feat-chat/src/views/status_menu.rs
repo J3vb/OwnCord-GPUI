@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_color;
-use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
 
@@ -83,12 +83,9 @@ pub struct OwnPresence {
     pub session: Option<SessionId>,
     /// The viewer.
     pub user: Option<UserId>,
-    /// The status to show: the one picked here, else the one the server
-    /// last sent (the server may keep a manual Idle merged away while
-    /// another device is active, and then sends nothing back).
+    /// The status in the viewer's member row, which the session keeps on
+    /// what this device shows (a pick at once); `Online` until one arrives.
     pub status: UserStatus,
-    /// The status the server last sent; `Online` until one arrives.
-    pub echoed: UserStatus,
     /// The custom status line.
     pub custom: Option<Arc<str>>,
 }
@@ -119,7 +116,7 @@ impl ServerShell {
                 .find(|x| x.user == u)
                 .map(|x| Arc::clone(&x.presence))
         });
-        let echoed = me
+        let status = me
             .as_ref()
             .map(|p| p.status)
             .filter(|s| *s != UserStatus::Offline)
@@ -127,10 +124,7 @@ impl ServerShell {
         OwnPresence {
             session,
             user,
-            echoed,
-            status: session
-                .and_then(|s| self.chosen_status.get(&s).copied())
-                .unwrap_or(echoed),
+            status,
             custom: me
                 .and_then(|p| p.custom_status.clone())
                 .filter(|c| !c.trim().is_empty()),
@@ -149,11 +143,8 @@ impl ServerShell {
 
     /// Picks `status`, keeping the custom status.
     pub fn pick_status(&mut self, status: UserStatus, cx: &mut Context<Self>) {
-        let own = self.own_presence(cx);
-        if let Some(session) = own.session {
-            self.chosen_status.insert(session, status);
-            self.chat
-                .set_presence(session, Some(status), None, own.echoed, cx);
+        if let Some(session) = self.own_presence(cx).session {
+            self.chat.set_presence(session, Some(status), None, cx);
         }
         self.status_menu = false;
         cx.notify();
@@ -167,10 +158,8 @@ impl ServerShell {
     }
 
     fn send_custom(&mut self, text: String, cx: &mut Context<Self>) {
-        let own = self.own_presence(cx);
-        if let Some(session) = own.session {
-            self.chat
-                .set_presence(session, None, Some(text), own.echoed, cx);
+        if let Some(session) = self.own_presence(cx).session {
+            self.chat.set_presence(session, None, Some(text), cx);
         }
         self.status_menu = false;
         cx.notify();
@@ -272,6 +261,7 @@ impl ServerShell {
     fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
             cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
         }
         self.status_menu = false;
         cx.notify();

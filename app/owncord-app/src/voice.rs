@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{PinStore, ServerAddr, SessionId};
+use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
 use owncord_voice::audio::SystemAudio;
 use owncord_voice::{LiveKitEngine, SessionServers};
@@ -51,6 +51,21 @@ pub fn start_client(
         SystemAudio::new(),
     );
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
+}
+
+/// The app's sounds (D-231) through the voice crate's sound player.
+#[derive(Debug, Default)]
+pub struct SoundDevice(owncord_voice::audio::SoundOutput);
+
+impl owncord_client::sounds::SoundOut for SoundDevice {
+    fn play(&self, playback: owncord_client::sounds::Playback, device: &str) -> u64 {
+        let device = (!device.is_empty()).then(|| DeviceId(Arc::from(device)));
+        self.0.play(Box::new(move || playback.render()), device)
+    }
+
+    fn stop(&self, id: u64) {
+        self.0.stop(id);
+    }
 }
 
 /// Audio clips in messages (D-156) play on the default output through the

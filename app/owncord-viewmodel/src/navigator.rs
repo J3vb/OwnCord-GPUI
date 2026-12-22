@@ -74,6 +74,17 @@ pub enum SidePanel {
     },
 }
 
+/// A conversation that went away while the user looked at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GonePlace {
+    /// A channel: deleted, or no longer visible to the user.
+    Channel,
+    /// A 1:1 DM, closed on another device.
+    Dm,
+    /// A group DM the user is no longer in.
+    Group,
+}
+
 /// Navigation state. Not a route: the side panel and DM popups are fields
 /// of their own (section 10.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +104,10 @@ pub struct Navigator {
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
+    /// DMs the user is closing here: their going away is no news.
+    closing: Vec<(SessionId, ChannelId)>,
+    /// The open conversation that went away, until the shell says so.
+    gone: Option<GonePlace>,
 }
 
 impl Default for Navigator {
@@ -110,6 +125,8 @@ impl Default for Navigator {
             dm_at_bottom: true,
             published: None,
             settings: None,
+            closing: Vec::new(),
+            gone: None,
         }
     }
 }
@@ -208,12 +225,22 @@ impl Navigator {
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
     /// main pane leaves it for the server view, and a DM tab of it closes.
-    /// Returns whether anything changed.
-    pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
+    /// When it was open and the user did not close it, [`Self::take_gone`]
+    /// answers `what` next. Returns whether anything changed.
+    pub fn channel_removed(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        what: GonePlace,
+    ) -> bool {
+        let own = self.end_closing(session, channel);
         if self.session() != Some(session) {
             return false;
         }
         let mut changed = false;
+        if !own && [self.main_channel(), self.open_dm].contains(&Some(channel)) {
+            self.gone = Some(what);
+        }
         if self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
             self.close_cover();
@@ -228,6 +255,26 @@ impl Navigator {
             changed = true;
         }
         changed
+    }
+
+    /// The user closes or leaves the DM `channel` here.
+    pub fn begin_closing(&mut self, session: SessionId, channel: ChannelId) {
+        if !self.closing.contains(&(session, channel)) {
+            self.closing.push((session, channel));
+        }
+    }
+
+    /// The close of `channel` is over: it went away, or the server refused.
+    /// Returns whether one was under way.
+    pub fn end_closing(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        let before = self.closing.len();
+        self.closing.retain(|c| *c != (session, channel));
+        self.closing.len() != before
+    }
+
+    /// The open conversation that went away since the last call.
+    pub fn take_gone(&mut self) -> Option<GonePlace> {
+        self.gone.take()
     }
 
     /// The settings window's tab, `None` when it is closed.
@@ -264,6 +311,7 @@ impl Navigator {
     /// `session` ended: its DM tabs go.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
         self.dm_view.forget(session);
+        self.closing.retain(|c| c.0 != session);
         let had = self
             .dm_tabs
             .remove(&session)

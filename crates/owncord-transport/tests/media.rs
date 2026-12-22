@@ -290,3 +290,34 @@ async fn a_download_is_refused_off_the_media_routes_or_over_the_cap() {
         .unwrap_err();
     assert!(matches!(err, TransportError::Http { status: 404, .. }));
 }
+
+/// A login or block page of a proxy is not the file; a `.html` someone
+/// uploaded is one, and the server names it.
+#[tokio::test]
+async fn a_web_page_is_no_media_unless_it_is_the_stored_file() {
+    const PAGE: &str = "Content-Type: text/html; charset=utf-8\r\n";
+    let (t, _) = serve(|p| match p {
+        "/api/v1/files/mine" => (
+            "200 OK",
+            "Content-Type: text/html\r\nContent-Disposition: attachment; filename=a.html\r\n",
+            b"<p>".to_vec(),
+        ),
+        _ => ("200 OK", PAGE, b"<html>".to_vec()),
+    })
+    .await;
+    let err = t
+        .download_media("/api/v1/files/f1", Some(&token()), 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::WebPage), "{err:?}");
+    let err = t
+        .get_media("/api/v1/files/f1", Some(&token()), None, 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::WebPage), "{err:?}");
+    let mut d = t
+        .download_media("/api/v1/files/mine", Some(&token()), 1024)
+        .await
+        .unwrap();
+    assert_eq!(d.chunk().await.unwrap(), Some(b"<p>".to_vec()));
+}

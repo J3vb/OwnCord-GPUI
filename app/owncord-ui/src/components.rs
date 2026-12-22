@@ -16,7 +16,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, size,
 };
 
-use owncord_client::types::UserStatus;
+use owncord_client::types::{Byline, UserStatus};
 
 use crate::kit::{IconName, icon};
 use crate::text::{Key, Text, UserText};
@@ -102,23 +102,96 @@ impl RenderOnce for Avatar {
     }
 }
 
+/// The label beside the name of an author who is no member: BOT for a
+/// webhook, IMPORTED for a message brought over from elsewhere (D-276). One
+/// piece for every place that names an author: messages, search results and
+/// the line above a reply.
+#[derive(IntoElement)]
+pub struct AuthorTag {
+    id: ElementId,
+    label: Key,
+    title: Key,
+}
+
+impl AuthorTag {
+    /// A webhook's label. `id` must be unique in its list: hovering the
+    /// label says what it means.
+    pub fn webhook(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagWebhook,
+            title: Key::TagWebhookTitle,
+        }
+    }
+
+    /// The label of an imported message's author; `id` as in
+    /// [`AuthorTag::webhook`].
+    pub fn imported(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagImported,
+            title: Key::TagImportedTitle,
+        }
+    }
+
+    /// The label for `byline`, `None` for a member.
+    pub fn of(byline: &Byline, id: impl Into<ElementId>) -> Option<Self> {
+        match byline {
+            Byline::Member => None,
+            Byline::Webhook { .. } => Some(Self::webhook(id)),
+            Byline::Imported { .. } => Some(Self::imported(id)),
+        }
+    }
+}
+
+impl RenderOnce for AuthorTag {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .id(self.id)
+            .debug_selector(|| "author-tag".into())
+            .flex_none()
+            .px(t.space.s1)
+            .rounded(t.radius.sm)
+            .bg(c.bg_tertiary)
+            .text_size(t.text.xxs)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.text_muted)
+            .tooltip(crate::kit::tooltip(Text::new(self.title).resolve()))
+            .child(Text::new(self.label).resolve())
+    }
+}
+
 /// A category header in the channel tree.
 #[derive(IntoElement)]
 pub struct CategoryHeader {
     label: SharedString,
+    folded: bool,
 }
 
 impl CategoryHeader {
     /// A header showing a server-provided category name.
     pub fn named(name: UserText) -> Self {
-        Self { label: name.0 }
+        Self {
+            label: name.0,
+            folded: false,
+        }
     }
 
     /// A header with catalog text (the synthetic Voice group).
     pub fn text(text: Text) -> Self {
         Self {
             label: text.resolve(),
+            folded: false,
         }
+    }
+
+    /// Whether its channels are folded away (the arrow points right).
+    #[must_use]
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
     }
 }
 
@@ -136,8 +209,15 @@ impl RenderOnce for CategoryHeader {
             .text_size(t.text.xs)
             .font_weight(FontWeight::BOLD)
             .text_color(t.colors.text_faint)
-            .child(icon(IconName::ChevronDown).size(px(12.)))
-            .child(self.label.to_uppercase())
+            .child(
+                icon(if self.folded {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .size(px(12.)),
+            )
+            .child(div().min_w_0().truncate().child(self.label.to_uppercase()))
     }
 }
 
@@ -162,6 +242,7 @@ pub struct ChannelRowView {
     active: bool,
     unread: bool,
     mentions: u32,
+    muted: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -175,8 +256,16 @@ impl ChannelRowView {
             active: false,
             unread: false,
             mentions: 0,
+            muted: false,
             on_click: None,
         }
+    }
+
+    /// Dims the row of a muted channel; a mention still brightens it.
+    #[must_use]
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
     }
 
     /// Unread messages (bright name and a pip) and the mention count (a red
@@ -213,6 +302,11 @@ impl RenderOnce for ChannelRowView {
         };
         let on_click = self.on_click;
         let bright = self.unread && !self.active;
+        let quiet = if self.muted {
+            c.text_faint
+        } else {
+            c.text_muted
+        };
         div()
             .id(self.id)
             .relative()
@@ -235,7 +329,7 @@ impl RenderOnce for ChannelRowView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(move |s| s.bg(c.bg_hover))
                 } else {
-                    d.text_color(c.text_muted)
+                    d.text_color(quiet)
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })
@@ -345,7 +439,7 @@ pub enum Delivery {
     Delivered,
     /// Waiting for the server (dimmed).
     Pending,
-    /// Failed (danger colour).
+    /// Failed: the row fades the body and says why under it (UI-50).
     Failed,
 }
 
@@ -353,9 +447,8 @@ impl Delivery {
     /// The body text colour for this state.
     pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
         match self {
-            Self::Delivered => c.text_normal,
+            Self::Delivered | Self::Failed => c.text_normal,
             Self::Pending => c.text_muted,
-            Self::Failed => c.text_danger,
         }
     }
 }
@@ -369,6 +462,7 @@ pub struct MessageRowView {
     time: SharedString,
     starts_group: bool,
     day: Option<SharedString>,
+    tag: Option<AuthorTag>,
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -391,6 +485,7 @@ impl MessageRowView {
             time,
             starts_group,
             day: None,
+            tag: None,
             detail: None,
             reply: None,
             footer: None,
@@ -430,6 +525,12 @@ impl MessageRowView {
     /// A day divider labelled `label` above the row.
     pub fn day(mut self, label: Option<SharedString>) -> Self {
         self.day = label;
+        self
+    }
+
+    /// The label beside the author's name.
+    pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
+        self.tag = tag;
         self
     }
 
@@ -523,6 +624,7 @@ impl RenderOnce for MessageRowView {
                                     .truncate()
                                     .child(self.author),
                             )
+                            .children(self.tag)
                             .child(time(
                                 div()
                                     .text_size(t.text.xs)

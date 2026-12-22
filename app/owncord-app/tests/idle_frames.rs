@@ -18,7 +18,7 @@ use owncord_app::shell::AppShell;
 use owncord_client::types::{
     ChannelId, MessageId, SearchFailure, SearchPage, SearchRequest, SessionId, WindowKey,
 };
-use owncord_ui::DestinationRegistry;
+use owncord_ui::{DestinationRegistry, Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 struct NoChat;
@@ -68,7 +68,30 @@ impl ChatActions for NoChat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
+    fn retry_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
+    fn discard_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::SavedDraft,
+        _: &mut gpui::App,
+    ) {
+    }
     fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+    fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
     fn message_action(
         &self,
         _: SessionId,
@@ -86,7 +109,6 @@ impl ChatActions for NoChat {
         _: SessionId,
         _: Option<owncord_client::types::UserStatus>,
         _: Option<String>,
-        _: owncord_client::types::UserStatus,
         _: &mut App,
     ) {
     }
@@ -177,9 +199,31 @@ fn an_idle_window_draws_no_frames(cx: &mut TestAppContext) {
 
     assert!(blinking > 0, "the harness draws dirty windows");
 
+    // A toast that stays draws nothing either (without its fade, which runs
+    // on the real clock).
+    vcx.update(|_, cx| cx.set_reduce_motion(true));
+    let failed = Toast::new(ToastKind::Error, Text::new(Key::DmCreateFailed));
+    vcx.update(|_, cx| failed.show(cx));
+    vcx.run_until_parked();
+    let toast = vcx.debug_bounds("toast").expect("drawn over the shell");
+    let bar = vcx.debug_bounds("user-bar").expect("the bottom bar");
+    assert!(toast.bottom() < bar.top() && toast.right() < px(1280.));
+    let idle = frames_over(&mut vcx, Duration::from_secs(10));
+    assert_eq!(idle, 0, "no frames under a toast");
+
     // A change draws again.
     let before = metrics::frames();
     vcx.simulate_input("x");
     vcx.run_until_parked();
     assert!(metrics::frames() > before);
+
+    // Leaving the server for another one closes what was said about it.
+    let other = SessionId::new(2).unwrap();
+    let navigator = models.read_with(&vcx, |m, _| m.navigator.clone());
+    navigator.update(&mut vcx, |n, cx| {
+        n.open_server(other);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| owncord_ui::toast::shown(cx)).is_empty());
 }

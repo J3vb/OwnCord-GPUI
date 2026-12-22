@@ -18,8 +18,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
+    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -136,9 +136,23 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> Result<(), SendRejected>;
 
+    /// Sends the message `id`, which failed, again: the same message, so a
+    /// server that did get it answers without storing it twice.
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Drops the message `id`, which failed.
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Keeps `draft` as the text left in the message box of `channel`, also
+    /// across a restart; an empty one drops it.
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, cx: &mut App);
+
     /// The viewer changed the text they write in `channel`: the others see
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// Marks `channels` as read without opening them (Mark as Read).
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
@@ -192,16 +206,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`) and, when `Some`, the custom status
-    /// line (`""` clears it). The member list follows once the server's
-    /// `presence` arrives (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `Some`, the custom status line (`""` clears it).
+    /// The viewer's member row shows the status at once (UI-14).
     fn set_presence(
         &self,
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         cx: &mut App,
     );
 

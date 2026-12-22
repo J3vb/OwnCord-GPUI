@@ -118,6 +118,9 @@ pub enum ConnectionState {
     Connected {
         /// The attempt.
         attempt: AttemptId,
+        /// When an announced server restart (`server_restart`) drops the
+        /// connection; everything works until then.
+        restart_at: Option<std::time::Instant>,
     },
     /// Waiting before the next dial.
     Reconnecting {
@@ -137,11 +140,6 @@ pub enum ConnectionState {
     Unreadable {
         /// When the next dial starts.
         retry_at: std::time::Instant,
-    },
-    /// `server_restart` announced the drop in this many seconds.
-    RestartCountdown {
-        /// Seconds announced.
-        delay_seconds: u32,
     },
     /// Paused until the user confirms the certificate (TLS-5).
     Paused(PendingCert),
@@ -417,6 +415,13 @@ pub enum SessionCommand {
         /// The channel, DM or thread.
         channel: ChannelId,
     },
+    /// Mark channels, DMs or threads as read without opening them: their
+    /// badges clear at once, the marks go out as the rate allows (kept
+    /// while offline).
+    MarkRead {
+        /// Which ones.
+        channels: Vec<ChannelId>,
+    },
     /// `voice_join` (the orchestrator decides `user_initiated`).
     VoiceJoin {
         /// The envelope id.
@@ -616,6 +621,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Send { .. } => "Send",
             Self::Retry { .. } => "Retry",
             Self::Discard { .. } => "Discard",
+            Self::MarkRead { .. } => "MarkRead",
             Self::Typing { .. } => "Typing",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
@@ -735,6 +741,9 @@ pub struct SessionParams {
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
+    /// Messages the last run left unsent, and where the outbox is kept.
+    /// `None` keeps nothing on disk.
+    pub unsent: Option<crate::outbox::Unsent>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -1281,11 +1290,28 @@ struct AttemptCtx {
     /// `auth_ok` named a replay source this build does not know: a `ready`
     /// that comes anyway starts a new seq epoch.
     source_unknown: bool,
+    /// The `last_seq` of this attempt's `auth`.
+    asked_from: u64,
+    /// The server replayed what came after `asked_from`.
+    replayed: bool,
+    /// The newest voice frame applied on this attempt, per user.
+    voice_seqs: HashMap<UserId, u64>,
 }
+
+/// The shortest and the longest a server's `Retry-After` holds the next
+/// dial.
+const MIN_BUSY_WAIT: Duration = Duration::from_secs(5);
+const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
+
+/// How long an announced drop may be late before the announcement no longer
+/// counts: the restart was given up, or the frame was a replayed old one.
+const RESTART_GRACE: Duration = Duration::from_secs(30);
 
 struct RestartPlan {
     drop_at: Instant,
     offset: Duration,
+    /// Whether the user is told.
+    shown: bool,
 }
 
 struct Task {
@@ -1302,6 +1328,8 @@ struct Task {
     alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// The app's last word on whether the user is away from the PC.
+    user_away: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
     /// so.
     voice_lost: bool,
@@ -1368,6 +1396,9 @@ struct Task {
     warm_saved: Option<crate::warm::WarmStart>,
     /// When the next save may run; `None` until the first `ready`.
     warm_next: Option<Instant>,
+    /// `mark_read`s wait: this attempt has no `auth_ok` yet, or its `ready`
+    /// is still to come (its counters are read less the marks still queued).
+    marks_held: bool,
     /// The channel the main pane of this session showed last.
     last_main: Option<ChannelId>,
     /// A save failed: the next one runs even without a change.
@@ -1414,6 +1445,12 @@ impl Task {
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
+        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
+        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
+        let mut domain = DomainState::new();
+        if let Some(unsent) = p.unsent {
+            domain.outbox_mut().restore(unsent);
+        }
         Self {
             id: p.session_id,
             token: p.token,
@@ -1437,6 +1474,7 @@ impl Task {
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
+            marks_held: true,
             last_main: None,
             warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
@@ -1447,6 +1485,7 @@ impl Task {
             alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
+            user_away: false,
             voice_lost: false,
             voice_resync_after: false,
             voice_lost_after: false,
@@ -1461,7 +1500,7 @@ impl Task {
             rng: p
                 .rng_seed
                 .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain: DomainState::new(),
+            domain,
             subs: Subscriptions::new(),
             seq: SeqState::default(),
             rev: Rev::default(),
@@ -1476,7 +1515,7 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
-            presence: crate::presence::PresenceOut::default(),
+            presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
             terminal: None,
             close_reply: None,
@@ -1707,6 +1746,14 @@ impl Task {
                     wait = Wait::Now;
                     continue;
                 }
+                Err(TransportError::Busy { retry_after }) => {
+                    // Full: everyone refused was told the same wait.
+                    let spread = Duration::from_millis(self.rng.u64(0..=5_000));
+                    let d = retry_after.clamp(MIN_BUSY_WAIT, MAX_BUSY_WAIT) + spread;
+                    self.extend_first_auth(d);
+                    wait = Wait::Busy(d);
+                    continue;
+                }
                 Err(_) => {
                     wait = Wait::For(self.backoff.fail(&mut self.rng));
                     continue;
@@ -1812,6 +1859,14 @@ impl Task {
                         self.wake_next_dial = true;
                         return true;
                     }
+                    Some(SessionCommand::Away(away)) => {
+                        // Back at the PC: do not sit out the wait.
+                        let back = self.user_away && !away;
+                        self.handle_command(SessionCommand::Away(away), None);
+                        if back && shortenable {
+                            return true;
+                        }
+                    }
                     Some(c) => self.handle_command(c, None),
                     None => return false,
                 },
@@ -1872,7 +1927,11 @@ impl Task {
             last_tick_wall: self.clock.now_ms(),
             expect_ready: false,
             source_unknown: false,
+            asked_from: self.seq.last_seq(),
+            replayed: false,
+            voice_seqs: HashMap::new(),
         };
+        self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
             reader,
@@ -1900,7 +1959,7 @@ impl Task {
         // auth: last_seq is the applied watermark (D-30).
         let auth = Auth {
             token: self.token.clone(),
-            last_seq: self.seq.last_seq(),
+            last_seq: ctx.asked_from,
             epoch: PROTOCOL_EPOCH,
             active_channel_id: self.subs.panes().main_channel,
             full_state: self.full_state_owed,
@@ -1939,8 +1998,13 @@ impl Task {
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
-            let mark_at = self.domain.next_mark_at();
+            let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let presence_at = self.presence.due_at(Instant::now());
+            let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
+            let outbox_at = connected
+                .then(|| self.domain.outbox_due(Instant::now()))
+                .flatten()
+                .map(|(at, _)| at);
             let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
@@ -2028,6 +2092,18 @@ impl Task {
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
                 }
+                // The announced drop did not come.
+                () = sleep_until(restart_ends.unwrap_or(far)), if restart_ends.is_some() => {
+                    if connected {
+                        self.set_restart(None, &live);
+                    } else {
+                        self.restart = None;
+                    }
+                }
+                // The next queued message, once its turn has come.
+                () = sleep_until(outbox_at.unwrap_or(far)), if outbox_at.is_some() => {
+                    self.flush_outbox(&live);
+                }
                 // Next typing expiry; `expire_typing` drops every typer due by now,
                 // so a past deadline fires once and moves on.
                 () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
@@ -2048,10 +2124,10 @@ impl Task {
         if matches!(end, AttemptEnd::Dropped { .. })
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
-            self.presence.connection_lost();
+            self.presence.connection_lost(Instant::now());
             return (e, live);
         }
-        self.presence.connection_lost();
+        self.presence.connection_lost(Instant::now());
         (end, live)
     }
 
@@ -2255,7 +2331,8 @@ impl Task {
                 self.full_state_owed = true;
                 self.arm_gap(ctx);
             }
-            if self.seq.check(seq) == SeqVerdict::Duplicate {
+            let late = late_voice_frame(&env, seq, ctx);
+            if self.seq.check(seq) == SeqVerdict::Duplicate && !late {
                 bump(&self.counters.duplicates);
                 return None;
             }
@@ -2326,12 +2403,7 @@ impl Task {
                             .retry_after_ms
                             .unwrap_or_else(|| self.rng.u64(2_500..=5_000));
                         let wait = Duration::from_millis(ms.min(30_000));
-                        if let Some((start, deadline)) = self.first_auth.as_mut() {
-                            // Each refusal restarts the 20 s deadline, up to
-                            // 70 s after the first attempt.
-                            let total = *start + self.cfg.first_auth_total;
-                            *deadline = (Instant::now() + wait + self.cfg.first_auth).min(total);
-                        }
+                        self.extend_first_auth(wait);
                         Some(AttemptEnd::Busy(wait))
                     }
                     Some(WsErrorCode::SessionReplaced) => {
@@ -2342,6 +2414,15 @@ impl Task {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// The server is busy for `wait`: each such refusal restarts the 20 s
+    /// deadline of a first sign-in, up to 70 s after its first attempt.
+    fn extend_first_auth(&mut self, wait: Duration) {
+        if let Some((start, deadline)) = self.first_auth.as_mut() {
+            let total = *start + self.cfg.first_auth_total;
+            *deadline = (Instant::now() + wait + self.cfg.first_auth).min(total);
         }
     }
 
@@ -2362,7 +2443,9 @@ impl Task {
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
+        ctx.replayed = !ctx.expect_ready && !ctx.source_unknown;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
             // A new seq epoch: watermark 0, duplicate filter cleared.
@@ -2375,8 +2458,15 @@ impl Task {
         // `ready` was: the banner would blink away on every try.
         self.unreadable &= ctx.expect_ready;
         if !self.unreadable {
-            self.set_state(ConnectionState::Connected { attempt: live.id });
+            self.set_connected(live);
         }
+        self.presence.signed_in(
+            ok.user
+                .status
+                .as_deref()
+                .map(owncord_proto::payloads::UserStatus::from_wire),
+        );
+        self.show_own_status();
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
         let unwritten = self.leaves_unwritten.swap(0, Ordering::AcqRel) > 0;
@@ -2408,8 +2498,9 @@ impl Task {
             self.signal_resumed();
         }
         for id in self.domain.outbox_mut().after_auth_ok() {
-            self.write_outbox(id, new_request_id(), live);
+            self.emit_echo(id);
         }
+        self.flush_outbox(live);
     }
 
     fn signal_resumed(&mut self) {
@@ -2455,7 +2546,7 @@ impl Task {
                 self.seq.settle();
                 self.full_state_owed = false;
                 if std::mem::take(&mut self.unreadable) {
-                    self.set_state(ConnectionState::Connected { attempt: live.id });
+                    self.set_connected(live);
                 }
                 self.counters
                     .decode_failures
@@ -2481,17 +2572,37 @@ impl Task {
                     Some(&r.dm_channels),
                 );
                 let mut d = d;
+                let wait_until = r
+                    .new_member_wait_until
+                    .as_deref()
+                    .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                    .map(|t| {
+                        t.as_millisecond()
+                            .saturating_sub(self.domain.clock_offset_ms())
+                    });
                 let server = self.domain.server_mut();
+                d.extend(server.apply_new_member_wait(wait_until));
                 d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
                 d.extend(server.apply_threads(r.capabilities.threads));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                // Here the viewer has the status of all their devices
+                // together, which hides an Idle: `auth_ok` said theirs.
+                if !self.presence.reported()
+                    && let Some(me) = self.domain.me().map(|m| m.id)
+                    && let Some(status) =
+                        r.members.iter().find(|m| m.id == me).and_then(|m| m.status)
+                {
+                    self.presence.heard(status, Instant::now());
+                }
+                self.show_own_status();
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.start_request_read();
+                self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -2698,6 +2809,7 @@ impl Task {
                     self.voice(VoiceSignal::State(s));
                 }
                 if changed {
+                    self.domain.voice_resynced();
                     let d = vec![self.domain.voice_roster_changed()];
                     self.emit(d);
                 }
@@ -2760,6 +2872,7 @@ impl Task {
             ServerMsgType::Presence => decode(env).map(|p: Presence| {
                 let d = self.domain.members_mut().apply_presence(&p);
                 self.emit(d);
+                self.hear_own_status(std::slice::from_ref(&p));
             }),
             ServerMsgType::PresenceBatch => decode(env).map(|b: PresenceBatch| {
                 let d = self
@@ -2767,6 +2880,7 @@ impl Task {
                     .members_mut()
                     .apply_presence_batch(&b.updates, b.full);
                 self.emit(d);
+                self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Typing => decode(env).map(|t: Typing| {
                 let d = self
@@ -2784,19 +2898,17 @@ impl Task {
             }),
             k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
-                if r.delay_seconds > 0 {
+                let plan = (r.delay_seconds > 0).then(|| {
                     let spread = Duration::from_millis(u64::from(r.reconnect_spread_ms));
-                    self.restart = Some(RestartPlan {
+                    RestartPlan {
                         drop_at: Instant::now() + Duration::from_secs(u64::from(r.delay_seconds)),
                         offset: jitter(&mut self.rng, Duration::ZERO, spread),
-                    });
-                    self.set_state(ConnectionState::RestartCountdown {
-                        delay_seconds: r.delay_seconds,
-                    });
-                } else {
-                    self.restart = None;
-                    self.set_state(ConnectionState::Connected { attempt: live.id });
-                }
+                        // The frame has no time of its own: right after a
+                        // resume it may be about a restart long done.
+                        shown: !self.replay.resuming(self.clock.now_ms()),
+                    }
+                });
+                self.set_restart(plan, live);
             }),
             ServerMsgType::Error => match decode::<ErrorFrame>(env) {
                 Ok(e) => return self.on_error(&e, env.id),
@@ -2835,6 +2947,7 @@ impl Task {
         }
         if let Some(req) = request {
             if self.presence.refused(req, code, Instant::now()) {
+                self.show_own_status();
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -2875,14 +2988,61 @@ impl Task {
 
     fn flush_presence(&mut self, live: &Live) {
         let now = Instant::now();
-        let Some((change, frame)) = self.presence.take_due(now) else {
+        let due = self.presence.take_due(now);
+        self.show_own_status();
+        let Some((waiting, frame)) = due else {
             return;
         };
         let id = new_request_id();
         if write(live, Some(id), &frame) {
-            self.presence.sent(id, change, now);
+            self.presence.sent(id, waiting, frame.status, now);
         } else {
-            self.presence.unsent(change, now);
+            self.presence.unsent(waiting, now);
+        }
+    }
+
+    /// The viewer's own entries of a presence frame, for the status rules.
+    fn hear_own_status(&mut self, updates: &[Presence]) {
+        let Some(me) = self.domain.me().map(|m| m.id) else {
+            return;
+        };
+        for p in updates.iter().filter(|p| p.user_id == me) {
+            self.presence.heard(p.status, Instant::now());
+        }
+        self.show_own_status();
+    }
+
+    /// Puts the status this device shows for the viewer in their member
+    /// row, where every view reads it.
+    fn show_own_status(&mut self) {
+        let row = self.domain.me().map(|m| m.id).and_then(|me| {
+            let row = self.domain.members().presence(me)?;
+            Some((me, crate::rows::PresenceRow::clone(row)))
+        });
+        if let Some((me, mut row)) = row
+            && let Some(own) = self.presence.own()
+            && row.status != own
+        {
+            row.status = own;
+            let d = self.domain.members_mut().set_presence(me, row);
+            self.emit(d);
+        }
+    }
+
+    fn set_connected(&mut self, live: &Live) {
+        let restart_at = self.restart.as_ref().filter(|r| r.shown);
+        self.set_state(ConnectionState::Connected {
+            attempt: live.id,
+            restart_at: restart_at.map(|r| r.drop_at.into_std()),
+        });
+    }
+
+    /// An announced restart, or its end. The connection stays up until the
+    /// server drops it.
+    fn set_restart(&mut self, plan: Option<RestartPlan>, live: &Live) {
+        self.restart = plan;
+        if !self.unreadable {
+            self.set_connected(live);
         }
     }
 
@@ -2925,22 +3085,18 @@ impl Task {
             }
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
+                self.show_own_status();
                 if let Some(l) = live {
                     self.flush_presence(l);
                 }
             }
             SessionCommand::Away(away) => {
-                // Before `ready` the own status is unknown: nothing moves.
-                let echoed = self
-                    .domain
-                    .me()
-                    .and_then(|me| self.domain.members().presence(me.id))
-                    .map(|p| p.status);
-                if let Some(echoed) = echoed
-                    && self.presence.away(away, echoed, Instant::now())
-                    && let Some(l) = live
-                {
-                    self.flush_presence(l);
+                self.user_away = away;
+                if self.presence.away(away) {
+                    self.show_own_status();
+                    if let Some(l) = live {
+                        self.flush_presence(l);
+                    }
                 }
             }
             SessionCommand::Send {
@@ -2973,20 +3129,19 @@ impl Task {
                         self.start_fetch(w);
                     }
                     if let Some(l) = live {
-                        self.write_outbox(id, request, l);
+                        self.domain.outbox_mut().owe(id, Some(request));
+                        self.flush_outbox(l);
                     }
                 }
                 let _ = reply.send(result);
             }
             SessionCommand::Retry { id, reply } => {
                 let result = self.domain.outbox_mut().retry(id);
-                if result.is_ok()
-                    && let Some(channel) = self.domain.outbox_channel(id)
-                {
-                    let d = self.domain.echo_changed(id, channel);
-                    self.emit(d);
+                if result.is_ok() {
+                    self.emit_echo(id);
                     if let Some(l) = live {
-                        self.write_outbox(id, new_request_id(), l);
+                        self.domain.outbox_mut().owe(id, None);
+                        self.flush_outbox(l);
                     }
                 }
                 let _ = reply.send(result);
@@ -3000,6 +3155,16 @@ impl Task {
                         window: WindowKey(c),
                         key: MessageKey::Local(id),
                     }]);
+                }
+            }
+            SessionCommand::MarkRead { channels } => {
+                let read = channels
+                    .into_iter()
+                    .filter_map(|c| self.domain.mark_read(c))
+                    .collect();
+                self.emit(read);
+                if let Some(l) = live {
+                    self.send_marks(l);
                 }
             }
             SessionCommand::Typing { channel } => {
@@ -3126,11 +3291,28 @@ impl Task {
         }
     }
 
-    fn write_outbox(&mut self, id: ClientMessageId, request: RequestId, live: &Live) {
+    /// Writes every outbox entry whose turn it is.
+    fn flush_outbox(&mut self, live: &Live) {
         let now = Instant::now();
-        if let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) {
+        while let Some((_, id)) = self.domain.outbox_due(now).filter(|(at, _)| *at <= now) {
+            let request = self
+                .domain
+                .outbox_mut()
+                .take_request(id)
+                .unwrap_or_else(new_request_id);
+            let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) else {
+                return;
+            };
             // A full writer queue leaves the entry for the next auth_ok.
             let _ = write(live, Some(request), &frame);
+        }
+    }
+
+    /// An outbox entry's shown state changed.
+    fn emit_echo(&mut self, id: ClientMessageId) {
+        if let Some(channel) = self.domain.outbox_channel(id) {
+            let d = self.domain.echo_changed(id, channel);
+            self.emit(d);
         }
     }
 
@@ -3149,10 +3331,7 @@ impl Task {
             .map_or(MAX_RETRY_WINDOW, Duration::from_secs);
         let changed = self.domain.outbox_mut().expire(now, now_ms, window);
         for id in changed {
-            if let Some(channel) = self.domain.outbox_channel(id) {
-                let d = self.domain.echo_changed(id, channel);
-                self.emit(d);
-            }
+            self.emit_echo(id);
         }
     }
 
@@ -3204,10 +3383,13 @@ impl Task {
 
     /// Sends the `mark_read`s that are due.
     fn send_marks(&mut self, live: &Live) {
+        if self.marks_held {
+            return;
+        }
         for (channel_id, id) in self.domain.take_marks(Instant::now()) {
             let sent = write(
                 live,
-                None,
+                Some(new_request_id()),
                 &MarkRead {
                     channel_id,
                     message_id: Some(id),
@@ -3225,7 +3407,7 @@ impl Task {
                 if let Some(l) = live {
                     let _ = write(
                         l,
-                        None,
+                        Some(new_request_id()),
                         &ChannelFocus {
                             channel_id: c,
                             read: false,
@@ -3235,7 +3417,7 @@ impl Task {
             }
             SubAction::FocusThread(t) => {
                 if let Some(l) = live {
-                    let _ = write(l, None, &ThreadFocus { thread_id: t });
+                    let _ = write(l, Some(new_request_id()), &ThreadFocus { thread_id: t });
                 }
             }
             SubAction::MarkStale(w) => {
@@ -3547,6 +3729,25 @@ fn decode<T: ServerPayload>(env: &Envelope<'_>) -> Result<T, owncord_proto::Deco
 
 /// Serialises and queues a frame without waiting. `false` when the writer
 /// queue is full or gone.
+/// Whether `env` is a voice change the server replayed out of order: after a
+/// resume it sends those of the user's own room last, under their old `seq`.
+/// One is news when it came after what this attempt asked from and after the
+/// last voice frame of the same user. Notes every voice frame it sees.
+fn late_voice_frame(env: &Envelope<'_>, seq: u64, ctx: &mut AttemptCtx) -> bool {
+    let user = match env.server_type() {
+        Some(ServerMsgType::VoiceState) => env.decode().map(|s: VoiceStateFrame| s.0.user_id),
+        Some(ServerMsgType::VoiceLeave) => env.decode().map(|l: VoiceLeft| l.user_id),
+        _ => return false,
+    };
+    let Ok(user) = user else {
+        return false;
+    };
+    let last = ctx.voice_seqs.entry(user).or_insert(ctx.asked_from);
+    let newer = seq > *last;
+    *last = seq.max(*last);
+    ctx.replayed && newer
+}
+
 fn write<T: ClientPayload>(live: &Live, id: Option<RequestId>, payload: &T) -> bool {
     let Ok(text) = ClientFrame::new(id, payload).to_json() else {
         return false;

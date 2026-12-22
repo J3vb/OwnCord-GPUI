@@ -458,6 +458,7 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .items_center()
         .gap(t.space.s2)
         .p(t.space.s2)
+        .child(owncord_ui::toast::above_here())
         .child(
             card(div())
                 .debug_selector(|| "user-bar".into())

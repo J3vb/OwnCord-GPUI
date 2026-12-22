@@ -23,6 +23,7 @@ mod mixer;
 mod noise_floor;
 mod process;
 mod resample;
+mod sounds;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey};
+pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
 pub use system::SystemAudio;
 
 /// Capacity of the audio side's event queue to the engine.

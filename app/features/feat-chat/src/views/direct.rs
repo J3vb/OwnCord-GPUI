@@ -33,7 +33,11 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
+    /// The mentions and the reply of the draft the popup took over from the
+    /// main chat, where the popup shows neither (its text is unused).
+    pub(super) carried: owncord_viewmodel::Draft,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     pub(super) popup: Option<PopupWindow>,
@@ -104,7 +108,7 @@ impl DirectDock {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
-                owncord_ui::ComposerEvent::Changed => this.tell_typing(cx),
+                owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);
@@ -116,8 +120,14 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
             people_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {
                     cx.notify();
@@ -133,7 +143,9 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            posting: super::posting::PostingGate::default(),
             own_typing: super::own_typing::OwnTyping::default(),
+            carried: owncord_viewmodel::Draft::default(),
             typing,
             popup: None,
             popup_focus: cx.focus_handle(),
@@ -464,7 +476,8 @@ impl Render for DirectDock {
                 .iter()
                 .map(|e| chat_line(m, session, e, now, cx))
                 .collect();
-            unread = m.activity.read(cx).dm_totals(session);
+            let counts = m.unread_counts(session, cx);
+            unread = (counts.dm_unread, counts.dm_mentions);
             visible = shown_ids
                 .iter()
                 .filter_map(|id| self.line(session, *id, now, cx))

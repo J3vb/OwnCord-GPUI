@@ -8,7 +8,9 @@
 # working set (Task Manager's Memory column) and working set, plus the peak
 # working set. Writes result.json, summary.md and the binary's own output to
 # -Out. Windows trims both working sets of an idle process, so B2 is private
-# bytes, which trimming does not change (G-322).
+# bytes, which trimming does not change (G-322). With MEASURE_SERVERS set, the
+# binary signs in on that many populated servers (B3; scripts/measure-b3.sh
+# compares the runs).
 param(
   [Parameter(Mandatory)] [string] $Binary,
   [Parameter(Mandatory)] [string] $Out,
@@ -74,10 +76,16 @@ function Field([string] $pattern) {
   if ($m.Success) { return [int]$m.Groups[1].Value }
   return $null
 }
+$live = Field "(?m)^SERVERS live=(\d+)"
+if ($env:MEASURE_SERVERS -and "$live" -ne $env:MEASURE_SERVERS) {
+  Write-Host $text
+  throw "measure: $live of $($env:MEASURE_SERVERS) servers were connected"
+}
 $result = [ordered]@{
   os               = "windows"
   renderer         = $gpu
   secs             = $Secs
+  servers          = $live
   b1_ms            = Field "(?m)^B1 ms=(\d+)"
   b1c_ms           = Field "(?m)^B1c ms=(\d+)"
   b7_frames        = Field "(?m)^B7 frames=(\d+)"

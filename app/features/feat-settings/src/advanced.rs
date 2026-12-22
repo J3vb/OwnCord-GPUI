@@ -102,7 +102,7 @@ impl SettingsWindow {
     pub fn import_now(&mut self, cx: &mut Context<Self>) {
         self.advanced.card = self
             .actions
-            .import_now()
+            .import_now(cx)
             .map_or(ImportCard::Hidden, ImportCard::Done);
         cx.notify();
     }

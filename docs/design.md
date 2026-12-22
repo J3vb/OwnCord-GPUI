@@ -4,7 +4,7 @@ Picks by @J3vb on 2026-12-17, made from drawn mockup options (three per pick).
 Each section names the decision and the details a builder needs. The picture
 next to each one is the chosen mockup, drawn in the Gunmetal theme at 1x; it
 shows layout and content, not exact pixels. Where a picture and this text
-differ, the text wins.
+differ, the text wins. New screens are files of their own, `design/UI-NN.md`.
 
 Colours are the Gunmetal tokens (section 10.4 of `architecture.md`):
 background `0c0f13` / `12161b` / `181d24`, input `202731`, border `29313c`,
@@ -112,6 +112,9 @@ shows the full date and time.
 - Offline: a yellow banner under the top bar with the retry countdown and
   Retry now; content stays readable but dimmed; the composer says the message
   waits until the client is back online (the outbox, section 4.6).
+- No posting here: the composer is read-only and its placeholder says why, as
+  in the current client; text it still holds stays, with the reason on a
+  muted line above it.
 
 ## UI-08 Server tabs
 

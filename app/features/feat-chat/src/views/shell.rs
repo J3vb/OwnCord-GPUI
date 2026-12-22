@@ -15,18 +15,20 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+    ChannelId, MessageAction, MessageId, ReactionAction, ReplyTo, SessionId, WindowKey,
+    message_too_long,
 };
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    Text, TextField, Theme,
+    Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
+    ConnectionBadge, Date, Draft, DraftKey, DraftReply, GonePlace, TimeZone, ViewModels, today,
+    until_tomorrow,
 };
 
 use super::messages::{Names, Revealed};
@@ -79,6 +81,7 @@ pub struct ServerShell {
     pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: ComposerEditor,
     own_typing: OwnTyping,
+    pub(crate) posting: super::posting::PostingGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -92,6 +95,8 @@ pub struct ServerShell {
     pub(crate) search_mode: super::search_panel::SearchMode,
     /// The message search results, in the right panel while open (UI-32).
     pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
+    /// The filter list under the field in message-search mode.
+    pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     pub(crate) names: Names,
@@ -101,15 +106,11 @@ pub struct ServerShell {
     pub(crate) sidebar_overlay: bool,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
-    /// The status picked in each session, shown before the server's echo.
-    pub(crate) chosen_status:
-        std::collections::HashMap<SessionId, owncord_client::types::UserStatus>,
     /// The status menu's custom status field.
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
-    /// The group DM screens' state: the dialog that is open, the refusal
-    /// line (D-133).
+    /// The group DM screens' state: the dialog that is open (D-133).
     pub(crate) group: super::group_dm::GroupState,
     /// The reply being written (UI-26).
     pub(crate) replying: Option<super::message_actions::Replying>,
@@ -191,13 +192,14 @@ impl ServerShell {
         );
         let pins = m.pins.clone();
         let threads = m.threads.clone();
+        let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
                 ComposerEvent::Changed => {
-                    this.tell_typing(cx);
+                    this.composer_changed(cx);
                     this.refresh_autocomplete(window, cx);
                 }
             }),
@@ -208,6 +210,7 @@ impl ServerShell {
                 },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
+                    this.refresh_search_suggest(window, cx);
                     cx.notify();
                 }
             }),
@@ -224,6 +227,9 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
+            // The sidebar's folds, and its muted channels.
+            cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
                 this.open_pending_thread(cx);
@@ -266,6 +272,14 @@ impl ServerShell {
                     cx.stop_propagation();
                     return;
                 }
+            }
+            // So does the filter list under the search field.
+            let took = me
+                .update(cx, |s, cx| s.search_suggest_key(&k.key, window, cx))
+                .unwrap_or(false);
+            if took {
+                cx.stop_propagation();
+                return;
             }
             match k.key.as_str() {
                 "up" => {
@@ -372,8 +386,10 @@ impl ServerShell {
             super::chrome::voice_buttons(v.controls(), v.moderation())
         };
         let unread_rev = activity.read(cx).unread_rev();
-        subs.push(cx.observe(&members, |this, _, cx| {
+        subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
+            // The viewer's own timeout.
+            this.update_placeholder(window, cx);
             cx.notify();
         }));
 
@@ -391,6 +407,7 @@ impl ServerShell {
             autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             own_typing: OwnTyping::default(),
+            posting: super::posting::PostingGate::default(),
             open: None,
             today,
             today_cell,
@@ -400,10 +417,10 @@ impl ServerShell {
             names,
             search_mode: SearchMode::Jump,
             search_panel: None,
+            search_suggest: None,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
-            chosen_status: std::collections::HashMap::new(),
             custom_status,
             overlay: cx.new(OverlayHost::new),
             confirm: None,
@@ -501,6 +518,15 @@ impl ServerShell {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
+            // The view moves on by itself; say why.
+            let why = match gone {
+                GonePlace::Channel => Key::ChatChannelGone,
+                GonePlace::Dm => Key::DmClosedElsewhere,
+                GonePlace::Group => Key::DmGroupLeft,
+            };
+            Toast::new(ToastKind::Info, Text::new(why)).show(cx);
+        }
         let nav = navigator.read(cx);
         let (session, mut channel) = (nav.session(), nav.main_channel());
         if let (Some(session), None) = (session, channel) {
@@ -549,31 +575,57 @@ impl ServerShell {
             return;
         };
         self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
+        let draft = self.draft(cx);
         let key = DraftKey {
             session: open.session,
             channel: open.channel,
         };
-        let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete.picks.clear();
+        self.replying = None;
         self.autocomplete_reset();
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| {
-            d.set(key, text);
-            d.set_picks(key, picks);
-        });
+        drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
     }
 
-    /// Tells the others the viewer types here, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
-            && let Some(open) = &self.open
+        if !self.own_typing.edited(&text) {
+            return;
+        }
+        if let Some(open) = &self.open
+            && !text.is_empty()
         {
             self.chat.typing(open.session, open.channel, cx);
         }
+        self.keep_draft(cx);
+    }
+
+    /// The composer's text with its picked mentions and reply.
+    fn draft(&self, cx: &App) -> Draft {
+        Draft {
+            text: self.composer.value(cx).to_string(),
+            picks: self.autocomplete.picks.clone(),
+            reply: self.replying().map(|r| DraftReply {
+                to: ReplyTo {
+                    id: r.message,
+                    ping: r.ping,
+                },
+                name: r.name.to_string(),
+            }),
+        }
+    }
+
+    /// Hands what the composer holds over to be kept across a restart.
+    pub(crate) fn keep_draft(&self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let draft = self.draft(cx).into();
+        self.chat.keep_draft(open.session, open.channel, draft, cx);
     }
 
     fn show_window(
@@ -583,9 +635,8 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
-        // A reply, an edit or a picker belongs to the channel it was
-        // started in.
-        self.replying = None;
+        // An edit or a picker belongs to the channel it was started in; a
+        // reply went with the draft.
         self.editing = None;
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
@@ -649,14 +700,19 @@ impl ServerShell {
         });
         let drafts = self.models.read(cx).drafts.clone();
         let key = DraftKey { session, channel };
-        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        let draft = drafts.update(cx, |d, _| d.take(key));
         // `set_value` leaves the caret at the start (G-466); the composer
         // is empty here, so an insert puts the caret after the draft.
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
+            self.own_typing.put(&draft.text);
         }
-        self.autocomplete.picks = picks;
+        self.autocomplete.picks = draft.picks;
+        self.replying = draft.reply.map(|r| super::message_actions::Replying {
+            message: r.to.id,
+            name: r.name.into(),
+            ping: r.to.ping,
+        });
         self.composer.focus(window, cx);
         self.refresh_autocomplete(window, cx);
     }
@@ -750,6 +806,23 @@ impl ServerShell {
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.open.as_ref().map(|o| (o.session, o.channel));
+        let was_locked = self.posting.locked();
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            if !was_locked {
+                self.autocomplete_reset();
+            }
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
         let Some(channel) = self.open_channel() else {
             return;
         };
@@ -760,7 +833,7 @@ impl ServerShell {
             .channel(channel)
             .map(|c| c.name.to_string())
             .unwrap_or_default();
-        let text = if super::offline::shown_lost(&self.models, cx).is_some() {
+        let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else if let Some(title) = dm {
             Text::new(Key::ComposerPlaceholderDm).arg("name", title)
@@ -784,6 +857,9 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
+        if self.posting.locked() {
+            return;
+        }
         // Picked mentions go out as their id tokens.
         let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.
@@ -801,6 +877,7 @@ impl ServerShell {
             self.autocomplete.picks.clear();
             self.autocomplete_reset();
             self.cancel_reply(cx);
+            self.keep_draft(cx);
         }
     }
 
@@ -846,12 +923,17 @@ impl ServerShell {
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let navigator = m.navigator.clone();
         let Some(session) = navigator.read(cx).session() else {
             return;
         };
         let from = navigator.read(cx).main_channel();
-        if let Some(next) = tree.read(cx).step_text_channel(from, step) {
+        let layout = m.layout.read(cx);
+        let folded = |key: &owncord_viewmodel::GroupKey| {
+            m.server_key(session, cx)
+                .is_some_and(|server| layout.folded(server, key))
+        };
+        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, folded) {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1152,7 +1234,6 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
-            .children(super::group_dm::notice(self, cx))
             .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }
@@ -1213,7 +1294,30 @@ mod tests {
         ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
             gpui::Task::ready(None)
         }
+        fn retry_message(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ClientMessageId,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn discard_message(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ClientMessageId,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn keep_draft(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::SavedDraft,
+            _: &mut gpui::App,
+        ) {
+        }
         fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
         fn message_action(
             &self,
             _: SessionId,
@@ -1231,7 +1335,6 @@ mod tests {
             _: SessionId,
             _: Option<owncord_client::types::UserStatus>,
             _: Option<String>,
-            _: owncord_client::types::UserStatus,
             _: &mut gpui::App,
         ) {
         }
