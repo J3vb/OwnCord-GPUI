@@ -64,6 +64,32 @@ pub enum DmCallView {
     },
 }
 
+/// The mark a DM's row and tab carry while it has a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallMark {
+    /// It rings here.
+    Incoming,
+    /// The user calls, and nobody is there yet.
+    Calling,
+    /// Somebody is in the call.
+    InCall,
+}
+
+impl DmCallView {
+    /// The mark of the DM's row.
+    #[must_use]
+    pub fn mark(&self) -> Option<CallMark> {
+        match self {
+            Self::None => None,
+            Self::Incoming(_) => Some(CallMark::Incoming),
+            Self::Outgoing { .. } => Some(CallMark::Calling),
+            Self::Live { .. } | Self::Unanswered(_) | Self::Connected { .. } => {
+                Some(CallMark::InCall)
+            }
+        }
+    }
+}
+
 /// The channel this device's call is in, or is joining.
 pub fn call_channel(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
     match status {

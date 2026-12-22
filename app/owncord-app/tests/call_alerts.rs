@@ -392,6 +392,11 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
         refused(DM, cx),
         ["Calls work once ann accepts your message request"]
     );
+    // On screen the conversation says it itself, except in a group.
+    rig.look(true, Some(DM), cx);
+    assert!(refused(DM, cx).is_empty());
+    rig.look(true, Some(GROUP), cx);
+    assert_eq!(refused(GROUP, cx).len(), 1);
     assert_eq!(
         refused(999, cx),
         ["Calls work once the other person accepts your message request"]

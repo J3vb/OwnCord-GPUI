@@ -151,6 +151,8 @@ pub struct ServerShell {
     pub(crate) dock: Entity<super::direct::DirectDock>,
     /// The call of the DM in the main pane (UI-63).
     pub(crate) call_panel: Entity<super::call_panel::CallPanel>,
+    /// Above the composer of a DM whose other person may not have accepted.
+    pub(crate) waiting_notice: Entity<super::dm_waiting::WaitingNotice>,
     /// A created thread to open once it arrives: (session, channel, starter).
     pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
     /// The thread panel (UI-31), its own view like the DM popup.
@@ -379,6 +381,16 @@ impl ServerShell {
                 super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
             })
         };
+        let waiting_notice = {
+            let models = models.clone();
+            cx.new(|cx| {
+                super::dm_waiting::WaitingNotice::new(
+                    models,
+                    super::call_panel::CallPlace::Main,
+                    cx,
+                )
+            })
+        };
         let call_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let shell = cx.entity().downgrade();
@@ -488,6 +500,7 @@ impl ServerShell {
             flash_seq: HashMap::new(),
             dock,
             call_panel,
+            waiting_notice,
             thread_panel,
             pending_thread: None,
             voice_panel,

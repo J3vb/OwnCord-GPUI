@@ -401,6 +401,7 @@ impl DirectDock {
                         .min_h_0()
                         .child(open.list.clone()),
                 )
+                .child(self.waiting_notice.clone())
                 .child(self.typing.clone())
                 .child(
                     div()

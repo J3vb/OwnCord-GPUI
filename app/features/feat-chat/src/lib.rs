@@ -295,6 +295,10 @@ pub trait ChatActions: 'static {
     /// Calls the DM `channel`: joins its call and rings the others.
     fn start_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
 
+    /// Opens (or creates) the DM with `user`, shows it and starts its call,
+    /// or joins the one that runs.
+    fn call_person(&self, _session: SessionId, _user: UserId, _cx: &mut App) {}
+
     /// Rings the others of the DM `channel` again; the user is in its call.
     fn ring_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
 

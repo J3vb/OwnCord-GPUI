@@ -14,6 +14,7 @@ use owncord_client::types::ChannelId;
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
 use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, TAB_W, more_right};
@@ -414,10 +415,27 @@ impl DirectDock {
     }
 }
 
-/// The second line of a tab, a row or a menu entry: "typing…" while
-/// someone types, else the last line.
+/// The second line of a tab, a row or a menu entry: its call, "typing…"
+/// while someone types, else the last line.
 pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
+    if let Some(call) = line.call {
+        let (glyph, words) = match call {
+            CallMark::Incoming => (IconName::PhoneIncoming, Key::DmMarkIncoming),
+            CallMark::Calling => (IconName::Phone, Key::CallCallingShort),
+            CallMark::InCall => (IconName::Phone, Key::DmMarkInCall),
+        };
+        let id = line.id;
+        return div()
+            .debug_selector(move || format!("dm-call-mark-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(t.text.xs)
+            .text_color(t.colors.text_positive)
+            .child(icon(glyph).size(px(11.)).flex_none())
+            .child(div().truncate().child(Text::new(words).resolve()));
+    }
     let typing = line.typing;
     div()
         .truncate()

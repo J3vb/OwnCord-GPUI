@@ -430,33 +430,34 @@ pub(super) fn call_header_button(
         _ => (Key::CallRunning, Look::Running, false),
     };
     let ready = super::call_card::may_join(m, session, dm, cx);
+    let label = Text::new(label).resolve();
+    let label = match super::dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
+        Some(name) => Text::new(Key::DmWaitingCall)
+            .arg("action", label)
+            .arg("name", name)
+            .resolve(),
+        None => label,
+    };
     let look = if ready || look == Look::Running {
         look
     } else {
         Look::Off
     };
     let (models, chat) = (models.clone(), Rc::clone(chat));
-    call_button(
-        id,
-        IconName::Phone,
-        Text::new(label).resolve(),
-        look,
-        32.,
-        cx,
-    )
-    .when(look == Look::Bare, |d| {
-        d.on_click(move |_, _, cx| {
-            if !super::call_card::may_join(models.read(cx), session, dm, cx) {
-                return;
-            }
-            if start {
-                chat.start_call(session, dm, cx);
-            } else {
-                chat.answer_call(session, dm, cx);
-            }
+    call_button(id, IconName::Phone, label, look, 32., cx)
+        .when(look == Look::Bare, |d| {
+            d.on_click(move |_, _, cx| {
+                if !super::call_card::may_join(models.read(cx), session, dm, cx) {
+                    return;
+                }
+                if start {
+                    chat.start_call(session, dm, cx);
+                } else {
+                    chat.answer_call(session, dm, cx);
+                }
+            })
         })
-    })
-    .into_any_element()
+        .into_any_element()
 }
 
 /// How a round button of the call looks.

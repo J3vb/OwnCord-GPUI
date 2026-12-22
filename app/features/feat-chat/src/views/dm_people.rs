@@ -10,8 +10,9 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_ui::kit::IconName;
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
 use super::direct::DirectDock;
 use super::panels::member_line;
@@ -25,6 +26,8 @@ pub(super) struct Person {
     pub(super) status: UserStatus,
     /// The custom status or game, else the status' name.
     pub(super) line: SharedString,
+    /// This device is in a call with them.
+    pub(super) called: bool,
 }
 
 impl Person {
@@ -41,6 +44,12 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         return Vec::new();
     }
     let me = m.servers.read(cx).user(session);
+    let called = m.voice.read(cx).place().filter(|(s, _)| *s == session);
+    let called = called
+        .and_then(|(_, dm)| m.direct.read(cx).entry(session, dm))
+        .filter(|dm| !dm.row.is_group)
+        .and_then(|dm| dm.row.peers.first())
+        .map(|p| p.id);
     members
         .members()
         .iter()
@@ -50,6 +59,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
             name: SharedString::from(x.name.to_string()),
             status: x.status(),
             line: member_line(x).unwrap_or_else(|| status_name(x.status())),
+            called: called == Some(x.user),
         })
         .collect()
 }
@@ -92,6 +102,41 @@ impl DirectDock {
             return;
         };
         self.chat.open_dm(session, user, cx);
+    }
+
+    /// The call button on a row.
+    pub(super) fn call_person(&mut self, user: UserId, cx: &mut Context<Self>) {
+        let Some(session) = self.models.read(cx).navigator.read(cx).session() else {
+            return;
+        };
+        self.chat.call_person(session, user, cx);
+    }
+
+    /// The call button on the row `i` of `p`; off without a connection and
+    /// while the user is in a call with them.
+    fn person_call(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
+        let m = self.models.read(cx);
+        let connected = (m.navigator.read(cx).session())
+            .and_then(|s| m.servers.read(cx).entry(s))
+            .is_some_and(|e| e.badge == ConnectionBadge::Connected);
+        let (dock, user) = (cx.entity().downgrade(), p.user);
+        let name = UserText::new(p.name.to_string()).0;
+        div()
+            .debug_selector(move || format!("dm-person-call-{i}"))
+            .flex_none()
+            .child(
+                Button::icon(
+                    ("dm-person-call", i),
+                    IconName::Phone,
+                    Text::new(Key::DmPeopleCall).arg("name", name),
+                )
+                .disabled(!connected || p.called)
+                .on_click(move |_, cx| {
+                    cx.stop_propagation();
+                    dock.update(cx, |d, cx| d.call_person(user, cx)).ok();
+                }),
+            )
+            .into_any_element()
     }
 
     /// A chip: "Online 3" or "All 5".
@@ -176,6 +221,7 @@ impl DirectDock {
                                     .child(p.line.clone()),
                             ),
                     )
+                    .child(self.person_call(i, p, cx))
                     .child(
                         div()
                             .debug_selector(move || format!("dm-person-message-{i}"))
@@ -276,6 +322,7 @@ mod tests {
             name: SharedString::from(name.to_owned()),
             status,
             line: SharedString::default(),
+            called: false,
         }
     }
 

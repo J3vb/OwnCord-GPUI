@@ -254,13 +254,19 @@ fn on_screen(m: &ViewModels, session: SessionId, dm: ChannelId, cx: &App) -> boo
 }
 
 /// Says that the server refused to ring in `dm`: the other person has not
-/// accepted the user's message request.
+/// accepted the user's message request. The open conversation says it above
+/// its composer.
 pub fn needs_acceptance(
     models: &Entity<ViewModels>,
     session: SessionId,
     dm: ChannelId,
     cx: &mut App,
 ) {
+    let m = models.read(cx);
+    let group = (m.direct.read(cx).entry(session, dm)).is_some_and(|e| e.row.is_group);
+    if !group && on_screen(m, session, dm, cx) {
+        return;
+    }
     let name = dm_name(models.read(cx), session, dm, cx)
         .unwrap_or_else(|| Text::new(Key::CallOtherPerson).resolve());
     Toast::new(

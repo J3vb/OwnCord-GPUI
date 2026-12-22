@@ -5,7 +5,7 @@
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, SessionId, UserStatus};
 use owncord_ui::{Key, Text};
-use owncord_viewmodel::{DmEntry, RelUnit, ViewModels, parse_rfc3339, relative};
+use owncord_viewmodel::{CallMark, DmEntry, RelUnit, ViewModels, parse_rfc3339, relative};
 
 /// Below this window width there are no tabs and no popup: a pick in the
 /// Direct panel opens the conversation in the main chat (as the current
@@ -94,6 +94,8 @@ pub(super) struct ChatLine {
     /// The last line, or "No messages yet".
     pub(crate) preview: SharedString,
     pub(crate) typing: bool,
+    /// Its call.
+    pub(crate) call: Option<CallMark>,
     /// Unread plus mentions.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
@@ -141,6 +143,7 @@ pub(super) fn chat_line(
         status,
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
+        call: m.dm_call(session, entry.id(), cx).mark(),
         count: unread.saturating_add(mentions),
         mentions,
         time: ago_text(&entry.row.last_at, now),

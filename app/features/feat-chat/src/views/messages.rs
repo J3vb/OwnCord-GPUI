@@ -726,6 +726,7 @@ pub fn main_pane(
         )
         .child(shell.call_panel.clone())
         .child(messages)
+        .child(shell.waiting_notice.clone())
         .child(shell.typing.clone())
         .child(
             div()

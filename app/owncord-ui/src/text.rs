@@ -1778,6 +1778,18 @@ pub enum Key {
     /// A call before the other person accepted the message request:
     /// `{name}`.
     CallNeedsAcceptance,
+    /// The notice above the composer of a DM whose request may wait.
+    DmWaiting,
+    /// Its second line.
+    DmWaitingCalls,
+    /// A call button's tooltip there.
+    DmWaitingCall,
+    /// A DM row's mark: it rings here.
+    DmMarkIncoming,
+    /// A DM row's mark: somebody is in its call.
+    DmMarkInCall,
+    /// The call button on a person's row.
+    DmPeopleCall,
     /// The person of [`Self::CallNeedsAcceptance`] when their name is
     /// unknown.
     CallOtherPerson,
@@ -3490,6 +3502,12 @@ fn english(key: Key) -> &'static str {
         Key::NoticeCalling => "{name} is calling you",
         Key::NoticeMissedCall => "Missed call from {name}",
         Key::CallMissedGroup => "Missed call in {name}",
+        Key::DmWaiting => "Waiting for {name} to accept your message request.",
+        Key::DmWaitingCalls => "Calls work once they accept.",
+        Key::DmWaitingCall => "{action} ({name} may not have accepted your request yet)",
+        Key::DmMarkIncoming => "Incoming call…",
+        Key::DmMarkInCall => "In call",
+        Key::DmPeopleCall => "Call {name}",
         Key::CallNeedsAcceptance => "Calls work once {name} accepts your message request",
         Key::CallOtherPerson => "the other person",
         Key::VoiceRoomNearLimit => {

@@ -53,6 +53,8 @@ struct Sent(
     RefCell<Vec<Vec<ChannelId>>>,
     /// Calls joined from their row, in order.
     RefCell<Vec<ChannelId>>,
+    /// People called, in order.
+    RefCell<Vec<UserId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -86,6 +88,9 @@ impl ChatActions for Chat {
     fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
     fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.13.borrow_mut().push(channel);
+    }
+    fn call_person(&self, _: SessionId, user: UserId, _: &mut App) {
+        self.0.14.borrow_mut().push(user);
     }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
@@ -938,3 +943,49 @@ mod people;
 mod requests;
 #[path = "direct/resize.rs"]
 mod resize;
+
+/// A DM's call shows on its tab and its row in place of the last line, for
+/// as long as it lasts.
+#[gpui::test]
+fn a_dms_call_marks_its_row(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    r.open_tab(1);
+    r.nav(|n| n.minimise_dm());
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-call-mark-101"));
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM + 1, &[2], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("dm-call-mark-101"), "on the tab");
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM + 1, &[], cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-call-mark-101"));
+}
+
+/// The popup says while the other person may not have accepted the user's
+/// message request; no other conversation does.
+#[gpui::test]
+fn the_popup_says_that_a_request_waits(cx: &mut TestAppContext) {
+    use owncord_client::types::CallsView;
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    let waiting = |r: &mut Rig, dms: &[ChannelId]| {
+        let calls = CallsView {
+            waiting: std::sync::Arc::from(dms),
+            ..CallsView::default()
+        };
+        r.vcx
+            .update(|_, cx| fixtures::set_calls(&r.models, session(), calls, cx));
+        r.vcx.run_until_parked();
+    };
+    r.open_tab(1);
+    waiting(&mut r, &[ch(DM)]);
+    assert!(!r.drawn("dm-waiting"), "the other DM");
+    waiting(&mut r, &[ch(DM), ch(DM + 1)]);
+    assert!(r.drawn("dm-waiting"));
+    r.click("dm-popup-main");
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-popup") && r.drawn("dm-waiting"), "main pane");
+    waiting(&mut r, &[]);
+    assert!(!r.drawn("dm-waiting"));
+}

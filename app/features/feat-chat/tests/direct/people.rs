@@ -76,6 +76,10 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
         [(session(), UserId::new(5).unwrap())]
     );
     assert!(r.drawn("direct-panel"));
+    // The call button asks for a call, without another "Message".
+    r.click("dm-person-call-0");
+    assert_eq!(r.sent.14.borrow().as_slice(), [UserId::new(5).unwrap()]);
+    assert_eq!(r.sent.2.borrow().len(), 1);
     r.vcx.simulate_input("zzz");
     assert!(r.drawn("dm-people-empty"));
 }

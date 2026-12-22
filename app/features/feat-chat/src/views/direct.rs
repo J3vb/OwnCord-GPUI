@@ -23,6 +23,7 @@ use super::call_panel::{CallPanel, CallPlace};
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
+use super::dm_waiting::WaitingNotice;
 use super::messages::{Names, TypingLine, TypingPane};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
@@ -42,6 +43,8 @@ pub struct DirectDock {
     pub(super) carried: owncord_viewmodel::Draft,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
+    /// Above the composer, while the other person may not have accepted.
+    pub(super) waiting_notice: Entity<WaitingNotice>,
     pub(super) popup: Option<PopupWindow>,
     /// The call of its DM (UI-63).
     pub(super) call: Entity<CallPanel>,
@@ -144,6 +147,10 @@ impl DirectDock {
             let models = models.clone();
             cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
         };
+        let waiting_notice = {
+            let models = models.clone();
+            cx.new(|cx| WaitingNotice::new(models, CallPlace::Popup, cx))
+        };
         let call = {
             let (models, chat, shell) = (models.clone(), Rc::clone(&chat), shell.clone());
             cx.new(|cx| CallPanel::new(models, chat, shell, CallPlace::Popup, cx))
@@ -157,6 +164,7 @@ impl DirectDock {
             own_typing: super::own_typing::OwnTyping::default(),
             carried: owncord_viewmodel::Draft::default(),
             typing,
+            waiting_notice,
             popup: None,
             call,
             popup_focus: cx.focus_handle(),

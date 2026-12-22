@@ -12,7 +12,7 @@ use owncord_client::types::{
 };
 use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{ViewModels, VoiceControl};
+use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
 
@@ -60,6 +60,60 @@ fn ring_refused(
         }
     } else if let Some(key) = action_error(Some(ActionOutcome::Refused(code))) {
         failed(key, cx);
+    }
+}
+
+impl ClientChat {
+    /// Opens or creates the DM with `user` and shows it, then hands its
+    /// channel to `then`.
+    fn open_dm_then(
+        &self,
+        session: SessionId,
+        user: UserId,
+        then: impl FnOnce(&Self, ChannelId, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        let chat = self.clone();
+        let client = self.0.clone();
+        let models = self.2.clone();
+        cx.spawn(async move |cx| {
+            let task =
+                cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
+            let channel = match task.await {
+                Ok(Ok(channel)) => channel,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
+                    return;
+                }
+                Err(_) => return,
+            };
+            // The session's DM list holds the DM by now (G-400): show it,
+            // unless the user moved to another server meanwhile.
+            models
+                .update(cx, |m, cx| {
+                    m.navigator.update(cx, |n, cx| {
+                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .ok();
+            cx.update(|cx| then(&chat, channel, cx));
+        })
+        .detach();
     }
 }
 
@@ -445,45 +499,23 @@ impl ChatActions for ClientChat {
     }
 
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {
-        let client = self.0.clone();
-        let models = self.2.clone();
-        cx.spawn(async move |cx| {
-            let task =
-                cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
-            let channel = match task.await {
-                Ok(Ok(channel)) => channel,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "direct message not opened");
-                    let failed = match e {
-                        DmError::RateLimited => Key::ErrorRateLimited,
-                        DmError::Refused => Key::DmRefused,
-                        _ => Key::DmCreateFailed,
-                    };
-                    cx.update(|cx| {
-                        let here = models.upgrade().is_some_and(|m| {
-                            m.read(cx).navigator.read(cx).session() == Some(session)
-                        });
-                        if here {
-                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
-                        }
-                    });
-                    return;
-                }
-                Err(_) => return,
+        self.open_dm_then(session, user, |_, _, _| {}, cx);
+    }
+
+    fn call_person(&self, session: SessionId, user: UserId, cx: &mut App) {
+        let call = move |chat: &Self, channel, cx: &mut App| {
+            let Some(models) = chat.2.upgrade() else {
+                return;
             };
-            // The session's DM list holds the DM by now (G-400): show it,
-            // unless the user moved to another server meanwhile.
-            models
-                .update(cx, |m, cx| {
-                    m.navigator.update(cx, |n, cx| {
-                        if n.session() == Some(session) && n.open_dm_popup(channel) {
-                            cx.notify();
-                        }
-                    });
-                })
-                .ok();
-        })
-        .detach();
+            match models.read(cx).dm_call(session, channel, cx) {
+                DmCallView::None => chat.start_call(session, channel, cx),
+                DmCallView::Incoming(_) | DmCallView::Live { .. } => {
+                    chat.answer_call(session, channel, cx);
+                }
+                _ => {}
+            }
+        };
+        self.open_dm_then(session, user, call, cx);
     }
 
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App) {
