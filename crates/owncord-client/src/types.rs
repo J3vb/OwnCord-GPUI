@@ -13,8 +13,8 @@ pub use owncord_core::threads::{
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity, HistoryEdge, InboxState,
-    ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
+    JumpLanding, ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey,
+    MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
     RequestSender, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
     SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };

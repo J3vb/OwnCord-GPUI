@@ -3960,10 +3960,10 @@ impl Task {
                 // reconnect's revalidation reads around it again.
                 self.domain.park_around(ticket);
             }
-            Err(_) if ticket.anchor.is_some() => {
-                // The jump is answered as not found; the window reads its
+            Err(e) if ticket.anchor.is_some() => {
+                // The jump is answered; the window reads its
                 // newest page instead, so it is not left stale.
-                if let Some(d) = self.domain.fail_around(ticket) {
+                if let Some(d) = self.domain.fail_around(ticket, e.status() == Some(404)) {
                     self.emit(d);
                     if online {
                         self.start_fetch(ticket.window);

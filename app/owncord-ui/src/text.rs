@@ -1521,6 +1521,12 @@ pub enum Key {
     ToastDismiss,
     /// "Copied" (a message's text).
     ToastCopied,
+    /// A jump to a channel that is gone or hidden.
+    JumpChannelGone,
+    /// A jump to a message that was deleted.
+    JumpGone,
+    /// A jump whose history could not be read.
+    JumpFailed,
     /// "User ID copied".
     ToastUserIdCopied,
     /// "Failed to create DM".
@@ -3495,6 +3501,9 @@ fn english(key: Key) -> &'static str {
         Key::Close => "Close",
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
+        Key::JumpChannelGone => "That channel isn't available",
+        Key::JumpGone => "That message no longer exists",
+        Key::JumpFailed => "Couldn't jump to that message",
         Key::ToastUserIdCopied => "User ID copied",
         Key::DmCreateFailed => "Failed to create DM",
         Key::DmRefused => "You can't message this user right now.",

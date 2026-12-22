@@ -294,10 +294,10 @@ impl ThreadPanel {
                 MessageListEvent::NeedOlder => this.chat.load_older(session, w, cx),
                 MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
                 MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
-                MessageListEvent::Jumped { message, found } => {
+                MessageListEvent::Jumped { message, landing } => {
                     let done = this
                         .shell
-                        .update(cx, |s, cx| s.jumped(thread, message, found, cx));
+                        .update(cx, |s, cx| s.jumped(thread, message, landing, cx));
                     drop(done);
                 }
                 MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),

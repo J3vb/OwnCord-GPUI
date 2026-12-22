@@ -13,12 +13,13 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage, SearchSort, SessionId,
-    UserId, WindowKey,
+    ChannelId, JumpLanding, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage,
+    SearchSort, SessionId, UserId, WindowKey,
 };
 use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
+use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
@@ -370,6 +371,16 @@ impl ServerShell {
         // A hit in a thread opens its parent channel and does not jump yet:
         // threads are their own panel (another lane's work).
         let channel = hit.thread_parent_id.unwrap_or(hit.channel_id);
+        let m = self.models.read(cx);
+        // Deleted or hidden since the search ran.
+        if m.tree.read(cx).session() == Some(session)
+            && m.tree.read(cx).channel(channel).is_none()
+            && !m.direct.read(cx).is_dm(session, channel)
+        {
+            Toast::new(ToastKind::Info, Text::new(Key::JumpChannelGone)).show(cx);
+            cx.notify();
+            return;
+        }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             if n.open_channel(session, channel) {
@@ -518,6 +529,16 @@ fn author_of(hit: &SearchHit, known: &HashMap<UserId, Author>) -> (SharedString,
         Some(a) => (a.name.clone(), a.color),
         None => (SharedString::from(hit.user.username.clone()), None),
     }
+}
+
+/// Says why a jump to a message did not land.
+pub(crate) fn jump_notice(landing: JumpLanding, cx: &mut App) {
+    let (kind, why) = match landing {
+        JumpLanding::Found => return,
+        JumpLanding::Gone => (ToastKind::Info, Key::JumpGone),
+        JumpLanding::Failed => (ToastKind::Error, Key::JumpFailed),
+    };
+    Toast::new(kind, Text::new(why)).show(cx);
 }
 
 /// The label of a hit whose author is no member, by the same choice as

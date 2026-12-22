@@ -46,7 +46,7 @@ use std::sync::Arc;
 
 use owncord_proto::{ChannelId, SessionId};
 
-use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, WindowKey};
+use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, WindowKey};
 use crate::rows::{
     CategoryRow, ChannelRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
     PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
@@ -249,7 +249,7 @@ impl DeltaAccumulator {
                 requeue = jump.filter(|j| match j.kind {
                     DeltaKind::JumpTarget {
                         message,
-                        found: true,
+                        landing: JumpLanding::Found,
                         ..
                     } => rows.iter().any(|row| row.server_id() == Some(message)),
                     _ => true,
@@ -487,8 +487,8 @@ pub struct DeltaView {
     pub stale: BTreeMap<WindowKey, bool>,
     /// History edges per window: (older, newer).
     pub history: BTreeMap<WindowKey, (HistoryEdge, HistoryEdge)>,
-    /// The last jump answered per window: (message, found).
-    pub jumps: BTreeMap<WindowKey, (owncord_proto::MessageId, bool)>,
+    /// The last jump answered per window.
+    pub jumps: BTreeMap<WindowKey, (owncord_proto::MessageId, JumpLanding)>,
     /// The channel tree.
     pub channels: Vec<Arc<ChannelRow>>,
     /// Members.
@@ -574,9 +574,9 @@ impl DeltaView {
             DeltaKind::JumpTarget {
                 window,
                 message,
-                found,
+                landing,
             } => {
-                self.jumps.insert(*window, (*message, *found));
+                self.jumps.insert(*window, (*message, *landing));
             }
             DeltaKind::MessageReplaced { window, row } => {
                 if let Some(slot) = self

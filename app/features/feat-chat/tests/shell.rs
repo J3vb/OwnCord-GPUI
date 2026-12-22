@@ -1549,7 +1549,7 @@ fn a_message_link_opens_the_conversation_it_names(cx: &mut TestAppContext) {
                 DeltaKind::JumpTarget {
                     window: w,
                     message: target,
-                    found: true,
+                    landing: owncord_client::types::JumpLanding::Found,
                 },
             ];
             m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
@@ -2660,7 +2660,7 @@ fn a_jumped_to_message_flashes_then_fades(cx: &mut TestAppContext) {
                     vec![DeltaKind::JumpTarget {
                         window: WindowKey(ch(fixtures::GENERAL)),
                         message: target,
-                        found: true,
+                        landing: owncord_client::types::JumpLanding::Found,
                     }],
                 ),
                 cx,
@@ -2702,7 +2702,7 @@ fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
                     vec![DeltaKind::JumpTarget {
                         window: w,
                         message: MessageId::new(999).unwrap(),
-                        found: true,
+                        landing: owncord_client::types::JumpLanding::Found,
                     }],
                 ),
                 cx,
@@ -2717,6 +2717,65 @@ fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
             .and_then(|win| win.read(cx).highlight())
     });
     assert_eq!(mark, None);
+}
+
+fn toast_texts(vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.update(|_, cx| {
+        owncord_ui::toast::shown(cx)
+            .into_iter()
+            .map(|t| t.message)
+            .collect()
+    })
+}
+
+/// A jump to a deleted message and one whose history could not be read say
+/// so, each in its own words; one that lands says nothing.
+#[gpui::test]
+fn a_jump_that_does_not_land_says_why(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, JumpLanding, MessageId, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let there = fixtures::messages(fixtures::GENERAL, 12)[10]
+        .server_id()
+        .unwrap();
+    let gone = MessageId::new(999).unwrap();
+    let mut answer = |rev, message, landing| {
+        let kind = DeltaKind::JumpTarget {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            message,
+            landing,
+        };
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+            });
+        });
+        vcx.run_until_parked();
+        toast_texts(&mut vcx)
+    };
+    assert_eq!(answer(2, there, JumpLanding::Found), Vec::<String>::new());
+    let gone_text = "That message no longer exists";
+    assert_eq!(answer(3, gone, JumpLanding::Gone), [gone_text]);
+    let failed_text = "Couldn't jump to that message";
+    assert_eq!(
+        answer(4, gone, JumpLanding::Failed),
+        [gone_text, failed_text]
+    );
+}
+
+/// A hit whose channel is gone by now stays put and says so.
+#[gpui::test]
+fn a_hit_in_a_channel_that_is_gone_says_so(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let before = open_channel(&shell, &mut vcx);
+    let hits = vec![hit(100, 77, "old", 1, "The lobby link")];
+    script(&sent, 0, Ok(fixtures::search_page(hits, None)));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-hit-0");
+    assert_eq!(open_channel(&shell, &mut vcx), before);
+    assert!(sent.19.borrow().is_empty(), "no jump asked for");
+    assert_eq!(toast_texts(&mut vcx), ["That channel isn't available"]);
+    bounds(&mut vcx, "search-panel");
 }
 
 /// UI-17: Log out in the status menu asks first, with Cancel focused;
