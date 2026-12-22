@@ -3,7 +3,8 @@
 //! the channel name, the Secured chip and the ping, row 3 camera, screen
 //! share, music and leave. Below 900 px, where the sidebar is hidden, the
 //! call is a strip in the bottom bar instead (UI-10). Each is its own view,
-//! so the once-a-second timer redraws only that.
+//! so the once-a-second timer redraws it and what holds it, not the other
+//! cached parts (G-781).
 
 use std::cell::Cell;
 use std::rc::Rc;

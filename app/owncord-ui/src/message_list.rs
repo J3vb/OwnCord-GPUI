@@ -160,6 +160,8 @@ pub struct MessageList {
     main: bool,
     /// The list's width as last laid out.
     width: Pixels,
+    /// Times drawn (tests).
+    draws: u64,
     _changes: Subscription,
     _theme: Subscription,
 }
@@ -219,6 +221,7 @@ impl MessageList {
             look: Rc::default(),
             main: false,
             width: px(0.),
+            draws: 0,
             _changes: changes,
             _theme: theme,
         }
@@ -262,6 +265,11 @@ impl MessageList {
                 self.list.remeasure_items(0..self.list.item_count());
             }
         }
+    }
+
+    /// Times the list was drawn (tests).
+    pub fn draws(&self) -> u64 {
+        self.draws
     }
 
     /// The window shown.
@@ -579,6 +587,7 @@ fn may_ask(edge: HistoryEdge, last: &mut Option<Instant>, now: Instant) -> bool 
 
 impl Render for MessageList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         // The list's own item count is the one that matters: between a
         // window change and its batch the window may already hold rows.
         let state = if self.keys.is_empty() {

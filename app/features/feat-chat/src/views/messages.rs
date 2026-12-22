@@ -880,7 +880,7 @@ fn dot_lift(step: usize, dot: usize) -> f32 {
 }
 
 /// The line above the composer naming who types in the open channel. Its
-/// own view, so a typing change redraws only this line.
+/// own view, so its moving dots leave the cached parts alone (G-781).
 pub struct TypingLine {
     models: Entity<ViewModels>,
     pane: TypingPane,

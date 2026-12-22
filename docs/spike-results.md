@@ -488,3 +488,16 @@ only. The first windows-2025 run failed all cases with the peer stuck in
 
 **Not yet measured.** The Windows run (`windows-2025`) and the GitHub Linux
 runner: they run in `.github/workflows/interop.yml`.
+
+## B5: scroll with the columns cached (2026-12-22)
+
+Same PC, OS and build as the section above; `SCROLL_FRAMES=300`, draw time per frame in ms, two runs each, before and after the sidebar, member list and message list became cached views (D-440).
+
+| Members / extra channels | Before p50 | Before p99 | After p50 | After p99 |
+| --- | --- | --- | --- | --- |
+| 5 / 0 | 5.7, 6.0 | 9.8, 10.4 | 5.8, 4.9 | 11.0, 10.1 |
+| 200 / 100 | 12.3, 10.0 | 17.8, 20.5 | 5.1, 4.9 | 10.7, 11.3 |
+| 2,000 / 100 | 10.3, 7.3 | 17.0, 14.2 | 5.0, 4.9 | 9.3, 10.3 |
+| 2,000 / 0 | 6.4, 4.7 | 13.2, 10.3 | 4.5, 5.4 | 8.9, 9.5 |
+
+Scrolling now draws the message list alone, so the number of channels and members no longer shows in the frame time.
