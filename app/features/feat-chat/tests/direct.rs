@@ -60,6 +60,10 @@ struct Sent(
     RefCell<Vec<Vec<ChannelId>>>,
     /// The messages replied to, in order.
     RefCell<Vec<(ChannelId, MessageId)>>,
+    /// Calls joined from their row, in order.
+    RefCell<Vec<ChannelId>>,
+    /// People called, in order.
+    RefCell<Vec<UserId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -92,6 +96,12 @@ impl ChatActions for Chat {
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.12.borrow_mut().push(channel);
+    }
+    fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.18.borrow_mut().push(channel);
+    }
+    fn call_person(&self, _: SessionId, user: UserId, _: &mut App) {
+        self.0.19.borrow_mut().push(user);
     }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
@@ -301,6 +311,13 @@ impl Rig {
             .unwrap_or_else(|| panic!("{name} was not drawn"))
     }
 
+    fn apply(&mut self, group: owncord_client::types::DeltaGroup) {
+        let models = self.models.clone();
+        self.vcx
+            .update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        self.vcx.run_until_parked();
+    }
+
     fn drawn(&mut self, name: &'static str) -> bool {
         self.vcx.debug_bounds(name).is_some()
     }
@@ -449,6 +466,51 @@ fn a_popup_pin_row_has_no_pins_link(cx: &mut TestAppContext) {
     let line = r.bounds("kind-row-0");
     assert!(r.bounds("dm-popup").contains(&line.center()));
     assert!(!r.drawn("kind-row-pins-0"));
+}
+
+/// A running call's row offers Join; once the call ended the row has no
+/// button and keeps its height, so the chat does not move.
+#[gpui::test]
+fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        CallLog, ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, Timestamp,
+    };
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let call = |end: Option<&str>| {
+        let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::Call, GroupEvent::default());
+        let mut row = (*row).clone();
+        row.call = Some(Arc::new(CallLog {
+            started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+            ended_at: end.map(|e| Timestamp(e.into())),
+            participants: vec![UserId::new(2).unwrap()],
+        }));
+        Arc::new(row)
+    };
+    let window = WindowKey(ch(DM));
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(2),
+        vec![DeltaKind::MessagesAppended {
+            window,
+            rows: vec![call(None)],
+        }],
+    ));
+    let live = r.bounds("kind-row-0");
+    r.click("call-join-0");
+    assert_eq!(*r.sent.18.borrow(), [ch(DM)]);
+
+    let ended = call(Some("2026-12-22T10:05:00Z"));
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(3),
+        vec![DeltaKind::MessageReplaced { window, row: ended }],
+    ));
+    assert!(!r.drawn("call-join-0"));
+    assert_eq!(r.bounds("kind-row-0").size.height, live.size.height);
 }
 
 #[gpui::test]
@@ -1087,3 +1149,49 @@ mod people;
 mod requests;
 #[path = "direct/resize.rs"]
 mod resize;
+
+/// A DM's call shows on its tab and its row in place of the last line, for
+/// as long as it lasts.
+#[gpui::test]
+fn a_dms_call_marks_its_row(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    r.open_tab(1);
+    r.nav(|n| n.minimise_dm());
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-call-mark-101"));
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM + 1, &[2], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("dm-call-mark-101"), "on the tab");
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM + 1, &[], cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-call-mark-101"));
+}
+
+/// The popup says while the other person may not have accepted the user's
+/// message request; no other conversation does.
+#[gpui::test]
+fn the_popup_says_that_a_request_waits(cx: &mut TestAppContext) {
+    use owncord_client::types::CallsView;
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    let waiting = |r: &mut Rig, dms: &[ChannelId]| {
+        let calls = CallsView {
+            waiting: std::sync::Arc::from(dms),
+            ..CallsView::default()
+        };
+        r.vcx
+            .update(|_, cx| fixtures::set_calls(&r.models, session(), calls, cx));
+        r.vcx.run_until_parked();
+    };
+    r.open_tab(1);
+    waiting(&mut r, &[ch(DM)]);
+    assert!(!r.drawn("dm-waiting"), "the other DM");
+    waiting(&mut r, &[ch(DM), ch(DM + 1)]);
+    assert!(r.drawn("dm-waiting"));
+    r.click("dm-popup-main");
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-popup") && r.drawn("dm-waiting"), "main pane");
+    waiting(&mut r, &[]);
+    assert!(!r.drawn("dm-waiting"));
+}

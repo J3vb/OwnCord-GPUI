@@ -12,8 +12,9 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::identity::Shield;
 use owncord_client::types::{
-    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId,
+    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId, VoiceRoom,
 };
 
 /// What a group is keyed by (stable across renames).
@@ -66,6 +67,8 @@ pub struct VoiceParticipant {
     pub speaking: bool,
     /// Muted or deafened; `None` for neither.
     pub silence: Option<Silence>,
+    /// How far their identity is trusted, in the user's own call.
+    pub shield: Option<Shield>,
 }
 
 /// A participant's mute or deafen as their row shows it (UI-56): one icon,
@@ -94,6 +97,7 @@ pub struct ChannelTree {
     channels: Arc<[Arc<ChannelRow>]>,
     groups: Vec<ChannelGroup>,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
+    rooms: Arc<[VoiceRoom]>,
 }
 
 fn is_text_like(kind: ChannelKind) -> bool {
@@ -260,6 +264,19 @@ impl ChannelTree {
         self.voice.get(&channel).map_or(&[], |v| v)
     }
 
+    /// The running session of a voice channel: its start and status line.
+    pub fn voice_room(&self, channel: ChannelId) -> Option<&VoiceRoom> {
+        self.rooms.iter().find(|r| r.channel == channel)
+    }
+
+    /// Replaces the voice channels' running sessions. Returns whether
+    /// anything changed.
+    pub fn set_voice_rooms(&mut self, rooms: Arc<[VoiceRoom]>) -> bool {
+        let changed = self.rooms != rooms;
+        self.rooms = rooms;
+        changed
+    }
+
     /// The name of `user` as the tree lists them in voice.
     pub fn participant_name(&self, user: UserId) -> Option<&Arc<str>> {
         let mut everyone = self.voice.values().flat_map(|v| v.iter());
@@ -389,6 +406,7 @@ mod tests {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            voice: owncord_client::types::VoiceRules::default(),
             nsfw: false,
             private: false,
             nsfw_acknowledged: false,
@@ -474,6 +492,7 @@ mod tests {
                 name: Arc::from("Mira"),
                 speaking: false,
                 silence: None,
+                shield: None,
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);

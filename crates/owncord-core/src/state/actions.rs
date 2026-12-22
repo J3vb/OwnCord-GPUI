@@ -450,7 +450,7 @@ mod tests {
     use crate::rows::{Reaction, ReplySnippet};
     use crate::state::{Me, PageDir};
     use owncord_proto::payloads::ChatEdited;
-    use owncord_proto::payloads::ChatMessage;
+    use owncord_proto::payloads::{CallLog, ChatMessage, Timestamp};
     use owncord_proto::{ChannelId, UserId};
 
     const CH: i64 = 5;
@@ -658,6 +658,7 @@ mod tests {
             edited_at: None,
             attachments: None,
             mentions: Vec::new(),
+            call: None,
             mention_roles: Vec::new(),
             mentions_everyone: false,
             mentions_here: false,
@@ -748,6 +749,35 @@ mod tests {
     }
 
     #[test]
+    fn a_call_ends_through_an_edit_and_a_plain_edit_keeps_it() {
+        let mut s = opened();
+        let edit = |call| ChatEdited {
+            message_id: mid(150),
+            channel_id: ChannelId::new(CH).unwrap(),
+            content: "call".into(),
+            edited_at: None,
+            attachments: None,
+            mentions: Vec::new(),
+            call,
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
+        };
+        let time = |t: &str| Timestamp(t.to_owned());
+        let ended = CallLog {
+            started_at: time("2026-12-22T10:00:00Z"),
+            ended_at: Some(time("2026-12-22T10:05:00Z")),
+            participants: Vec::new(),
+        };
+        assert!(row(&s, 150).call.is_none());
+        s.apply_chat_edited(&edit(Some(ended.clone())));
+        assert_eq!(row(&s, 150).call.as_deref(), Some(&ended));
+        assert_eq!(row(&s, 150).edited_at, None, "no edited mark");
+        s.apply_chat_edited(&edit(None));
+        assert_eq!(row(&s, 150).call.as_deref(), Some(&ended));
+    }
+
+    #[test]
     fn an_edit_or_delete_says_the_pins_changed_when_the_message_may_be_pinned() {
         let mut s = opened();
         let changed = DeltaKind::PinsChanged {
@@ -760,6 +790,7 @@ mod tests {
             edited_at: None,
             attachments: None,
             mentions: Vec::new(),
+            call: None,
             mention_roles: Vec::new(),
             mentions_everyone: false,
             mentions_here: false,

@@ -19,6 +19,7 @@ use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::notify::Level;
+use owncord_client::platform::global_keys::Backend;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
@@ -1148,6 +1149,53 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert_eq!(watchers(), 0, "the window is closed");
+}
+
+/// Push-to-talk takes the place of the sensitivity once its key works; till
+/// then the page says why it does not.
+#[gpui::test]
+fn the_input_mode_shows_what_opens_the_microphone(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let mode = || fake.store.get(registry::INPUT_MODE);
+    let manual = "settings-sensitivity-manual";
+    assert!(vcx.debug_bounds(manual).is_some());
+    click(&mut vcx, "settings-input_mode-key");
+    assert_eq!(
+        mode(),
+        Some(SettingValue::Text(registry::PUSH_TO_TALK.into()))
+    );
+    bounds(&mut vcx, "mic-mode-problem");
+    assert!(
+        vcx.debug_bounds(manual).is_some(),
+        "no key: it still counts"
+    );
+    fake.store
+        .set(registry::PUSH_TO_TALK_KEY, SettingValue::Int(5))
+        .unwrap();
+    let keys = Rc::clone(fake.keys.get().unwrap());
+    let backend = |backend, vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            keys.now.update(cx, |n, cx| {
+                n.status.backend = backend;
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    backend(Backend::Polling, &mut vcx);
+    assert!(vcx.debug_bounds("mic-mode-problem").is_none());
+    assert!(vcx.debug_bounds(manual).is_none());
+    assert!(vcx.debug_bounds("mic-handle").is_none());
+    bounds(&mut vcx, "mic-bar");
+    backend(Backend::None, &mut vcx);
+    bounds(&mut vcx, "mic-mode-problem");
+    click(&mut vcx, "settings-input_mode-voice");
+    assert_eq!(
+        mode(),
+        Some(SettingValue::Text(registry::VOICE_ACTIVITY.into()))
+    );
+    assert!(vcx.debug_bounds("mic-mode-problem").is_none());
 }
 
 /// UI-60: the handle sets a manual sensitivity (left sends everything) and

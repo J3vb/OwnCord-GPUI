@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use owncord_proto::UserId;
 use owncord_voice_api::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    PeerVolume,
+    PeerVolume, Sensitivity, TalkGate,
 };
 
 use super::backend::{
@@ -20,7 +20,7 @@ use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER,
 };
 use super::mixer::{MAX_LANES, mixer};
-use super::process::Processing;
+use super::process::{Processing, Processor};
 use super::system::{MAX_BREAKS, REFUSE_EXPIRY};
 use super::{AudioEvent, AudioIo, SystemAudio};
 
@@ -650,6 +650,48 @@ fn a_held_back_frame_from_before_sending_is_dropped() {
     drop(sender);
     let first: Vec<i16> = frames.0.lock().unwrap().iter().map(|f| f[0]).collect();
     assert_eq!(first, [0, 8192]);
+}
+
+/// The push-to-talk key goes up while muted: the stream that goes on after
+/// the unmute sends silence, within the release delay too.
+#[test]
+fn a_key_released_while_muted_sends_nothing_after_the_unmute() {
+    let (events, _keep) = tokio::sync::mpsc::channel(8);
+    let (_m, _ctl, played) = mixer();
+    let processing = Arc::new(Processing::new(played));
+    processing.set(AudioProcessing {
+        echo_cancellation: false,
+        noise_suppression: false,
+        auto_gain: false,
+        sensitivity: Sensitivity::Manual(100),
+        ..AudioProcessing::default()
+    });
+    processing.set_talk(TalkGate::Held);
+    let shared = Arc::new(CaptureShared::new(
+        events,
+        Arc::new(|p| Box::new(Processor::new(p.clone())) as Box<dyn CaptureStage>),
+        processing.clone(),
+    ));
+    let frames = Arc::new(Frames::default());
+    shared.set_sink(Some(frames.clone()));
+    let (sender, mut front) = Sender::start(&shared, 48_000).unwrap();
+    let noisy: Vec<f32> = (0_u8..=255)
+        .cycle()
+        .take(FRAME * 2 * 2)
+        .map(|n| f32::from(n) / 512.0)
+        .collect();
+    front.on_input(&noisy, 2);
+    wait_until("two frames", || frames.count() == 2);
+    assert!(frames.0.lock().unwrap().iter().flatten().any(|s| *s != 0));
+    shared.set_muted(true);
+    processing.set_talk(TalkGate::Released { delay_ms: 2_000 });
+    front.on_input(&noisy, 2);
+    shared.set_muted(false);
+    front.on_input(&noisy, 2);
+    wait_until("two frames after the unmute", || frames.count() == 4);
+    drop(sender);
+    let sent = frames.0.lock().unwrap();
+    assert!(sent.iter().skip(2).flatten().all(|s| *s == 0));
 }
 
 #[test]

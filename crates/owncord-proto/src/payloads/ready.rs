@@ -128,6 +128,20 @@ pub struct ReadyChannel {
     /// while it follows the server's switch.
     #[serde(default)]
     pub text_chat: Option<String>,
+    /// The caller may mute, deafen and disconnect people in this voice
+    /// channel. Absent as above.
+    #[serde(default)]
+    pub can_moderate_voice: Option<bool>,
+    /// The caller may move people out of this voice channel. Absent as
+    /// above.
+    #[serde(default)]
+    pub can_move_voice: Option<bool>,
+    /// Most people in this voice channel; 0 for no limit.
+    #[serde(default)]
+    pub voice_max_users: u32,
+    /// The server's AFK voice channel.
+    #[serde(default)]
+    pub afk: bool,
     /// Unread messages, capped at 100 (text, announcement, voice).
     #[serde(default)]
     pub unread_count: Option<u32>,
@@ -220,6 +234,9 @@ pub struct Ready {
     /// Everyone in voice.
     #[serde(default)]
     pub voice_states: Entries<VoiceStateRow>,
+    /// The running session of every voice channel in use the viewer sees.
+    #[serde(default)]
+    pub voice_channel_sessions: Entries<super::VoiceChannelSession>,
     /// Server clock (Unix ms) when built; older servers omit it.
     #[serde(default)]
     pub server_time_ms: Option<i64>,
@@ -273,6 +290,7 @@ impl Ready {
             self.channels.skipped(),
             of(self.categories.as_ref()),
             self.voice_states.skipped(),
+            self.voice_channel_sessions.skipped(),
             self.members.skipped(),
             self.roles.skipped(),
             of(self.member_timeouts.as_ref()),

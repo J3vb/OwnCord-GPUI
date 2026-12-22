@@ -97,6 +97,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
             (registry::INPUT_VOLUME, Key::SettingsInputVolume),
             (registry::OUTPUT_VOLUME, Key::SettingsOutputVolume),
+            (registry::INPUT_MODE, Key::MicInputMode),
             (registry::AUTO_SENSITIVITY, Key::MicSensitivity),
             (registry::SENSITIVITY, Key::MicSensitivity),
             (registry::NOISE_SUPPRESSION, Key::MicNoise),
@@ -104,6 +105,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::ECHO_CANCELLATION, Key::MicEcho),
             (registry::AUTO_GAIN, Key::MicAutoGain),
         ],
+        SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[
             (registry::DEVELOPER_MODE, Key::DeveloperMode),
@@ -163,6 +165,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         SettingsTab::VoiceVideo => &[
             Key::SettingsDevices,
+            Key::MicInputModeDesc,
             Key::MicSensitivityHeading,
             Key::MicSensitivityDesc,
             Key::MicProcessingHeading,
@@ -185,6 +188,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                     let rows = g.rows.iter().flat_map(|r| [Some(r.label), r.note]);
                     std::iter::once(g.title).chain(rows.flatten())
                 })
+                .chain(crate::voice_keys::TEXTS.iter().copied())
                 .collect();
         }
         SettingsTab::Advanced => &[

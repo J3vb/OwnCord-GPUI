@@ -40,6 +40,17 @@ pub enum AppSound {
     Undeafen,
     /// The call's connection dropped.
     ConnectionLost,
+    /// Somebody calls the user. Repeats every [`SoundStyle::ring_every`].
+    Ring,
+    /// The user's own call rings at the others. Repeats every
+    /// [`SoundStyle::ringback_every`].
+    Ringback,
+    /// The user's own call ended without an answer.
+    CallEnded,
+    /// The push-to-talk key opened the microphone.
+    TalkOn,
+    /// The microphone closed again after it.
+    TalkOff,
 }
 
 /// Which set of sounds plays.
@@ -62,6 +73,21 @@ impl SoundStyle {
             Self::Modern
         }
     }
+
+    /// How often [`AppSound::Ring`] sounds while a call rings.
+    #[must_use]
+    pub const fn ring_every(self) -> Duration {
+        match self {
+            Self::Modern => Duration::from_millis(2_800),
+            Self::Classic => Duration::from_secs(2),
+        }
+    }
+
+    /// How often [`AppSound::Ringback`] sounds while the user's call rings.
+    #[must_use]
+    pub const fn ringback_every(self) -> Duration {
+        Duration::from_secs(3)
+    }
 }
 
 /// The sounds that share one switch in Settings.
@@ -71,21 +97,30 @@ pub enum SoundSwitch {
     Message,
     /// [`AppSound::Mention`].
     Mention,
+    /// [`AppSound::Ring`].
+    Ring,
+    /// [`AppSound::Ringback`] and [`AppSound::CallEnded`].
+    Ringback,
     /// Joins, leaves and moves.
     JoinLeave,
     /// Mute and deafen, both ways.
     MuteDeafen,
+    /// Push-to-talk, both ways.
+    Talk,
     /// The call dropping, and coming back.
     Connection,
 }
 
 impl SoundSwitch {
     /// Every switch, in the order Settings shows them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Message,
         Self::Mention,
+        Self::Ring,
+        Self::Ringback,
         Self::JoinLeave,
         Self::MuteDeafen,
+        Self::Talk,
         Self::Connection,
     ];
 
@@ -95,8 +130,11 @@ impl SoundSwitch {
         match self {
             Self::Message => registry::SOUND_MESSAGE,
             Self::Mention => registry::SOUND_MENTION,
+            Self::Ring => registry::SOUND_RING,
+            Self::Ringback => registry::SOUND_RINGBACK,
             Self::JoinLeave => registry::SOUND_JOIN_LEAVE,
             Self::MuteDeafen => registry::SOUND_MUTE_DEAFEN,
+            Self::Talk => registry::SOUND_TALK,
             Self::Connection => registry::SOUND_CONNECTION,
         }
     }
@@ -105,13 +143,17 @@ impl SoundSwitch {
     #[must_use]
     pub const fn preview(self) -> &'static [AppSound] {
         use AppSound::{
-            ConnectionLost, Deafen, Join, Leave, Mention, Message, Moved, Mute, Undeafen, Unmute,
+            CallEnded, ConnectionLost, Deafen, Join, Leave, Mention, Message, Moved, Mute, Ring,
+            Ringback, TalkOff, TalkOn, Undeafen, Unmute,
         };
         match self {
             Self::Message => &[Message],
             Self::Mention => &[Mention],
+            Self::Ring => &[Ring],
+            Self::Ringback => &[Ringback, CallEnded],
             Self::JoinLeave => &[Join, Leave, Moved],
             Self::MuteDeafen => &[Mute, Unmute, Deafen, Undeafen],
+            Self::Talk => &[TalkOn, TalkOff],
             // Coming back sounds as a join.
             Self::Connection => &[ConnectionLost, Join],
         }
@@ -199,14 +241,29 @@ const MALLET: Voice = Voice {
         (4., 0.16, 0.32),
     ],
 };
+const SOFT: Voice = Voice {
+    attack: 0.018,
+    release: 0.05,
+    tail: 0.75,
+    partials: &[(1., 1., 1.), (2., 0.14, 1.)],
+};
+const TICK: Voice = Voice {
+    attack: 0.001,
+    release: 0.004,
+    tail: 0.01,
+    partials: &[(1., 1., 1.), (2., 0.25, 0.7)],
+};
 
 const C4: f32 = 261.63;
 const E4: f32 = 329.63;
+const G4: f32 = 392.;
 const A4: f32 = 440.;
 const C5: f32 = 523.25;
 const E5: f32 = 659.25;
 const G5: f32 = 783.99;
+const C6: f32 = 1_046.5;
 const D6: f32 = 1_174.66;
+const E6: f32 = 1_318.51;
 
 /// A phrase of `(hz, at, duration)` played by `voice` at gain `g`.
 fn phrase(voice: &Voice, g: f32, pitches: &[(f32, f32, f32)]) -> Vec<Note> {
@@ -260,6 +317,27 @@ fn modern(sound: AppSound) -> Vec<Note> {
             0.317,
             &[(E5, 0., 0.3), (C5, 0.16, 0.3), (A4, 0.32, 0.5)],
         ),
+        AppSound::Ring => phrase(
+            &MALLET,
+            0.247,
+            &[
+                (G5, 0., 0.3),
+                (C6, 0.14, 0.3),
+                (E6, 0.28, 0.34),
+                (C6, 0.42, 0.3),
+                (G5, 0.56, 0.3),
+                (C6, 0.7, 0.3),
+                (E6, 0.84, 0.75),
+            ],
+        ),
+        AppSound::Ringback => phrase(&SOFT, 0.086, &[(A4, 0., 0.36), (A4, 0.5, 0.36)]),
+        AppSound::CallEnded => phrase(
+            &SOFT,
+            0.156,
+            &[(G4, 0., 0.11), (G4, 0.22, 0.11), (G4, 0.44, 0.11)],
+        ),
+        AppSound::TalkOn => phrase(&TICK, 0.168, &[(1_250., 0., 0.035)]),
+        AppSound::TalkOff => phrase(&TICK, 0.182, &[(940., 0., 0.035)]),
     }
 }
 
@@ -293,7 +371,16 @@ fn classic(sound: AppSound) -> Option<Vec<Note>> {
         AppSound::Unmute => &[(587., 0.)],
         AppSound::Deafen => &[(330., 0.)],
         AppSound::Undeafen => &[(494., 0.)],
-        AppSound::ConnectionLost => return None,
+        AppSound::Ring => {
+            return Some(vec![
+                plain(0., 0.16, 0.25, 660.),
+                plain(0.18, 0.16, 0.25, 880.),
+            ]);
+        }
+        AppSound::Ringback => return Some(vec![plain(0., 0.5, 0.12, 440.)]),
+        AppSound::ConnectionLost | AppSound::CallEnded | AppSound::TalkOn | AppSound::TalkOff => {
+            return None;
+        }
     };
     Some(
         tones
@@ -393,7 +480,7 @@ impl Playback {
 mod tests {
     use super::*;
 
-    const ALL: [AppSound; 10] = [
+    const ALL: [AppSound; 15] = [
         AppSound::Message,
         AppSound::Mention,
         AppSound::Join,
@@ -404,6 +491,11 @@ mod tests {
         AppSound::Deafen,
         AppSound::Undeafen,
         AppSound::ConnectionLost,
+        AppSound::Ring,
+        AppSound::Ringback,
+        AppSound::CallEnded,
+        AppSound::TalkOn,
+        AppSound::TalkOff,
     ];
 
     fn render(style: SoundStyle, sound: AppSound, volume: f32) -> Arc<[f32]> {
@@ -433,7 +525,7 @@ mod tests {
                     volume: 1.,
                 }
                 .length();
-                assert!(length < Duration::from_secs(1), "{name}");
+                assert!(length < Duration::from_secs(2), "{name}");
                 assert_eq!(samples_of(length.as_secs_f32()) + 1, s.len(), "{name}");
                 let tail = &s[s.len() - 24..];
                 assert!(peak(tail) < 0.02, "{name} ends with a click");
@@ -481,10 +573,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_connection_sound_is_the_same_in_both_styles() {
+    fn a_sound_without_a_classic_version_is_the_same_in_both_styles() {
         for sound in ALL {
             let same = notes(SoundStyle::Classic, sound) == notes(SoundStyle::Modern, sound);
-            assert_eq!(same, sound == AppSound::ConnectionLost, "{sound:?}");
+            let modern_only = matches!(
+                sound,
+                AppSound::ConnectionLost
+                    | AppSound::CallEnded
+                    | AppSound::TalkOn
+                    | AppSound::TalkOff
+            );
+            assert_eq!(same, modern_only, "{sound:?}");
         }
         assert_eq!(SoundStyle::from_setting("classic"), SoundStyle::Classic);
         assert_eq!(SoundStyle::from_setting("?"), SoundStyle::Modern);

@@ -102,8 +102,7 @@ pub(super) fn voice_state(channel: i64, user: i64, name: &str) -> Value {
 }
 
 /// A voice state as `ready` lists it.
-pub(super) fn listed_voice_state(channel: i64, user: i64, name: &str) -> Value {
-    let mut v = voice_state(channel, user, name);
+pub(super) fn listed_voice_state(mut v: Value) -> Value {
     v["ServerMutedBy"] = Value::Null;
     v
 }

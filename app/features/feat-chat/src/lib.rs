@@ -18,9 +18,9 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PendingCert, ReplyTo,
-    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
-    UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, PendingCert,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
+    TrustedKey, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
@@ -31,6 +31,7 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
+pub use views::call_card::CallCard;
 pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
@@ -249,6 +250,11 @@ pub trait ChatActions: 'static {
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Joins the call of the DM `channel`, and stops its ring here.
+    fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        self.join_voice(session, channel, cx);
+    }
+
     /// [`ChatActions::join_voice`] with the channel's password (UI-59);
     /// returns whether the join was sent. A refusal reaches
     /// `VoiceCall::join_refused`.
@@ -272,6 +278,62 @@ pub trait ChatActions: 'static {
 
     /// Mutes `user` on this device only, or ends that.
     fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    fn trusted_keys(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _cx: &App,
+    ) -> Option<Vec<TrustedKey>> {
+        None
+    }
+
+    /// Trusts exactly `key` for `user`, whose number was shown.
+    fn confirm_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
+
+    /// Forgets an older key of `user`.
+    fn forget_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
+
+    /// Does not pick up the call that rings in the DM `channel`.
+    fn decline_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Calls the DM `channel`: joins its call and rings the others.
+    fn start_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Opens (or creates) the DM with `user`, shows it and starts its call,
+    /// or joins the one that runs.
+    fn call_person(&self, _session: SessionId, _user: UserId, _cx: &mut App) {}
+
+    /// Rings the others of the DM `channel` again; the user is in its call.
+    fn ring_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// Changes somebody's place or sound in a voice channel, or its status
+    /// line. What it changes arrives through the deltas.
+    fn voice_action(
+        &self,
+        _session: SessionId,
+        _action: owncord_client::types::CallAction,
+        _cx: &mut App,
+    ) {
+    }
 
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.

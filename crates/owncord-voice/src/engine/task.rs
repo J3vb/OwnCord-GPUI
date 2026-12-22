@@ -727,6 +727,9 @@ impl EngineTask {
                     self.join_if_due();
                 }
                 Action::Peer(peer) => self.emit(owner, VoiceOutputKind::Peer(peer)).await,
+                Action::PeerGone(user) => {
+                    self.emit(owner, VoiceOutputKind::PeerGone(user)).await;
+                }
                 Action::Refused { why, .. } => {
                     tracing::debug!(target: "owncord_voice", ?why, "offer refused");
                 }

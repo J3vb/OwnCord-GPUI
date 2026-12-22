@@ -65,6 +65,14 @@ impl VoiceGate {
         gate
     }
 
+    /// Closes it, also one that just started: it opens on speech.
+    pub(crate) fn close(&mut self) {
+        self.grace = GRACE;
+        self.silent = 0;
+        self.speech = 0;
+        self.closed = true;
+    }
+
     /// Moves the threshold; the gate keeps its state and counts.
     pub(crate) fn retune(&mut self, db: f32) {
         self.open_at = from_db(db);
@@ -162,6 +170,15 @@ mod tests {
         // Another threshold keeps the state.
         gate.retune(-50.0);
         assert_eq!(feed(&mut gate, ATTACK, from_db(-44.0), 0.9), 1);
+    }
+
+    #[test]
+    fn a_gate_that_was_closed_opens_on_speech_only() {
+        let mut gate = VoiceGate::new(-40.0);
+        gate.close();
+        assert_eq!(feed(&mut gate, 100, LOUD, 0.3), 0);
+        assert_eq!(feed(&mut gate, ATTACK, LOUD, 0.9), 1);
+        assert!(gate.speaking());
     }
 
     #[test]

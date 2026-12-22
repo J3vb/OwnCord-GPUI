@@ -108,6 +108,25 @@ pub struct Colors {
     pub scrollbar_thumb: Hsla,
 }
 
+impl Colors {
+    /// The fill of what picks up a call: the green, dark enough for the
+    /// label on it.
+    pub fn call_fill(&self) -> Hsla {
+        Hsla {
+            l: self.green.l * 0.78,
+            ..self.green
+        }
+    }
+
+    /// [`Colors::call_fill`] hovered.
+    pub fn call_fill_hover(&self) -> Hsla {
+        Hsla {
+            l: self.green.l * 0.7,
+            ..self.green
+        }
+    }
+}
+
 /// The 4 px spacing scale (`--space-1` .. `--space-8`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spacing {

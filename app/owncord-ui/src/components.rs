@@ -262,6 +262,8 @@ pub enum ChannelGlyph {
     Text,
     /// A speaker.
     Voice,
+    /// A moon: the server moves idle people here.
+    Afk,
     /// Two speech bubbles: a followed thread, drawn smaller and indented
     /// under its channel.
     Thread,
@@ -277,6 +279,9 @@ pub struct ChannelRowView {
     unread: bool,
     mentions: u32,
     muted: bool,
+    in_call: bool,
+    trailing: Vec<AnyElement>,
+    hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -291,6 +296,9 @@ impl ChannelRowView {
             unread: false,
             mentions: 0,
             muted: false,
+            in_call: false,
+            trailing: Vec::new(),
+            hint: None,
             on_click: None,
         }
     }
@@ -308,6 +316,27 @@ impl ChannelRowView {
     pub fn unread(mut self, unread: bool, mentions: u32) -> Self {
         self.unread = unread || mentions > 0;
         self.mentions = mentions;
+        self
+    }
+
+    /// Marks the voice channel of the user's call (UI-65).
+    #[must_use]
+    pub fn in_call(mut self, in_call: bool) -> Self {
+        self.in_call = in_call;
+        self
+    }
+
+    /// Adds something small at the right end, after what is there.
+    #[must_use]
+    pub fn trailing(mut self, e: AnyElement) -> Self {
+        self.trailing.push(e);
+        self
+    }
+
+    /// What the row says on hover.
+    #[must_use]
+    pub fn hint(mut self, text: SharedString) -> Self {
+        self.hint = Some(text);
         self
     }
 
@@ -333,13 +362,15 @@ impl RenderOnce for ChannelRowView {
         let glyph: AnyElement = match self.glyph {
             ChannelGlyph::Text => div().child("#").into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
+            ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
             ChannelGlyph::Thread => icon(IconName::MessagesSquare)
                 .size(px(14.))
                 .into_any_element(),
         };
         let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
-        let bright = self.unread && !self.active;
+        let lit = self.active || self.in_call;
+        let bright = self.unread && !lit;
         let quiet = if self.muted {
             c.text_faint
         } else {
@@ -361,7 +392,7 @@ impl RenderOnce for ChannelRowView {
             .when(thread, |d| d.ml(px(32.)).py(px(3.)).text_size(t.text.sm))
             .cursor_pointer()
             .map(|d| {
-                if self.active {
+                if lit {
                     d.bg(c.bg_active).text_color(c.header_primary)
                 } else if bright {
                     d.text_color(c.header_primary)
@@ -398,10 +429,25 @@ impl RenderOnce for ChannelRowView {
                     .text_color(c.channel_icon)
                     .child(glyph),
             )
+            .when(self.in_call, |d| {
+                d.font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .debug_selector(|| "channel-in-call".into())
+                        .absolute()
+                        .left_0()
+                        .top(px(3.))
+                        .bottom(px(3.))
+                        .w(px(3.))
+                        .rounded_r(px(3.))
+                        .bg(c.accent),
+                )
+            })
             .child(div().flex_1().truncate().child(self.name))
+            .children(self.trailing)
             .when(self.mentions > 0, |d| {
                 d.child(mention_pill(self.mentions, cx))
             })
+            .when_some(self.hint, |d, text| d.tooltip(crate::kit::tooltip(text)))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
 }
@@ -448,6 +494,7 @@ pub struct VoiceParticipantRow {
     name: SharedString,
     speaking: bool,
     marks: Vec<ParticipantMark>,
+    end: Option<AnyElement>,
     menu: Option<OpenMenu>,
 }
 
@@ -462,6 +509,7 @@ impl VoiceParticipantRow {
             name: name.0,
             speaking,
             marks: Vec::new(),
+            end: None,
             menu: None,
         }
     }
@@ -470,6 +518,13 @@ impl VoiceParticipantRow {
     #[must_use]
     pub fn mark(mut self, mark: ParticipantMark) -> Self {
         self.marks.push(mark);
+        self
+    }
+
+    /// What stands at the far right, after the icons.
+    #[must_use]
+    pub fn end(mut self, end: AnyElement) -> Self {
+        self.end = Some(end);
         self
     }
 
@@ -526,6 +581,7 @@ impl RenderOnce for VoiceParticipantRow {
                         d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
                     })
             }))
+            .children(self.end)
     }
 }
 

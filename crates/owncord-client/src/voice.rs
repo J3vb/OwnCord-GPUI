@@ -77,7 +77,7 @@
 //! of the saved volumes ([`ServerVolumes`]) is a leaf taken under the state
 //! lock.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -89,14 +89,14 @@ use owncord_core::{
 use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::{
     Auth, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceMute,
-    VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective,
-    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceToken,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
+    PeerTrust, PinBook, Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -128,6 +128,18 @@ pub struct CallMedia {
     pub heard: u32,
     /// Recent audio packet loss in per mille, measured with it.
     pub loss_permille: u16,
+    /// Worst jitter of the audio streams in ms, measured with it.
+    pub jitter_ms: u16,
+    /// What goes to the media server, measured with it.
+    pub sent: Traffic,
+    /// What comes from the media server, measured with it.
+    pub received: Traffic,
+    /// How many statistics this connection to the room gave; 0 before the
+    /// first, when the numbers above mean nothing.
+    pub measured: u32,
+    /// The sound the server set for the channel: the bit rate in bit/s and
+    /// its name for it.
+    pub sound: Option<(u32, VoiceQuality)>,
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
@@ -136,6 +148,11 @@ pub struct CallMedia {
     /// The media server takes no microphone from this user now: they can
     /// only listen.
     pub listen_only: bool,
+    /// How far everyone else's identity is trusted, once their announce was
+    /// checked in this call.
+    pub peers: Arc<BTreeMap<UserId, PeerSecurity>>,
+    /// The safety number the others see for this user.
+    pub own_safety: Option<Arc<str>>,
 }
 
 impl CallMedia {
@@ -151,6 +168,10 @@ impl CallMedia {
                     self.own_speaking = false;
                     self.rtt_ms = None;
                     self.heard = 0;
+                    self.loss_permille = 0;
+                    self.jitter_ms = 0;
+                    (self.sent, self.received) = Default::default();
+                    self.measured = 0;
                 }
                 self.state = Some(state.clone());
             }
@@ -158,6 +179,9 @@ impl CallMedia {
                 self.rtt_ms = stats.rtt_ms;
                 self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
                 self.loss_permille = stats.packet_loss_permille;
+                self.jitter_ms = stats.jitter_ms;
+                (self.sent, self.received) = (stats.sent, stats.received);
+                self.measured = self.measured.saturating_add(1);
             }
             VoiceOutputKind::Error(
                 e @ (VoiceError::Connect | VoiceError::E2ee(_) | VoiceError::HeldElsewhere),
@@ -169,7 +193,18 @@ impl CallMedia {
                 self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
+            VoiceOutputKind::Peer(peer) => {
+                Arc::make_mut(&mut self.peers).insert(peer.user, peer.clone());
+            }
+            VoiceOutputKind::PeerGone(user) => self.peer_left(*user),
             _ => {}
+        }
+    }
+
+    /// `user` left: what was known about their key goes.
+    fn peer_left(&mut self, user: UserId) {
+        if self.peers.contains_key(&user) {
+            Arc::make_mut(&mut self.peers).remove(&user);
         }
     }
 }
@@ -226,6 +261,15 @@ pub enum VoiceNotice {
     Device(DeviceReport),
     /// The microphone could not be sent to the call; it is tried again.
     MicrophoneNotSent,
+    /// Someone in the call uses a key not seen before, next to the ones
+    /// trusted for them. The call goes on; said once per key while the
+    /// session lives.
+    PeerKeyChanged {
+        /// The call's session.
+        session: SessionId,
+        /// Whose key it is.
+        user: UserId,
+    },
 }
 
 /// Notices waiting for the UI at most; one more is dropped and counted.
@@ -444,6 +488,11 @@ struct SessionVoice {
     /// E2EE identity and pins for this session's calls; a join is refused
     /// until it is set (E2E-5).
     security: Option<CallSecurity>,
+    /// The safety number of the key in `security`.
+    own_safety: Option<Arc<str>>,
+    /// New keys of others the user was told about
+    /// ([`VoiceNotice::PeerKeyChanged`]).
+    told_keys: BTreeSet<(UserId, Arc<str>)>,
     /// The identity public key the session sent in `auth`, if any: the key
     /// in `security` must be the same.
     auth_identity: Option<String>,
@@ -487,7 +536,8 @@ struct State {
     /// order; nothing is handed to the engine before them. At most the
     /// `Disconnect` of a call the engine joined, then the `Connect`, one
     /// `Resumed`, one `RefreshToken`, one `SetMicBitrate`, one `SetMuted`, one `SetDeafened`, one `SetPeerVolumes`
-    /// and one `SetPeerVolume` per peer changed since of the current call.
+    /// and one `SetPeerVolume` and `PinsChanged` per peer changed since of
+    /// the current call.
     pending: VecDeque<VoiceDirective>,
     /// The user muted the microphone (every call, until unmuted).
     muted: bool,
@@ -545,6 +595,7 @@ impl SessionVoice {
         self.me = Some(me);
         if self.security.as_ref().is_some_and(|sec| sec.me != me) {
             self.security = None;
+            self.own_safety = None;
             self.outstanding = None;
             return true;
         }
@@ -758,12 +809,15 @@ impl VoiceOrchestrator {
     }
 
     /// Tells the UI; never waits.
-    fn notify_user(&self, notice: VoiceNotice) {
-        if self.notices.try_send(notice).is_err() {
+    /// Whether it was queued.
+    fn notify_user(&self, notice: VoiceNotice) -> bool {
+        let queued = self.notices.try_send(notice).is_ok();
+        if !queued {
             self.counters
                 .notices_dropped
                 .fetch_add(1, Ordering::Relaxed);
         }
+        queued
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -968,6 +1022,7 @@ impl VoiceOrchestrator {
                     | VoiceDirective::SetMicBitrate { owner: o, .. }
                     | VoiceDirective::SetMuted { owner: o, .. }
                     | VoiceDirective::SetDeafened { owner: o, .. }
+                    | VoiceDirective::PinsChanged { owner: o, .. }
                     | VoiceDirective::SetPeerVolumes { owner: o, .. }
                     | VoiceDirective::SetPeerVolume { owner: o, .. } => *o != owner,
                     _ => true,
@@ -1010,6 +1065,13 @@ impl VoiceOrchestrator {
                 st.pending.retain(|p| {
                     !matches!(p, VoiceDirective::SetPeerVolumes { owner: o, .. }
                         | VoiceDirective::SetPeerVolume { owner: o, .. } if *o == owner)
+                });
+            }
+            VoiceDirective::PinsChanged { owner, user } => {
+                let (owner, user) = (*owner, *user);
+                st.pending.retain(|p| {
+                    !matches!(p, VoiceDirective::PinsChanged { owner: o, user: u }
+                        if *o == owner && *u == user)
                 });
             }
             VoiceDirective::SetPeerVolume { owner, user, .. } => {
@@ -1264,6 +1326,8 @@ impl VoiceOrchestrator {
                 server_left: None,
                 leave_unsent: false,
                 security: None,
+                own_safety: None,
+                told_keys: BTreeSet::new(),
                 auth_identity: auth_identity.filter(|k| Auth::identity_key_is_valid(k)),
                 volumes,
                 stays: VecDeque::new(),
@@ -1289,9 +1353,9 @@ impl VoiceOrchestrator {
         security: CallSecurity,
     ) -> Result<(), ClientError> {
         let public = IdentityKey::from_pkcs8(security.identity.expose_pkcs8())
-            .map_err(|_| ClientError::VoiceIdentity)?
-            .public()
-            .to_base64();
+            .map_err(|_| ClientError::VoiceIdentity)?;
+        let own_safety = Arc::from(public.public().safety_number().as_str());
+        let public = public.public().to_base64();
         let mut st = self.lock();
         let s = st
             .sessions
@@ -1303,7 +1367,35 @@ impl VoiceOrchestrator {
             return Err(ClientError::VoiceIdentity);
         }
         s.security = Some(security);
+        s.own_safety = Some(own_safety);
         Ok(())
+    }
+
+    /// The peer pins `session`'s calls use; `None` until its security is
+    /// set.
+    pub(crate) fn pins(&self, session: SessionId) -> Option<Arc<dyn PinBook>> {
+        let st = self.lock();
+        let security = st.sessions.get(&session)?.security.as_ref()?;
+        Some(Arc::clone(&security.pins))
+    }
+
+    /// The key `user` has in the call held on `session`, if it was checked.
+    pub(crate) fn key_in_call(&self, session: SessionId, user: UserId) -> Option<Arc<str>> {
+        let st = self.lock();
+        let owner = st.held.filter(|o| o.session_id == session)?;
+        // The media of a call before this one says nothing about it.
+        (st.media_owner == Some(owner)).then_some(())?;
+        st.media.peers.get(&user)?.key.clone()
+    }
+
+    /// The pins of `user` changed: a call held on `session` checks them
+    /// again.
+    pub(crate) fn pins_changed(&self, session: SessionId, user: UserId) {
+        let mut st = self.lock();
+        if let Some(owner) = st.held.filter(|o| o.session_id == session) {
+            self.submit(&mut st, VoiceDirective::PinsChanged { owner, user });
+        }
+        self.release(st);
     }
 
     /// Mutes or unmutes the microphone: the held call at once, and every
@@ -1723,6 +1815,21 @@ impl VoiceOrchestrator {
         rx
     }
 
+    /// Leaves the held call if it is the one `join` asked for and the user
+    /// is not on the way to another. Returns whether it was left.
+    pub(crate) fn leave_joined_by(&self, join: RequestId) -> bool {
+        let mut st = self.lock();
+        let owner = st
+            .held
+            .filter(|o| o.request_id == join)
+            .filter(|_| st.sessions.values().all(|s| s.outstanding.is_none()));
+        if let Some(owner) = owner {
+            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, None);
+        }
+        self.release(st);
+        owner.is_some()
+    }
+
     /// Queues `voice_leave` on the session. When the command queue is
     /// full the leave stays pending (`leave_unsent`) and the receiver gets
     /// no outcome.
@@ -1825,6 +1932,7 @@ impl VoiceOrchestrator {
                 VoiceOutputKind::Error(VoiceError::Microphone) => {
                     self.notify_user(VoiceNotice::MicrophoneNotSent);
                 }
+                VoiceOutputKind::Peer(peer) => self.tell_new_key(&mut st, output.owner, peer),
                 VoiceOutputKind::State(EngineState::Disconnected(_)) => {
                     self.engine_gave_up(&mut st, output.owner);
                 }
@@ -1836,6 +1944,25 @@ impl VoiceOrchestrator {
             self.counters.stale_outputs.fetch_add(1, Ordering::Relaxed);
         }
         ok
+    }
+
+    /// Tells the user once about a key of `peer` not seen before.
+    fn tell_new_key(&self, st: &mut State, owner: VoiceOwner, peer: &PeerSecurity) {
+        let Some(key) = peer
+            .key
+            .clone()
+            .filter(|_| peer.trust == PeerTrust::NewDevice)
+        else {
+            return;
+        };
+        let session = owner.session_id;
+        let user = peer.user;
+        if let Some(s) = st.sessions.get_mut(&session)
+            && !s.told_keys.contains(&(user, Arc::clone(&key)))
+            && self.notify_user(VoiceNotice::PeerKeyChanged { session, user })
+        {
+            s.told_keys.insert((user, key));
+        }
     }
 
     /// The engine ended the held call by itself: it is over here too, and
@@ -1864,12 +1991,24 @@ impl VoiceOrchestrator {
 
     /// Records what an output of the held call says about its media.
     fn note_media(st: &mut State, output: &VoiceOutput) {
-        if st.media_owner != Some(output.owner) {
-            st.media_owner = Some(output.owner);
-            st.media = CallMedia::default();
-        }
         let me = st.sessions.get(&output.owner.session_id).and_then(|s| s.me);
-        st.media.note(&output.kind, me);
+        Self::media_of(st, output.owner).note(&output.kind, me);
+    }
+
+    /// What is known about the media of `owner`'s call; nothing of a call
+    /// before it.
+    fn media_of(st: &mut State, owner: VoiceOwner) -> &mut CallMedia {
+        if st.media_owner != Some(owner) {
+            st.media_owner = Some(owner);
+            st.media = CallMedia {
+                own_safety: st
+                    .sessions
+                    .get(&owner.session_id)
+                    .and_then(|s| s.own_safety.clone()),
+                ..CallMedia::default()
+            };
+        }
+        &mut st.media
     }
 
     /// Sends a frame of the held call to its session. Dropped (and
@@ -2121,8 +2260,13 @@ impl VoiceOrchestrator {
             VoiceSignal::Left { channel, user } => {
                 self.on_left(st, session, channel, user, held_here)
             }
-            VoiceSignal::Config { channel, bitrate } => {
+            VoiceSignal::Config {
+                channel,
+                bitrate,
+                quality,
+            } => {
                 if let Some(owner) = held_here.filter(|o| o.channel == channel) {
+                    Self::media_of(st, owner).sound = Some((bitrate, quality));
                     self.submit(st, VoiceDirective::SetMicBitrate { owner, bitrate });
                 }
             }
@@ -2349,6 +2493,9 @@ impl VoiceOrchestrator {
                     event: VoiceInboundEvent::Left { channel, user },
                 },
             );
+            // Checked again when they come back. The engine says so too, after
+            // whatever it still had to say about them.
+            Self::media_of(st, owner).peer_left(user);
         }
         if let Some(s) = st.sessions.get_mut(&session)
             && s.me == Some(user)

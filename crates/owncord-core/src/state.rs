@@ -288,6 +288,9 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     if let Some(list) = &e.attachments {
         row.attachments = list.as_slice().into();
     }
+    if let Some(call) = &e.call {
+        row.call = Some(Arc::new(call.clone()));
+    }
 }
 
 /// Where a live row went.
@@ -848,6 +851,11 @@ impl DomainState {
         self.dms.list()
     }
 
+    /// The open DM `channel`.
+    pub fn dm(&self, channel: ChannelId) -> Option<&Arc<DmRow>> {
+        self.dms.get(channel)
+    }
+
     /// Whether `channel` is an open DM.
     pub fn is_open_dm(&self, channel: ChannelId) -> bool {
         self.dms.contains(channel)
@@ -1112,6 +1120,19 @@ impl DomainState {
     }
 
     // ----- voice roster ---------------------------------------------------
+
+    /// The voice channel `user` is in, as the roster shows it.
+    pub fn voice_channel_of(&self, user: UserId) -> Option<ChannelId> {
+        self.voice.get(&user).map(|v| v.channel_id)
+    }
+
+    /// Who is in the voice channel `channel`.
+    pub fn voice_users_in(&self, channel: ChannelId) -> impl Iterator<Item = UserId> + '_ {
+        self.voice
+            .values()
+            .filter(move |v| v.channel_id == channel)
+            .map(|v| v.user_id)
+    }
 
     /// `voice_state`. Returns whether the roster changed (then the session
     /// sends [`DomainState::voice_roster_changed`]).
@@ -1889,6 +1910,7 @@ impl DomainState {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
             sticker: None,
             state: RowState::Delivered,
         });

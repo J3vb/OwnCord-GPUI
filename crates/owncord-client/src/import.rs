@@ -503,6 +503,29 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
+    // A key that can go with Ctrl+Shift here too; its codes are the same.
+    let shortcut_key = |name: &str| {
+        let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        Some(SettingValue::Int(i64::from(key.vk())))
+    };
+    // Its other combinations have no place here.
+    let leave_key = pref("keybinds").and_then(|v| {
+        let combo = v.get("bindings")?.get("disconnect")?;
+        let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
+        let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
+    });
+    // A saved key without a saved mode means push-to-talk there.
+    let talk_key = pref("pttVk")
+        .and_then(|v| i32::try_from(v.as_i64()?).ok())
+        .and_then(owncord_platform::global_keys::KeyCode::push_to_talk);
+    let input_mode = match pref("inputMode").as_ref().and_then(|v| v.as_str()) {
+        Some("vad") => Some(registry::VOICE_ACTIVITY),
+        Some("ptt") => Some(registry::PUSH_TO_TALK),
+        _ => talk_key.map(|_| registry::PUSH_TO_TALK),
+    };
     let text = |v: &str| SettingValue::Text(Arc::from(v));
     let theme = prefs
         .get(THEME_KEY)
@@ -595,6 +618,18 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             flag("enhancedNoiseSuppression"),
         ),
         ("voice.auto_gain", flag("autoGainControl")),
+        ("voice.input_mode", input_mode.map(text)),
+        (
+            "voice.push_to_talk_key",
+            talk_key.map(|k| SettingValue::Int(i64::from(k.vk()))),
+        ),
+        (
+            "voice.push_to_talk_release_ms",
+            number("pttReleaseDelayMs", 0.0, 2000.0).map(int),
+        ),
+        ("voice.mute_key", shortcut_key("globalMuteVk")),
+        ("voice.deafen_key", shortcut_key("globalDeafenVk")),
+        ("voice.disconnect_key", leave_key),
         ("notifications.desktop", flag("desktopNotifications")),
         (
             "notifications.level",
@@ -617,6 +652,11 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "notifications.sound_mention",
             sound("notificationSounds", "soundMention"),
         ),
+        ("notifications.sound_ring", sound("callSounds", "soundRing")),
+        (
+            "notifications.sound_ringback",
+            sound("callSounds", "soundRingback"),
+        ),
         (
             "notifications.sound_join_leave",
             sound("voiceSounds", "soundJoinLeave"),
@@ -624,6 +664,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         (
             "notifications.sound_mute_deafen",
             sound("voiceSounds", "soundMuteDeafen"),
+        ),
+        (
+            "notifications.sound_push_to_talk",
+            sound("voiceSounds", "soundPtt"),
         ),
         (
             "notifications.sound_connection",
@@ -1314,6 +1358,14 @@ mod tests {
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
+            ("owncord:settings:pttVk", "5"),
+            ("owncord:settings:pttReleaseDelayMs", "9000"),
+            ("owncord:settings:globalMuteVk", "27"),
+            ("owncord:settings:globalDeafenVk", "119"),
+            (
+                "owncord:settings:keybinds",
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false}}}"#,
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1326,6 +1378,14 @@ mod tests {
                 ("appearance.large_font", SettingValue::Bool(true)),
                 ("text_images.embeds", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
+                (
+                    "voice.input_mode",
+                    SettingValue::Text(Arc::from("push_to_talk"))
+                ),
+                ("voice.push_to_talk_key", SettingValue::Int(5)),
+                ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
+                ("voice.deafen_key", SettingValue::Int(119)),
+                ("voice.disconnect_key", SettingValue::Int(76)),
                 ("app.developer_mode", SettingValue::Bool(true)),
             ]
         );

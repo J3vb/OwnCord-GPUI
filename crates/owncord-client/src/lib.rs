@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod alert_queue;
+pub mod calls;
 pub mod client;
 pub mod clips;
 pub mod connection_test;
@@ -44,10 +45,12 @@ mod unsent;
 pub mod uploads;
 pub mod voice;
 pub mod voice_identity;
+mod voice_trust;
 pub mod warm;
 
 pub use account::{Account, AccountApi, AccountError, AccountHooks};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
+pub use calls::DmCallOutcome;
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MicWatch, PinsReply,
     ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
@@ -88,6 +91,7 @@ pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,
     load_identity,
 };
+pub use voice_trust::{KeyChange, TrustedKey};
 pub use warm::{WarmFile, WarmFiles};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

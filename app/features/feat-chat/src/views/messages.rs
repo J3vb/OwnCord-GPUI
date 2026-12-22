@@ -20,13 +20,13 @@ use owncord_client::types::{
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{
-    JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    is_jumbo, link_to_open, time_text,
+    Button, ButtonKind, JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text,
+    Theme, UserText, is_jumbo, link_to_open, time_text,
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, local_time, now_unix,
-    parse_rfc3339, plain_line,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, call_channel, local_time,
+    now_unix, parse_rfc3339, plain_line,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -333,7 +333,36 @@ pub(crate) fn kind_line(
         author: &row.author_name,
         name_of: &name_of,
     };
-    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+    super::kind_row::group_line(row, &who)
+        .or_else(|| super::kind_row::pin_line(row, &who))
+        .or_else(|| super::kind_row::call_line(row, &who))
+}
+
+/// The Join button on a running call's row; none in the call itself.
+fn join_button(ix: usize, dm: ChannelId, ctx: &RowContext, cx: &App) -> Option<AnyElement> {
+    let session = ctx.session;
+    let voice = ctx.models.read(cx).voice.read(cx);
+    if call_channel(voice.status()) == Some((session, dm)) {
+        return None;
+    }
+    let shell = ctx.shell.clone();
+    let button = Button::new(
+        ElementId::NamedInteger("call-join".into(), ix as u64),
+        ButtonKind::Secondary,
+        Text::new(Key::CallRowJoin),
+    )
+    .small()
+    .on_click(move |_, cx| {
+        shell
+            .update(cx, |s, cx| s.join_dm_call(session, dm, cx))
+            .ok();
+    });
+    Some(
+        div()
+            .debug_selector(move || format!("call-join-{ix}"))
+            .child(button)
+            .into_any_element(),
+    )
 }
 
 fn row(
@@ -374,6 +403,9 @@ fn row(
                 shell.update(cx, open).ok();
             })
         });
+        let join = (line.call == Some(super::kind_row::CallPhase::Live))
+            .then(|| join_button(ix, r.row.channel, ctx, cx))
+            .flatten();
         let message = r.row.reply.as_ref().map(|p| p.id).map(|message| {
             let (channel, shell) = (r.row.channel, ctx.shell.clone());
             Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -388,6 +420,7 @@ fn row(
             time,
             (day, look),
             super::kind_row::Opens { message, pins },
+            join,
             cx,
         );
         let gates = ctx
@@ -956,6 +989,12 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                     .map(|t| t.to_string().into()),
             )
         });
+    let call = (shell.models.read(cx).navigator.read(cx).session())
+        .zip(shell.open_channel())
+        .filter(|_| dm.is_some())
+        .map(|dm| {
+            super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
+        });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
@@ -987,11 +1026,14 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                 .border_b_1()
                 .border_color(c.border)
                 .map(|d| match dm {
-                    Some(heading) => d.child(heading),
+                    Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
                     None => d.children(channel_heading(name, topic, cx)),
-                }),
+                })
+                .children(call),
         )
+        .child(shell.call_panel.clone())
         .child(messages)
+        .child(shell.waiting_notice.clone())
         .child(shell.typing.clone())
         .child(
             div()

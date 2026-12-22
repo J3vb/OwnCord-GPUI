@@ -6673,6 +6673,7 @@ dependencies = [
 name = "owncord-platform"
 version = "0.0.0"
 dependencies = [
+ "ashpd 0.13.13",
  "futures-util",
  "keyring-core",
  "ksni",
@@ -6688,6 +6689,7 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
+ "x11rb",
  "zbus 5.19.0",
  "zbus-secret-service-keyring-store",
 ]

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::{MicMeter, SettingsActions, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, StepHeard, VoiceKeysApi};
 use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
@@ -138,7 +138,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
-        crate::sounds::preview(sound, cx)
+        crate::sounds::play(sound, cx)
     }
 
     fn stop_sound(&self, id: u64, cx: &mut App) {
@@ -253,6 +253,10 @@ impl SettingsActions for ClientSettings {
             memory_mib: memory_mib(),
         };
         diagnostics::report(&self.0, app, tests)
+    }
+
+    fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
+        crate::voice_keys::AppVoiceKeys::of(cx)
     }
 
     fn version(&self) -> SharedString {

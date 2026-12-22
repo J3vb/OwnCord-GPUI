@@ -275,6 +275,28 @@ pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 pub const EMBEDS: &str = "text_images.embeds";
 /// `text_images.inline_media`: linked images drawn in the chat.
 pub const INLINE_MEDIA: &str = "text_images.inline_media";
+/// `voice.input_mode`: when the microphone sends, [`VOICE_ACTIVITY`] or
+/// [`PUSH_TO_TALK`].
+pub const INPUT_MODE: &str = "voice.input_mode";
+/// [`INPUT_MODE`]: while the user speaks.
+pub const VOICE_ACTIVITY: &str = "voice_activity";
+/// [`INPUT_MODE`]: while the push-to-talk key is down.
+pub const PUSH_TO_TALK: &str = "push_to_talk";
+/// `voice.push_to_talk_key`, as a Windows virtual-key code; 0 is no key.
+pub const PUSH_TO_TALK_KEY: &str = "voice.push_to_talk_key";
+/// `voice.push_to_talk_release_ms`: how long the microphone keeps sending
+/// after the key goes up.
+pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
+/// `voice.mute_key`: with Ctrl+Shift, as a Windows virtual-key code.
+pub const MUTE_KEY: &str = "voice.mute_key";
+/// `voice.deafen_key`: as [`MUTE_KEY`].
+pub const DEAFEN_KEY: &str = "voice.deafen_key";
+/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
+/// no key.
+pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
+/// next start asks for them again. No page shows it.
+pub const KEYS_BOUND: &str = "voice.keys_bound";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 /// `notifications.desktop`.
@@ -292,10 +314,18 @@ pub const SOUND_STYLE: &str = "notifications.sound_style";
 pub const SOUND_MESSAGE: &str = "notifications.sound_message";
 /// `notifications.sound_mention`: the chime of a mention.
 pub const SOUND_MENTION: &str = "notifications.sound_mention";
+/// `notifications.sound_ring`: somebody calls the user.
+pub const SOUND_RING: &str = "notifications.sound_ring";
+/// `notifications.sound_ringback`: the user's own call rings at the others,
+/// or ends without an answer.
+pub const SOUND_RINGBACK: &str = "notifications.sound_ringback";
 /// `notifications.sound_join_leave`: joins, leaves and moves in a call.
 pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
 /// `notifications.sound_mute_deafen`: the user's own mute and deafen.
 pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
+/// `notifications.sound_push_to_talk`: the push-to-talk key opening and
+/// closing the microphone; off at first.
+pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
 /// `notifications.sound_connection`: the call dropping and coming back.
 pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
@@ -581,6 +611,62 @@ pub fn all() -> &'static [SettingDef] {
                 &["animation", "stickers", "motion", "autoplay"],
             ),
             def(
+                INPUT_MODE,
+                Voice,
+                Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
+                text(VOICE_ACTIVITY),
+                "settings.input_mode",
+                &["push to talk", "ptt", "voice activity"],
+            ),
+            def(
+                PUSH_TO_TALK_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.push_to_talk_key",
+                &["ptt", "shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                PUSH_TO_TALK_RELEASE_MS,
+                Voice,
+                Int { min: 0, max: 2000 },
+                SettingValue::Int(20),
+                "settings.push_to_talk_release",
+                &["ptt", "delay"],
+            ),
+            def(
+                MUTE_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x4D),
+                "settings.mute_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DEAFEN_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x44),
+                "settings.deafen_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DISCONNECT_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.disconnect_key",
+                &["shortcut", "hotkey", "hang up", "leave"],
+            ),
+            def(
+                KEYS_BOUND,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.keys_bound",
+                &[],
+            ),
+            def(
                 DESKTOP_NOTIFICATIONS,
                 Notifications,
                 Bool,
@@ -653,6 +739,22 @@ pub fn all() -> &'static [SettingDef] {
                 &["ping", "chime"],
             ),
             def(
+                SOUND_RING,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ring",
+                &["call", "ringtone", "phone"],
+            ),
+            def(
+                SOUND_RINGBACK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ringback",
+                &["call", "calling", "phone"],
+            ),
+            def(
                 SOUND_JOIN_LEAVE,
                 Notifications,
                 Bool,
@@ -667,6 +769,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.sound_mute_deafen",
                 &["voice", "microphone"],
+            ),
+            def(
+                SOUND_TALK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.sound_push_to_talk",
+                &["ptt", "voice", "microphone"],
             ),
             def(
                 SOUND_CONNECTION,

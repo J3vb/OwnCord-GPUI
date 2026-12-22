@@ -95,7 +95,7 @@ pub struct MessageWindow {
     deleted: HashSet<MessageId>,
 }
 
-fn parse_ms(ts: &str) -> Option<i64> {
+pub(crate) fn parse_ms(ts: &str) -> Option<i64> {
     ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
 }
 
@@ -546,6 +546,7 @@ mod tests {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
             sticker: None,
             state: RowState::Delivered,
         })

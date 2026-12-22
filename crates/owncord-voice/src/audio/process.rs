@@ -5,7 +5,8 @@
 //! Ported from J3vb/OwnCord `Client/src-tauri/src/native_voice/capture.rs`
 //! (`Processor`, `Reference`, `apply_gain`) and
 //! `Client/src/features/voice/native/nativeVoiceGate.ts` (AGPL-3.0): the
-//! same order and constants. RNNoise runs after the echo canceller, which
+//! same order and constants. While push-to-talk is in use its key replaces the
+//! voice gate, at the same place. RNNoise runs after the echo canceller, which
 //! needs the linear echo path RNNoise would break; the volume applies
 //! before the gate, so the gate judges what is sent. Unlike the current
 //! client, no device callback calls libwebrtc: the output callback writes
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use nnnoiseless::DenoiseState;
-use owncord_voice_api::{AudioProcessing, MicLevel, Sensitivity};
+use owncord_voice_api::{AudioProcessing, MicLevel, Sensitivity, TalkGate};
 use rtrb::Consumer;
 
 use super::capture::CaptureStage;
@@ -58,7 +59,22 @@ pub(crate) struct Processing {
     /// What the microphone last heard, for [`Self::take_level`]. Written by
     /// the sender thread and read by the UI; no device callback takes it.
     heard: Mutex<Option<Heard>>,
+    /// Push-to-talk: [`TALK_OFF`], [`TALK_HELD`], or from [`TALK_UP`] on
+    /// the millisecond of `clock` at which the microphone closes. Read for
+    /// every frame.
+    talk: AtomicU64,
+    /// Milliseconds since some moment.
+    clock: Clock,
 }
+
+type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
+/// Push-to-talk is not in use.
+const TALK_OFF: u64 = 0;
+/// The key is down.
+const TALK_HELD: u64 = 1;
+/// The key is up; the microphone closed long ago.
+const TALK_UP: u64 = 2;
 
 /// The level of the frames since the last reading.
 struct Heard {
@@ -70,13 +86,42 @@ struct Heard {
 
 impl Processing {
     pub(crate) fn new(played: Consumer<i16>) -> Self {
+        let start = Instant::now();
+        let clock = move || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Self::with_clock(played, Box::new(clock))
+    }
+
+    fn with_clock(played: Consumer<i16>, clock: Clock) -> Self {
         Self {
             settings: Mutex::new(AudioProcessing::default()),
             generation: AtomicU64::new(0),
             played: Mutex::new(played),
             learned: AtomicU32::new(f32::NAN.to_bits()),
             heard: Mutex::new(None),
+            talk: AtomicU64::new(TALK_OFF),
+            clock,
         }
+    }
+
+    /// Applies to the next captured frame. The delay of a release runs from
+    /// this call, also while no frame arrives. Only a key that was down has
+    /// one: push-to-talk switched on closes the microphone at once.
+    pub(crate) fn set_talk(&self, gate: TalkGate) {
+        let now = (self.clock)();
+        let next = |before| match gate {
+            TalkGate::Off => TALK_OFF,
+            TalkGate::Held => TALK_HELD,
+            TalkGate::Released { delay_ms } => match before {
+                TALK_HELD => TALK_UP + now + u64::from(delay_ms),
+                TALK_OFF => TALK_UP,
+                closes => closes,
+            },
+        };
+        self.talk.update(Ordering::AcqRel, Ordering::Acquire, next);
+    }
+
+    fn talk(&self) -> u64 {
+        self.talk.load(Ordering::Acquire)
     }
 
     pub(crate) fn set(&self, settings: AudioProcessing) {
@@ -292,6 +337,50 @@ impl Gated {
             late: VecDeque::from([[0; FRAME]; LOOKAHEAD]),
         })
     }
+
+    /// Closed until it hears speech: what follows push-to-talk, where the
+    /// microphone was closed too.
+    fn closed(mut self) -> Self {
+        self.gate.close();
+        self
+    }
+}
+
+/// Push-to-talk on one capture stream.
+struct Talk {
+    /// [`Processing::talk`] as the last frame saw it.
+    seen: u64,
+    /// A release whose delay is over for this stream, however long it runs.
+    over: u64,
+    /// The gain the last frame ended on: 1 open, 0 closed.
+    gain: f32,
+}
+
+impl Talk {
+    /// A stream that starts while the key is up starts closed.
+    fn new(talk: u64) -> Self {
+        Self {
+            seen: talk,
+            over: talk,
+            gain: if talk == TALK_OFF { 1.0 } else { 0.0 },
+        }
+    }
+
+    fn off(&self) -> bool {
+        self.seen == TALK_OFF
+    }
+
+    /// Lets the next frame through or silences it, and says which.
+    fn pass(&mut self, frame: &mut [i16; FRAME], now: u64) -> bool {
+        let open = match self.seen {
+            TALK_OFF | TALK_HELD => true,
+            closes => closes != self.over && now < closes - TALK_UP,
+        };
+        let target = if open { 1.0 } else { 0.0 };
+        apply_gain(frame, self.gain, target);
+        self.gain = target;
+        open
+    }
 }
 
 /// The processing of one capture stream, on its sender thread.
@@ -305,7 +394,9 @@ pub(crate) struct Processor {
     denoise: Option<Denoiser>,
     /// The gain the last frame ended on.
     gain: f32,
+    /// `None` while push-to-talk is in use: a quiet word is sent too.
     gated: Option<Gated>,
+    talk: Talk,
     /// What was played, in whole frames.
     played: Framer,
     /// Milliseconds of audio processed.
@@ -317,7 +408,11 @@ impl Processor {
         let (seen, settings) = shared.get();
         // What played while no microphone ran is no echo of this one's.
         shared.drain_played(|_| {});
-        let gated = Gated::new(settings.sensitivity, shared.learned());
+        let talk = Talk::new(shared.talk());
+        let gated = talk
+            .off()
+            .then(|| Gated::new(settings.sensitivity, shared.learned()))
+            .flatten();
         Self {
             seen,
             settings,
@@ -325,6 +420,7 @@ impl Processor {
             denoise: None,
             gain: volume(&settings),
             gated,
+            talk,
             played: Framer::default(),
             now: 0,
             shared,
@@ -333,6 +429,7 @@ impl Processor {
 
     /// Takes a change of the settings, rebuilding only the parts it moves.
     fn follow(&mut self) {
+        self.follow_talk();
         let Some((seen, next)) = self.shared.changed(self.seen) else {
             return;
         };
@@ -341,7 +438,7 @@ impl Processor {
         if module_parts(&old) != module_parts(&next) {
             self.apm = module(&next);
         }
-        if old.sensitivity != next.sensitivity {
+        if old.sensitivity != next.sensitivity && self.talk.off() {
             let late = self.gated.take().map(|g| g.late);
             self.gated = Gated::new(next.sensitivity, self.shared.learned());
             // The voice on its way goes on.
@@ -353,6 +450,20 @@ impl Processor {
             && let Some(auto) = self.gated.as_mut().and_then(|g| g.auto.as_mut())
         {
             auto.floor.reset(self.now);
+        }
+    }
+
+    /// Takes a press, a release, or push-to-talk switched on or off: the
+    /// voice gate runs only while it is off.
+    fn follow_talk(&mut self) {
+        let was_off = self.talk.off();
+        self.talk.seen = self.shared.talk();
+        let off = self.talk.off();
+        if off != was_off {
+            self.gated = off
+                .then(|| Gated::new(self.settings.sensitivity, self.shared.learned()))
+                .flatten()
+                .map(Gated::closed);
         }
     }
 
@@ -380,6 +491,12 @@ impl CaptureStage for Processor {
         if let Some(gated) = &mut self.gated {
             gated.late.iter_mut().for_each(|f| f.fill(0));
         }
+        // A key that went up while nothing was sent leaves nothing to end.
+        let talk = self.shared.talk();
+        if talk >= TALK_UP {
+            self.talk.over = talk;
+            self.talk.gain = 0.0;
+        }
     }
 
     fn process(&mut self, frame: &mut [i16; FRAME]) -> Option<bool> {
@@ -401,9 +518,11 @@ impl CaptureStage for Processor {
         apply_gain(frame, self.gain, target);
         self.gain = target;
         let level = rms(frame);
+        let talks = self.talk.pass(frame, (self.shared.clock)());
         let Some(gated) = self.gated.as_mut() else {
-            self.shared.hear(level, None, true);
-            return None;
+            self.shared.hear(level, None, talks);
+            // Closed is a verdict; open, the server hears who speaks.
+            return (!talks).then_some(false);
         };
         let open = gated.gate.update(level, probability);
         if let Some(db) = gated.auto.as_mut().and_then(|a| a.hear(level, self.now)) {
@@ -443,18 +562,24 @@ mod tests {
         stage: Processor,
         /// Drives [`Self::noise`].
         seed: u32,
+        /// Milliseconds, moved on by every frame.
+        clock: Arc<AtomicU64>,
     }
 
     impl Rig {
         fn new(settings: AudioProcessing) -> Self {
             let (played, consumer) = RingBuffer::new(super::super::frames::PLAYED_RING);
-            let shared = Arc::new(Processing::new(consumer));
+            let clock = Arc::new(AtomicU64::new(0));
+            let now = Arc::clone(&clock);
+            let now = Box::new(move || now.load(Ordering::SeqCst));
+            let shared = Arc::new(Processing::with_clock(consumer, now));
             shared.set(settings);
             Self {
                 stage: Processor::new(shared.clone()),
                 shared,
                 played,
                 seed: 1,
+                clock,
             }
         }
 
@@ -475,6 +600,7 @@ mod tests {
             let (mut verdict, mut level, mut counted) = (None, 0.0, 0.0);
             for n in 0..frames {
                 let mut frame = self.noise(amplitude);
+                self.clock.fetch_add(FRAME_MS, Ordering::SeqCst);
                 verdict = self.stage.process(&mut frame);
                 if n >= frames * 3 / 4 {
                     level += rms(&frame);
@@ -622,6 +748,138 @@ mod tests {
             heard.at -= LEVEL_FRESH;
         }
         assert_eq!(rig.shared.take_level(), None, "no microphone runs");
+    }
+
+    /// Whether `frames` more frames of noise are sent, frame by frame.
+    fn sent(r: &mut Rig, frames: usize) -> Vec<bool> {
+        sent_at(r, frames, 0.3)
+    }
+
+    fn sent_at(r: &mut Rig, frames: usize, amplitude: f32) -> Vec<bool> {
+        (0..frames).map(|_| r.run(1, amplitude).1 > 0.0).collect()
+    }
+
+    const UP: TalkGate = TalkGate::Released { delay_ms: 0 };
+
+    #[test]
+    fn a_held_key_sends_and_a_release_ends_after_its_delay() {
+        let mut r = Rig::new(RAW);
+        r.shared.set_talk(UP);
+        assert_eq!(sent(&mut r, 3), [true, false, false], "faded out");
+        assert_eq!(r.run(1, 0.3).0, Some(false), "our own ring is off");
+        let level = r.shared.take_level().unwrap();
+        assert!(level.level_db > -20.0 && !level.open, "{level:?}");
+        r.shared.set_talk(TalkGate::Held);
+        assert_eq!(sent(&mut r, 3), [true; 3]);
+        assert_eq!(r.run(1, 0.3).0, None);
+        // Two frames within the 25 ms; the next one fades.
+        r.shared.set_talk(TalkGate::Released { delay_ms: 25 });
+        assert_eq!(sent(&mut r, 5), [true, true, true, false, false]);
+        r.shared.set_talk(TalkGate::Off);
+        assert_eq!(sent(&mut r, 2), [true; 2]);
+    }
+
+    /// Edge case: the device stalls while the key is down, and delivers
+    /// again long after the release.
+    #[test]
+    fn the_delay_of_a_release_runs_while_no_frame_arrives() {
+        let mut r = Rig::new(RAW);
+        r.shared.set_talk(TalkGate::Held);
+        r.run(2, 0.3);
+        r.shared.set_talk(TalkGate::Released { delay_ms: 500 });
+        r.clock.fetch_add(600, Ordering::SeqCst);
+        // Only the fade of the frame that was open before.
+        assert_eq!(sent(&mut r, 5), [true, false, false, false, false]);
+    }
+
+    /// Edge case: the key goes up while the microphone is muted, and the
+    /// unmute comes within the delay.
+    #[test]
+    fn sending_that_starts_after_a_release_starts_silent() {
+        let mut r = Rig::new(RAW);
+        r.shared.set_talk(TalkGate::Held);
+        r.run(2, 0.3);
+        r.shared.set_talk(TalkGate::Released { delay_ms: 2_000 });
+        r.stage.sending_starts();
+        assert_eq!(sent(&mut r, 5), [false; 5]);
+        r.shared.set_talk(TalkGate::Held);
+        r.stage.sending_starts();
+        assert_eq!(sent(&mut r, 2), [true; 2]);
+        // Switched to push-to-talk while muted: the voice gate goes too.
+        let mut r = Rig::new(AudioProcessing {
+            sensitivity: Sensitivity::Manual(1),
+            ..RAW
+        });
+        r.run(2, 0.3);
+        r.shared.set_talk(UP);
+        r.stage.sending_starts();
+        assert_eq!(sent(&mut r, 2), [false; 2]);
+        assert!(r.stage.gated.is_none());
+    }
+
+    /// Edge case: the key can no longer be seen, so the sensitivity takes
+    /// over. The microphone was closed and stays so until somebody speaks.
+    #[test]
+    fn the_voice_gate_after_push_to_talk_starts_closed() {
+        let mut r = Rig::new(AudioProcessing {
+            sensitivity: Sensitivity::Manual(50),
+            ..RAW
+        });
+        for before in [TalkGate::Held, UP] {
+            r.shared.set_talk(before);
+            r.run(5, 0.001);
+            r.shared.set_talk(TalkGate::Off);
+            assert_eq!(sent_at(&mut r, 5, 0.001), [false; 5], "{before:?}");
+        }
+    }
+
+    /// Edge case: the key goes down again while the last release still
+    /// waits, and the delay moves while the microphone is closed.
+    #[test]
+    fn a_press_cancels_a_waiting_close_and_a_new_delay_opens_nothing() {
+        let mut r = Rig::new(RAW);
+        r.shared.set_talk(TalkGate::Held);
+        r.run(2, 0.3);
+        r.shared.set_talk(TalkGate::Released { delay_ms: 20 });
+        assert_eq!(sent(&mut r, 1), [true]);
+        r.shared.set_talk(TalkGate::Held);
+        assert_eq!(sent(&mut r, 6), [true; 6]);
+        r.shared.set_talk(UP);
+        r.run(1, 0.3);
+        r.shared.set_talk(TalkGate::Released { delay_ms: 2_000 });
+        assert_eq!(sent(&mut r, 3), [false; 3]);
+    }
+
+    /// Edge case: a microphone that opens while the key is up (a join, an
+    /// unmute) sends nothing, not even its first frame.
+    #[test]
+    fn a_stream_that_starts_with_the_key_up_starts_silent() {
+        let mut r = Rig::new(RAW);
+        r.shared.set_talk(TalkGate::Released { delay_ms: 500 });
+        r.stage = Processor::new(r.shared.clone());
+        assert_eq!(sent(&mut r, 60), [false; 60]);
+        r.shared.set_talk(TalkGate::Held);
+        r.stage = Processor::new(r.shared.clone());
+        assert_eq!(sent(&mut r, 2), [true; 2]);
+    }
+
+    #[test]
+    fn push_to_talk_replaces_the_voice_gate() {
+        let mut r = Rig::new(AudioProcessing {
+            sensitivity: Sensitivity::Manual(1),
+            ..RAW
+        });
+        assert_eq!(r.run(300, 0.002).1, 0.0, "the gate holds it back");
+        r.shared.set_talk(TalkGate::Held);
+        assert!(r.run(200, 0.002).1 > 0.0, "a whisper goes out");
+        // A sensitivity picked meanwhile waits for voice activity.
+        r.shared.set(AudioProcessing {
+            sensitivity: Sensitivity::Manual(2),
+            ..RAW
+        });
+        assert!(r.run(200, 0.002).1 > 0.0);
+        r.shared.set_talk(TalkGate::Off);
+        assert_eq!(r.run(300, 0.002).1, 0.0);
     }
 
     #[test]

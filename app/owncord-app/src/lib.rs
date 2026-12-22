@@ -12,6 +12,8 @@
 pub mod alerts;
 pub mod app;
 pub mod appearance;
+pub mod call_alerts;
+pub mod call_keys;
 pub mod chat;
 pub mod connect_backend;
 pub mod failure;
@@ -30,6 +32,7 @@ pub mod sounds;
 pub mod text_images;
 pub mod time_format;
 pub mod voice;
+pub mod voice_keys;
 pub mod voice_notices;
 pub mod window_place;
 pub mod zoom;
