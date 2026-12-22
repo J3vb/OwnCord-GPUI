@@ -602,6 +602,66 @@ async fn a_granted_join_whose_successor_is_refused_is_left() {
     }
 }
 
+/// Away and back before the first answer: the first token is the first
+/// join's, and the call is the last one's.
+#[tokio::test(start_paused = true)]
+async fn clicking_away_and_back_before_an_answer_joins_the_last_click() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    server.script(|s| s.hold_voice_joins = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    h.join_voice(sid, ch(11)).unwrap();
+    let last = h.join_voice(sid, ch(10)).unwrap();
+    until("asked", || {
+        server.client_frames_of(A, "voice_join").len() == 3
+    })
+    .await;
+    server.release_voice_joins();
+    until(
+        "held",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.request_id == last),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    assert_eq!(connects(&engine), 1);
+    assert_eq!(notices(&h), []);
+    h.shutdown().await;
+}
+
+/// A double click on a channel: one join, and no refusal for the second.
+#[tokio::test(start_paused = true)]
+async fn a_second_click_before_the_answer_sends_no_second_join() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    server.script(|s| s.hold_voice_joins = true);
+    let first = h.join_voice(sid, ch(10)).unwrap();
+    assert_eq!(h.join_voice(sid, ch(10)).unwrap(), first);
+    until("asked", || {
+        !server.client_frames_of(A, "voice_join").is_empty()
+    })
+    .await;
+    server.release_voice_joins();
+    until(
+        "held",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.request_id == first),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(server.client_frames_of(A, "voice_join").len(), 1);
+    assert_eq!(connects(&engine), 1);
+    assert_eq!(notices(&h), []);
+    h.shutdown().await;
+}
+
 /// A join given up as unanswered is granted after all: the server left the
 /// held call for it, so nothing is held any more.
 #[tokio::test(start_paused = true)]

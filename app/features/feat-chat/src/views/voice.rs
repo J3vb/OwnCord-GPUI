@@ -11,15 +11,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, Hsla,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::CameraState;
 use owncord_ui::kit::{IconName, icon, tooltip};
+pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_call_timer};
+use owncord_viewmodel::{PanelPhase, ViewModels, VoicePanel, format_call_timer};
 
 use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
@@ -38,33 +39,6 @@ pub enum UnbuiltButtons {
 
 /// The current pick for [`UnbuiltButtons`].
 pub const UNBUILT_BUTTONS: UnbuiltButtons = UnbuiltButtons::Disabled;
-
-/// Row 1's text and colour for `phase`.
-pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
-    match phase {
-        PanelPhase::Connecting => (Key::VoiceConnecting, PhaseTone::Neutral),
-        PanelPhase::Securing => (Key::VoiceSecuring, PhaseTone::Pending),
-        PanelPhase::Connected => (Key::VoiceConnected, PhaseTone::Good),
-        PanelPhase::Reconnecting => (Key::VoiceReconnecting, PhaseTone::Pending),
-        PanelPhase::Failed(CallFailure::JoinFailed) => (Key::VoiceJoinFailed, PhaseTone::Bad),
-        PanelPhase::Failed(CallFailure::Lost) => (Key::VoiceLost, PhaseTone::Bad),
-        PanelPhase::Failed(CallFailure::NotSecured) => (Key::VoiceNotSecured, PhaseTone::Bad),
-        PanelPhase::Failed(CallFailure::Disconnected) => (Key::VoiceDisconnected, PhaseTone::Bad),
-    }
-}
-
-/// Row 1's colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhaseTone {
-    /// Joining: the muted text colour.
-    Neutral,
-    /// Securing or reconnecting: amber, as the current client.
-    Pending,
-    /// Connected: green.
-    Good,
-    /// No media: red.
-    Bad,
-}
 
 /// What the panel shows apart from the timer, to redraw only on change.
 type Shown = Option<(VoicePanel, Option<Arc<str>>, CameraState, bool)>;
@@ -369,16 +343,6 @@ pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use
         .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve()))
 }
 
-pub(super) fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
-    let c = Theme::of(cx).colors;
-    match tone {
-        PhaseTone::Neutral => c.text_muted,
-        PhaseTone::Pending => c.text_warning,
-        PhaseTone::Good => c.green,
-        PhaseTone::Bad => c.text_danger,
-    }
-}
-
 /// One of row 3's square buttons.
 fn panel_button(
     id: &'static str,
@@ -587,6 +551,8 @@ impl Render for VoicePanelView {
 
 #[cfg(test)]
 mod tests {
+    use owncord_viewmodel::CallFailure;
+
     use super::*;
 
     #[test]

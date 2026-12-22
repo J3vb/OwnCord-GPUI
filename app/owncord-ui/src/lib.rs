@@ -31,6 +31,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod toast;
+pub mod voice;
 
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::file_icon;

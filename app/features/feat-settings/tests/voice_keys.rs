@@ -227,3 +227,17 @@ fn change_works_from_the_keyboard(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(keys.picking.get());
 }
+
+/// Closing to the tray drops the page without leaving it first.
+#[gpui::test]
+fn closing_the_window_lets_the_keys_go(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    drop(view);
+    let keys = Rc::clone(fake.keys.get().unwrap());
+    open_tab(&mut vcx, &models, SettingsTab::Keybinds);
+    click(&mut vcx, "voice-key-mute-change");
+    assert!(keys.picking.get() && keys.testing.get());
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    assert!(!keys.picking.get() && !keys.testing.get());
+}

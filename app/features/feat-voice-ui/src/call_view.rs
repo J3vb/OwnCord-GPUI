@@ -81,7 +81,15 @@ impl CallView {
     ) -> Self {
         let m = models.read(cx);
         let (grid, voice, navigator) = (m.call_grid.clone(), m.voice.clone(), m.navigator.clone());
+        let focus = cx.focus_handle();
         let subs = vec![
+            cx.on_focus_out(&focus, window, |this, _, window, cx| {
+                this.end_full_screen_without_focus(window, cx);
+            }),
+            // What took the focus while another window was in front.
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.end_full_screen_without_focus(window, cx);
+            }),
             cx.observe_in(&grid, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx);
@@ -104,7 +112,7 @@ impl CallView {
             menu: None,
             full: None,
             idle: None,
-            focus: cx.focus_handle(),
+            focus,
             _subscriptions: subs,
         };
         view.sync(window, cx);
@@ -321,6 +329,17 @@ impl CallView {
         }
     }
 
+    /// A dialog that opened has the focus: it must not sit under the video.
+    fn end_full_screen_without_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.full.is_some()
+            && window.is_window_active()
+            && !self.focus.contains_focused(window, cx)
+        {
+            self.leave_full_screen(window);
+            self.sync(window, cx);
+        }
+    }
+
     /// F: the tile under the pointer, else the one on the stage, else the
     /// only one.
     fn on_full_screen_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,7 +446,8 @@ impl CallView {
             })
     }
 
-    /// The tile over the whole screen, on top of the app.
+    /// The tile over the whole screen, on top of the app. The call card and
+    /// the toasts are deferred too and come after it.
     fn full_layer(
         &self,
         on: VideoSource,
@@ -446,7 +466,6 @@ impl CallView {
                     .child(self.tile(TileKey::Video(on), false, cx)),
             ),
         )
-        .with_priority(2)
     }
 }
 

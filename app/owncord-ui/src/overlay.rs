@@ -6,6 +6,7 @@ use gpui::{
     AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, ParentElement as _, Render, Styled as _, Window, actions, div,
 };
+use gpui_kit::base::FocusTrapElement as _;
 
 use crate::theme::Theme;
 
@@ -135,13 +136,11 @@ impl OverlayHost {
 impl Render for OverlayHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(top) = self.stack.last() else {
-            return div().id("overlay-host");
+            return div().id("overlay-host").into_any_element();
         };
         let scrim = Theme::of(cx).colors.bg_overlay;
         div()
-            .id("overlay-host")
             .key_context(OVERLAY_CONTEXT)
-            .track_focus(&self.focus)
             .absolute()
             .inset_0()
             .size_full()
@@ -161,5 +160,8 @@ impl Render for OverlayHost {
             )
             .child(div().id("overlay-top").occlude().child(top.view.clone()))
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| this.dismiss(window, cx)))
+            // Tab stays in the dialog.
+            .focus_trap("overlay-host", &self.focus)
+            .into_any_element()
     }
 }

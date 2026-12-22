@@ -1,0 +1,137 @@
+//! The user's own mute and deafen, kept across restarts (J3vb/OwnCord
+//! `Client/src/stores/voiceSelfPrefs.ts`). A moderator's is not kept.
+
+use std::sync::Arc;
+
+use gpui::{App, Entity, Subscription};
+use owncord_client::settings::registry;
+use owncord_client::{SettingValue, SettingsStore};
+use owncord_viewmodel::{SelfVoice, ViewModels, VoiceCall, VoiceControl};
+
+/// Puts the saved controls in place, hands them to `send` and saves every
+/// later change. Keep what it returns for the app's life.
+pub fn keep(
+    store: Arc<SettingsStore>,
+    models: &Entity<ViewModels>,
+    send: impl Fn(VoiceControl),
+    cx: &mut App,
+) -> Subscription {
+    let on = |key| store.saved().get(key).and_then(|v| v.as_bool()) == Some(true);
+    let saved = SelfVoice::saved(
+        on(registry::SELF_MUTED),
+        on(registry::SELF_DEAFENED),
+        on(registry::MUTED_BEFORE_DEAFEN),
+    );
+    let voice = models.read(cx).voice.clone();
+    voice.update(cx, |v, _| *v.controls_mut() = saved);
+    send(VoiceControl::Mute(saved.muted()));
+    send(VoiceControl::Deafen(saved.deafened()));
+    cx.observe(&voice, move |voice, cx| save(&store, voice.read(cx)))
+}
+
+fn save(store: &SettingsStore, voice: &VoiceCall) {
+    let controls = voice.controls();
+    let mut changes = vec![
+        (registry::SELF_DEAFENED, controls.deafened()),
+        (
+            registry::MUTED_BEFORE_DEAFEN,
+            controls.muted_before_deafen(),
+        ),
+    ];
+    // Under a moderator's mute the saved one stays as it was.
+    if !voice.moderation().muted {
+        changes.push((registry::SELF_MUTED, controls.muted()));
+    }
+    for (key, on) in changes {
+        // Unchanged values are not written again.
+        if store
+            .saved()
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            != on
+        {
+            store.set(key, SettingValue::Bool(on)).ok();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Instant;
+
+    use gpui::{AppContext as _, TestAppContext};
+    use owncord_viewmodel::TimeZone;
+
+    use super::*;
+
+    fn saved(store: &SettingsStore, key: &str) -> bool {
+        store.saved().get(key).and_then(|v| v.as_bool()) == Some(true)
+    }
+
+    fn start(
+        cx: &mut TestAppContext,
+        store: &Arc<SettingsStore>,
+    ) -> (Entity<ViewModels>, Rc<RefCell<Vec<VoiceControl>>>) {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let out = Rc::clone(&sent);
+        let models = cx.update(|cx| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let store = Arc::clone(store);
+            keep(store, &models, move |c| out.borrow_mut().push(c), cx).detach();
+            models
+        });
+        (models, sent)
+    }
+
+    #[gpui::test]
+    fn a_deafen_is_there_again_after_a_restart(cx: &mut TestAppContext) {
+        let store = Arc::new(SettingsStore::new());
+        let (models, _) = start(cx, &store);
+        cx.update(|cx| {
+            models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
+        });
+        cx.run_until_parked();
+        assert!(saved(&store, registry::SELF_DEAFENED));
+        assert!(saved(&store, registry::SELF_MUTED));
+
+        let (models, sent) = start(cx, &store);
+        cx.update(|cx| {
+            let controls = models.read(cx).voice.read(cx).controls();
+            assert!(controls.muted() && controls.deafened());
+        });
+        assert_eq!(
+            *sent.borrow(),
+            [VoiceControl::Mute(true), VoiceControl::Deafen(true)]
+        );
+        // Undeafening opens the microphone: it was open before.
+        cx.update(|cx| {
+            models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
+        });
+        cx.run_until_parked();
+        assert!(!saved(&store, registry::SELF_DEAFENED));
+        assert!(!saved(&store, registry::SELF_MUTED));
+    }
+
+    #[gpui::test]
+    fn a_mute_from_before_the_deafen_stays(cx: &mut TestAppContext) {
+        let store = Arc::new(SettingsStore::new());
+        let (models, _) = start(cx, &store);
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.toggle_mute(Instant::now(), cx);
+                m.toggle_deafen(Instant::now(), cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let (models, _) = start(cx, &store);
+        cx.update(|cx| {
+            models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
+            let controls = models.read(cx).voice.read(cx).controls();
+            assert!(controls.muted() && !controls.deafened());
+        });
+    }
+}

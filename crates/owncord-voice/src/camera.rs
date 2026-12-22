@@ -6,7 +6,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,8 @@ const SMALLEST_SIDE: u32 = 2;
 /// The cameras of this computer. The calls may block, so each open camera
 /// lives on a thread of its own.
 pub trait Cameras: Send + Sync + 'static {
-    /// The cameras connected now; the last known ones while the system is
-    /// asked.
+    /// The cameras connected now; the last known ones when the system does
+    /// not answer in time. Off the UI thread.
     fn list(&self) -> Vec<DeviceInfo>;
     /// Opens one.
     ///
@@ -61,10 +61,13 @@ pub trait CameraReader {
     ) -> Result<bool, CameraError>;
 }
 
+/// How long the system is waited for.
+const LIST_WAIT: Duration = Duration::from_secs(3);
+
 /// The cameras the operating system knows.
 #[derive(Default)]
 pub struct SystemCameras {
-    known: Arc<Mutex<Vec<DeviceInfo>>>,
+    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
     asking: Arc<AtomicBool>,
 }
 
@@ -81,16 +84,25 @@ impl Cameras for SystemCameras {
             let asked = std::thread::Builder::new()
                 .name("oc-cameras".into())
                 .spawn(move || {
-                    if let Ok(found) = owncord_platform::camera::cameras() {
-                        *lock(&known) = infos(found);
+                    let found = owncord_platform::camera::cameras();
+                    let mut held = lock(&known.0);
+                    if let Ok(found) = found {
+                        *held = infos(found);
                     }
                     asking.store(false, Ordering::Release);
+                    known.1.notify_all();
                 });
             if asked.is_err() {
                 self.asking.store(false, Ordering::Release);
             }
         }
-        lock(&self.known).clone()
+        let waited = self
+            .known
+            .1
+            .wait_timeout_while(lock(&self.known.0), LIST_WAIT, |_| {
+                self.asking.load(Ordering::Acquire)
+            });
+        waited.unwrap_or_else(PoisonError::into_inner).0.clone()
     }
 
     fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
