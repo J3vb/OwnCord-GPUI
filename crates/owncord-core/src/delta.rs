@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use owncord_proto::payloads::VoiceStateRow;
-use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
+use owncord_proto::{ChannelId, ClientMessageId, MessageId, SessionId, UserId};
 
 use crate::rows::{
     CategoryRow, ChannelRow, DmRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
@@ -130,6 +130,20 @@ pub enum DeltaKind {
         /// Newer than the last row: anything but `End` means the window is
         /// detached from the live tail and live messages are not added.
         newer: HistoryEdge,
+    },
+    /// The answer to a jump to a message (`ClientHandle::jump_to_message`):
+    /// after the window's rows (a snapshot of the history around the
+    /// message, or the rows it already held), the view scrolls to the
+    /// message and marks it. `found` is false when the message is gone or
+    /// could not be read; the window then shows what it holds. Last write
+    /// wins per window; a later snapshot of the window does not drop it.
+    JumpTarget {
+        /// The window.
+        window: WindowKey,
+        /// The message jumped to.
+        message: MessageId,
+        /// Whether the window holds it.
+        found: bool,
     },
     /// The channel tree changed; carries the whole sorted tree. Unchanged
     /// rows keep their `Arc` across `ready` diffs.
@@ -269,7 +283,8 @@ impl DeltaKind {
             | Self::MessageRemoved { window, .. }
             | Self::EchoReconciled { window, .. }
             | Self::WindowSnapshot { window, .. }
-            | Self::WindowFreshness { window, .. } => Some(*window),
+            | Self::WindowFreshness { window, .. }
+            | Self::JumpTarget { window, .. } => Some(*window),
             _ => None,
         }
     }

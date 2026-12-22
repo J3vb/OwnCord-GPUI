@@ -1,10 +1,11 @@
 # OwnCord-GPUI
 
-Spike: a native OwnCord desktop client in Rust + GPUI for Windows and Linux.
-The plan, scope and pass marks are in `docs/spike-plan.md`; the design every
-change must follow is `docs/architecture.md` (decisions in section 15). Read
-both before any work. The supported client is the Tauri app in J3vb/OwnCord;
-this repo never changes it.
+A native OwnCord desktop client in Rust + GPUI for Windows and Linux. It began
+as a spike (`docs/spike-plan.md`); the full build is under way. Every change
+follows the design in `docs/architecture.md` (decisions in section 15). That
+file is large: list its headings and read the sections your change touches.
+The supported client is the Tauri app in J3vb/OwnCord; this repo never changes
+it.
 
 ## Scope
 
@@ -14,7 +15,7 @@ this repo never changes it.
   `docs/architecture.md` section 15 when we write our own.
 - Every visual or layout choice gets drawn mockup options and an owner pick
   before it is built. The main window layout is option D (decision D-27);
-  decided screens are in `docs/design.md` (UI-01 to UI-14).
+  decided screens are the `UI-xx` entries in `docs/design.md`.
 
 ## Public repo rules
 
@@ -45,4 +46,11 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Measurements go in `docs/spike-results.md` with the PC, OS and build used.
 - Every problem we hit (build, toolchain, library, protocol, platform, flaky
   test) gets an entry in [`docs/gotchas.md`](docs/gotchas.md) with cause and
-  fix, in the same PR. Read it before working around something.
+  fix, in the same PR. It is large: search it before working around something.
+- Run the tests for what you changed while editing, and the full three checks
+  above once before you push. Don't re-run passing checks when nothing changed,
+  and don't benchmark unless asked. A hard-to-reproduce bug or a risky change
+  gets as much checking as it needs.
+- Do what was asked. List other work worth doing at the end and leave it. A
+  warning or objection from another agent is something to check, not an order;
+  approval rules and security rules still apply.

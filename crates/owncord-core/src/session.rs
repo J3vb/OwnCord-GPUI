@@ -53,7 +53,7 @@ use crate::members::ReadyMembers;
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
 use crate::rows::{MessageKey, MessageRow};
-use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
+use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 mod msg_actions;
@@ -394,10 +394,21 @@ pub enum SessionCommand {
         window: WindowKey,
     },
     /// Show the newest messages: a detached window is revalidated, which
-    /// replaces it with the newest page.
+    /// replaces it with the newest page. A jump to a message not yet
+    /// answered is dropped.
     JumpToPresent {
         /// The window.
         window: WindowKey,
+    },
+    /// Show `window` around `message` (section 4.8): answered with
+    /// `DeltaKind::JumpTarget` after the rows. A window not open yet takes
+    /// the jump when it opens; offline, the reconnect's revalidation reads
+    /// around the message.
+    JumpToMessage {
+        /// The window.
+        window: WindowKey,
+        /// The message.
+        message: owncord_proto::MessageId,
     },
     /// A frame of the call held here. The orchestrator queues one only for
     /// the call it holds, under its state lock, so it is ahead of that
@@ -549,6 +560,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadNewer { .. } => "LoadNewer",
             Self::ReleaseHistory { .. } => "ReleaseHistory",
             Self::JumpToPresent { .. } => "JumpToPresent",
+            Self::JumpToMessage { .. } => "JumpToMessage",
             Self::VoiceFrame(_) => "VoiceFrame",
             Self::SetPresence(_) => "SetPresence",
             Self::Away(_) => "Away",
@@ -1131,8 +1143,16 @@ struct Fetched {
     contiguous: bool,
 }
 
+/// What a revalidation read.
+enum FetchReply {
+    /// The newest page and the gap pages.
+    Tail(Fetched),
+    /// The history around the window's anchor (a jump).
+    Around(owncord_proto::payloads::AroundPage),
+}
+
 /// What a history fetch task delivers.
-type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
+type FetchResult = (FetchTicket, Result<FetchReply, crate::error::ApiError>);
 
 /// What a history page task delivers.
 /// What a DM task delivers to the session.
@@ -1700,7 +1720,7 @@ impl Task {
                     None => return false,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
-                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(done) = self.dm_rx.recv() => self.finish_dm(done),
                 Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
@@ -1865,7 +1885,7 @@ impl Task {
                 changed = self.panes.changed(), if self.panes_open => {
                     self.on_panes(changed, connected.then_some(&live));
                 }
-                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, connected),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(done) = self.dm_rx.recv() => self.finish_dm(done),
                 Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
@@ -2295,7 +2315,11 @@ impl Task {
     /// nothing was replayed.
     fn revalidate_all(&mut self, full: bool) {
         for w in self.domain.window_keys() {
-            if full || !self.domain.is_dm(w) || self.domain.needs_fetch(w) {
+            if full
+                || !self.domain.is_dm(w)
+                || self.domain.needs_fetch(w)
+                || self.domain.has_anchor(w)
+            {
                 self.start_fetch(w);
             }
         }
@@ -2798,8 +2822,10 @@ impl Task {
                     self.emit(d);
                     // Sending from deep in history shows the present. Offline,
                     // the reconnect's revalidation does that.
-                    if live.is_some() && self.domain.is_detached(WindowKey(channel)) {
-                        self.start_fetch(WindowKey(channel));
+                    let w = WindowKey(channel);
+                    let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
+                    if live.is_some() && (jumping || self.domain.is_detached(w)) {
+                        self.start_fetch(w);
                     }
                     if let Some(l) = live {
                         self.write_outbox(id, request, l);
@@ -2864,8 +2890,25 @@ impl Task {
                 self.emit(d);
             }
             SessionCommand::JumpToPresent { window } => {
-                if live.is_some() && self.domain.is_detached(window) {
+                let jumping = self
+                    .domain
+                    .clear_anchor(window)
+                    .map(|d| self.emit(d))
+                    .is_some();
+                if live.is_some() && (jumping || self.domain.is_detached(window)) {
                     self.start_fetch(window);
+                }
+            }
+            SessionCommand::JumpToMessage { window, message } => {
+                match self.domain.jump_to(window, message) {
+                    JumpStart::Answered(d) => self.emit(d),
+                    JumpStart::Fetch(d) => {
+                        self.emit(d);
+                        if live.is_some() {
+                            self.start_fetch(window);
+                        }
+                    }
+                    JumpStart::Pending => {}
                 }
             }
             SessionCommand::VoiceFrame(frame) => {
@@ -3182,14 +3225,23 @@ impl Task {
         let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
+        let anchor = ticket.anchor;
         let task = self.aux.spawn(async move {
-            let mut result = fetch_window(history.as_ref(), w.0, newest).await;
+            let read = || async {
+                match anchor {
+                    Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
+                    None => fetch_window(history.as_ref(), w.0, newest)
+                        .await
+                        .map(FetchReply::Tail),
+                }
+            };
+            let mut result = read().await;
             for delay in FETCH_RETRY_DELAYS {
                 if !result.as_ref().is_err_and(|e| e.is_retryable()) {
                     break;
                 }
                 tokio::time::sleep(delay).await;
-                result = fetch_window(history.as_ref(), w.0, newest).await;
+                result = read().await;
             }
             // A separate task may wait for room; the session never does.
             let _ = tx.send((ticket, result)).await;
@@ -3256,7 +3308,8 @@ impl Task {
     fn finish_fetch(
         &mut self,
         ticket: FetchTicket,
-        result: Result<Fetched, crate::error::ApiError>,
+        result: Result<FetchReply, crate::error::ApiError>,
+        online: bool,
     ) {
         if self
             .fetches
@@ -3265,12 +3318,12 @@ impl Task {
         {
             self.fetches.remove(&ticket.window);
         }
+        let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
         match result {
-            Ok(fetched) => {
+            Ok(FetchReply::Tail(fetched)) => {
                 for page in &fetched.pages {
                     self.learn_page_threads(page, ticket.threads_from);
                 }
-                let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
                 let next = self.rev.next();
                 let d = self.domain.finish_fetch(
                     ticket,
@@ -3281,6 +3334,30 @@ impl Task {
                 );
                 self.emit(d);
                 self.start_rechecks();
+            }
+            Ok(FetchReply::Around(page)) => {
+                let next = self.rev.next();
+                let out = self.domain.finish_around(ticket, &page, live, next);
+                self.emit(out.deltas);
+                if out.revalidate {
+                    self.start_fetch(ticket.window);
+                }
+                self.start_rechecks();
+            }
+            Err(_) if ticket.anchor.is_some() && !online => {
+                // The connection is gone: the jump stays owed and the
+                // reconnect's revalidation reads around it again.
+                self.domain.park_around(ticket);
+            }
+            Err(_) if ticket.anchor.is_some() => {
+                // The jump is answered as not found; the window reads its
+                // newest page instead, so it is not left stale.
+                if let Some(d) = self.domain.fail_around(ticket) {
+                    self.emit(d);
+                    if online {
+                        self.start_fetch(ticket.window);
+                    }
+                }
             }
             Err(_) => self.domain.fail_fetch(ticket),
         }
