@@ -90,6 +90,8 @@ pub struct ServerShell {
     pub(crate) search_mode: super::search_panel::SearchMode,
     /// The message search results, in the right panel while open (UI-32).
     pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
+    /// The filter list under the field in message-search mode.
+    pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     pub(crate) names: Names,
@@ -209,6 +211,7 @@ impl ServerShell {
                 },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
+                    this.refresh_search_suggest(window, cx);
                     cx.notify();
                 }
             }),
@@ -239,6 +242,14 @@ impl ServerShell {
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             if k.modifiers.modified() {
+                return;
+            }
+            // The filter list under the search field takes its keys first.
+            let took = me
+                .update(cx, |s, cx| s.search_suggest_key(&k.key, window, cx))
+                .unwrap_or(false);
+            if took {
+                cx.stop_propagation();
                 return;
             }
             match k.key.as_str() {
@@ -380,6 +391,7 @@ impl ServerShell {
             names,
             search_mode: SearchMode::Jump,
             search_panel: None,
+            search_suggest: None,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
