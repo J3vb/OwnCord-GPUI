@@ -174,3 +174,34 @@ fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
     });
     assert_eq!(sent.actions.borrow().len(), 1);
 }
+
+/// The question before an age-restricted channel comes before a forum's
+/// posts too, and the line that takes the answer back stands above them.
+#[gpui::test]
+fn the_age_question_comes_before_the_posts(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    draw_posts(&shell, &mut vcx);
+    for (rev, agreed) in [(2, false), (3, true), (4, false)] {
+        let DeltaKind::ChannelTreeChanged { channels } = with_forum() else {
+            unreachable!()
+        };
+        let channels = (channels.iter())
+            .map(|c| {
+                let mut c = (**c).clone();
+                (c.nsfw, c.nsfw_acknowledged) = (c.id == ch(IDEAS), agreed);
+                Arc::new(c)
+            })
+            .collect();
+        apply(
+            &models,
+            &mut vcx,
+            rev,
+            DeltaKind::ChannelTreeChanged { channels },
+        );
+        select(&shell, &mut vcx, IDEAS);
+        let mut shown = |name| vcx.debug_bounds(name).is_some();
+        assert_eq!(shown("age-gate"), !agreed);
+        assert_eq!((shown("the-posts"), shown("age-bar")), (agreed, agreed));
+        assert!(!shown("composer"));
+    }
+}

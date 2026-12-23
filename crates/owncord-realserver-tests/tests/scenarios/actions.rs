@@ -19,13 +19,13 @@ use tokio::sync::oneshot;
 
 use crate::harness::{Device, Seeded, Server, password_sign_in, post, until};
 
-struct World {
-    server: Server,
-    seeded: Seeded,
+pub(super) struct World {
+    pub(super) server: Server,
+    pub(super) seeded: Seeded,
 }
 
 impl World {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         Self::on(Server::start().await).await
     }
 
@@ -34,7 +34,7 @@ impl World {
         Self { server, seeded }
     }
 
-    async fn device(&self, name: &'static str) -> (Device, UserId) {
+    pub(super) async fn device(&self, name: &'static str) -> (Device, UserId) {
         let t = self.server.transport(self.server.port).await;
         let token = password_sign_in(&t, name).await;
         let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
@@ -73,7 +73,7 @@ async fn understood(rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client:
     );
 }
 
-async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
+pub(super) async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
     until(&format!("{}: {what}", device.name), || {
         device.pump();
         f(device)
@@ -687,12 +687,13 @@ fn every_action_has_a_scenario() {
     };
     let scenarios = concat!(
         include_str!("actions.rs"),
+        include_str!("channels.rs"),
         include_str!("../realserver.rs"),
         include_str!("../harness/mod.rs"),
     );
 
     let mut missing = BTreeSet::new();
-    for file in ["dms", "profile", "messages", "voice"] {
+    for file in ["channels", "dms", "profile", "messages", "voice"] {
         let source = read(&format!("owncord-client/src/client/{file}.rs"));
         for line in source.lines() {
             let Some(rest) = line
