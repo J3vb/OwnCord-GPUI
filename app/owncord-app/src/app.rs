@@ -164,19 +164,23 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         });
         let health = crate::health::start(Arc::clone(&history), logs.errors.clone(), cx);
         Tokio::init(cx, slot);
-        feat_chat::init_pictures(handle.media_fetch(), cx);
-        feat_chat::init_downloads(handle.file_saver(), cx);
-        feat_chat::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
+        owncord_services::init_pictures(handle.media_fetch(), cx);
+        owncord_services::init_downloads(handle.file_saver(), cx);
+        owncord_services::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
-        feat_chat::init_external_content(consent, cx);
-        feat_chat::init_clips(
+        owncord_services::init_external_content(consent, cx);
+        owncord_services::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),
             cx,
         );
+        #[cfg(windows)]
+        if let Some((paths, _)) = persistence.disk() {
+            crate::youtube::start(paths.cache_dir().join("player"), cx);
+        }
         let models = build_models(&handle, cx);
-        feat_chat::follow_reconnects(&models, cx);
+        owncord_services::follow_reconnects(&models, cx);
         let times = models.read(cx).times.clone();
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
@@ -319,8 +323,8 @@ fn follow_event_switch(store: &SettingsStore, events: Arc<EventLog>, cx: &mut Ap
 fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
     let ack = client.clone();
     let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
-    let pictures = feat_chat::Pictures::session_ender(cx);
-    let clips = feat_chat::Clips::session_ender(cx);
+    let pictures = owncord_services::Pictures::session_ender(cx);
+    let clips = owncord_services::Clips::session_ender(cx);
     cx.new(|cx| {
         ViewModels::new(
             cx,

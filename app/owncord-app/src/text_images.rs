@@ -26,14 +26,14 @@ pub fn follow(store: Arc<SettingsStore>, models: WeakEntity<ViewModels>, cx: &mu
 }
 
 fn apply(store: &SettingsStore, cx: &mut App) {
-    feat_chat::set_shown_embeds(kinds(store), cx);
+    owncord_services::set_shown_embeds(kinds(store), cx);
     let on = store.group(SettingGroup::TextImages);
     feat_chat::set_animate_gifs(on.bool(registry::ANIMATE_GIFS), cx);
 }
 
 /// Forgets what the user let load from other sites, on every server.
 pub fn reset_external_content(models: &WeakEntity<ViewModels>, cx: &mut App) {
-    feat_chat::ExternalContent::reset_all(cx);
+    owncord_services::ExternalContent::reset_all(cx);
     redraw(models, cx);
 }
 
@@ -69,9 +69,9 @@ mod tests {
             .set(registry::EMBEDS, SettingValue::Bool(false))
             .unwrap();
         cx.update(|cx| {
-            feat_chat::init_external_content(Consent::over(Arc::clone(&profiles)), cx);
+            owncord_services::init_external_content(Consent::over(Arc::clone(&profiles)), cx);
             follow(Arc::clone(&store), WeakEntity::new_invalid(), cx);
-            assert!(!feat_chat::shown_embeds(cx).videos);
+            assert!(!owncord_services::shown_embeds(cx).videos);
         });
         assert_eq!(profiles.external_content("s"), auto, "nothing changed yet");
 
@@ -79,14 +79,14 @@ mod tests {
             .set(registry::EMBEDS, SettingValue::Bool(true))
             .unwrap();
         cx.run_until_parked();
-        assert!(cx.update(|cx| feat_chat::shown_embeds(cx).videos));
+        assert!(cx.update(|cx| owncord_services::shown_embeds(cx).videos));
         assert_eq!(profiles.external_content("s"), auto, "turning on keeps it");
 
         store
             .set(registry::INLINE_MEDIA, SettingValue::Bool(false))
             .unwrap();
         cx.run_until_parked();
-        assert!(!cx.update(|cx| feat_chat::shown_embeds(cx).images));
+        assert!(!cx.update(|cx| owncord_services::shown_embeds(cx).images));
         assert_eq!(profiles.external_content("s"), None);
     }
 }

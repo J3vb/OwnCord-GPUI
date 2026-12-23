@@ -362,12 +362,12 @@ impl Server {
         (owner, setup["invite_code"].as_str().unwrap().to_owned())
     }
 
-    /// Seeds the server: the owner, then `alice` and `bob` with the invite,
-    /// and `carol` with TOTP enrolled.
+    /// Seeds the server: the owner, then `alice`, `bob` and `dave` with the
+    /// invite, and `carol` with TOTP enrolled.
     pub async fn seed(&self) -> Seeded {
         let t = self.transport(self.port).await;
         let (owner, invite) = self.set_up_owner(&t).await;
-        for name in ["alice", "bob", "carol"] {
+        for name in ["alice", "bob", "carol", "dave"] {
             post(
                 &t,
                 "/api/v1/auth/register",

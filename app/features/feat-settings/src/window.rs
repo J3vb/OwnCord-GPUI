@@ -1375,10 +1375,10 @@ impl SettingsWindow {
                     section(
                         Key::SettingsDevices,
                         [
-                            row(Key::SettingsInputDevice, None, input, cx),
-                            row(Key::SettingsInputVolume, None, input_volume, cx),
-                            row(Key::SettingsOutputDevice, None, output, cx),
-                            row(Key::SettingsOutputVolume, None, output_volume, cx),
+                            pages::INPUT_DEVICE.row(input, cx),
+                            pages::INPUT_VOLUME.row(input_volume, cx),
+                            pages::OUTPUT_DEVICE.row(output, cx),
+                            pages::OUTPUT_VOLUME.row(output_volume, cx),
                         ],
                         cx,
                     )

@@ -1,5 +1,5 @@
-//! The thread panel (UI-31): a thread opens in the right panel while the
-//! channel stays readable. A header with the thread's name, Follow and
+//! The thread panel (UI-31): a thread opens in a column of its own between
+//! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: "<name> · N replies · last 5m ago".
@@ -55,7 +55,7 @@ struct OpenThread {
 
 type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
 
-/// The right panel's thread view.
+/// The view of the thread beside the chat.
 pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
@@ -404,26 +404,26 @@ impl ThreadPanel {
         });
         let redraw = list.downgrade();
         let mut media = Vec::new();
-        if let Some(tick) = crate::Pictures::tick(cx) {
+        if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(jobs) = crate::Downloads::jobs(cx) {
+        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&jobs, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = crate::Clips::player(cx) {
+        if let Some(player) = owncord_services::Clips::player(cx) {
             media.push(cx.observe(&player, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
         // A new list opens at the live edge.
         self.set_at_bottom(true, cx);
-        media.extend(crate::uploads::follow_rows(&list, cx));
+        media.extend(owncord_services::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -686,7 +686,7 @@ impl ThreadPanel {
 }
 
 /// The reply count: "1 reply", "12 replies".
-fn replies(n: u32) -> SharedString {
+pub(super) fn replies(n: u32) -> SharedString {
     if n == 1 {
         Text::new(Key::ThreadReplyOne).resolve()
     } else {
@@ -1040,19 +1040,30 @@ pub(crate) fn thread_chip(
             .hover(move |s| s.bg(c.modifier_hover))
             .child(
                 icon(IconName::MessageSquare)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_link),
             )
             .child(
                 div()
+                    // The name keeps its room; the counts give way first.
+                    .flex_none()
+                    .max_w(gpui::relative(0.65))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
                     .child(UserText::new(thread.name.to_string()).0),
             )
-            .child(div().text_color(c.text_muted).child(detail))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c.text_muted)
+                    .child(detail),
+            )
             .child(
                 icon(IconName::ChevronRight)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_muted),
             )

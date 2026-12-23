@@ -17,8 +17,9 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, context_menu, tooltip};
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
-use owncord_viewmodel::ConnectionBadge;
+use owncord_viewmodel::{ConnectionBadge, Popout};
 
+use super::dm_bar::probe;
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
 use super::status_menu::{status_menu, status_name};
@@ -412,22 +413,7 @@ pub fn top_bar(
                         .child(Text::new(badge_text(badge)).resolve()),
                 )
                 .when(shell.open.is_some() && !ended, |d| {
-                    let me = me.clone();
-                    d.child(
-                        div()
-                            .debug_selector(|| "toggle-pins".into())
-                            .top_bar_control()
-                            .child(
-                                Button::icon(
-                                    "toggle-pins",
-                                    IconName::Pin,
-                                    Text::new(Key::PinsToggle),
-                                )
-                                .on_click(move |_, cx| {
-                                    me.update(cx, |s, cx| s.toggle_pins(cx)).ok();
-                                }),
-                            ),
-                    )
+                    d.child(popout_buttons(shell, cx))
                 })
                 .when(!ended, |d| {
                     d.child(
@@ -454,6 +440,46 @@ pub fn top_bar(
         .flex_none()
         .debug_selector(|| "top-bar".into())
         .child(bar)
+}
+
+/// The buttons that open the channel's pop-outs (UI-80). The Threads button
+/// is there only where the channel has threads.
+fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoElement + use<> {
+    let nav = shell.models.read(cx).navigator.read(cx);
+    let button = |popout: Popout, id: &'static str, icon: IconName, label: Key| {
+        let me = cx.entity().downgrade();
+        div()
+            .debug_selector(move || id.into())
+            .top_bar_control()
+            .child(
+                Button::icon(id, icon, Text::new(label))
+                    .selected(nav.popout_channel(popout).is_some())
+                    .on_click(move |window, cx| {
+                        me.update(cx, |s, cx| s.toggle_popout(popout, window, cx))
+                            .ok();
+                    }),
+            )
+    };
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(Theme::of(cx).space.s3)
+        .child(probe(Rc::clone(&shell.popout_buttons)))
+        .when(shell.offers_threads(cx), |d| {
+            d.child(button(
+                Popout::Threads,
+                "toggle-threads",
+                IconName::MessageSquare,
+                Key::ThreadsTitle,
+            ))
+        })
+        .child(button(
+            Popout::Pins,
+            "toggle-pins",
+            IconName::Pin,
+            Key::PinsToggle,
+        ))
 }
 
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the

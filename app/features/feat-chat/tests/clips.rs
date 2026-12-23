@@ -15,13 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use feat_chat::Clips;
-use feat_chat::clips::{ClipView, IDLE_CLOSE};
 use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::clips::{AudioOut, AudioStream, ClipFetch, Fill};
 use owncord_client::images::{BoxFuture, MediaReply, TransportError};
 use owncord_client::types::{Attachment, SessionId};
+use owncord_services::Clips;
+use owncord_services::clips::{ClipView, IDLE_CLOSE};
 
 /// A WAV of `frames` silent 8 kHz mono frames.
 fn wav(frames: u32) -> Vec<u8> {
@@ -167,7 +167,7 @@ fn start(cx: &mut TestAppContext) -> (Arc<Files>, Arc<Out>) {
     );
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_clips(fetch, sink, cx);
+        owncord_services::init_clips(fetch, sink, cx);
     });
     (files, out)
 }

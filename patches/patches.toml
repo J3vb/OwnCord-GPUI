@@ -9,7 +9,7 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. NativeView::from_web_view shows a web view on Windows"
 
 [[crate]]
 name = "gpui_platform_linux"
@@ -30,4 +30,11 @@ name = "gpui_renderer_d3d11"
 version = "0.3.0"
 sha256 = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
 licence = "Apache-2.0"
-reason = "Graphics card: prefer_adapter picks the card the windows are drawn with"
+reason = "Graphics card: prefer_adapter picks the card the windows are drawn with. Native views show through the content"
+
+[[crate]]
+name = "gpui_platform_windows"
+version = "0.3.0"
+sha256 = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
+licence = "Apache-2.0"
+reason = "Native views: a WebView2 composition controller shows beneath the window's content"

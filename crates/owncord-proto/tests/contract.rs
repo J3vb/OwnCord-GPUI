@@ -18,18 +18,19 @@ use owncord_proto::payloads::{
     ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
     ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen, DmRequest, EmojiUpdate,
-    ErrorFrame, GameActivityPolicy, JoinAlarm, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
-    MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction, ModQueue, NotificationDefault,
-    NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Pong,
-    Presence, PresenceBatch, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate,
-    ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
-    SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted,
-    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UploadPolicyUpdate, UserUpdate,
-    VideoBitrateCap, VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute,
-    VoiceRoomWarning, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat,
-    VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    ErrorFrame, GameActivityPolicy, JoinAlarm, MarkRead, MarkUnread, MemberBan, MemberJoin,
+    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction,
+    ModQueue, NotificationDefault, NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk,
+    PollUpdate, PollVoteOk, Pong, Presence, PresenceBatch, PresenceUpdate, ReactionAdd,
+    ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload,
+    ServerRestart, ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
+    ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate,
+    ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate, UserUpdate, VideoBitrateCap,
+    VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
+    VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -588,13 +589,145 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &watch).to_json().unwrap()
         }
+        "mark_read" => {
+            let read = MarkRead {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                message_id: p
+                    .get("message_id")
+                    .and_then(Value::as_i64)
+                    .and_then(MessageId::new),
+            };
+            ClientFrame::new(id, &read).to_json().unwrap()
+        }
+        "mark_unread" => {
+            let unread = MarkUnread {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &unread).to_json().unwrap()
+        }
+        "typing_start" => {
+            let typing = TypingStart {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &typing).to_json().unwrap()
+        }
+        "presence_update" => {
+            let presence = PresenceUpdate {
+                status: serde_json::from_value(p["status"].clone()).unwrap(),
+                custom_status: p
+                    .get("custom_status")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            };
+            ClientFrame::new(id, &presence).to_json().unwrap()
+        }
+        "voice_e2ee_announce" => {
+            let announce = VoiceE2eeAnnounceOut {
+                public_key: p["public_key"].as_str().unwrap().to_string(),
+                signature: p["signature"].as_str().unwrap().to_string(),
+                identity_public_key: String::new(),
+                video_decode: Vec::new(),
+                key_slots: true,
+                bound_offers: true,
+            };
+            ClientFrame::new(id, &announce).to_json().unwrap()
+        }
         _ => return None,
     })
 }
 
+/// Keys this client sends on top of the recorded frame, on purpose.
+const ADDED_KEYS: &[(&str, &[&str])] = &[(
+    "voice_e2ee_announce",
+    &[
+        "identity_public_key",
+        "video_decode",
+        "key_slots",
+        "bound_offers",
+    ],
+)];
+
+/// Types this client sends for which the server records no frame at the
+/// pinned commit.
+const NO_FIXTURE: &[&str] = &[
+    "channel_focus",
+    "sidebar_pin",
+    "thread_create",
+    "thread_delete",
+    "thread_focus",
+    "thread_follow",
+    "thread_update",
+    "voice_status_set",
+];
+
+/// Types this client does not send yet.
+const NOT_SENT: &[&str] = &[
+    "activity_update",
+    "chat_command",
+    "chat_forward",
+    "forum_post_create",
+    "listening_update",
+    "poll_create",
+    "poll_end",
+    "poll_vote",
+    "voice_screenshare",
+];
+
+/// Every `ClientMsgType` this crate has a payload for, read from the source.
+fn types_with_a_payload() -> BTreeSet<&'static str> {
+    let dir = PathBuf::from(DIR).join("src").join("payloads");
+    let source: String = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    ClientMsgType::ALL
+        .iter()
+        .filter(|t| {
+            let variant: String = t
+                .as_str()
+                .split('_')
+                .map(|w| w[..1].to_uppercase() + &w[1..])
+                .collect();
+            source.contains(&format!("ClientMsgType = ClientMsgType::{variant};"))
+        })
+        .map(|t| t.as_str())
+        .collect()
+}
+
+#[test]
+fn every_type_we_send_is_compared_or_listed() {
+    let compared: BTreeSet<String> = fixtures()
+        .iter()
+        .filter(|f| f.dir == "c2s")
+        .filter_map(|f| {
+            let kind = f.frame["type"].as_str().unwrap();
+            ours(kind, &f.frame).map(|_| kind.to_string())
+        })
+        .collect();
+    let with_payload = types_with_a_payload();
+    for t in ClientMsgType::ALL {
+        let kind = t.as_str();
+        let listed = [
+            compared.contains(kind),
+            NO_FIXTURE.contains(&kind),
+            NOT_SENT.contains(&kind),
+        ];
+        assert_eq!(
+            listed.iter().filter(|l| **l).count(),
+            1,
+            "{kind}: compare it with a fixture in `ours`, or list it once"
+        );
+        assert_eq!(
+            with_payload.contains(kind),
+            !NOT_SENT.contains(&kind),
+            "{kind}: NOT_SENT and the payload types disagree"
+        );
+    }
+}
+
 #[test]
 fn c2s_frames_we_build_match_fixture_key_sets() {
-    let mut seen = BTreeSet::new();
     for f in fixtures().iter().filter(|f| f.dir == "c2s") {
         let kind = f.frame["type"].as_str().unwrap();
         let Some(text) = ours(kind, &f.frame) else {
@@ -607,39 +740,21 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
             "{}: {kind} envelope keys",
             f.journey
         );
+        let mut payload = shape(&built["payload"]);
+        for (_, added) in ADDED_KEYS.iter().filter(|(k, _)| *k == kind) {
+            for key in *added {
+                assert!(
+                    payload.remove(*key).is_some(),
+                    "{kind}: {key} is listed as added but not sent"
+                );
+            }
+        }
         assert_eq!(
-            shape(&built["payload"]),
+            payload,
             shape(&f.frame["payload"]),
             "{}: {kind} payload keys and types",
             f.journey
         );
-        seen.insert(kind.to_string());
-    }
-    for kind in [
-        "auth",
-        "chat_send",
-        "chat_edit",
-        "chat_delete",
-        "reaction_add",
-        "reaction_remove",
-        "ping",
-        "voice_join",
-        "voice_token_refresh",
-        "voice_leave",
-        "voice_e2ee_offer",
-        "voice_mute",
-        "voice_deafen",
-        "voice_camera",
-        "voice_speak",
-        "voice_watch",
-        "call_ring",
-        "call_decline",
-        "voice_mod_mute",
-        "voice_mod_deafen",
-        "voice_mod_move",
-        "voice_mod_kick",
-    ] {
-        assert!(seen.contains(kind), "no fixture exercised {kind}");
     }
 }
 
@@ -1136,6 +1251,161 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("reconnect_spread_ms", false),
         ],
     ),
+    (
+        "call_declined",
+        "",
+        &[("channel_id", true), ("from_user", true)],
+    ),
+    (
+        "call_incoming",
+        "",
+        &[
+            ("channel_id", true),
+            ("from_user", true),
+            ("username", false),
+        ],
+    ),
+    (
+        "channel_create",
+        "",
+        &[
+            ("id", true),
+            ("name", true),
+            ("position", true),
+            ("type", true),
+            ("afk", false),
+            ("can_attach", false),
+            ("can_bypass_slow_mode", false),
+            ("can_delete_others", false),
+            ("can_moderate_voice", false),
+            ("can_move_voice", false),
+            ("can_pin", false),
+            ("can_react", false),
+            ("can_send", false),
+            ("category", false),
+            ("category_id", false),
+            ("category_position", false),
+            ("nsfw", false),
+            ("private", false),
+            ("slow_mode", false),
+            ("topic", false),
+            ("voice_max_users", false),
+        ],
+    ),
+    ("channel_delete", "", &[("id", true)]),
+    (
+        "channel_update",
+        "",
+        &[
+            ("id", true),
+            ("name", true),
+            ("position", true),
+            ("type", true),
+            ("afk", false),
+            ("category", false),
+            ("category_id", false),
+            ("category_position", false),
+            ("nsfw", false),
+            ("private", false),
+            ("slow_mode", false),
+            ("topic", false),
+            ("voice_max_users", false),
+        ],
+    ),
+    (
+        "chat_deleted",
+        "",
+        &[("channel_id", true), ("message_id", true)],
+    ),
+    (
+        "chat_edited",
+        "",
+        &[
+            ("channel_id", true),
+            ("content", true),
+            ("message_id", true),
+            ("edited_at", false),
+            ("mention_roles", false),
+            ("mentions", false),
+            ("mentions_everyone", false),
+            ("mentions_here", false),
+        ],
+    ),
+    (
+        "voice_channel_session",
+        "",
+        &[
+            ("channel_id", true),
+            ("rev", false),
+            ("started_at_ms", false),
+            ("status", false),
+            ("status_by", false),
+        ],
+    ),
+    (
+        "voice_config",
+        "",
+        &[("bitrate", true), ("channel_id", true), ("quality", false)],
+    ),
+    (
+        "voice_disconnected",
+        "",
+        &[("channel_id", false), ("reason", false)],
+    ),
+    (
+        "voice_e2ee_announce",
+        "",
+        &[("public_key", true), ("signature", true), ("user_id", true)],
+    ),
+    (
+        "voice_e2ee_offer",
+        "",
+        &[
+            ("encrypted_key", true),
+            ("from_user_id", true),
+            ("iv", true),
+        ],
+    ),
+    (
+        "voice_leave",
+        "",
+        &[("channel_id", true), ("user_id", true)],
+    ),
+    (
+        "voice_moved",
+        "",
+        &[("to_channel_id", true), ("by_user_id", false)],
+    ),
+    (
+        "voice_speaking",
+        "",
+        &[("user_id", true), ("speaking", false)],
+    ),
+    (
+        "voice_state",
+        "",
+        &[
+            ("channel_id", true),
+            ("user_id", true),
+            ("camera", false),
+            ("deafened", false),
+            ("muted", false),
+            ("screenshare", false),
+            ("server_deafened", false),
+            ("server_muted", false),
+        ],
+    ),
+    (
+        "voice_token",
+        "",
+        &[
+            ("channel_id", true),
+            ("token", true),
+            ("url", true),
+            ("direct_url", false),
+            ("is_key_holder", false),
+        ],
+    ),
 ];
 
 /// A value of a different JSON type that no field type accepts.
@@ -1147,13 +1417,82 @@ fn flipped(v: &Value) -> Value {
     }
 }
 
+/// Modelled types with nothing to flip.
+const NO_FIELDS: &[&str] = &["pong"];
+
+/// Modelled types for which the server records no frame at the pinned
+/// commit; their shapes are checked by the payloads' own tests.
+const NO_SAMPLE: &[&str] = &[
+    "channel_categories",
+    "command_reply",
+    "game_activity_policy",
+    "join_alarm",
+    "member_update_batch",
+    "message_link_previews",
+    "notification_default",
+    "plugin_broadcast",
+    "server_settings",
+    "sidebar_pin_ok",
+    "sidebar_pins_update",
+    "sticker_update",
+    "thread_changed",
+    "thread_create_ok",
+    "thread_deleted",
+    "thread_follow_ok",
+    "thread_follow_update",
+    "thread_update_ok",
+    "video_bitrate_cap",
+    "voice_room_warning",
+    "voice_roster",
+    "voice_text_chat",
+];
+
+#[test]
+fn every_modelled_type_has_its_fields_checked() {
+    let frames = fixtures();
+    for t in ServerMsgType::ALL {
+        let kind = t.as_str();
+        if decoder(kind).is_none() {
+            continue;
+        }
+        let listed = [
+            FIELDS.iter().any(|(k, ..)| *k == kind),
+            NO_FIELDS.contains(&kind),
+            NO_SAMPLE.contains(&kind),
+        ];
+        assert_eq!(
+            listed.iter().filter(|l| **l).count(),
+            1,
+            "{kind}: list its fields in FIELDS, or say why not"
+        );
+        if NO_SAMPLE.contains(&kind) {
+            assert!(
+                !frames.iter().any(|f| f.frame["type"] == kind),
+                "{kind} has a fixture now: list its fields"
+            );
+        }
+    }
+}
+
 fn object_at<'a>(payload: &'a mut Value, pointer: &str) -> Option<&'a mut Map<String, Value>> {
     payload.pointer_mut(pointer)?.as_object_mut()
 }
 
 #[test]
 fn type_flips_and_missing_required_fields_fail() {
-    let frames = fixtures();
+    let mut frames = fixtures();
+    // No recorded message carries a reaction: one that does.
+    let mut reacted = frames
+        .iter()
+        .find(|f| f.dir == "s2c" && f.frame["type"] == "chat_message")
+        .map(|f| f.frame.clone())
+        .unwrap();
+    reacted["payload"]["reactions"] = json!([{"emoji": "a", "count": 1, "me": false}]);
+    frames.push(Frame {
+        journey: "reacted".to_owned(),
+        dir: "s2c".to_owned(),
+        frame: reacted,
+    });
     let mut checked = 0_usize;
     for (kind, pointer, fields) in FIELDS {
         let decode = decoder(kind).unwrap();
@@ -1162,8 +1501,17 @@ fn type_flips_and_missing_required_fields_fail() {
             .filter(|f| f.dir == "s2c" && f.frame["type"] == *kind)
             .collect();
         assert!(!samples.is_empty(), "no fixture for {kind}");
+        assert!(
+            samples.iter().any(|f| f.frame["payload"]
+                .pointer(pointer)
+                .is_some_and(Value::is_object)),
+            "{kind}{pointer} is in no sample"
+        );
         for sample in samples {
-            if sample.frame["payload"].pointer(pointer).is_none() {
+            if !sample.frame["payload"]
+                .pointer(pointer)
+                .is_some_and(Value::is_object)
+            {
                 continue;
             }
             for (key, required) in *fields {

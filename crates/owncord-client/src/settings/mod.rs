@@ -6,5 +6,5 @@
 pub mod registry;
 mod store;
 
-pub use registry::{SettingDef, SettingGroup, SettingKind, SettingScope, SettingValue};
+pub use registry::{SettingDef, SettingGroup, SettingKind, SettingValue};
 pub use store::{GroupValues, NetworkSettings, SettingError, SettingsSink, SettingsStore};

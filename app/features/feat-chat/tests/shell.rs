@@ -53,6 +53,10 @@ struct Sent {
     /// The pins the server has, and how many times they were read.
     pins: RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     pin_reads: Cell<usize>,
+    /// Thread list pages asked, in order, and the answers to come: how long
+    /// each takes, and what it brings.
+    thread_lists: RefCell<Vec<(ChannelId, owncord_client::types::ThreadQuery)>>,
+    thread_pages: RefCell<VecDeque<(Duration, Option<owncord_client::types::ThreadPage>)>>,
     /// Who reacted, served for any emoji, and the reads: (message, emoji).
     reaction_users: RefCell<Vec<owncord_client::types::ReactionUser>>,
     reaction_reads: RefCell<Vec<(MessageId, String)>>,
@@ -216,6 +220,23 @@ impl ChatActions for Chat {
             .find(|r| r.server_id() == Some(message))
             .cloned();
         gpui::Task::ready(found)
+    }
+    fn load_threads(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        query: owncord_client::types::ThreadQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        self.0.thread_lists.borrow_mut().push((channel, query));
+        let (wait, page) = (self.0.thread_pages.borrow_mut())
+            .pop_front()
+            .unwrap_or_default();
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            page
+        })
     }
     fn load_pins(
         &self,
@@ -964,7 +985,7 @@ fn with_pictures(
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(fetch, cx);
+        owncord_services::init_pictures(fetch, cx);
     });
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let profiles = Arc::new(owncord_client::ProfileStore::new(None));
@@ -978,7 +999,7 @@ fn with_pictures(
         )
         .unwrap();
     vcx.update(|_, cx| {
-        feat_chat::init_external_content(owncord_client::Consent::over(profiles), cx)
+        owncord_services::init_external_content(owncord_client::Consent::over(profiles), cx)
     });
     let mut texts = vec!["hello"; 12];
     texts.push(text);
@@ -1116,6 +1137,8 @@ mod posting;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/thread_list.rs"]
+mod thread_list;
 #[path = "shell/threads.rs"]
 mod threads;
 #[path = "shell/user_bar.rs"]
@@ -1124,3 +1147,5 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/youtube.rs"]
+mod youtube;

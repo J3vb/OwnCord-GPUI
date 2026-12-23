@@ -39,6 +39,8 @@ pub mod voice;
 pub mod voice_keys;
 pub mod voice_notices;
 pub mod window_place;
+#[cfg(windows)]
+mod youtube;
 pub mod zoom;
 
 pub use app::{RunConfig, StartError, Started, run};

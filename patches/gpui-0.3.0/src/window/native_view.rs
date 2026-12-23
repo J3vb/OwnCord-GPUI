@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: web views on Windows (patches/README.md).
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
     AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
@@ -29,8 +30,10 @@ impl NativeViewId {
 
 /// A view owned by the platform's UI toolkit, shown inside a GPUI window.
 ///
-/// Only macOS shows native views so far, where the view is an `NSView`.
-/// [`NativeView::new`] fails on every other platform.
+/// On macOS the view is an `NSView`, on Windows a WebView2 composition
+/// controller. [`NativeView::new`] fails on every other platform. On Windows
+/// the view takes no keyboard input, and scrolling over it scrolls what is
+/// behind it.
 ///
 /// The view is composited beneath the window's GPUI content and shows through
 /// wherever this handle is used as an element, so elements painted after it
@@ -94,13 +97,14 @@ impl NativeView {
     /// # Errors
     ///
     /// Fails on platforms that cannot composite native views, which is every
-    /// platform but macOS for now.
+    /// platform but macOS and Windows for now.
     ///
     /// # Safety
     ///
     /// `view` must point to a live view of the kind the window's platform
-    /// embeds, which is an `NSView` on macOS, and that view must not be in
-    /// another view hierarchy.
+    /// embeds, which is an `NSView` on macOS and an
+    /// `ICoreWebView2CompositionController` on Windows, and that view must not
+    /// be in another view hierarchy.
     ///
     /// GPUI retains the view and puts it inside a view of its own, until the
     /// last clone of the returned handle is dropped. Until then GPUI decides the
@@ -124,6 +128,24 @@ impl NativeView {
         });
         window.native_views.push(Rc::downgrade(&state));
         Ok(Self(state))
+    }
+
+    /// Attaches a web view, given as its WebView2 composition controller.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `view` is another kind of object, or when the window is not
+    /// presented through DirectComposition.
+    #[cfg(target_os = "windows")]
+    pub fn from_web_view(
+        view: &windows::core::IUnknown,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self> {
+        let view = NonNull::new(windows::core::Interface::as_raw(view)).context("no web view")?;
+        // SAFETY: `view` is a live COM object, which the platform asks for the
+        // interface it needs.
+        unsafe { Self::new(view, window, cx) }
     }
 }
 
@@ -233,7 +255,9 @@ impl Element for NativeViewElement {
                 .any(|hitbox| hitbox.id == shown)
         });
         let shows_view = is_visible && !is_shown_elsewhere;
-        let behavior = if shows_view {
+        let behavior = if shows_view && cfg!(target_os = "windows") {
+            HitboxBehavior::BlockMouseExceptScroll
+        } else if shows_view {
             HitboxBehavior::BlockMouse
         } else {
             HitboxBehavior::Normal

@@ -7,18 +7,47 @@ use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as 
 use owncord_client::settings::registry;
 use owncord_ui::{Key, Text, Theme};
 
-use crate::pages::{row, section};
+use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
 
-/// The page's settings, for the search.
-pub const SETTINGS: &[(&str, Key)] = &[
-    (registry::REDUCED_MOTION, Key::AccessReduceMotion),
-    (registry::SYNC_OS_MOTION, Key::AccessSyncMotion),
-    (registry::HIGH_CONTRAST, Key::AccessHighContrast),
-    (registry::LARGE_FONT, Key::AccessLargeFont),
-    (registry::UNDERLINE_LINKS, Key::AccessUnderline),
-    (registry::SATURATION, Key::AccessSaturation),
-    (registry::ROLE_COLORS, Key::AccessRoleColours),
+const REDUCE: Setting = Setting::noted(
+    registry::REDUCED_MOTION,
+    Key::AccessReduceMotion,
+    Key::AccessReduceMotionDesc,
+);
+/// Its note says what the system asks for.
+const SYNC: Setting = Setting::new(registry::SYNC_OS_MOTION, Key::AccessSyncMotion);
+const CONTRAST: Setting = Setting::noted(
+    registry::HIGH_CONTRAST,
+    Key::AccessHighContrast,
+    Key::AccessHighContrastDesc,
+);
+const LARGE: Setting = Setting::noted(
+    registry::LARGE_FONT,
+    Key::AccessLargeFont,
+    Key::AccessLargeFontDesc,
+);
+const UNDERLINE: Setting = Setting::noted(
+    registry::UNDERLINE_LINKS,
+    Key::AccessUnderline,
+    Key::AccessUnderlineDesc,
+);
+const SATURATION: Setting = Setting::noted(
+    registry::SATURATION,
+    Key::AccessSaturation,
+    Key::AccessSaturationDesc,
+);
+const ROLES: Setting = Setting::noted(
+    registry::ROLE_COLORS,
+    Key::AccessRoleColours,
+    Key::AccessRoleColoursDesc,
+);
+/// Not a setting of its own: the size the two switches above give.
+const TEXT_SIZE: Setting = Setting::noted("", Key::AccessTextSize, Key::AccessTextSizeDesc);
+
+/// The page's rows, for the search.
+pub const SETTINGS: &[Setting] = &[
+    REDUCE, SYNC, CONTRAST, LARGE, UNDERLINE, SATURATION, ROLES, TEXT_SIZE,
 ];
 
 /// What the row under Reduce motion says: what the system asks for, where
@@ -36,35 +65,9 @@ pub(crate) fn page(
     window: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let mut switch = |key: &'static str, label: Key, note: Key| {
-        let control = view.switch(key, window, cx);
-        row(label, Some(Text::new(note).resolve()), control, cx)
-    };
-    let reduce = switch(
-        registry::REDUCED_MOTION,
-        Key::AccessReduceMotion,
-        Key::AccessReduceMotionDesc,
-    );
-    let contrast = switch(
-        registry::HIGH_CONTRAST,
-        Key::AccessHighContrast,
-        Key::AccessHighContrastDesc,
-    );
-    let large = switch(
-        registry::LARGE_FONT,
-        Key::AccessLargeFont,
-        Key::AccessLargeFontDesc,
-    );
-    let underline = switch(
-        registry::UNDERLINE_LINKS,
-        Key::AccessUnderline,
-        Key::AccessUnderlineDesc,
-    );
-    let roles = switch(
-        registry::ROLE_COLORS,
-        Key::AccessRoleColours,
-        Key::AccessRoleColoursDesc,
-    );
+    let switch = |setting: Setting| setting.row(view.switch(setting.key, window, cx), cx);
+    let [reduce, contrast, large, underline, roles] =
+        [REDUCE, CONTRAST, LARGE, UNDERLINE, ROLES].map(switch);
     let note = sync_note(
         view.switch_on(registry::REDUCED_MOTION),
         view.switch_on(registry::SYNC_OS_MOTION),
@@ -73,30 +76,13 @@ pub(crate) fn page(
     let sync = view.switch(registry::SYNC_OS_MOTION, window, cx);
     let sync = div()
         .pl(Theme::of(cx).space.s4)
-        .child(row(
-            Key::AccessSyncMotion,
-            Some(Text::new(note).resolve()),
-            sync,
-            cx,
-        ))
+        .child(row(SYNC.label, Some(Text::new(note).resolve()), sync, cx))
         .into_any_element();
-    let size = row(
-        Key::AccessTextSize,
-        Some(Text::new(Key::AccessTextSizeDesc).resolve()),
-        view.value(
-            "text-size",
-            Key::SettingPixels,
-            Theme::of(cx).adjust.text_px,
-            cx,
-        ),
-        cx,
-    );
-    let saturation = row(
-        Key::AccessSaturation,
-        Some(Text::new(Key::AccessSaturationDesc).resolve()),
-        view.slider(registry::SATURATION, Key::SettingPercent, None, cx),
-        cx,
-    );
+    let drawn = Theme::of(cx).adjust.text_px;
+    let size = view.value("text-size", Key::SettingPixels, drawn, cx);
+    let size = TEXT_SIZE.row(size, cx);
+    let saturation = view.slider(SATURATION.key, Key::SettingPercent, None, cx);
+    let saturation = SATURATION.row(saturation, cx);
     vec![
         section(Key::AccessMotion, [reduce, sync], cx),
         section(

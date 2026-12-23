@@ -32,9 +32,9 @@ pub use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, LinkPreview,
     LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
     MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReactionUser, RegistrationMode,
-    SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, Timestamp,
-    UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow, WebhookAuthor,
-    message_too_long,
+    SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, ThreadPage,
+    Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow,
+    WebhookAuthor, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,

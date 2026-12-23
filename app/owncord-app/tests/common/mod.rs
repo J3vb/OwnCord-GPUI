@@ -125,6 +125,15 @@ impl ChatActions for Chat {
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
         gpui::Task::ready(owncord_client::types::JumpLanding::Failed)
     }
+    fn load_threads(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::ThreadQuery,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        gpui::Task::ready(None)
+    }
     fn load_pins(
         &self,
         _: SessionId,

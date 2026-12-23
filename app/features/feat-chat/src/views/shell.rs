@@ -140,12 +140,16 @@ pub struct ServerShell {
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
-    /// The pins panel's list (UI-29), while it is open.
+    /// The pinned messages in their pop-out (UI-29), while it is open.
     pub(crate) pins: Option<super::pins::PinsList>,
     /// The thread whose pinned messages are open, and their list (UI-76).
     pub(crate) thread_pins_of: Option<ChannelId>,
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
+    pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
+    pub(crate) popout_focus: FocusHandle,
+    /// Where the buttons that open a pop-out were at the last frame.
+    pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// Where the press that last closed the picker was.
@@ -165,6 +169,7 @@ pub struct ServerShell {
     pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
     /// The image viewer, while it is open (UI-22).
     pub(crate) viewer: Option<gpui::WeakEntity<super::viewer::ImageViewer>>,
+    pub(super) full_video: Option<super::video_full_screen::FullVideo>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -360,6 +365,9 @@ impl ServerShell {
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
         cx.on_release(Self::stash_edit).detach();
+        let handle = window.window_handle();
+        cx.on_release(move |this, cx| this.end_video(handle, cx))
+            .detach();
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);
@@ -500,6 +508,9 @@ impl ServerShell {
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
+        subs.push(
+            cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
+        );
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
             // The viewer's own timeout.
@@ -544,6 +555,9 @@ impl ServerShell {
             thread_pins_of: None,
             thread_pins: None,
             pins_ticket: 0,
+            threads: None,
+            popout_focus: cx.focus_handle(),
+            popout_buttons: Rc::default(),
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
@@ -573,6 +587,7 @@ impl ServerShell {
             confirm: None,
             consent: None,
             viewer: None,
+            full_video: None,
             confirm_about: None,
             typing,
             offline,
@@ -743,11 +758,8 @@ impl ServerShell {
         {
             self.search_panel = None;
         }
-        // Pins or a thread opened over the results take their place.
-        let nav = navigator.read(cx);
-        if self.search_panel.is_some()
-            && (nav.pins_channel().is_some() || nav.thread_panel().is_some())
-        {
+        // A thread opened over the results takes their place.
+        if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
         let target = session.zip(channel);
@@ -761,6 +773,7 @@ impl ServerShell {
         self.update_placeholder(window, cx);
         self.open_pending_thread(cx);
         self.sync_pins(cx);
+        self.sync_threads(cx);
         cx.notify();
     }
 
@@ -838,19 +851,19 @@ impl ServerShell {
         // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
         let mut media = Vec::new();
-        if let Some(tick) = crate::Pictures::tick(cx) {
+        if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(jobs) = crate::Downloads::jobs(cx) {
+        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&jobs, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = crate::Clips::player(cx) {
+        if let Some(player) = owncord_services::Clips::player(cx) {
             media.push(cx.observe(&player, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
@@ -875,7 +888,7 @@ impl ServerShell {
             this.set_main_at_bottom(*on, cx);
         });
         self.set_main_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(crate::uploads::follow_rows(&list, cx));
+        media.extend(owncord_services::uploads::follow_rows(&list, cx));
         self.open = Some(OpenWindow {
             session,
             channel,
@@ -1248,6 +1261,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_popout(cx);
         // With the results open the toggle shows the member list instead,
         // also one that was hidden before the search.
         if self.search_panel.is_some() {
@@ -1258,8 +1272,7 @@ impl ServerShell {
             } else {
                 let navigator = self.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {
-                    if n.side_panel().is_none() {
-                        n.toggle_side_panel();
+                    if n.show_members(true) {
                         cx.notify();
                     }
                 });
@@ -1270,8 +1283,7 @@ impl ServerShell {
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
-            if self.members_overlay {
-                self.close_pins(cx);
+            if self.members_overlay && Self::fold(window) == Fold::Narrow {
                 self.close_thread(cx);
             }
             cx.notify();
@@ -1279,7 +1291,7 @@ impl ServerShell {
         }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            n.toggle_side_panel();
+            n.toggle_members();
             cx.notify();
         });
         cx.notify();
@@ -1314,6 +1326,7 @@ impl ServerShell {
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
             || (self.voice_panel.update(cx, |p, cx| p.close_card(cx)) && sidebar)
+            || self.close_popout(cx)
         {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
@@ -1337,7 +1350,7 @@ impl ServerShell {
         } else if self.message_box.read(cx).replying().is_some() {
             self.message_box.update(cx, |b, cx| b.cancel_reply(cx));
             cx.stop_propagation();
-        } else if self.close_thread_pins(cx) || self.close_pins(cx) || self.close_thread(cx) {
+        } else if self.close_thread_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();
         } else if let Some(open) = &self.open
             && open.pane.clone().update(cx, Conversation::escape)
@@ -1345,6 +1358,11 @@ impl ServerShell {
             // Nothing left to close: back to the newest message.
             cx.stop_propagation();
         }
+    }
+
+    /// Whether the member list has a column of its own at `fold`.
+    pub(super) fn members_docked(fold: Fold, open: bool) -> bool {
+        fold == Fold::Wide && open
     }
 
     /// The fold for `window`'s width now.
@@ -1363,8 +1381,7 @@ impl Render for ServerShell {
             let navigator = self.models.read(cx).navigator.clone();
             cx.defer(move |cx| {
                 navigator.update(cx, |n, cx| {
-                    if n.side_panel().is_none() {
-                        n.toggle_side_panel();
+                    if n.show_members(true) {
                         cx.notify();
                     }
                 });
@@ -1374,36 +1391,23 @@ impl Render for ServerShell {
             self.sidebar_overlay = false;
         }
         let scale = window.scale_factor();
-        let side_panel = self
-            .models
-            .read(cx)
-            .navigator
-            .read(cx)
-            .side_panel()
-            .is_some();
+        let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
-        // One panel at a time on the right: the search results, else the
-        // pins or a thread, else the members.
-        let right_panel = if searching {
-            None
-        } else {
-            super::pins::pins_panel(self, scale, cx).or_else(|| {
-                self.thread_panel.read(cx).thread().map(|_| {
-                    div()
-                        .relative()
-                        .h_full()
-                        .flex_none()
-                        .child(self.thread_panel.clone())
-                        .children(super::pins::thread_pins(self, scale, cx))
-                        .into_any_element()
-                })
-            })
-        };
+        // The search results take the place of the thread and the members.
+        let thread = (!searching && self.thread_panel.read(cx).thread().is_some()).then(|| {
+            div()
+                .relative()
+                .h_full()
+                .flex_none()
+                .child(self.thread_panel.clone())
+                .children(super::pins::thread_pins(self, scale, cx))
+        });
+        let popout = super::pins::pins_popout(self, window, cx)
+            .or_else(|| super::thread_list::threads_popout(self, window, cx));
         let search_in_layout = fold == Fold::Wide && searching;
-        let members_in_layout =
-            fold == Fold::Wide && side_panel && !searching && right_panel.is_none();
-        let (pins_docked, pins_over) = match right_panel {
-            Some(p) if fold == Fold::Wide => (Some(p), None),
+        let members_in_layout = Self::members_docked(fold, members) && !searching;
+        let (thread_docked, thread_over) = match thread {
+            Some(p) if fold != Fold::Narrow => (Some(p), None),
             p => (None, p),
         };
         let overlay = |d: gpui::Div| {
@@ -1465,17 +1469,17 @@ impl Render for ServerShell {
                         ))
                     })
                     .child(super::messages::main_pane(self, window, cx))
+                    .children(thread_docked)
                     .when(members_in_layout, |d| {
                         d.child(CachedColumn::column(
                             &self.member_pane,
                             t.layout.member_list_width,
                         ))
                     })
-                    .children(pins_docked)
-                    .when_some(pins_over, |d, p| {
+                    .when_some(thread_over, |d, p| {
                         d.child(
                             overlay(div())
-                                .debug_selector(|| "pins-overlay".into())
+                                .debug_selector(|| "thread-overlay".into())
                                 .right(t.space.s2)
                                 .child(p),
                         )
@@ -1512,7 +1516,8 @@ impl Render for ServerShell {
                                     t.layout.sidebar_width,
                                 )),
                         )
-                    }),
+                    })
+                    .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, cx))
             .children(self.reaction_picker().cloned())
@@ -1592,6 +1597,15 @@ mod tests {
             _: MessageId,
             _: &mut App,
         ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+            gpui::Task::ready(None)
+        }
+        fn load_threads(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::ThreadQuery,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
             gpui::Task::ready(None)
         }
         fn load_pins(

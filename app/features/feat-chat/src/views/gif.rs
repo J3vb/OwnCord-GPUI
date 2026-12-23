@@ -21,7 +21,7 @@ use owncord_client::images::ImageKey;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 
-use crate::Pictures;
+use owncord_services::Pictures;
 
 /// How long an animation in a message plays.
 const PLAYS_FOR: Duration = Duration::from_secs(10);
@@ -430,7 +430,7 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(|cx| {
             Tokio::init(cx, RuntimeSlot::build().unwrap());
-            crate::init_pictures(Arc::new(Silent), cx);
+            owncord_services::init_pictures(Arc::new(Silent), cx);
         });
         let key = ImageKey {
             session: SessionId::new(1).unwrap(),

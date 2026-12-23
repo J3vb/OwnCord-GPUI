@@ -395,7 +395,7 @@ impl ViewModels {
         let (servers, recent) = (m.servers.clone(), m.recent_emoji.clone());
         let open = !layout.read(cx).members_hidden();
         navigator.update(cx, |n, cx| {
-            if n.restore_members(open) {
+            if n.show_members(open) {
                 cx.notify();
             }
         });
@@ -767,10 +767,12 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
-                    // Whether a channel takes messages follows these two.
+                    // Whether a channel takes messages follows the first two,
+                    // and whether it lists its threads the last.
                     let held = self.policies(session);
                     out.tree |= held.voice_text_chat != policies.voice_text_chat
-                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
+                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
+                        || held.threads != policies.threads;
                     let uploads = held.upload != policies.upload;
                     let level = held.notification_default;
                     chat |= held.voice_text_chat != policies.voice_text_chat;

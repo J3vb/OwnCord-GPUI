@@ -544,6 +544,8 @@ mod tests {
     #[derive(Clone)]
     enum Connect {
         Ok,
+        /// Connected as the client's next session: ids are never reused.
+        Next,
         SignOutPending,
         Fail,
     }
@@ -774,9 +776,14 @@ mod tests {
             let next = self.connect.lock().unwrap().pop_front();
             Box::pin(async move {
                 match next {
-                    Some(Connect::Ok) => Ok(Connected {
+                    Some(connected @ (Connect::Ok | Connect::Next)) => Ok(Connected {
                         has_keychain: true,
-                        session: SessionId::new(1).unwrap(),
+                        session: SessionId::new(if matches!(connected, Connect::Next) {
+                            2
+                        } else {
+                            1
+                        })
+                        .unwrap(),
                         server: "chat.example:443".to_owned(),
                         user: UserId::new(7),
                         user_name: None,
@@ -1878,7 +1885,7 @@ mod tests {
             cx,
             FakeSteps::new(
                 vec![Password::SignedIn, Password::SignedIn],
-                vec![Connect::Ok; 2],
+                vec![Connect::Ok, Connect::Next],
             ),
         );
         let key = s.backend.profiles.add("", "chat.example").unwrap();
@@ -1895,6 +1902,7 @@ mod tests {
         assert_eq!(kept(&s), [((key, 7), "password".to_owned())]);
 
         sign_in(cx);
+        let session = SessionId::new(2).unwrap();
         cx.update(|cx| s.backend.remove_server(session, cx));
         cx.run_until_parked();
         assert!(s.backend.client.live_sign_ins() == 0);

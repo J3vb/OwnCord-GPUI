@@ -147,7 +147,7 @@ shows the full date and time.
   before:, pinned).
 - Ctrl+K focuses the field for jumping; Ctrl+F focuses it with message search
   selected. Both keep their current-client meaning. Message results open in
-  the right panel (`side_panel`).
+  the right panel.
 - With nothing typed, the places shown before come first, then what is
   unread, so Ctrl+K and Enter goes back.
 
@@ -254,9 +254,9 @@ time, so the current client is also the reference for any state not drawn.
 | UI-26 | Replies | Connector line above the reply; Replying bar |
 | UI-27 | Reactions | Chips under the message, picker with search |
 | UI-28 | Edit and delete | Edit in place; delete confirm shows the message |
-| UI-29 | Pins | Right panel |
+| UI-29 | Pins | A pop-out over the member list (UI-80) |
 | UI-30 | Autocomplete | Wide list above the message box |
-| UI-31 | Threads | Right panel |
+| UI-31 | Threads | A column beside the member list (UI-80) |
 | UI-32 | Search results | Right panel, grouped by channel |
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
@@ -331,7 +331,7 @@ time, so the current client is also the reference for any state not drawn.
   link, description, and an 80 px thumbnail on the right, or a large image
   under the text when the site offers a wide one.
 - YouTube: title and a 16:9 thumbnail with a play button; playing opens the
-  browser.
+  browser, and on Windows plays the video in the card (UI-81).
 - A direct link to an image shows as an image (UI-18 rules).
 
 ## UI-21 External content
@@ -416,9 +416,9 @@ time, so the current client is also the reference for any state not drawn.
 
 ![UI-29](design/29A-pins-panel.png)
 
-- The channel header's pin button opens "Pinned messages · N" in the right
-  panel, in place of the member list. Each card: avatar, name, date, Jump,
-  Unpin and the text.
+- The top bar's pin button opens "Pinned messages · N" in a pop-out (UI-80; the
+  picture shows the older place). Each card: avatar, name, date, Jump, Unpin and
+  the text.
 
 ## UI-30 Autocomplete
 
@@ -434,8 +434,9 @@ time, so the current client is also the reference for any state not drawn.
 
 ![UI-31](design/31A-thread-panel.png)
 
-- A thread opens in the right panel: name, Follow, close; the starter message,
-  the reply count, the replies and its own message box.
+- A thread opens in a column between the chat and the member list (UI-80; the
+  picture shows the older place): name, Follow, close; the starter message, the
+  reply count, the replies and its own message box.
 - The starter message shows a chip: thread name, reply count and last
   activity. Create Thread asks for a name (100 characters) in a small dialog.
 

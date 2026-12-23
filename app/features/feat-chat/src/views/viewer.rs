@@ -37,13 +37,13 @@ use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
-use super::files::failure_text;
 use super::gif;
 use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
-use crate::downloads::{Download, Downloads};
-use crate::{ExternalContent, Pictures};
+use owncord_services::downloads::{Download, Downloads, failure_text};
+use owncord_services::youtube::VideoKey;
+use owncord_services::{ExternalContent, Pictures};
 use owncord_ui::dialog::present;
 
 /// Whether the platform's clipboard takes images from GPUI: on Linux its
@@ -105,6 +105,17 @@ impl Opener {
     /// Names the message among all on show.
     pub(super) fn owner(&self) -> String {
         format!("{:?}-{:?}", self.source.entity_id(), self.key)
+    }
+
+    /// The video `url`, the message's embed `place`.
+    pub(super) fn video(&self, place: usize, url: Arc<str>) -> VideoKey {
+        VideoKey {
+            session: self.session,
+            list: self.source.entity_id(),
+            message: self.key,
+            place,
+            url,
+        }
     }
 
     /// Opens the viewer on `target`; nothing happens while one is open or
@@ -326,7 +337,7 @@ fn items(
         return out;
     };
     let small = super::external::decode_box(scale);
-    let kinds = crate::external::shown_embeds(cx);
+    let kinds = owncord_services::external::shown_embeds(cx);
     for embed in plan(
         &row.rich,
         &row.link_cards.cards,

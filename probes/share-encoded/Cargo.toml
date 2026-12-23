@@ -1,0 +1,18 @@
+# Throwaway probe: H.264 we encoded ourselves, sent through the LiveKit SDK's
+# pre-encoded path with end-to-end encryption, to the web client's library and
+# to the SDK itself. Its own workspace: never a member of the app workspace.
+[package]
+name = "share-encoded-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[dependencies]
+livekit = { version = "=0.13.0", default-features = false, features = ["native"] }
+anyhow = "1"
+futures-util = "0.3"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }

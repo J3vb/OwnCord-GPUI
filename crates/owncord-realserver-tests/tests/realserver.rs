@@ -18,6 +18,8 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+#[path = "scenarios/actions.rs"]
+mod actions;
 mod harness;
 
 use std::time::Duration;

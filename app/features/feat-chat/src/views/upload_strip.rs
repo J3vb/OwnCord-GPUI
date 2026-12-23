@@ -18,7 +18,7 @@ use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
 use super::upload_tray::{failure_text, gate, percent, progress_bar};
-use crate::uploads::UploadDesk;
+use owncord_services::uploads::UploadDesk;
 
 /// Why the failed `row` with files was not sent, and whether trying again can
 /// help; `None` when its files have no part in it.

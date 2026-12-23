@@ -172,6 +172,15 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
         gpui::Task::ready(None)
     }
+    fn load_threads(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::ThreadQuery,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        gpui::Task::ready(None)
+    }
     fn load_pins(
         &self,
         _: SessionId,
@@ -711,7 +720,7 @@ fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     let profiles = Arc::new(owncord_client::ProfileStore::new(None));
     r.vcx.update(|_, cx| {
-        feat_chat::init_external_content(owncord_client::Consent::over(profiles), cx)
+        owncord_services::init_external_content(owncord_client::Consent::over(profiles), cx)
     });
     r.open_tab(0);
     let rows = fixtures::messages_with(DM, &["https://pics.example/a.png"]);

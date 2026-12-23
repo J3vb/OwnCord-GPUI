@@ -22,6 +22,7 @@ members = [
     "app/owncord-bridge",
     "app/owncord-viewmodel",
     "app/owncord-ui",
+    "app/owncord-services",
     # Feature crates (app/features/feat-*) are listed here as their lanes
     # start; a glob over an empty folder is a Cargo error.
     "app/features/feat-connect",
@@ -57,6 +58,7 @@ owncord-client = { path = "crates/owncord-client" }
 owncord-bridge = { path = "app/owncord-bridge" }
 owncord-viewmodel = { path = "app/owncord-viewmodel" }
 owncord-ui = { path = "app/owncord-ui" }
+owncord-services = { path = "app/owncord-services" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 feat-settings = { path = "app/features/feat-settings" }
@@ -210,5 +212,6 @@ panic = "unwind"
 [patch.crates-io]
 gpui = { path = "patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
+gpui_platform_windows = { path = "patches/gpui_platform_windows-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }
 gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }

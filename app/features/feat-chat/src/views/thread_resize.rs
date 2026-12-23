@@ -22,13 +22,14 @@ const MAX: f32 = 960.;
 const DEFAULT: f32 = 380.;
 /// What a docked panel leaves of the window: the sidebar and the chat.
 const RESERVE: f32 = 640.;
+/// And the member list with its gap, while that has a column too.
+const MEMBERS: f32 = 248.;
 /// What a panel over the chat leaves of the window.
 const OVER_RESERVE: f32 = 48.;
 
-/// The widest the panel can be in a window `window` px wide, never under
-/// [`MIN`].
-fn room(window: f32, docked: bool) -> f32 {
-    let reserve = if docked { RESERVE } else { OVER_RESERVE };
+/// The widest the panel can be in a window `window` px wide that keeps
+/// `reserve` for the rest, never under [`MIN`].
+fn room(window: f32, reserve: f32) -> f32 {
     (window - reserve).clamp(MIN, MAX)
 }
 
@@ -54,11 +55,17 @@ pub(super) struct Drag {
 }
 
 impl ThreadPanel {
-    fn widest(window: &Window) -> f32 {
-        room(
-            f32::from(window.viewport_size().width),
-            ServerShell::fold(window) == Fold::Wide,
-        )
+    fn widest(&self, window: &Window, cx: &App) -> f32 {
+        let fold = ServerShell::fold(window);
+        let members = self.models.read(cx).navigator.read(cx).members_open();
+        let reserve = if fold == Fold::Narrow {
+            OVER_RESERVE
+        } else if ServerShell::members_docked(fold, members) {
+            RESERVE + MEMBERS
+        } else {
+            RESERVE
+        };
+        room(f32::from(window.viewport_size().width), reserve)
     }
 
     /// The width drawn: the one dragged to, else the one kept, else the
@@ -68,7 +75,7 @@ impl ThreadPanel {
         (self.drag.and_then(|d| d.now))
             .or_else(|| kept().map(|w| w as f32))
             .unwrap_or(DEFAULT)
-            .clamp(MIN, Self::widest(window))
+            .clamp(MIN, self.widest(window, cx))
     }
 
     fn keep_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
@@ -87,7 +94,7 @@ impl ThreadPanel {
     }
 
     fn drag_to(&mut self, x: Pixels, held: bool, window: &Window, cx: &mut Context<Self>) {
-        let widest = Self::widest(window);
+        let widest = self.widest(window, cx);
         let Some(d) = self.drag.as_mut() else {
             return;
         };
@@ -105,7 +112,7 @@ impl ThreadPanel {
             return;
         }
         let cur = self.width(window, cx);
-        if let Some(next) = after_key(cur, &ev.keystroke.key, Self::widest(window)) {
+        if let Some(next) = after_key(cur, &ev.keystroke.key, self.widest(window, cx)) {
             cx.stop_propagation();
             self.keep_width(Some(next), cx);
         }
@@ -181,11 +188,12 @@ mod tests {
     /// what was chosen, never under the least.
     #[test]
     fn the_window_bounds_the_width() {
-        assert_eq!(room(1280., true), 640.);
-        assert_eq!(room(3000., true), MAX);
-        assert_eq!(room(800., true), MIN);
-        assert_eq!(room(900., false), 852.);
-        assert_eq!(room(200., false), MIN);
+        assert_eq!(room(1280., RESERVE), 640.);
+        assert_eq!(room(1280., RESERVE + MEMBERS), 392.);
+        assert_eq!(room(3000., RESERVE), MAX);
+        assert_eq!(room(900., RESERVE), MIN);
+        assert_eq!(room(890., OVER_RESERVE), 842.);
+        assert_eq!(room(200., OVER_RESERVE), MIN);
     }
 
     #[test]

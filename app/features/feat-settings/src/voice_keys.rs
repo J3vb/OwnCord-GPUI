@@ -25,7 +25,7 @@ use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, SliderField, Text, Theme};
 
 use crate::SettingsActions;
-use crate::pages::{row, section};
+use crate::pages::{Setting, row, section};
 use crate::search::marked;
 
 /// How long a tile waits for a key.
@@ -154,12 +154,12 @@ struct Picking {
 }
 
 /// The settings of this part, with their labels: the search matches them.
-pub const SETTINGS: &[(&str, Key)] = &[
-    (registry::PUSH_TO_TALK_KEY, Key::VoiceKeyTalk),
-    (registry::MUTE_KEY, Key::Mute),
-    (registry::DEAFEN_KEY, Key::Deafen),
-    (registry::PUSH_TO_TALK_RELEASE_MS, Key::VoiceKeyRelease),
-    (registry::DISCONNECT_KEY, Key::VoiceKeyDisconnect),
+pub const SETTINGS: &[Setting] = &[
+    Setting::new(registry::PUSH_TO_TALK_KEY, Key::VoiceKeyTalk),
+    Setting::new(registry::MUTE_KEY, Key::Mute),
+    Setting::new(registry::DEAFEN_KEY, Key::Deafen),
+    Setting::new(registry::PUSH_TO_TALK_RELEASE_MS, Key::VoiceKeyRelease),
+    Setting::new(registry::DISCONNECT_KEY, Key::VoiceKeyDisconnect),
 ];
 
 /// Its headings and notes, matched too.
