@@ -769,29 +769,39 @@ fn message(
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
+    let media = div()
+        .flex()
+        .flex_col()
+        .on_mouse_down(MouseButton::Left, alt_press_stays)
+        .children(pictures)
+        .children(files)
+        .children(uploads)
+        .children(links);
+    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx);
+    let chip = chip.map(|c| own_click(c.into_any_element()));
+    let said = match &r.row.forward {
+        None => vec![body, media.into_any_element()],
+        Some(from) => {
+            let inside = div().flex().flex_col().child(body).child(media);
+            let (models, shell) = (&ctx.models, &ctx.shell);
+            vec![super::forward_block::framed(
+                inside.into_any_element(),
+                from,
+                ix,
+                ctx.session,
+                models,
+                shell,
+                cx,
+            )]
+        }
+    };
     let body = div()
         .debug_selector(move || format!("message-body-{ix}"))
         .flex()
         .flex_col()
         .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
-        .child(body)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, alt_press_stays)
-                .children(pictures)
-                .children(files)
-                .children(uploads)
-                .children(links)
-                .children(super::thread_panel::thread_chip(
-                    &r.row,
-                    ix,
-                    ctx.session,
-                    &ctx.models,
-                    cx,
-                )),
-        );
+        .children(said)
+        .children(chip);
     let (author, username) = author_names(&r.row, &ctx.names.borrow());
     let picture = starts_group
         .then(|| {

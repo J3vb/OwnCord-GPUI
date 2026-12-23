@@ -979,6 +979,14 @@ fn menu_items(
             .key(MenuKey::Letter('R')),
         );
     }
+    if gates.forward {
+        let (shell, row) = (shell.clone(), Arc::clone(row));
+        let forward = MenuItem::new(Text::new(Key::MenuForward), move |window, cx| {
+            drop(shell.update(cx, |s, cx| s.open_forward(&row, window, cx)));
+        })
+        .icon(IconName::Forward);
+        items.push(usable(forward, off, Some(MenuKey::Letter('F'))));
+    }
     if gates.edit {
         let (shell, row) = (shell.clone(), Arc::clone(row));
         items.push(

@@ -142,7 +142,8 @@ gpui_kit::assets::icon_assets!(
         SendHorizontal,
         Sticker,
         SquareCheck,
-        ChartBar
+        ChartBar,
+        Forward
     ]
 );
 

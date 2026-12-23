@@ -312,6 +312,15 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
+    /// One step of forwarding a message (UI-101). The copy arrives as a
+    /// message; `None` when it was not sent.
+    fn forward(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ForwardAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
     /// An id for a message the caller posts itself and may post again.
     fn new_message_id(
         &self,

@@ -1631,6 +1631,14 @@ mod tests {
         ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
             gpui::Task::ready(None)
         }
+        fn forward(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ForwardAction,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
+        }
         fn new_message_id(
             &self,
             _: SessionId,

@@ -589,6 +589,23 @@ impl ChatActions for ClientChat {
         cx.background_executor().spawn(async move { rx.await.ok() })
     }
 
+    fn forward(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ForwardAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.forward(session, action) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "forward not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
     fn new_message_id(
         &self,
         session: SessionId,

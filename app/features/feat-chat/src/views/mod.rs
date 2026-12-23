@@ -41,6 +41,8 @@ pub(crate) mod external;
 pub(crate) mod failed_send;
 pub(crate) mod files;
 mod followed_threads;
+mod forward;
+mod forward_block;
 pub(crate) mod gif;
 pub mod gif_picker;
 pub(crate) mod gif_star;

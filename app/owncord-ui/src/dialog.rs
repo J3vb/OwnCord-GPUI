@@ -150,6 +150,34 @@ pub fn buttons_of(
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
+    let labels = (Text::new(Key::Cancel), kind, confirm);
+    row(t, id, labels, enabled, busy, on_cancel, on_confirm)
+}
+
+/// [`buttons`] with a name of its own for the first one too, such as Done
+/// where there is nothing left to cancel.
+pub fn named_buttons(
+    t: &ThemeTokens,
+    id: &'static str,
+    (cancel, confirm): (Text, Text),
+    enabled: bool,
+    busy: bool,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let labels = (cancel, ButtonKind::Primary, confirm);
+    row(t, id, labels, enabled, busy, on_cancel, on_confirm)
+}
+
+fn row(
+    t: &ThemeTokens,
+    id: &'static str,
+    (cancel, kind, confirm): (Text, ButtonKind, Text),
+    enabled: bool,
+    busy: bool,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
     let (cancel_id, confirm_id) = (format!("{id}-cancel"), format!("{id}-confirm"));
     let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
     div()
@@ -159,12 +187,8 @@ pub fn buttons_of(
         .gap(t.space.s2)
         .child(
             div().debug_selector(move || cancel_sel.clone()).child(
-                Button::new(
-                    SharedString::from(cancel_id),
-                    ButtonKind::Secondary,
-                    Text::new(Key::Cancel),
-                )
-                .on_click(on_cancel),
+                Button::new(SharedString::from(cancel_id), ButtonKind::Secondary, cancel)
+                    .on_click(on_cancel),
             ),
         )
         .child(
