@@ -211,6 +211,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      # crash-handler and AddressSanitizer both replace pthread_create (G-746).
+      # The same for the build and the runs, or everything builds twice.
+      RUSTFLAGS: --cfg sanitizer_compat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
