@@ -28,6 +28,8 @@ pub(super) struct Grab {
     /// When the screen showed it.
     pub(super) at: Instant,
     pub(super) hold: Hold,
+    /// Pictures the system gave since the last one, with this one.
+    pub(super) count: u64,
 }
 
 /// What keeps the texture of a [`Grab`].
@@ -163,8 +165,9 @@ impl Capture {
     pub(super) fn set_fps(&self, fps: u32) {
         let interval = 10_000_000 / i64::from(fps.clamp(1, 240));
         let _ = self.session.SetMinUpdateInterval(TimeSpan {
-            // Somewhat shorter, so that jitter costs no picture.
-            Duration: interval * 9 / 10,
+            // Half of it. A screen's own steps rarely fit the interval: with
+            // nearly all of it, one of 75 a second would give 37.
+            Duration: interval / 2,
         });
     }
 
@@ -178,14 +181,16 @@ impl Capture {
         if self.closed.load(Ordering::Acquire) {
             return Err(ScreenProblem::Gone);
         }
-        let mut newest = None;
+        let (mut newest, mut count) = (None, 0);
         while let Ok(frame) = self.pool.TryGetNextFrame() {
             // Those in between are given back as the next one takes over.
             newest = Some(self.grab(frame)?);
+            count += 1;
         }
-        let Some(grab) = newest else {
+        let Some(mut grab) = newest else {
             return Ok(None);
         };
+        grab.count = count;
         let Hold::Frame(frame) = &grab.hold else {
             return Ok(Some(grab));
         };
@@ -221,6 +226,7 @@ impl Capture {
                     texture,
                     at,
                     hold: Hold::Frame(frame),
+                    count: 1,
                 })
             }
             Err(e) => {

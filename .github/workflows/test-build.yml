@@ -56,26 +56,6 @@ jobs:
           save-if: false
       - name: Release build
         run: cargo build --locked --release -p owncord-app --bin owncord-native
-      # The screen share test program (docs/screen-share.md section 9).
-      - name: Screen share test program
-        if: runner.os == 'Windows'
-        run: cargo build --locked --release -p owncord-platform --example share_test
-      # The machine has no hardware encoder: this only shows in the log how far
-      # it gets.
-      - name: Try the screen share test program
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          target/release/examples/share_test.exe 1 3
-          cat target/release/examples/share-test-1/log.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os == 'Windows'
-        with:
-          name: share-test-Windows
-          path: target/release/examples/share_test.exe
-          retention-days: 14
       - name: Stage
         shell: bash
         run: |
@@ -88,4 +68,34 @@ jobs:
         with:
           name: owncord-native-${{ runner.os }}
           path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  # The screen share test program (docs/screen-share.md section 9), apart from
+  # the app so that it does not wait for it.
+  share-test:
+    name: Screen share test program
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - name: Release build
+        run: cargo build --locked --release -p owncord-platform --example share_test
+      # The machine has no hardware encoder: this only shows how far it gets.
+      - name: Try it
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          target/release/examples/share_test.exe 1 3
+          cat target/release/examples/share-test-1/log.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: share-test-Windows
+          path: target/release/examples/share_test.exe
           retention-days: 14

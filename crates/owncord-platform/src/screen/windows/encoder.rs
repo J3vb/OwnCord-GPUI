@@ -19,12 +19,13 @@ use windows::Win32::Media::MediaFoundation::{
     ICodecAPI, IMF2DBuffer, IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult,
     IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType, IMFSample,
     IMFShutdown, IMFTransform, METransformHaveOutput, METransformNeedInput, MF_E_NOTACCEPTING,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
-    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
-    MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
-    MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
-    MFMediaType_Video, MFNominalRange_16_235, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
+    MF_E_TOPO_CODEC_NOT_FOUND, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+    MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE,
+    MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
+    MF_TRANSFORM_ASYNC_UNLOCK, MFMediaType_Video, MFNominalRange_16_235,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_HARDWARE,
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
     MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
@@ -223,12 +224,16 @@ pub(super) struct Encoder {
 impl Encoder {
     /// The first encoder of the card that takes this.
     pub(super) fn new(gpu: &Gpu, want: Want, link: &Arc<Link>) -> Result<Self> {
-        let mut last = Error::empty();
-        for activation in hardware()? {
+        let mut last = Error::from(MF_E_TOPO_CODEC_NOT_FOUND);
+        for (activation, sure) in hardware(gpu)? {
             let name = text(&activation, MFT_FRIENDLY_NAME_Attribute).unwrap_or_default();
             let vendor = text(&activation, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute);
             // Another card's encoder could not read the pictures.
-            if vendor.is_some_and(|v| vendor_id(&v).is_some_and(|v| v != gpu.vendor)) {
+            let other = vendor.as_deref().and_then(vendor_id);
+            let other = !sure && other.is_some_and(|v| v != gpu.vendor);
+            tracing::info!(target: "owncord_platform", name, vendor, sure, other, "encoder found");
+            if other {
+                last = MF_E_TOPO_CODEC_NOT_FOUND.into();
                 continue;
             }
             // SAFETY: a plain call on a live interface; COM and Media
@@ -523,6 +528,7 @@ impl Encoder {
             repeat: ahead.repeat,
             encoding: ahead.given.elapsed(),
             skipped: 0,
+            captured: 0,
         }))
     }
 
@@ -558,13 +564,65 @@ pub(super) fn vendor_id(text: &str) -> Option<u32> {
     u32::from_str_radix(digits.strip_prefix("VEN_")?, 16).ok()
 }
 
-/// The graphics cards' H.264 encoders, the best first.
-fn hardware() -> Result<Vec<IMFActivate>> {
+/// The H.264 encoders of graphics cards, the best first, and whether each is
+/// surely of the card of `gpu`.
+fn hardware(gpu: &Gpu) -> Result<Vec<(IMFActivate, bool)>> {
+    let own = own_hardware(gpu).unwrap_or_else(|error| {
+        tracing::info!(target: "owncord_platform", %error, "no encoders by graphics card");
+        Vec::new()
+    });
+    let sure = !own.is_empty();
+    let found = if sure { own } else { any_hardware()? };
+    Ok(found.into_iter().map(|e| (e, sure)).collect())
+}
+
+static WANTED: MFT_REGISTER_TYPE_INFO = MFT_REGISTER_TYPE_INFO {
+    guidMajorType: MFMediaType_Video,
+    guidSubtype: MFVideoFormat_H264,
+};
+
+fn best_first() -> u32 {
+    (MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER)
+        .0
+        .cast_unsigned()
+}
+
+/// The encoders of this card.
+fn own_hardware(gpu: &Gpu) -> Result<Vec<IMFActivate>> {
     let functions = Functions::get().ok_or_else(Error::empty)?;
-    let output = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
-    };
+    let enumerate = functions.enum_transforms_of.ok_or(E_NOTIMPL)?;
+    let mut card = None;
+    // SAFETY: `card` is valid for the call, which stores an owned interface.
+    unsafe { (functions.create_attributes)(&raw mut card, 1) }.ok()?;
+    let card = card.ok_or_else(Error::empty)?;
+    // The structure as it lies in memory.
+    let [a, b, c, d] = gpu.luid.LowPart.to_ne_bytes();
+    let [e, f, g, h] = gpu.luid.HighPart.to_ne_bytes();
+    // SAFETY: the id and the bytes live through the call.
+    unsafe { card.SetBlob(&MFT_ENUM_ADAPTER_LUID, &[a, b, c, d, e, f, g, h]) }?;
+    let mut found = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: the pointers are valid for the call, which stores an array of
+    // `count` owned interfaces that the caller frees.
+    unsafe {
+        enumerate(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            best_first(),
+            std::ptr::null(),
+            &raw const WANTED,
+            card.as_raw(),
+            &raw mut found,
+            &raw mut count,
+        )
+    }
+    .ok()?;
+    // SAFETY: made by the successful call above, for the caller to free.
+    Ok(unsafe { taken(found, count) })
+}
+
+/// The encoders Windows names without a card.
+fn any_hardware() -> Result<Vec<IMFActivate>> {
+    let functions = Functions::get().ok_or_else(Error::empty)?;
     let mut found = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: the pointers are valid for the call, which stores an array of
@@ -572,11 +630,9 @@ fn hardware() -> Result<Vec<IMFActivate>> {
     unsafe {
         (functions.enum_transforms)(
             MFT_CATEGORY_VIDEO_ENCODER,
-            (MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER)
-                .0
-                .cast_unsigned(),
+            best_first(),
             std::ptr::null(),
-            &raw const output,
+            &raw const WANTED,
             &raw mut found,
             &raw mut count,
         )
@@ -654,9 +710,7 @@ fn settings(codec: &ICodecAPI, want: Want) {
         .map(|(key, value)| tell(codec, key, value)),
     );
     let refused = told.iter().filter(|t| t.is_err()).count();
-    if refused > 0 {
-        tracing::debug!(target: "owncord_platform", refused, "encoder settings refused");
-    }
+    tracing::info!(target: "owncord_platform", refused, "encoder settings told");
 }
 
 fn tell(codec: &ICodecAPI, key: &GUID, value: u32) -> Result<()> {

@@ -10,8 +10,10 @@
 )]
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -92,6 +94,9 @@ struct Taken {
     pictures: Vec<Picture>,
     end: Option<String>,
     cpu: Option<Duration>,
+    /// How long it really ran, and until when.
+    length: Duration,
+    over: Option<Instant>,
     hung: bool,
 }
 
@@ -105,9 +110,37 @@ struct Picture {
     key: bool,
     repeat: bool,
     skipped: u64,
+    captured: u64,
+}
+
+/// Where the log goes: the folder of the test that runs.
+static LOG: Mutex<Option<File>> = Mutex::new(None);
+
+fn log_file() -> std::sync::MutexGuard<'static, Option<File>> {
+    LOG.lock().unwrap()
+}
+
+struct Log;
+
+impl std::io::Write for Log {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        log_file()
+            .as_mut()
+            .map_or(Ok(data.len()), |file| file.write(data))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn main() -> std::io::Result<()> {
+    // For every thread: the capture tells there why something failed.
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
+        .with_writer(|| Log)
+        .init();
     let mut args = std::env::args().skip(1);
     let picked = args.next().and_then(|a| a.parse::<usize>().ok());
     let seconds = args.next().and_then(|a| a.parse().ok()).unwrap_or(15);
@@ -200,22 +233,16 @@ fn folder() -> std::io::Result<PathBuf> {
 
 fn run(screen: &Source, doing: &str, length: Duration) -> std::io::Result<()> {
     let folder = folder()?;
-    let log = std::fs::File::create(folder.join("log.txt"))?;
-    let log = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
-        .with_writer(std::sync::Mutex::new(log))
-        .finish();
-    let _log = tracing::subscriber::set_default(log);
-    let log = tracing::dispatcher::get_default(Clone::clone);
+    *log_file() = Some(std::fs::File::create(folder.join("log.txt"))?);
 
     let mut report = format!("{}\nOn it: {doing}\n", describe(screen));
     for round in &ROUNDS {
         let name = format!("\n{}: {}\n", round.file, round.about);
         print!("{name}");
         report += &name;
-        let taken = share(screen, round, length, &folder, &log)?;
-        let text = summary(&taken, length);
+        tracing::info!(round.file, "round");
+        let taken = share(screen, round, length, &folder)?;
+        let text = summary(&taken);
         print!("{text}");
         report += &text;
         // The card gets its breath back.
@@ -231,14 +258,12 @@ fn share(
     round: &Round,
     length: Duration,
     folder: &Path,
-    log: &tracing::Dispatch,
 ) -> std::io::Result<Taken> {
     let file = std::fs::File::create(folder.join(format!("{}.h264", round.file)))?;
     let mut file = BufWriter::new(file);
     let mut taken = Taken::default();
     let (tell, hear) = sync_channel(1024);
     let mut lost = 0_u64;
-    let log = log.clone();
     let request = Request {
         source: screen.id,
         shape: round.shape,
@@ -248,9 +273,7 @@ fn share(
     };
     let before = cpu();
     let start = Instant::now();
-    // Its thread logs through the same file.
     let share = Share::start(request, move |event| {
-        let _log = tracing::dispatcher::set_default(&log);
         if tell.try_send((Instant::now(), event)).is_err() {
             lost += 1;
             tracing::warn!(lost, "the test program was too slow");
@@ -287,9 +310,14 @@ fn share(
                 break;
             }
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => {
+                taken.end = Some("its thread is gone".into());
+                break;
+            }
         }
     }
+    taken.over = Some(Instant::now());
+    taken.length = start.elapsed();
     taken.cpu = cpu().zip(before).map(|(now, before)| now - before);
     taken.hung |= !share.stop(Duration::from_secs(3));
     file.flush()?;
@@ -306,6 +334,7 @@ fn picture(came: Instant, encoded: &Encoded) -> Picture {
         key: encoded.key,
         repeat: encoded.repeat,
         skipped: encoded.skipped,
+        captured: encoded.captured,
     }
 }
 
@@ -327,28 +356,30 @@ fn times(values: &[Duration]) -> String {
     )
 }
 
-/// What the pictures of each whole second add up to.
-fn each_second<'a>(
-    pictures: impl IntoIterator<Item = &'a Picture>,
-    worth: impl Fn(&Picture) -> usize,
-) -> Vec<usize> {
-    let mut seconds = Vec::new();
-    let mut first = None;
-    for picture in pictures {
-        let first = *first.get_or_insert(picture.came);
-        let second = picture.came.duration_since(first).as_secs();
-        let second = usize::try_from(second).unwrap_or(0);
-        if seconds.len() <= second {
-            seconds.resize(second + 1, 0);
+impl Taken {
+    /// What the pictures of each whole second add up to, from the first one to
+    /// the end of the round. A second without any is a 0.
+    fn each_second(&self, mut worth: impl FnMut(&Picture) -> usize) -> Vec<usize> {
+        let (Some(first), Some(over)) = (self.pictures.first(), self.over) else {
+            return Vec::new();
+        };
+        let second = |at: Instant| {
+            let second = at.saturating_duration_since(first.came).as_secs();
+            usize::try_from(second).unwrap_or(0)
+        };
+        let mut seconds = vec![0; second(over)];
+        for picture in &self.pictures {
+            let worth = worth(picture);
+            if let Some(sum) = seconds.get_mut(second(picture.came)) {
+                *sum += worth;
+            }
         }
-        seconds[second] += worth(picture);
+        seconds
     }
-    // The last one is not whole.
-    seconds.pop();
-    seconds
 }
 
-fn summary(taken: &Taken, length: Duration) -> String {
+fn summary(taken: &Taken) -> String {
+    let length = taken.length.max(Duration::from_millis(1));
     let mut out = String::new();
     for s in &taken.started {
         let _ = writeln!(
@@ -365,11 +396,21 @@ fn summary(taken: &Taken, length: Duration) -> String {
             s.source.height,
             s.size.width,
             s.size.height,
-            if s.priority { "given" } else { "not given" },
+            if s.priority {
+                "asked for"
+            } else {
+                "not asked for"
+            },
         );
     }
     let fresh: Vec<_> = taken.pictures.iter().filter(|p| !p.repeat).collect();
-    let seconds = each_second(fresh.iter().copied(), |_| 1);
+    let seconds = taken.each_second(|p| usize::from(!p.repeat));
+    let mut before = 0;
+    let given = taken.each_second(|p| {
+        let new = p.captured - before;
+        before = p.captured;
+        usize::try_from(new).unwrap_or(0)
+    });
     let gaps: Vec<_> = fresh
         .windows(2)
         .filter_map(|two| Some(two.last()?.shown.duration_since(two.first()?.shown)))
@@ -383,6 +424,7 @@ fn summary(taken: &Taken, length: Duration) -> String {
         part(&seconds, 50).unwrap_or(0),
         part(&seconds, 0).unwrap_or(0),
     );
+    let _ = writeln!(out, "  Windows gave each second: {given:?}");
     let _ = writeln!(out, "  between two pictures: {}", times(&gaps));
     let _ = writeln!(out, "  from screen to video: {}", times(&after));
     let _ = writeln!(out, "  of that, the encoder: {}", times(&encoding));
@@ -395,7 +437,7 @@ fn summary(taken: &Taken, length: Duration) -> String {
         taken.pictures.last().map_or(0, |p| p.skipped),
         bytes as f64 * 8.0 / 1_000_000.0 / length.as_secs_f64(),
     );
-    let rate = each_second(&taken.pictures, |p| p.bytes * 8);
+    let rate = taken.each_second(|p| p.bytes * 8);
     let rate: Vec<_> = rate.iter().map(|r| r / 100_000).collect();
     let _ = writeln!(out, "  each second, in tenths of a Mbit: {rate:?}");
     let cores = std::thread::available_parallelism().map_or(1, usize::from);

@@ -105,6 +105,14 @@ impl Pace {
         }
     }
 
+    /// The encoder did not take the picture after all: it is due again.
+    pub(super) fn again(&mut self, repeat: bool, key: bool) {
+        self.fresh |= !repeat;
+        self.key |= key;
+        self.next = None;
+        self.made = None;
+    }
+
     fn advance(&mut self, now: Instant) {
         self.next = Some(match self.next {
             Some(next) if next + self.interval > now => next + self.interval,
@@ -161,6 +169,43 @@ mod tests {
         assert!((598..=602).contains(&from_240), "{from_240}");
         let half = made(30, 16_667, |n| n * 7_919 % 3_000);
         assert!((299..=301).contains(&half), "{half}");
+    }
+
+    /// Windows leaves out what comes sooner than half an interval after the
+    /// last one it gave (`windows/capture.rs`).
+    #[test]
+    fn a_screen_of_any_rate_gives_nearly_the_whole_rate() {
+        for rate in [60, 75, 90, 100, 120, 144, 165, 240] {
+            let start = Instant::now();
+            let mut pace = Pace::new(60);
+            let (mut gave, mut pictures) = (None, 0);
+            for n in 0..rate * 10 {
+                let at = start + Duration::from_micros(n * 1_000_000 / rate);
+                if gave.is_some_and(|gave| at - gave < pace.interval / 2) {
+                    continue;
+                }
+                gave = Some(at);
+                pace.fresh();
+                pictures += u32::from(pace.due(at, true) == NEW);
+            }
+            assert!(
+                (595..=602).contains(&pictures),
+                "{pictures} of {rate} a second"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_the_encoder_refused_comes_again_as_it_was() {
+        let start = Instant::now();
+        let mut pace = Pace::new(60);
+        pace.fresh();
+        assert_eq!(pace.due(start, true), NEW);
+        let still = start + STILL;
+        assert_eq!(pace.due(still, true), SAME);
+        pace.again(true, false);
+        assert_eq!(pace.due(still, true), SAME);
+        assert_eq!(pace.due(still, true), Due::Nothing);
     }
 
     #[test]

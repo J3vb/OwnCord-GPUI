@@ -54,6 +54,17 @@ type EnumTransforms = unsafe extern "system" fn(
     *mut u32,
 ) -> HRESULT;
 
+/// As [`EnumTransforms`], for one graphics card.
+type EnumTransformsOf = unsafe extern "system" fn(
+    GUID,
+    u32,
+    *const MFT_REGISTER_TYPE_INFO,
+    *const MFT_REGISTER_TYPE_INFO,
+    *mut c_void,
+    *mut *mut Option<IMFActivate>,
+    *mut u32,
+) -> HRESULT;
+
 /// The functions used.
 pub(crate) struct Functions {
     startup: Startup,
@@ -66,6 +77,8 @@ pub(crate) struct Functions {
     pub(crate) create_surface_buffer: CreateSurfaceBuffer,
     pub(crate) create_device_manager: CreateDeviceManager,
     pub(crate) enum_transforms: EnumTransforms,
+    /// From Windows 10 1703 on.
+    pub(crate) enum_transforms_of: Option<EnumTransformsOf>,
 }
 
 impl Functions {
@@ -80,6 +93,7 @@ impl Functions {
         let surface = find(s!("MFCreateDXGISurfaceBuffer"))?;
         let manager = find(s!("MFCreateDXGIDeviceManager"))?;
         let transforms = find(s!("MFTEnumEx"))?;
+        let transforms_of = find(s!("MFTEnum2")).ok();
         Ok(Self {
             // SAFETY: the documented signature of the function; an owned
             // interface that comes back is an `Option` of it.
@@ -110,6 +124,10 @@ impl Functions {
             },
             // SAFETY: as above.
             enum_transforms: unsafe { std::mem::transmute::<Address, EnumTransforms>(transforms) },
+            enum_transforms_of: transforms_of.map(|found| {
+                // SAFETY: as above.
+                unsafe { std::mem::transmute::<Address, EnumTransformsOf>(found) }
+            }),
         })
     }
 

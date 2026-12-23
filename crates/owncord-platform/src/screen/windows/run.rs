@@ -45,13 +45,11 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
             return;
         }
     };
-    if request.priority {
-        // The thread does little, but a game must not keep it waiting.
-        // SAFETY: the value stands for the thread that asks.
-        let own = unsafe { GetCurrentThread() };
-        // SAFETY: a plain call about this thread.
-        let _ = unsafe { SetThreadPriority(own, THREAD_PRIORITY_HIGHEST) };
-    }
+    // The thread does little, but a game must not keep it waiting.
+    // SAFETY: the value stands for the thread that asks.
+    let own = unsafe { GetCurrentThread() };
+    // SAFETY: a plain call about this thread.
+    let _ = unsafe { SetThreadPriority(own, THREAD_PRIORITY_HIGHEST) };
     let mut tries = Tries::default();
     while let Err(problem) = session(&mut request, link, &mut sink) {
         tracing::info!(target: "owncord_platform", %problem, "the screen share stopped");
@@ -87,6 +85,14 @@ fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(
             Ok(()) => problem,
             Err(e) => failed("graphics card lost")(e),
         })
+}
+
+/// Notes a step that should only have started work, but waited.
+fn slow(step: &'static str, start: Instant) {
+    let took = start.elapsed();
+    if took > Duration::from_millis(5) {
+        tracing::debug!(target: "owncord_platform", ?took, "{step} waited");
+    }
 }
 
 /// Where the pictures come from.
@@ -138,6 +144,7 @@ struct Session<'a> {
     encoder: Option<Encoder>,
     scaler: Option<Scaler>,
     skipped: u64,
+    captured: u64,
     begun: Instant,
 }
 
@@ -158,6 +165,7 @@ impl<'a> Session<'a> {
             encoder: None,
             scaler: None,
             skipped: 0,
+            captured: 0,
             begun: Instant::now(),
         })
     }
@@ -218,6 +226,7 @@ impl<'a> Session<'a> {
         let broken = noted("encoder", ScreenProblem::NoEncoder);
         while let Some(mut encoded) = encoder.finished().map_err(&broken)? {
             encoded.skipped = self.skipped;
+            encoded.captured = self.captured;
             sink(Event::Encoded(encoded));
         }
         encoder.check(Instant::now()).map_err(broken)
@@ -226,17 +235,22 @@ impl<'a> Session<'a> {
     /// Takes the newest picture.
     fn look(&mut self, link: &Arc<Link>) -> Result<(), ScreenProblem> {
         if let Some(grab) = self.pictures.newest()? {
+            self.captured += grab.count;
             self.held = Some(grab);
             self.scaled = None;
             self.pace.fresh();
         } else if self.held.is_none()
-            && matches!(self.pictures, Pictures::Capture(_))
             && matches!(self.request.source, SourceId::Screen { .. })
             && self.begun.elapsed() > FIRST
         {
+            if matches!(self.pictures, Pictures::Duplication(_)) {
+                tracing::info!(target: "owncord_platform", "no pictures of the screen");
+                return Err(ScreenProblem::Failed);
+            }
             tracing::info!(target: "owncord_platform", "no pictures; trying desktop duplication");
             let other = Duplication::start(self.gpu, link).map_err(|_| ScreenProblem::Failed)?;
             self.pictures = Pictures::Duplication(other);
+            self.begun = Instant::now();
         }
         Ok(())
     }
@@ -285,15 +299,13 @@ impl<'a> Session<'a> {
         let (Some(encoder), Some(grab)) = (&mut self.encoder, &self.held) else {
             return Ok(());
         };
+        let start = Instant::now();
         let given = encoder
             .give(Input::Picture(picture), grab.at, repeat, key)
             .map_err(noted("encoder input", ScreenProblem::NoEncoder))?;
+        slow("giving a picture to the encoder", start);
         if !given {
-            // It comes again, as soon as the encoder takes one.
-            self.pace.fresh();
-            if key {
-                self.pace.key();
-            }
+            self.pace.again(repeat, key);
         }
         Ok(())
     }
@@ -311,9 +323,11 @@ impl<'a> Session<'a> {
             Some(scaler) => scaler,
             None => Scaler::new(self.gpu, from, size, fps).map_err(failed("scaler"))?,
         };
+        let start = Instant::now();
         let picture = scaler
             .scale(self.gpu, &grab.texture, grab.content)
             .map_err(failed("scaling"));
+        slow("scaling", start);
         self.scaler = Some(scaler);
         picture
     }

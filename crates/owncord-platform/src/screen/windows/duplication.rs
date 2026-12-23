@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION_IDENTITY;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION_UNSPECIFIED;
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIOutput1,
-    IDXGIOutputDuplication,
+    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT,
+    DXGI_OUTDUPL_FRAME_INFO, IDXGIOutput1, IDXGIOutputDuplication,
 };
 use windows::core::{Error, Interface};
 
@@ -70,7 +70,8 @@ impl Copies {
 /// The parts of a [`Gpu`] that go to the thread.
 struct Taken {
     output: IDXGIOutput1,
-    duplication: IDXGIOutputDuplication,
+    /// `None` while Windows keeps the screen to itself.
+    duplication: Option<IDXGIOutputDuplication>,
 }
 
 fn duplicate(
@@ -86,8 +87,16 @@ impl Duplication {
         let unsupported = |step| noted(step, ScreenProblem::Unsupported);
         let output = gpu.output.as_ref().ok_or(ScreenProblem::Unsupported)?;
         let output: IDXGIOutput1 = output.cast().map_err(unsupported("screen"))?;
-        let duplication =
-            duplicate(&output, &gpu.device).map_err(unsupported("desktop duplication"))?;
+        // Other refusals pass: a lock screen, or the share before this one
+        // that still lets go.
+        let duplication = duplicate(&output, &gpu.device).map_err(|e| {
+            let problem = if e.code() == DXGI_ERROR_UNSUPPORTED {
+                ScreenProblem::Unsupported
+            } else {
+                ScreenProblem::Failed
+            };
+            noted("desktop duplication", problem)(e)
+        })?;
         // SAFETY: only writes the description it returns.
         let about = unsafe { duplication.GetDesc() };
         // A turned screen comes lying down.
@@ -102,7 +111,7 @@ impl Duplication {
         });
         let taken = Taken {
             output,
-            duplication,
+            duplication: Some(duplication),
         };
         let (gpu, its) = (Arc::clone(gpu), Arc::clone(&shared));
         std::thread::Builder::new()
@@ -142,28 +151,44 @@ fn watch(gpu: &Gpu, mut taken: Taken, shared: &Shared) {
     let clock = Clock::new();
     let mut copies = Copies(Vec::new());
     while !shared.stop.load(Ordering::Acquire) {
-        let next = match next(gpu, &taken.duplication, &mut copies, clock) {
-            Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
-                match back(gpu, &taken.output, shared) {
-                    Ok(Some(duplication)) => {
-                        taken.duplication = duplication;
-                        continue;
-                    }
-                    Ok(None) => return,
-                    Err(e) => Err(e),
+        let Some(duplication) = &taken.duplication else {
+            match back(gpu, &taken.output, shared) {
+                Ok(Some(duplication)) => taken.duplication = Some(duplication),
+                Ok(None) => return,
+                Err(e) => {
+                    *lock(&shared.newest) = Some(Err(failed("desktop duplication")(e)));
+                    shared.link.bell.ring();
+                    return;
                 }
             }
-            next => next,
+            continue;
         };
+        let next = next(gpu, duplication, &mut copies, clock);
+        if let Err(e) = &next
+            && e.code() == DXGI_ERROR_ACCESS_LOST
+        {
+            tracing::info!(target: "owncord_platform", "the screen was taken away");
+            // Windows gives the screen again only once the old one is let go.
+            taken.duplication = None;
+            continue;
+        }
         let next = match next {
             Ok(None) => continue,
             Ok(Some(grab)) => Ok(grab),
             Err(e) => Err(failed("desktop duplication")(e)),
         };
         let over = next.is_err();
-        // Dropped after the lock: the capture never waits for it.
-        let old = lock(&shared.newest).replace(next);
-        drop(old);
+        {
+            let mut newest = lock(&shared.newest);
+            let missed = match &*newest {
+                Some(Ok(old)) => old.count,
+                _ => 0,
+            };
+            *newest = Some(next.map(|mut grab| {
+                grab.count += missed;
+                grab
+            }));
+        }
         shared.link.bell.ring();
         if over {
             return;
@@ -224,6 +249,7 @@ fn next(
             texture,
             at: clock.at(about.LastPresentTime),
             hold: Hold::Copy(hold),
+            count: u64::from(about.AccumulatedFrames.max(1)),
         }))
     };
     let grab = copy();

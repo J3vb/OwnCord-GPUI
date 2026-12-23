@@ -136,7 +136,7 @@ pub struct Started {
     pub encoder: String,
     /// The pictures come from Desktop Duplication.
     pub duplication: bool,
-    /// The card accepted the higher priority.
+    /// The card was asked for a higher priority and did not refuse.
     pub priority: bool,
     /// The size of the source.
     pub source: Size,
@@ -161,6 +161,8 @@ pub struct Encoded {
     pub encoding: Duration,
     /// Pictures left out so far because the encoder was still busy.
     pub skipped: u64,
+    /// Pictures the system gave so far, also those left out for the rate.
+    pub captured: u64,
 }
 
 /// What a [`Share`] tells.

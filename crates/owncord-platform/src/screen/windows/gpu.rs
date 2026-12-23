@@ -7,7 +7,7 @@ use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
-use windows::Win32::Foundation::{HMODULE, RECT};
+use windows::Win32::Foundation::{HMODULE, LUID, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -46,7 +46,9 @@ pub(super) struct Gpu {
     pub(super) output: Option<IDXGIOutput>,
     pub(super) name: String,
     pub(super) vendor: u32,
-    /// The card accepted the higher priority.
+    /// Windows' number for the card.
+    pub(super) luid: LUID,
+    /// The card was asked for a higher priority and did not refuse.
     pub(super) priority: bool,
 }
 
@@ -121,6 +123,7 @@ impl Gpu {
             output,
             name: String::from_utf16_lossy(text.get(..end).unwrap_or(text)),
             vendor: about.VendorId,
+            luid: about.AdapterLuid,
             priority: raised,
         })
     }
