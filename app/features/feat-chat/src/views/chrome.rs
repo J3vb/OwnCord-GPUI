@@ -412,7 +412,11 @@ pub fn top_bar(
                         .text_size(t.text.sm)
                         .text_color(c.text_muted)
                         .child(div().size(px(8.)).rounded_full().bg(dot))
-                        .child(Text::new(badge_text(badge)).resolve()),
+                        // A narrow window needs the room for the tab; the
+                        // ping beside it says "connected" there.
+                        .when(!narrow || badge != ConnectionBadge::Connected, |d| {
+                            d.child(Text::new(badge_text(badge)).resolve())
+                        }),
                 )
                 .when(shell.open.is_some() && !ended, |d| {
                     d.child(popout_buttons(shell, cx))
