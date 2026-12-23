@@ -51,6 +51,11 @@ gpui_platform_linux = { version = "=0.3.0", default-features = false }
 [target.'cfg(windows)'.dependencies]
 gpui_renderer_d3d11 = "=0.3.0"
 
+# Puts the app icon in the Windows binary (build.rs); GPUI's own build uses it
+# for its manifest, so it adds no crate.
+[build-dependencies]
+embed-resource = "3.0"
+
 [dev-dependencies]
 owncord-client = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

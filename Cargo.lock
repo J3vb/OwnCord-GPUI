@@ -6761,6 +6761,7 @@ dependencies = [
 name = "owncord-app"
 version = "0.0.0"
 dependencies = [
+ "embed-resource",
  "feat-chat",
  "feat-connect",
  "feat-settings",
