@@ -896,12 +896,12 @@ has 44 client-to-server and 78 server-to-client types.
 ### 5.4 Keeping in step with OwnCord
 
 - `scripts/update-protocol.sh <sha>` copies schema, fixtures and URL vectors
-  from that commit, writes `schema/OWNCORD_COMMIT`, updates the `owncord-parse` rev,
-  and prints the fixture diff for frame-by-frame review.
-- `scripts/update-protocol.sh --check` (PR gate): re-fetches the pinned commit
-  and fails on any byte difference, and if the fixtures folder epoch differs
-  from `protocol_epoch`.
-- A weekly scheduled job compares the pin with OwnCord `dev` and reports drift.
+  from that commit, writes `schema/OWNCORD_COMMIT` and the `owncord-parse` rev;
+  the diff is then reviewed frame by frame.
+- `scripts/update-protocol.sh --check` (PR gate, the `xtask` job): re-fetches
+  the pinned commit and fails on any byte difference, the fixtures folder of
+  the schema's `protocol_epoch` included.
+- The nightly real-server scenarios against OwnCord `dev` report drift.
 - Contract tests: every s2c type in the fixtures is known or on a reviewed
   ignore list; every modelled frame decodes after placeholder substitution;
   c2s frames we build match fixture key sets and types; a coverage meter
@@ -916,8 +916,7 @@ Every server-to-client type at the pinned commit (78) and its owner in core.
 Each type's delivery class (sequenced and replayable, unsequenced, or a direct
 reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 `docs/protocol.md` at the pinned commit; the checked copy is
-`owncord-proto/tests/classes.rs`, and a contract test fails when a type is
-missing from it.
+`owncord-proto/tests/classes.rs`, which fails when a type is missing from it.
 
 | Domain (reducer) | Types | Notes |
 | --- | --- | --- |
