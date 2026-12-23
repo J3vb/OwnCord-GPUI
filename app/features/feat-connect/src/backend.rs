@@ -6,30 +6,12 @@
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{
-    ChannelId, FailureKind, RegistrationMode, SavedDraft, SecretString, SessionId, UserId,
-};
-use owncord_client::{ProfileError, RefusalText, SavedServer, ServerHealth};
+pub use owncord_client::flow::SignInForm as SignInRequest;
+pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
+use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 use owncord_ui::{CertPrompt, Key, Text, Toast, ToastKind};
-
-/// What the form submits.
-#[derive(Debug)]
-pub struct SignInRequest {
-    /// Server address as typed.
-    pub address: String,
-    /// Username.
-    pub username: String,
-    /// Password; empty with `use_saved`.
-    pub password: SecretString,
-    /// Sign in with the password the keychain remembers for this server's
-    /// account instead of `password`.
-    pub use_saved: bool,
-    /// Remember the password once the session starts (Remember password).
-    pub remember: bool,
-    /// Sign in at launch from now on (Auto connect); needs `remember`.
-    pub auto_login: bool,
-}
 
 /// What the register dialog submits.
 #[derive(Debug)]
@@ -57,31 +39,6 @@ pub struct RecoverForm {
     pub new_password: SecretString,
 }
 
-/// How a server takes registrations, asked before the form is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Registrations {
-    /// Who may register; unknown (an older server, a failed read) asks for
-    /// an invite.
-    pub mode: RegistrationMode,
-    /// Days messages are kept, `0` for good; `None` when not known.
-    pub retention_days: Option<u32>,
-}
-
-/// Why a step failed, with the server's words when it gave any.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StepFailure {
-    /// The class of failure.
-    pub kind: FailureKind,
-    /// What the server said.
-    pub said: Option<RefusalText>,
-}
-
-impl From<FailureKind> for StepFailure {
-    fn from(kind: FailureKind) -> Self {
-        Self { kind, said: None }
-    }
-}
-
 /// A session that started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedInfo {
@@ -102,26 +59,14 @@ pub struct SignedInfo {
     pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
 
-/// What the user should know after a sign-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SignInNote {
-    /// A recovery code was used; so many are left.
-    RecoveryCodesLeft(u32),
-    /// The password was to be remembered and could not be saved.
-    PasswordNotSaved,
-    /// The system keychain did not open.
-    NoKeychain,
-    /// A log out left something in the keychain or on disk.
-    LogOutNotRemoved,
-    /// The server did not get the log out.
-    LogOutNotTold,
-    /// A removed server left something behind on this PC.
-    ServerNotCleared,
+/// A [`SignInNote`] as the screen shows it.
+pub trait NoteToast {
+    /// The note about the server shown as `server`, until it is closed.
+    fn toast(self, server: &str) -> Toast;
 }
 
-impl SignInNote {
-    /// The note about the server shown as `server`, until it is closed.
-    pub fn toast(self, server: &str) -> Toast {
+impl NoteToast for SignInNote {
+    fn toast(self, server: &str) -> Toast {
         let text = match self {
             Self::RecoveryCodesLeft(0) => Text::new(Key::RecoveryCodesNone),
             Self::RecoveryCodesLeft(n) => {

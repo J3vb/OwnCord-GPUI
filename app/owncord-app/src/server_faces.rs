@@ -56,7 +56,7 @@ impl ClientConnect {
         };
         let (this, asked) = (self.clone(), address.clone());
         let info = spawn_tokio(cx, async move {
-            let flow = this.flow().await;
+            let flow = this.sign_ins.flow().await;
             let target = flow.target(&asked).ok()?;
             flow.server_info(&target).await.ok()
         });
@@ -140,7 +140,7 @@ impl ClientConnect {
         if let Ok(Some(icon)) = kept.await {
             return Some(Some(icon));
         }
-        let flow = self.flow().await;
+        let flow = self.sign_ins.flow().await;
         let bytes = flow.server_icon(&flow.target(address).ok()?).await.ok()?;
         let (icons, k, h) = (Arc::clone(&self.icons), key.to_owned(), hash.to_owned());
         tokio::task::spawn_blocking(move || icons.take(&k, &h, &bytes))
