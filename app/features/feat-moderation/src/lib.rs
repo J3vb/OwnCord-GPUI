@@ -10,6 +10,7 @@
 mod act_dialog;
 mod appeal_view;
 pub mod appeals;
+mod ban_dialog;
 mod banned;
 pub mod center;
 pub mod member;
@@ -35,6 +36,7 @@ use owncord_client::standing::StandingApi;
 use owncord_client::types::SessionId;
 
 pub use act_dialog::ActDialog;
+pub use ban_dialog::BanDialog;
 pub use banned::BannedList;
 pub use center::{Closed, ModerationCenter, Tab};
 pub use member::{Member, MemberActions};

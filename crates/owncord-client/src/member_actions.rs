@@ -23,8 +23,9 @@ const MEMBERS: &str = "/api/v1/moderation/members";
 /// Longest reason of a ban outside a report, in characters.
 pub const MAX_BAN_REASON_CHARS: usize = 200;
 
-/// How long the server takes the same ban again as "go on deleting".
-pub const BAN_RETRY: Duration = Duration::from_secs(60 * 60);
+/// How long after the first request the server takes the same ban again as
+/// "go on deleting": an hour, less the time a request may be on its way.
+pub const BAN_RETRY: Duration = Duration::from_secs(55 * 60);
 
 /// The server lists this many members at most at a time.
 const PAGE: usize = 500;
