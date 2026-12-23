@@ -77,6 +77,9 @@ keys! {
         "The system keyring did not answer. Unlock it and try again, or type your password.";
     /// A session to come back to is over and no password is saved.
     ErrorSignInAgain = "Type your password to sign in again.";
+    /// The form names a server that is open with another account.
+    ErrorOpenAsAnother =
+        "{server} is open as {user}. Log out there first to sign in with another account.";
     /// A saved server that speaks a newer protocol.
     ServerNeedsAppUpdate = "App update needed";
     /// A saved server that speaks an older protocol.

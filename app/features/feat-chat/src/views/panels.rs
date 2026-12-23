@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
-use owncord_services::{Spot, member_picture};
+use owncord_services::{Person, Spot, member_picture, opens_profile};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
     section_label,
@@ -62,9 +62,17 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let mut rows = Vec::new();
     let pins = m.sidebar_pins.read(cx);
     let may_pin = session.is_some_and(|s| pins.supported(s));
-    for group in tree.sidebar(pins).iter() {
+    let groups = session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx));
+    for group in &groups {
         let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
         rows.push(category_row(shell, session, group, folded, cx));
+        // Its channels may all be pinned: then it is not empty.
+        if !folded
+            && tree.groups().iter().all(|g| g.key != group.key)
+            && group.key != GroupKey::Pinned
+        {
+            rows.push(empty_category(group, cx));
+        }
         for ch in &group.channels {
             let id = ch.id;
             let me = me.clone();
@@ -94,6 +102,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            if ch.nsfw {
+                row = row.trailing(super::age_gate::mark(id, cx));
+            }
             let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {
@@ -149,6 +160,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         me.update(cx, |s, cx| s.click_participant(id, user, cx))
                             .ok();
                     });
+                } else if let Some(session) = session {
+                    row = row.on_person(opens_profile(Person {
+                        session,
+                        user: p.user,
+                    }));
                 }
                 if let Some(silence) = p.silence {
                     row = row.mark(silence_mark(silence));
@@ -311,6 +327,20 @@ fn server_header(
         content,
     )
     .with_menu_from(move |cx| server_items(&models, &me, session, cx))
+}
+
+/// The line under a category without a channel.
+fn empty_category(group: &ChannelGroup, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let id = group.key.id().unwrap_or_default();
+    div()
+        .debug_selector(move || format!("category-empty-{id}"))
+        .pl(px(34.))
+        .py(px(4.))
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_muted)
+        .child(Text::new(Key::CategoryEmpty).resolve())
+        .into_any_element()
 }
 
 /// A group's header: a click folds it, a right click opens its menu. The

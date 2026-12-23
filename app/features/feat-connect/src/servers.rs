@@ -1,5 +1,5 @@
 //! The saved-server dialogs of the sign-in screen (`docs/design.md` UI-01):
-//! Add Server and the remove confirmation. Texts come from the current
+//! Add Server, Edit Server and the remove confirmation. Texts come from the current
 //! client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `servers.*`).
 
 use gpui::{
@@ -7,7 +7,8 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::ProfileError;
+use owncord_client::platform::server_key_of;
+use owncord_client::{ProfileError, SavedServer};
 use owncord_ui::dialog::{card, title};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
 
@@ -96,28 +97,36 @@ pub fn add_error_text(e: ProfileError) -> Key {
     }
 }
 
-/// The Add Server dialog: a name and an address.
-pub struct AddServerDialog {
+/// The Add Server and Edit Server dialog: a name and an address.
+pub struct ServerDialog {
     screen: WeakEntity<ConnectView>,
+    /// The key of the server it edits; `None` adds one.
+    edits: Option<String>,
     name: TextField,
     address: TextField,
     error: Option<Key>,
     _subscriptions: Vec<Subscription>,
 }
 
-impl AddServerDialog {
-    /// A dialog answering to `screen`, focus on the name.
+impl ServerDialog {
+    /// A dialog answering to `screen`, filled with the server it `edits`.
     pub fn new(
         screen: WeakEntity<ConnectView>,
+        edits: Option<&SavedServer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let name = TextField::new(Text::new(Key::ServersAddNamePlaceholder), false, window, cx);
         let address = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx);
-        let on_enter = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| {
-            if ev == FieldEvent::Submit {
-                this.submit(window, cx);
-            }
+        if let Some(server) = edits {
+            let given = server.given_name().unwrap_or_default().to_owned();
+            name.set_value(given, window, cx);
+            address.set_value(server.address.clone(), window, cx);
+        }
+        let on_enter = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| match ev {
+            FieldEvent::Submit => this.submit(window, cx),
+            // The line about another address comes and goes.
+            FieldEvent::Changed => cx.notify(),
         };
         let subs = vec![
             name.subscribe(window, cx, on_enter),
@@ -125,6 +134,7 @@ impl AddServerDialog {
         ];
         Self {
             screen,
+            edits: edits.map(|s| s.key.clone()),
             name,
             address,
             error: None,
@@ -148,14 +158,24 @@ impl AddServerDialog {
         self.address.set_value(address.to_owned(), window, cx);
     }
 
-    /// Adds the server; a refusal shows its reason and keeps the dialog.
+    /// Whether the address is of another server than the one edited.
+    fn moves(&self, cx: &App) -> bool {
+        let now = server_key_of(&self.address.value(cx));
+        matches!((&self.edits, now), (Some(old), Some(now)) if now.as_str() != old)
+    }
+
+    /// Saves the server; a refusal shows its reason and keeps the dialog.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (name, address) = (self.name.value(cx), self.address.value(cx));
         let Some(screen) = self.screen.upgrade() else {
             return;
         };
-        let added = screen.update(cx, |v, cx| v.add_server(&name, &address, window, cx));
-        if let Err(e) = added {
+        let edits = self.edits.as_deref();
+        let saved = screen.update(cx, |v, cx| match edits {
+            Some(key) => v.edit_server(key, &name, &address, window, cx),
+            None => v.add_server(&name, &address, window, cx),
+        });
+        if let Err(e) = saved {
             self.error = Some(add_error_text(e));
             cx.notify();
         }
@@ -169,16 +189,30 @@ impl AddServerDialog {
     }
 }
 
-impl Render for AddServerDialog {
+impl Render for ServerDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (heading, save) = match self.edits {
+            Some(_) => (Key::ServersEdit, Key::ServersEditSave),
+            None => (Key::ServersAdd, Key::ServersAdd),
+        };
         card(&t)
-            .child(title(&t, Text::new(Key::ServersAdd)))
+            .child(title(&t, Text::new(heading)))
             .child(label(Key::ServersAddNameLabel, cx))
             .child(self.name.render("add-server-name".into()))
             .child(label(Key::ServersAddHostLabel, cx))
             .child(self.address.render("add-server-address".into()))
+            .when(self.moves(cx), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "server-moves".into())
+                        .mt(t.space.s2)
+                        .text_size(t.text.sm)
+                        .text_color(t.colors.text_warning)
+                        .child(Text::new(Key::ServersEditMoved).resolve()),
+                )
+            })
             .when_some(self.error, |d, key| {
                 d.child(
                     div()
@@ -205,14 +239,10 @@ impl Render for AddServerDialog {
                         }),
                     )
                     .child(
-                        Button::new(
-                            "add-server-submit",
-                            ButtonKind::Primary,
-                            Text::new(Key::ServersAdd),
-                        )
-                        .on_click(move |window, cx| {
-                            me2.update(cx, |d, cx| d.submit(window, cx)).ok();
-                        }),
+                        Button::new("add-server-submit", ButtonKind::Primary, Text::new(save))
+                            .on_click(move |window, cx| {
+                                me2.update(cx, |d, cx| d.submit(window, cx)).ok();
+                            }),
                     ),
             )
     }

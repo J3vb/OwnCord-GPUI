@@ -70,6 +70,9 @@ impl State {
                 info[key] = p[key].clone();
             }
         }
+        if !p["tag_ids"].is_null() {
+            info["post"]["tag_ids"] = p["tag_ids"].clone();
+        }
         let parent = info["parent_id"].as_i64();
         self.store_thread(info.clone());
         self.push(
@@ -166,18 +169,6 @@ impl FakeServer {
     /// Whether `user` follows `thread`.
     pub fn follows(&self, user: i64, thread: i64) -> bool {
         self.lock().follows.contains(&(user, thread))
-    }
-
-    /// The threads of `parent`, open or archived, newest first.
-    pub(super) fn thread_list(&self, parent: i64, archived: bool) -> Vec<Value> {
-        let st = self.lock();
-        st.threads
-            .values()
-            .rev()
-            .filter(|t| t["parent_id"].as_i64() == Some(parent))
-            .filter(|t| t["archived"].as_bool() == Some(archived))
-            .cloned()
-            .collect()
     }
 
     /// Thread `id`, as `GET /api/v1/threads/{id}` writes it.

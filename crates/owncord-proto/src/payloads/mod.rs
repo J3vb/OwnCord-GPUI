@@ -15,6 +15,7 @@ mod chat;
 mod connection;
 mod dm_requests;
 mod dms;
+mod forums;
 mod gifs;
 mod link_preview;
 mod members;
@@ -63,6 +64,10 @@ pub use dm_requests::{
 pub use dms::{
     AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,
     DmUser, OpenDmReply, OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
+};
+pub use forums::{
+    ForumBlock, ForumPostCreate, ForumPostCreateOk, MAX_FORUM_TAGS, MAX_POST_TAGS,
+    MAX_TAG_NAME_CHARS, OpeningMessage, PostInfo, WireForumTag,
 };
 pub use gifs::{GifFavorite, GifFavoritesReply, GifFormats, GifMedia, GifResult, GifSearchReply};
 pub use link_preview::{

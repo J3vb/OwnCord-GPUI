@@ -26,6 +26,7 @@ pub mod metrics;
 mod moderation;
 pub mod notifications;
 pub mod panics;
+mod people;
 pub mod platform;
 pub mod restart;
 mod save_notice;

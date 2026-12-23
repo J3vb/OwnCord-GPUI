@@ -1,6 +1,6 @@
 //! The Text & images settings in effect (D-222): which embeds messages show
 //! follows `text_images.*` in the settings store, and so does whether GIFs
-//! play by themselves (D-218).
+//! play by themselves (D-218) and the buttons a message box shows.
 
 use std::sync::Arc;
 
@@ -29,6 +29,11 @@ fn apply(store: &SettingsStore, cx: &mut App) {
     owncord_services::set_shown_embeds(kinds(store), cx);
     let on = store.group(SettingGroup::TextImages);
     feat_chat::set_animate_gifs(on.bool(registry::ANIMATE_GIFS), cx);
+    feat_chat::ChatBar {
+        emoji: on.bool(registry::EMOJI_BUTTON),
+        stickers: on.bool(registry::STICKER_BUTTON),
+    }
+    .set(cx);
 }
 
 /// Forgets what the user let load from other sites, on every server.

@@ -22,6 +22,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
+use super::categories::create_item;
 use super::server_buttons::open_admin_panel;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -148,11 +149,15 @@ pub(super) fn server_items(
         .icon(IconName::EyeOff)
         .checked(hidden),
     );
-    if models
-        .read(cx)
-        .rights(session, cx)
-        .has(Right::VIEW_AUDIT_LOG)
+    let rights = models.read(cx).rights(session, cx);
+    if rights.has(Right::MANAGE_CHANNELS)
+        && let Some(shell) = shell.upgrade()
     {
+        let shell = shell.read(cx);
+        items.push(MenuItem::separator());
+        items.push(create_item(&shell.overlay, &shell.chat, session));
+    }
+    if rights.has(Right::VIEW_AUDIT_LOG) {
         items.push(MenuItem::separator());
         let models = models.clone();
         items.push(

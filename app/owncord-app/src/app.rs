@@ -174,6 +174,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_services::init_pictures(handle.media_fetch(), cx);
         owncord_services::init_downloads(handle.file_saver(), cx);
         owncord_services::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
+        let uploads = handle.uploads();
+        owncord_services::init_picture_upload(
+            std::rc::Rc::new(move |session, place, picture| {
+                uploads.set_picture(session, place, picture)
+            }),
+            cx,
+        );
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
@@ -256,6 +263,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             connect.clone(),
             models.downgrade(),
         ));
+        let profiles = feat_profiles::start(models.clone(), Rc::clone(&chat) as _, cx);
         let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
         watchers.push(crate::call_keys::start(
             call_card.clone(),
@@ -264,6 +272,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         ));
         let notices: Rc<[gpui::AnyView]> = Rc::new([
             call_card.into(),
+            profiles.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             Shortcuts::start(&models, Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),

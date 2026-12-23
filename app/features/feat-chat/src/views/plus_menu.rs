@@ -13,6 +13,8 @@ use owncord_services::uploads::UploadDesk;
 use owncord_ui::kit::{IconName, MenuItem, MenuSide, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme};
 
+use super::chat_bar::ChatBar;
+use super::expressions::PickerTab;
 use super::upload_tray::{Gate, UploadTray};
 
 impl UploadTray {
@@ -25,7 +27,14 @@ impl UploadTray {
             })
             .icon(IconName::Upload)
         });
-        upload.into_iter().collect()
+        let stickers = (ChatBar::get(cx).stickers && !self.composer.is_locked()).then(|| {
+            MenuItem::new(
+                Text::new(Key::PlusSticker),
+                Self::open_tab(PickerTab::Stickers, cx),
+            )
+            .icon(IconName::Sticker)
+        });
+        upload.into_iter().chain(stickers).collect()
     }
 
     /// The button of this box, `None` where nothing can go into a message.

@@ -15,7 +15,7 @@ use owncord_client::platform::{DeepLink, LinkHost};
 use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, WsErrorCode};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem};
-use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
+use owncord_ui::{Key, OverlayHost, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{GroupKey, NotifyLevels, ViewModels};
 
 use super::shell::ServerShell;
@@ -26,6 +26,8 @@ use crate::ChatActions;
 pub(super) struct MenuSource {
     pub models: Entity<ViewModels>,
     pub chat: Rc<dyn ChatActions>,
+    /// Where its dialogs open.
+    pub overlay: Entity<OverlayHost>,
     pub session: SessionId,
 }
 
@@ -305,7 +307,7 @@ impl MenuSource {
     /// The menu of the category header `key`.
     pub(super) fn category(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
-        let groups = m.shown_tree().read(cx).sidebar(m.sidebar_pins.read(cx));
+        let groups = m.sidebar_groups(self.session, cx);
         let Some(server) = m.server_key(self.session, cx) else {
             return Vec::new();
         };
@@ -323,7 +325,7 @@ impl MenuSource {
             .icon(icon)
         };
         let all: Vec<GroupKey> = groups.iter().map(|g| g.key.clone()).collect();
-        vec![
+        let mut items = vec![
             self.mark_read(Key::MenuMarkCategoryRead, unread),
             if folded {
                 fold(
@@ -347,7 +349,9 @@ impl MenuSource {
                 IconName::ChevronsDownUp,
             ),
             fold(Key::MenuExpandAll, all, false, IconName::ChevronsUpDown),
-        ]
+        ];
+        items.extend(self.manage_category(key, cx));
+        items
     }
 
     /// Folds or unfolds groups of the server, and remembers it.
@@ -370,6 +374,7 @@ impl ServerShell {
         MenuSource {
             models: self.models.clone(),
             chat: Rc::clone(&self.chat),
+            overlay: self.overlay.clone(),
             session,
         }
     }

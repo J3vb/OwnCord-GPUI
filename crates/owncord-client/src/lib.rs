@@ -15,6 +15,7 @@ pub mod account;
 pub mod admin_panel;
 pub mod alert_queue;
 pub mod calls;
+mod channel_error;
 pub mod client;
 pub mod clips;
 pub mod connection_test;
@@ -59,6 +60,7 @@ pub use account::{Account, AccountApi, AccountError, AccountHooks};
 pub use admin_panel::{AdminSection, admin_panel_url};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
+pub use channel_error::ChannelError;
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
     PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
@@ -75,7 +77,7 @@ pub use flow::{
 };
 pub use layout::{LayoutFile, LayoutSink};
 pub use notify_choices::NotifyChoices;
-pub use owncord_core::{DmPrivacy, OutboxError, ProfileChanges, SendTicket};
+pub use owncord_core::{DmPrivacy, MAX_NOTE_CHARS, OutboxError, ProfileChanges, SendTicket};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::{profile_input, username_input};

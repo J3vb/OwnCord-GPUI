@@ -31,6 +31,8 @@ use crate::shape::Shapes;
 
 mod actions;
 mod calls;
+mod channels;
+mod forums;
 mod groups;
 mod pins;
 mod populate;
@@ -242,6 +244,10 @@ struct State {
     /// How many block list reads to park, and how many are parked.
     block_hold: u32,
     block_parked: u32,
+    /// The viewer's own notes, by the user they are about, and the HTTP
+    /// statuses of the next note calls to refuse.
+    notes: BTreeMap<i64, String>,
+    note_failures: VecDeque<u16>,
     /// The next privacy calls (any) to refuse: HTTP status and
     /// error code.
     privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
@@ -274,6 +280,7 @@ struct State {
     /// The `rev` of the last voice channel session frame.
     voice_rev: u64,
     uploads: uploads::Uploads,
+    channel_calls: channels::ChannelCalls,
 }
 
 #[derive(Debug)]
@@ -388,6 +395,8 @@ impl FakeServer {
                     blocked: Vec::new(),
                     block_hold: 0,
                     block_parked: 0,
+                    notes: BTreeMap::new(),
+                    note_failures: VecDeque::new(),
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
@@ -405,6 +414,7 @@ impl FakeServer {
                     voice_sessions: BTreeMap::new(),
                     voice_rev: 0,
                     uploads: uploads::Uploads::default(),
+                    channel_calls: channels::ChannelCalls::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -927,6 +937,16 @@ impl FakeServer {
         self.lock().profile_failures.push_back((status, code));
     }
 
+    /// The viewer's stored note about `user`, empty for none.
+    pub fn stored_note(&self, user: i64) -> String {
+        self.lock().notes.get(&user).cloned().unwrap_or_default()
+    }
+
+    /// Refuses the next note call with `status`.
+    pub fn fail_next_note(&self, status: u16) {
+        self.lock().note_failures.push_back(status);
+    }
+
     /// The privacy routes (`/users/me/privacy`, `/blocks`) over the
     /// server's one-seat store.
     pub fn privacy(&self) -> Arc<dyn PrivacySource> {
@@ -1136,6 +1156,7 @@ impl State {
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
+            "forum_post_create" => self.forum_post_create(conn, p, id),
             "thread_create" => self.thread_create(conn, p, id),
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
@@ -1884,6 +1905,51 @@ impl ProfileSource for FakeProfile {
             Ok(())
         })
     }
+
+    fn note(&self, user: UserId) -> BoxFuture<'static, Result<String, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            refuse_note(&mut st)?;
+            Ok(st.notes.get(&user.get()).cloned().unwrap_or_default())
+        })
+    }
+
+    fn set_note(&self, user: UserId, text: String) -> BoxFuture<'static, Result<String, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            refuse_note(&mut st)?;
+            let text = text.trim().to_owned();
+            if text.chars().count() > 256 {
+                return Err(ApiError::Transport(
+                    owncord_transport::TransportError::Http {
+                        status: 400,
+                        api_code: None,
+                    },
+                ));
+            }
+            if text.is_empty() {
+                st.notes.remove(&user.get());
+            } else {
+                st.notes.insert(user.get(), text.clone());
+            }
+            Ok(text)
+        })
+    }
+}
+
+/// The refusal queued with `fail_next_note`, if any.
+fn refuse_note(st: &mut State) -> Result<(), ApiError> {
+    match st.note_failures.pop_front() {
+        Some(status) => Err(ApiError::Transport(
+            owncord_transport::TransportError::Http {
+                status,
+                api_code: None,
+            },
+        )),
+        None => Ok(()),
+    }
 }
 
 struct FakePrivacy {
@@ -1978,7 +2044,8 @@ impl HistorySource for FakeHistory {
         let viewer = self.viewer;
         Box::pin(async move {
             let (msgs, has_more): (Vec<Value>, bool) = {
-                let st = server.lock();
+                let mut st = server.lock();
+                st.check_consent(channel.get())?;
                 let all = st.messages.get(&channel.get());
                 match (all, query) {
                     (None, _) => (Vec::new(), false),
@@ -2035,6 +2102,7 @@ impl HistorySource for FakeHistory {
         let server = self.server.clone();
         let viewer = self.viewer;
         Box::pin(async move {
+            server.lock().check_consent(channel.get())?;
             let msgs = server.pinned(channel.get());
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": false});
@@ -2055,6 +2123,7 @@ impl HistorySource for FakeHistory {
         Box::pin(async move {
             let (msgs, has_before, has_after) = {
                 let mut st = server.lock();
+                st.check_consent(channel.get())?;
                 st.arounds.push((channel.get(), message.get()));
                 let Some(m) = st
                     .messages
@@ -2112,9 +2181,14 @@ impl HistorySource for FakeHistory {
     ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadPage, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let list = server.thread_list(channel.get(), query.archived);
-            let page = json!({"threads": list, "has_more": false, "next_before": ""});
-            server.reply("GET threads", page)
+            let query = forums::ListQuery {
+                archived: query.archived,
+                created: query.sort == owncord_core::ForumSort::Created,
+                tags: query.tags.iter().map(|t| t.get()).collect(),
+                limit: query.limit.and_then(|n| n.try_into().ok()),
+                before: query.before,
+            };
+            server.reply("GET threads", server.thread_page(channel.get(), &query))
         })
     }
 

@@ -2,12 +2,14 @@
 //! from a starter message's row to its thread.
 
 use owncord_proto::payloads::{
-    ChatMessage, ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo,
+    ChannelKind, ChatMessage, ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo,
+    ThreadPage,
 };
 use owncord_proto::{ChannelId, MessageId};
 
 use super::DomainState;
 use crate::delta::{DeltaKind, WindowKey};
+use crate::history::ThreadQuery;
 use crate::threads::Threads;
 
 impl DomainState {
@@ -51,6 +53,25 @@ impl DomainState {
             let dropped = self.threads.forget(d.thread_id);
             out.extend(self.drop_thread(d, dropped));
         }
+        out
+    }
+
+    /// A page of `parent`'s post list, read from `since` on.
+    pub fn learn_posts(
+        &mut self,
+        parent: ChannelId,
+        query: &ThreadQuery,
+        page: &ThreadPage,
+        since: u64,
+    ) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        if self
+            .channel_row(parent)
+            .is_some_and(|c| c.kind == ChannelKind::Forum)
+        {
+            out = self.threads.drop_missing(parent, query, page, since);
+        }
+        out.extend(self.learn_threads(page.threads.iter(), since));
         out
     }
 

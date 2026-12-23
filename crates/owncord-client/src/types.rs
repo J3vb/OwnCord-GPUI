@@ -11,6 +11,9 @@ pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{
     ActionOutcome, Affordances, CallAction, MessageAction, affordances,
 };
+pub use owncord_core::forums::{
+    ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow, has_a_tag,
+};
 pub use owncord_core::threads::{
     ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };
@@ -21,9 +24,10 @@ pub use owncord_core::{
     MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall, PresenceRow,
     Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev,
     RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
-    SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey,
-    rich_of,
+    SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules,
+    WindowKey, rich_of,
 };
+pub use owncord_core::{CategoryRow, ChannelOp};
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
 };
@@ -31,7 +35,7 @@ pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
-    LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS,
+    LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS,
     MAX_VOICE_STATUS_CHARS, MessageKind, MessageSticker, NotificationLevel, ReactionAction,
     ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
     ThreadInfo, ThreadPage, Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning,
@@ -39,9 +43,11 @@ pub use owncord_proto::payloads::{
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
-    SessionId, UserId, WsErrorCode,
+    SessionId, TagId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
+pub use owncord_transport::{
+    AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, UploadError,
+};
 pub use owncord_voice_api::{
     CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
     DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,

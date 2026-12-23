@@ -18,7 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{
-    Client, ClientHandle, ClientTimings, ConnectParams, ProfileEditError, ProfileFieldErrors,
+    Client, ClientHandle, ClientTimings, ConnectParams, PrivacyError, ProfileEditError,
+    ProfileFieldErrors,
 };
 use owncord_core::{ConnectionState, DeltaView, ProfileChanges, SessionConfig};
 use owncord_proto::{RestErrorCode, SessionId, UserId};
@@ -47,6 +48,7 @@ fn params(server: &FakeServer) -> ConnectParams {
         search: server.search(),
         profile_source: server.profile(),
         privacy_source: server.privacy(),
+        channels_source: server.channel_routes(),
         uploads: server.uploads(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
@@ -266,4 +268,33 @@ async fn nothing_to_save_sends_nothing_and_an_unknown_self_is_unavailable() {
     );
     assert!(server.profile_saves().is_empty());
     h.shutdown().await;
+}
+
+/// A note is read, saved and deleted; a refusal leaves the stored one.
+#[tokio::test(start_paused = true)]
+async fn a_note_is_the_users_own_to_read_and_change() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid, _view) = connect(&server).await;
+    let bob = UserId::new(9).unwrap();
+
+    assert_eq!(h.note(sid, bob).await.unwrap(), "");
+    let saved = h.set_note(sid, bob, " met at the meetup ".into()).await;
+    assert_eq!(saved.unwrap(), "met at the meetup");
+    assert_eq!(h.note(sid, bob).await.unwrap(), "met at the meetup");
+
+    server.fail_next_note(429);
+    assert_eq!(
+        h.set_note(sid, bob, "other".into()).await,
+        Err(PrivacyError::RateLimited)
+    );
+    let long = "x".repeat(owncord_client::MAX_NOTE_CHARS + 1);
+    assert_eq!(
+        h.set_note(sid, bob, long).await,
+        Err(PrivacyError::Rejected)
+    );
+    assert_eq!(server.stored_note(9), "met at the meetup");
+
+    assert_eq!(h.set_note(sid, bob, String::new()).await.unwrap(), "");
+    assert_eq!(server.stored_note(9), "");
 }

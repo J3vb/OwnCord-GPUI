@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
@@ -17,7 +17,7 @@ use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
     SessionId, UserId,
 };
-use owncord_services::Spot;
+use owncord_services::{Person, Spot, open_profile, opens_profile};
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
@@ -786,6 +786,12 @@ fn row(
                 .look(look)
                 .day(day)
                 .new_line(new_line)
+                .on_author(username.is_some().then(|| {
+                    opens_profile(Person {
+                        session: ctx.session,
+                        user: r.row.author,
+                    })
+                }))
                 .when_some(username, |v, name| {
                     v.author_tip("author-name", UserText::new(format!("@{name}")))
                 })
@@ -869,7 +875,7 @@ fn on_action(
 ) {
     match action {
         RichAction::Spoiler(id) => reveal(ctx, key, id, window),
-        other => follow(&ctx.shell, &ctx.models, rich, other, cx),
+        other => follow(&ctx.shell, &ctx.models, rich, other, window, cx),
     }
 }
 
@@ -879,6 +885,7 @@ pub(super) fn follow(
     models: &Entity<ViewModels>,
     rich: &RichText,
     action: RichAction,
+    window: &mut Window,
     cx: &mut App,
 ) {
     match action {
@@ -898,8 +905,13 @@ pub(super) fn follow(
         RichAction::Invite(invite) => {
             ViewModels::open_invite(models, invite, cx);
         }
-        // Profiles are a screen of a later lane.
-        RichAction::User(_) => {}
+        RichAction::User(user) => {
+            let session = models.read(cx).navigator.read(cx).session();
+            if let Some(session) = session {
+                let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+                open_profile(Person { session, user }, at, window, cx);
+            }
+        }
     }
 }
 
@@ -1241,10 +1253,15 @@ pub fn main_pane(
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
+    let bar = super::age_gate::bar(shell, cx);
     let (body, zone) = match content {
-        Some(view) => (main.child(view).into_any_element(), None),
+        Some(view) => {
+            let main = main.child(view);
+            let pane = div().flex_1().min_h_0().flex().flex_col();
+            (pane.children(bar).child(main).into_any_element(), None)
+        }
         None => (
-            chat_body(shell, main, call, cx),
+            chat_body(shell, main, bar, call, cx),
             Some(shell.tray.read(cx).zone()),
         ),
     };
@@ -1286,31 +1303,33 @@ pub fn main_pane(
 fn chat_body(
     shell: &ServerShell,
     messages: gpui::Div,
+    bar: Option<AnyElement>,
     call: Option<gpui::AnyView>,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
-    let chat = div()
-        .min_h_0()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .children(call.is_none().then(|| shell.call_panel.clone()))
-        .child(messages)
-        .child(shell.waiting_notice.clone())
-        .child(shell.typing.clone())
-        .child(
-            div()
-                .debug_selector(|| "composer".into())
-                .relative()
-                .flex_none()
-                .px(t.space.s4)
-                .pb(t.space.s4)
-                .child(shell.message_box.clone())
-                .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.tray.clone()),
-        );
+    let chat = div().min_h_0().min_w_0().flex().flex_col();
+    let chat = match super::age_gate::question(shell, cx) {
+        Some(question) => chat.child(question),
+        None => chat
+            .children(bar)
+            .children(call.is_none().then(|| shell.call_panel.clone()))
+            .child(messages)
+            .child(shell.waiting_notice.clone())
+            .child(shell.typing.clone())
+            .child(
+                div()
+                    .debug_selector(|| "composer".into())
+                    .relative()
+                    .flex_none()
+                    .px(t.space.s4)
+                    .pb(t.space.s4)
+                    .child(shell.message_box.clone())
+                    .children(shell.posting.line(&shell.composer, cx))
+                    .child(shell.tray.clone()),
+            ),
+    };
     match call {
         Some(view) => super::call::call_pane(shell, view, chat, cx),
         None => chat.flex_1().into_any_element(),

@@ -287,6 +287,13 @@ impl Rig {
         self.apply(rev, vec![DeltaKind::ChannelTreeChanged { channels }]);
     }
 
+    /// "Upload a file" in the "+" menu.
+    fn press_upload(&mut self) {
+        click(&mut self.vcx, "plus");
+        self.vcx.simulate_keystrokes("down enter");
+        self.vcx.run_until_parked();
+    }
+
     fn drawn(&mut self, name: &'static str) -> bool {
         self.vcx.run_until_parked();
         self.vcx.debug_bounds(name).is_some()
@@ -373,7 +380,7 @@ fn external(paths: &[&str]) -> ExternalPaths {
 fn picked_files_become_tiles(cx: &mut TestAppContext) {
     let mut r = start(cx);
     assert!(!r.drawn("upload-tray"));
-    click(&mut r.vcx, "plus");
+    r.press_upload();
     assert!(r.vcx.did_prompt_for_paths());
     r.vcx.simulate_path_prompt_response(|o| {
         assert!(o.files && o.multiple && !o.directories);
@@ -399,6 +406,12 @@ fn picked_files_become_tiles(cx: &mut TestAppContext) {
     assert_eq!(r.up.names(1), ["notes.zip"]);
     click(&mut r.vcx, "upload-remove-0");
     assert!(!r.drawn("upload-tray"));
+
+    r.vcx.simulate_keystrokes("ctrl-shift-u");
+    r.vcx
+        .simulate_path_prompt_response(|_| Some(vec!["/tmp/key.zip".into()]));
+    r.vcx.run_until_parked();
+    assert_eq!(r.up.names(1), ["key.zip"], "the key asks too");
 }
 
 /// A picture on disk shows itself in its tile.
@@ -567,7 +580,7 @@ fn enter_sends_text_and_files(cx: &mut TestAppContext) {
 #[gpui::test]
 fn files_picked_before_a_switch_land_in_their_channel(cx: &mut TestAppContext) {
     let mut r = start(cx);
-    click(&mut r.vcx, "plus");
+    r.press_upload();
     r.vcx.simulate_keystrokes("alt-down");
     assert_eq!(open_channel(&r.shell, &mut r.vcx), Some(ch(2)));
     r.vcx
@@ -604,7 +617,10 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     assert!(r.up.sent().is_empty() && r.sent.sends.borrow().is_empty());
     assert_eq!(r.text(), "hi");
     click(&mut r.vcx, "plus");
-    assert!(!r.vcx.did_prompt_for_paths(), "the button is off");
+    assert!(!r.vcx.did_prompt_for_paths(), "only stickers are left");
+    r.vcx.simulate_keystrokes("escape");
+    r.vcx.simulate_keystrokes("ctrl-shift-u");
+    assert!(!r.vcx.did_prompt_for_paths(), "the key does nothing");
     let chat = bounds(&mut r.vcx, "main-pane").center();
     r.drag_over(chat, &["/tmp/b.png"]);
     assert!(!r.drawn("drop-zone"));

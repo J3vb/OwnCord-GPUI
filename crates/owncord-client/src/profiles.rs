@@ -74,12 +74,37 @@ pub struct SavedServer {
 }
 
 impl SavedServer {
+    /// A server nobody signed in to yet.
+    fn new(key: &str, address: &str, name: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            address: address.to_owned(),
+            name: name.to_owned(),
+            username: String::new(),
+            last_connected: None,
+            accounts: Vec::new(),
+            unremoved: Vec::new(),
+            remembered: None,
+            auto_login: false,
+            external_content: None,
+            own_name: String::new(),
+            icon: None,
+        }
+    }
+
+    /// The name the user gave the server, if any.
+    #[must_use]
+    pub fn given_name(&self) -> Option<&str> {
+        let none = ["", &self.key, &self.address].contains(&self.name.as_str());
+        (!none).then_some(self.name.as_str())
+    }
+
     /// The name shown: the one the user gave, else the server's own, else
     /// its key.
     #[must_use]
     pub fn shown_name(&self) -> &str {
-        if !["", &self.key, &self.address].contains(&self.name.as_str()) {
-            &self.name
+        if let Some(name) = self.given_name() {
+            name
         } else if !self.own_name.is_empty() {
             &self.own_name
         } else {
@@ -218,6 +243,14 @@ fn only_auto(list: &mut [SavedServer], key: &str) {
     }
 }
 
+/// The key of a typed address, and the address as the list keeps it.
+fn keyed(typed: &str) -> Result<(String, String), ProfileError> {
+    let policy = AddrPolicy::default();
+    let address = typed_address(typed, policy).map_err(|_| ProfileError::Address)?;
+    let parsed = ServerAddr::parse(&address, policy).map_err(|_| ProfileError::Address)?;
+    Ok((parsed.key().as_str().to_owned(), address))
+}
+
 fn field_ok(s: &str) -> bool {
     s.len() <= MAX_PROFILE_FIELD_BYTES
 }
@@ -269,18 +302,12 @@ impl ProfileStore {
     /// [`ProfileError::Address`], [`ProfileError::Duplicate`],
     /// [`ProfileError::Full`] or [`ProfileError::Invalid`].
     pub fn add(&self, name: &str, address: &str) -> Result<String, ProfileError> {
-        let address =
-            &typed_address(address, AddrPolicy::default()).map_err(|_| ProfileError::Address)?;
-        let key = ServerAddr::parse(address, AddrPolicy::default())
-            .map_err(|_| ProfileError::Address)?
-            .key()
-            .as_str()
-            .to_owned();
+        let (key, address) = keyed(address)?;
         let name = match name.trim() {
             "" => key.as_str(),
             n => n,
         };
-        if ![name, address].iter().all(|f| field_ok(f)) {
+        if ![name, address.as_str()].iter().all(|f| field_ok(f)) {
             return Err(ProfileError::Invalid);
         }
         self.update(|list| {
@@ -290,23 +317,56 @@ impl ProfileStore {
             if list.len() >= MAX_PROFILES {
                 return Err(ProfileError::Full);
             }
-            list.push(SavedServer {
-                key: key.clone(),
-                address: address.to_owned(),
-                name: name.to_owned(),
-                username: String::new(),
-                last_connected: None,
-                accounts: Vec::new(),
-                unremoved: Vec::new(),
-                remembered: None,
-                auto_login: false,
-                external_content: None,
-                own_name: String::new(),
-                icon: None,
-            });
+            list.push(SavedServer::new(&key, &address, name));
             Ok(())
         })?;
         Ok(key)
+    }
+
+    /// Changes the name and address of the server `key` (the Edit server
+    /// dialog). An address of another server makes a new entry in its place,
+    /// with the username only: no account, password or choice of the old
+    /// server goes to a new one. Returns the key now, and the entry that
+    /// left, so the caller can clear what it kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add`]; [`ProfileError::Invalid`] too when `key` is not in
+    /// the list.
+    pub fn edit(
+        &self,
+        key: &str,
+        name: &str,
+        address: &str,
+    ) -> Result<(String, Option<SavedServer>), ProfileError> {
+        let (new, address) = keyed(address)?;
+        let name = match name.trim() {
+            "" => new.as_str(),
+            n => n,
+        };
+        if ![name, address.as_str()].iter().all(|f| field_ok(f)) {
+            return Err(ProfileError::Invalid);
+        }
+        let mut left = None;
+        self.update(|list| {
+            if new != key && list.iter().any(|e| e.key == new) {
+                return Err(ProfileError::Duplicate);
+            }
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            if new == key {
+                name.clone_into(&mut entry.name);
+                address.clone_into(&mut entry.address);
+            } else {
+                let mut fresh = SavedServer::new(&new, &address, name);
+                fresh.username.clone_from(&entry.username);
+                left = Some(std::mem::replace(entry, fresh));
+            }
+            Ok(())
+        })?;
+        Ok((new, left))
     }
 
     /// Records a sign-in that reached a session: updates the server's entry
@@ -356,18 +416,10 @@ impl ProfileStore {
             let mut accounts = Vec::new();
             add_user(&mut accounts);
             list.push(SavedServer {
-                key: key.to_owned(),
-                address: address.to_owned(),
-                name: key.to_owned(),
                 username: username.to_owned(),
                 last_connected: Some(now),
                 accounts,
-                unremoved: Vec::new(),
-                remembered: None,
-                auto_login: false,
-                external_content: None,
-                own_name: String::new(),
-                icon: None,
+                ..SavedServer::new(key, address, key)
             });
             Ok(())
         })?;
@@ -733,6 +785,42 @@ mod tests {
         assert!(!store.set_face(&plain, "Friends", Some("0123456789abcdef")));
         assert!(!store.set_face("gone.example:443", "Friends", None));
         assert_eq!(sink.0.lock().unwrap().len(), writes);
+    }
+
+    /// Another way to write the same server's address changes only that; a
+    /// new server takes the place in the list and the username, no more.
+    #[test]
+    fn an_edited_server_keeps_its_sign_in_only_at_its_own_address() {
+        let store = ProfileStore::new(None);
+        let first = store.add("First", "a.example.org").unwrap();
+        store.add("", "b.example.org").unwrap();
+        let user = UserId::new(9);
+        store
+            .remember(&first, "a.example.org", "alice", user, 5)
+            .unwrap();
+        store.set_login(&first, user, true).unwrap();
+
+        let (key, left) = store.edit(&first, " ", "A.Example.org").unwrap();
+        assert_eq!((key.as_str(), left), (first.as_str(), None));
+        let now = store.list().remove(0);
+        assert_eq!((now.given_name(), now.remembered), (None, user));
+
+        let before = store.list();
+        let refused = [
+            (first.as_str(), "b.example.org", ProfileError::Duplicate),
+            (first.as_str(), "not an address", ProfileError::Address),
+            ("gone.example.org", "c.example.org", ProfileError::Invalid),
+        ];
+        for (key, address, why) in refused {
+            assert_eq!(store.edit(key, "", address), Err(why), "{address}");
+        }
+        assert_eq!(store.list(), before);
+
+        let (key, left) = store.edit(&first, "New", "c.example.org").unwrap();
+        assert_eq!(left.as_ref(), Some(&before[0]));
+        let mut expected = SavedServer::new(&key, "c.example.org", "New");
+        expected.username = "alice".into();
+        assert_eq!(store.list(), [expected, before[1].clone()]);
     }
 
     #[test]

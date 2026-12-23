@@ -75,6 +75,7 @@ impl Harness {
             assets: server.assets(),
             profile_source: server.profile(),
             privacy_source: server.privacy(),
+            channels_source: server.channel_routes(),
             warm: None,
             unsent: None,
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
@@ -547,6 +548,7 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
                 archived: Some(true),
                 locked: None,
                 auto_archive_minutes: None,
+                tags: None,
             }
         )
         .await,
@@ -564,7 +566,7 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
             channel: ch(),
             query: ThreadQuery {
                 archived: true,
-                before: None,
+                ..ThreadQuery::default()
             },
             reply,
         })

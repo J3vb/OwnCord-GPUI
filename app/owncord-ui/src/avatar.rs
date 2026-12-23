@@ -1,5 +1,6 @@
 //! A person's or a group's picture: a circle with their picture, or with the
-//! first letter of their name while there is none.
+//! first letter of their name while there is none; and the banner of a
+//! profile.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,8 +8,8 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, EntityId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Pixels, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled as _, StyledImage as _, Window, div, px,
+    ParentElement as _, Pixels, RenderImage, RenderOnce, SharedString, Size,
+    StatefulInteractiveElement, Styled as _, StyledImage as _, Window, div, px,
 };
 use owncord_client::types::UserStatus;
 
@@ -18,10 +19,10 @@ use crate::theme::{Theme, avatar_color, avatar_initial};
 /// What an [`Avatar`] draws, asked for when it is drawn. `owncord-services`
 /// has the one that loads from a server.
 pub trait AvatarImages {
-    /// The picture for a circle of `side` physical pixels; `None` while it
-    /// loads and when there is none to show. `view` draws it, and is drawn
-    /// again when that changes.
-    fn image(&self, side: u32, view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>>;
+    /// The picture for a box of `size` (width, height) physical pixels;
+    /// `None` while it loads and when there is none to show. `view` draws
+    /// it, and is drawn again when that changes.
+    fn image(&self, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>>;
 
     /// The pointer came onto the row it is in, or left it: a picture that
     /// moves plays meanwhile.
@@ -108,20 +109,69 @@ impl Avatar {
     }
 }
 
-impl RenderOnce for Avatar {
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to a small positive size"
+)]
+fn physical(side: Pixels, window: &Window) -> u32 {
+    (f32::from(side) * window.scale_factor())
+        .ceil()
+        .clamp(1., 2048.) as u32
+}
+
+/// The strip on top of a profile: the user's banner, or their colour while
+/// there is none.
+#[derive(IntoElement)]
+pub struct Banner {
+    size: Size<Pixels>,
+    color: Hsla,
+    picture: Option<AvatarPicture>,
+}
+
+impl Banner {
+    /// A strip of `size` in `color`, with `picture` over it once that is
+    /// there.
+    pub fn new(size: Size<Pixels>, color: Hsla, picture: Option<AvatarPicture>) -> Self {
+        Self {
+            size,
+            color,
+            picture,
+        }
+    }
+}
+
+impl RenderOnce for Banner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "clamped to a small positive size"
-        )]
-        let side = (f32::from(self.size) * window.scale_factor())
-            .ceil()
-            .clamp(1., 1024.) as u32;
+        let size = (
+            physical(self.size.width, window),
+            physical(self.size.height, window),
+        );
         let view = window.current_view();
         let picture = self
             .picture
-            .and_then(|AvatarPicture(p)| Some((p.image(side, view, cx)?, p)));
+            .and_then(|AvatarPicture(p)| Some((p.image(size, view, cx)?, p)));
+        div()
+            .flex_none()
+            .w(self.size.width)
+            .h(self.size.height)
+            .bg(self.color)
+            .children(picture.map(|(image, from)| {
+                gpui::img(image)
+                    .debug_selector(|| format!("banner-{}", from.place()))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+            }))
+    }
+}
+
+impl RenderOnce for Avatar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let side = physical(self.size, window);
+        let view = window.current_view();
+        let picture = self
+            .picture
+            .and_then(|AvatarPicture(p)| Some((p.image((side, side), view, cx)?, p)));
         let t = Theme::of(cx);
         div()
             .flex_none()

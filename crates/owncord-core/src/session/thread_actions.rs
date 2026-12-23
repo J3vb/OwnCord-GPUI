@@ -5,7 +5,8 @@ use super::msg_actions::slot;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    ChatMessage, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage, ThreadUpdate,
+    ChatMessage, MAX_POST_TAGS, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage,
+    ThreadUpdate,
 };
 use owncord_proto::{ChannelId, RequestId};
 use tokio::sync::oneshot;
@@ -59,9 +60,11 @@ impl Task {
                 archived,
                 locked,
                 auto_archive_minutes,
+                tags,
             } => {
+                let bad_tags = tags.as_ref().is_some_and(|t| t.len() > MAX_POST_TAGS);
                 let bad_name = name.as_deref().is_some_and(|n| !thread_name_is_valid(n));
-                if bad_name || !auto_archive_is_valid(auto_archive_minutes) {
+                if bad_name || bad_tags || !auto_archive_is_valid(auto_archive_minutes) {
                     let _ = reply.send(ActionOutcome::NotSent);
                     return;
                 }
@@ -70,6 +73,7 @@ impl Task {
                     archived,
                     locked,
                     auto_archive_minutes,
+                    tag_ids: tags,
                     ..ThreadUpdate::new(thread)
                 };
                 write(live, Some(request), &frame).then_some(Waits::Reply)
@@ -144,10 +148,12 @@ impl Task {
                 )));
                 return;
             };
-            let result = history.threads(channel, query).await;
+            let result = history.threads(channel, query.clone()).await;
             drop(permit);
             let _ = tx
                 .send(ActResult::Threads {
+                    channel,
+                    query,
                     result,
                     reply,
                     since,
@@ -185,12 +191,14 @@ impl Task {
     /// A thread list page arrived.
     pub(super) fn on_threads_read(
         &mut self,
+        channel: ChannelId,
+        query: &ThreadQuery,
         result: Result<ThreadPage, ApiError>,
         reply: ThreadsReply,
         since: u64,
     ) {
         if let Ok(page) = &result {
-            let d = self.domain.learn_threads(page.threads.iter(), since);
+            let d = self.domain.learn_posts(channel, query, page, since);
             self.emit(d);
         }
         let _ = reply.send(result);

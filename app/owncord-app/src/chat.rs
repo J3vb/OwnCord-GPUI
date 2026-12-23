@@ -10,9 +10,9 @@ use owncord_bridge::spawn_tokio;
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageRow, PeerVolume, PendingCert, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId,
-    UserStatus, WindowKey, WsErrorCode,
+    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
+    UserId, UserStatus, WindowKey, WsErrorCode,
 };
 use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
@@ -278,6 +278,18 @@ impl ChatActions for ClientChat {
         answer(self.0.send_reply(session, channel, text, to), cx)
     }
 
+    fn send_sticker(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        sticker: MessageSticker,
+        to: Option<ReplyTo>,
+        cx: &mut App,
+    ) -> Result<SendAnswer, SendRejected> {
+        crate::idle::note_activity(&self.0, cx);
+        answer(self.0.send_sticker(session, channel, sticker, to), cx)
+    }
+
     fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.retry_message(session, id) {
@@ -464,6 +476,49 @@ impl ChatActions for ClientChat {
             }
         };
         cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn set_age_consent(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        agreed: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        let answer = spawn_tokio(cx, async move {
+            client.set_age_consent(session, channel, agreed).await
+        });
+        cx.background_executor().spawn(async move {
+            let result = answer
+                .await
+                .unwrap_or(Err(owncord_client::ChannelError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, agreed, "age consent not saved");
+            }
+            result
+        })
+    }
+
+    fn manage_channels(
+        &self,
+        session: SessionId,
+        op: owncord_client::types::ChannelOp,
+        cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        let answer = spawn_tokio(cx, async move { client.manage_channels(session, op).await });
+        cx.background_executor().spawn(async move {
+            let result = answer
+                .await
+                .unwrap_or(Err(owncord_client::ChannelError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "the channels were not changed");
+            }
+            result
+        })
     }
 
     fn load_reaction_users(

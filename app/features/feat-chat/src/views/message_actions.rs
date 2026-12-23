@@ -869,7 +869,7 @@ impl ServerShell {
             .chain(preview)
             .chain(std::iter::once(Text::new(Key::DeleteShiftTip)))
             .collect();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &self.overlay,
             "delete-message",
             Text::new(Key::DeleteTitle),
@@ -882,6 +882,9 @@ impl ServerShell {
             window,
             cx,
         );
+        if let Some(session) = self.models.read(cx).navigator.read(cx).session() {
+            self.dialog_shows(session, channel, dialog.entity_id());
+        }
     }
 }
 

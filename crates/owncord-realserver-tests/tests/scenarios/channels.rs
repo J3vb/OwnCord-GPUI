@@ -1,0 +1,123 @@
+//! The channel routes: the viewer's consent for an age-restricted channel,
+//! and what a manager changes.
+
+use owncord_client::ChannelError;
+use owncord_client::types::ChannelOp;
+use owncord_proto::{CategoryId, ChannelId};
+use serde_json::json;
+
+use super::actions::{World, seen};
+use crate::harness::{Device, password_sign_in, until};
+
+fn agreed(d: &Device, channel: ChannelId) -> bool {
+    (d.view.channels.iter()).any(|c| c.id == channel && c.nsfw && c.nsfw_acknowledged)
+}
+
+/// A channel a moderator restricts closes at once; it opens again with the
+/// viewer's consent, on every device of theirs, until that is withdrawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn an_age_restricted_channel_asks_first() {
+    let world = World::start().await;
+    let general = world.seeded.general;
+    let (mut alice, _) = world.device("alice").await;
+    let (mut second, _) = world.device("alice").await;
+    alice.send(general, "before").await;
+    alice.wait_delivered(general, "before").await;
+    second.wait_delivered(general, "before").await;
+    let refused = alice.h().set_age_consent(alice.sid(), general, true).await;
+    assert_eq!(refused, Err(ChannelError::Rejected), "not restricted");
+
+    let t = world.server.transport(world.server.port).await;
+    let owner = password_sign_in(&t, "owner").await;
+    let path = format!("/api/v1/moderation/channels/{general}");
+    t.patch_json(&path, &json!({ "nsfw": true }), Some(&owner), None)
+        .await
+        .unwrap();
+    for d in [&mut alice, &mut second] {
+        seen(d, "the channel closed", |d| {
+            !agreed(d, general) && d.view.channels.iter().any(|c| c.id == general && c.nsfw)
+        })
+        .await;
+        until("the messages gone", || d.ids(general).is_empty()).await;
+    }
+
+    alice
+        .h()
+        .set_age_consent(alice.sid(), general, true)
+        .await
+        .unwrap();
+    for d in [&mut alice, &mut second] {
+        seen(d, "consent", |d| agreed(d, general)).await;
+        d.wait_delivered(general, "before").await;
+    }
+
+    second
+        .h()
+        .set_age_consent(second.sid(), general, false)
+        .await
+        .unwrap();
+    for d in [&mut alice, &mut second] {
+        seen(d, "consent withdrawn", |d| !agreed(d, general)).await;
+        until("the messages gone", || d.ids(general).is_empty()).await;
+    }
+    alice.shutdown().await;
+    second.shutdown().await;
+}
+
+fn categories(d: &Device) -> Vec<(CategoryId, String)> {
+    let list = d.view.categories.iter();
+    list.map(|c| (c.id, c.name.to_string())).collect()
+}
+
+/// Categories are made, renamed, ordered and removed; only managers get the
+/// list, and only they may change it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_manager_changes_the_categories() {
+    let world = World::start().await;
+    let (mut owner, _) = world.device("owner").await;
+    let (mut alice, _) = world.device("alice").await;
+    let (h, sid) = (owner.h(), owner.sid());
+    let create = |name: &str| ChannelOp::CreateCategory { name: name.into() };
+    let refused = alice.h().manage_channels(alice.sid(), create("Mine")).await;
+    assert_eq!(refused, Err(ChannelError::Forbidden));
+
+    h.manage_channels(sid, create("One")).await.unwrap();
+    h.manage_channels(sid, create("Two")).await.unwrap();
+    let taken = h.manage_channels(sid, create("one")).await;
+    assert_eq!(taken, Err(ChannelError::NameTaken));
+    let has = |d: &Device, name: &str| categories(d).iter().any(|(_, n)| n == name);
+    seen(&mut owner, "both", |d| has(d, "One") && has(d, "Two")).await;
+
+    let mut order: Vec<CategoryId> = categories(&owner).iter().map(|c| c.0).collect();
+    order.reverse();
+    let ask = ChannelOp::OrderCategories {
+        order: order.clone(),
+    };
+    h.manage_channels(sid, ask).await.unwrap();
+    seen(&mut owner, "the other order", |d| {
+        categories(d).iter().map(|c| c.0).eq(order.iter().copied())
+    })
+    .await;
+    let short = ChannelOp::OrderCategories {
+        order: order[1..].to_vec(),
+    };
+    let stale = h.manage_channels(sid, short).await;
+    assert_eq!(stale, Err(ChannelError::Stale));
+
+    let category = order[0];
+    let name = "Three".to_owned();
+    let rename = ChannelOp::RenameCategory { category, name };
+    h.manage_channels(sid, rename).await.unwrap();
+    seen(&mut owner, "renamed", |d| has(d, "Three")).await;
+    let delete = ChannelOp::DeleteCategory { category };
+    h.manage_channels(sid, delete.clone()).await.unwrap();
+    seen(&mut owner, "gone", |d| !has(d, "Three")).await;
+    let gone = h.manage_channels(sid, delete).await;
+    assert_eq!(gone, Err(ChannelError::Gone));
+    alice.pump();
+    assert!(alice.view.categories.is_empty());
+    owner.shutdown().await;
+    alice.shutdown().await;
+}

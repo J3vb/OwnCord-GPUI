@@ -14,7 +14,9 @@
 //! same sections (its lock is taken under the registry's, never the
 //! reverse).
 
+mod channels;
 mod dms;
+mod forums;
 mod messages;
 mod moderation;
 mod profile;
@@ -31,13 +33,14 @@ use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
-    AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy, DmSource, GroupDmOp,
-    HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, NoUploads,
-    PrivacyCall, PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo,
-    RequestDecision, RestAssets, RestDms, RestHistory, RestPrivacy, RestProfile, RestSearch,
-    RestUploads, Rev, SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession,
-    SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
-    TransportConnector, UploadSource, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
+    AssetSource, ChannelsSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy,
+    DmSource, GroupDmOp, HistorySource, LeaveOutcome, NoAssets, NoChannels, NoDms, NoPrivacy,
+    NoProfile, NoSearch, NoUploads, PrivacyCall, PrivacyReply, PrivacySource, ProfileChanges,
+    ProfileSource, ReplyTo, RequestDecision, RestAssets, RestChannels, RestDms, RestHistory,
+    RestPrivacy, RestProfile, RestSearch, RestUploads, Rev, SearchFailure, SearchRequest,
+    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
+    SessionParams, SharedAccumulator, SystemClock, TransportConnector, UploadSource, VisiblePanes,
+    WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_persist::{AppPaths, BlobCache};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
@@ -186,6 +189,8 @@ pub struct ConnectParams {
     pub profile_source: Arc<dyn ProfileSource>,
     /// The privacy routes ([`NoPrivacy`] over a bare connector).
     pub privacy_source: Arc<dyn PrivacySource>,
+    /// The channel routes ([`NoChannels`] over a bare connector).
+    pub channels_source: Arc<dyn ChannelsSource>,
     /// The upload routes ([`NoUploads`] over a bare connector).
     pub uploads: Arc<dyn UploadSource>,
     /// Session timings.
@@ -240,6 +245,7 @@ impl ConnectParams {
             search: Arc::new(NoSearch),
             profile_source: Arc::new(NoProfile),
             privacy_source: Arc::new(NoPrivacy),
+            channels_source: Arc::new(NoChannels),
             uploads: Arc::new(NoUploads),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
@@ -265,6 +271,7 @@ impl ConnectParams {
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
             privacy_source: Arc::new(RestPrivacy::new(Arc::clone(&transport), token.clone())),
+            channels_source: Arc::new(RestChannels::new(Arc::clone(&transport), token.clone())),
             uploads: Arc::new(RestUploads::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
@@ -298,6 +305,14 @@ impl ConnectParams {
     #[must_use]
     pub fn with_privacy_source(mut self, privacy_source: Arc<dyn PrivacySource>) -> Self {
         self.privacy_source = privacy_source;
+        self
+    }
+
+    /// The same parameters with the channel routes served by
+    /// `channels_source`.
+    #[must_use]
+    pub fn with_channels_source(mut self, channels_source: Arc<dyn ChannelsSource>) -> Self {
+        self.channels_source = channels_source;
         self
     }
 }
@@ -1005,6 +1020,24 @@ impl ClientHandle {
         self.session_handle(session)
     }
 
+    /// Waits (bounded) until the previous session of `profile` is over: the
+    /// UI acknowledged its `SessionEnded` barrier. `false` when it is not yet.
+    pub async fn previous_ended(&self, profile: &str) -> bool {
+        let inner = &self.inner;
+        let wait = async {
+            loop {
+                let notified = inner.barrier_acked.notified();
+                if !lock(&inner.registry).barriers.contains_key(profile) {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(inner.timings.barrier, wait)
+            .await
+            .is_ok()
+    }
+
     /// Starts a session. Waits (bounded) until the UI acknowledged the
     /// `SessionEnded` barrier of the profile's previous session.
     ///
@@ -1014,18 +1047,9 @@ impl ClientHandle {
     /// session of the profile is live, or [`ClientError::ShuttingDown`].
     pub async fn connect(&self, mut params: ConnectParams) -> Result<SessionId, ClientError> {
         let inner = &self.inner;
-        let wait = async {
-            loop {
-                let notified = inner.barrier_acked.notified();
-                if !lock(&inner.registry).barriers.contains_key(&params.profile) {
-                    return;
-                }
-                notified.await;
-            }
-        };
-        tokio::time::timeout(inner.timings.barrier, wait)
-            .await
-            .map_err(|_| ClientError::BarrierPending)?;
+        if !self.previous_ended(&params.profile).await {
+            return Err(ClientError::BarrierPending);
+        }
         let (identity, unsent) = tokio::join!(
             self.load_identity_for(&mut params.identity_public_key, params.account.as_ref()),
             self.open_unsent(params.account.as_ref()),
@@ -1059,6 +1083,7 @@ impl ClientHandle {
                 assets: params.assets,
                 profile_source: params.profile_source,
                 privacy_source: params.privacy_source,
+                channels_source: params.channels_source,
                 warm: params.warm,
                 unsent: unsent.as_ref().map(UnsentStore::for_session),
                 clock: Arc::clone(&params.clock),
@@ -1946,6 +1971,7 @@ mod tests {
             search: server.search(),
             profile_source: server.profile(),
             privacy_source: server.privacy(),
+            channels_source: server.channel_routes(),
             uploads: server.uploads(),
             config: SessionConfig::default(),
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
@@ -2084,6 +2110,7 @@ mod tests {
                 search: server.search(),
                 profile_source: server.profile(),
                 privacy_source: server.privacy(),
+                channels_source: server.channel_routes(),
                 uploads: server.uploads(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),

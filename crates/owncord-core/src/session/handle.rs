@@ -46,6 +46,8 @@ pub struct SessionParams {
     pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     /// The privacy routes.
     pub privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    /// The channel routes.
+    pub channels_source: Arc<dyn crate::channels_api::ChannelsSource>,
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
@@ -340,6 +342,22 @@ impl SessionHandle {
         Ok(result)
     }
 
+    /// Reads the user's own note about `user`, or saves `text` as it; the
+    /// receiver answers the stored note.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn note(
+        &self,
+        user: owncord_proto::UserId,
+        text: Option<String>,
+    ) -> Result<oneshot::Receiver<Result<String, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::Note { user, text, reply })?;
+        Ok(result)
+    }
+
     /// Makes one call of the privacy routes; the receiver answers when the
     /// server has.
     ///
@@ -355,6 +373,41 @@ impl SessionHandle {
     > {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::Privacy { call, reply })?;
+        Ok(result)
+    }
+
+    /// Tells the server the viewer agrees to view age-restricted `channel`
+    /// (or takes that back); the receiver answers when the server has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn set_age_consent(
+        &self,
+        channel: ChannelId,
+        agreed: bool,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::AgeConsent {
+            channel,
+            agreed,
+            reply,
+        })?;
+        Ok(result)
+    }
+
+    /// Changes the server's channels; the receiver answers when the server
+    /// has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn manage_channels(
+        &self,
+        op: crate::channels_api::ChannelOp,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::ManageChannels { op, reply })?;
         Ok(result)
     }
 

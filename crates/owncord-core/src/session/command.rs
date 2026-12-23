@@ -231,6 +231,16 @@ pub enum SessionCommand {
         /// when the user's member row is not known yet.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Reads the signed-in user's own note about `user`, or saves `text` as
+    /// it; the reply is the stored note.
+    Note {
+        /// Whom the note is about.
+        user: owncord_proto::UserId,
+        /// The new text; `None` only reads.
+        text: Option<String>,
+        /// The stored note.
+        reply: oneshot::Sender<Result<String, crate::error::ApiError>>,
+    },
     /// One call of the privacy routes ([`crate::privacy_api`]); the reply
     /// answers when the server has.
     Privacy {
@@ -239,6 +249,26 @@ pub enum SessionCommand {
         /// The server's answer; [`crate::error::ApiError::Unavailable`]
         /// while the session ends.
         reply: oneshot::Sender<Result<crate::privacy_api::PrivacyReply, crate::error::ApiError>>,
+    },
+    /// The viewer agrees to view an age-restricted channel, or takes that
+    /// back. The channel opens or closes once the server has answered.
+    AgeConsent {
+        /// The channel.
+        channel: ChannelId,
+        /// Agreed, or withdrawn.
+        agreed: bool,
+        /// The server's answer; [`crate::error::ApiError::Unavailable`]
+        /// while the session ends, and when another device withdrew at the
+        /// same moment.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
+    },
+    /// Changes the server's channels, for someone who manages them.
+    ManageChannels {
+        /// What to change.
+        op: crate::channels_api::ChannelOp,
+        /// The server's answer; [`crate::error::ApiError::Unavailable`]
+        /// while the session ends.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
@@ -279,6 +309,15 @@ pub enum SessionCommand {
         action: crate::threads::ThreadAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Creates a forum post.
+    CreatePost {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// The post.
+        post: crate::forums::NewPost,
+        /// What became of it.
+        reply: crate::forums::PostReply,
     },
     /// Pins or unpins a channel or DM in the viewer's sidebar. The new
     /// list arrives as [`DeltaKind::SidebarPinsChanged`].
@@ -377,7 +416,10 @@ impl std::fmt::Debug for SessionCommand {
             Self::GroupDm { .. } => "GroupDm",
             Self::DmRequest { .. } => "DmRequest",
             Self::UpdateProfile { .. } => "UpdateProfile",
+            Self::Note { .. } => "Note",
             Self::Privacy { .. } => "Privacy",
+            Self::AgeConsent { .. } => "AgeConsent",
+            Self::ManageChannels { .. } => "ManageChannels",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadMessage { .. } => "LoadMessage",
@@ -385,6 +427,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::CallAct { .. } => "CallAct",
             Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
+            Self::CreatePost { .. } => "CreatePost",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::LoadThread { .. } => "LoadThread",

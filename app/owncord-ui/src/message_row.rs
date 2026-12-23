@@ -16,7 +16,7 @@ use gpui::{
 use owncord_client::types::Byline;
 
 use crate::avatar::{Avatar, AvatarPicture};
-use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot};
+use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot, OnPerson, opens_person};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -81,6 +81,7 @@ pub struct MessageRowView {
     highlight: bool,
     detail: Option<(ElementId, SharedString)>,
     author_tip: Option<(ElementId, SharedString)>,
+    on_author: Option<OnPerson>,
     picture: Option<AvatarPicture>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -110,6 +111,7 @@ impl MessageRowView {
             highlight: false,
             detail: None,
             author_tip: None,
+            on_author: None,
             picture: None,
             reply: None,
             footer: None,
@@ -189,6 +191,14 @@ impl MessageRowView {
     #[must_use]
     pub fn author_tip(mut self, id: impl Into<ElementId>, tip: UserText) -> Self {
         self.author_tip = Some((id.into(), tip.0));
+        self
+    }
+
+    /// What a click on the author's name or picture does (their profile
+    /// opens). The name needs its [`Self::author_tip`].
+    #[must_use]
+    pub fn on_author(mut self, f: Option<OnPerson>) -> Self {
+        self.on_author = f;
         self
     }
 
@@ -407,10 +417,16 @@ impl RenderOnce for MessageRowView {
             None => d.into_any_element(),
         };
         let author_tip = self.author_tip;
+        let on_author = self.on_author;
+        let on_name = on_author.clone();
         let named = move |d: gpui::Div| match author_tip {
             Some((id, tip)) => d
                 .id(id)
+                .debug_selector(|| "message-author".into())
                 .tooltip(crate::kit::tooltip(tip))
+                .when_some(on_name, |d, f| {
+                    opens_person(d.hover(gpui::Styled::underline), f)
+                })
                 .into_any_element(),
             None => d.into_any_element(),
         };
@@ -452,6 +468,12 @@ impl RenderOnce for MessageRowView {
             let picture = self.picture;
             let avatar = m.avatar.map(|(left, top, size)| {
                 let avatar = Avatar::new(self.author.clone(), size).picture(picture);
+                let avatar = div()
+                    .id("author-picture")
+                    .debug_selector(|| "author-picture".into())
+                    .rounded_full()
+                    .when_some(on_author, opens_person)
+                    .child(avatar);
                 (left, top, avatar)
             });
             let row = row

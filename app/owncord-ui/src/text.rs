@@ -39,6 +39,7 @@ macro_rules! keys {
     };
 }
 
+mod age;
 mod calls;
 mod channels;
 mod composer;
@@ -46,10 +47,12 @@ mod connect;
 mod diagnostics;
 mod dms;
 mod keybinds;
+mod manage;
 mod media;
 mod members;
 mod messages;
 mod moderation;
+mod people;
 mod profile;
 mod search;
 mod servers;

@@ -1,0 +1,73 @@
+//! Profiles and the menu of a person.
+
+keys! {
+    /// "ROLE" (a profile's row).
+    PersonRole = "ROLE";
+    /// "JOINED".
+    PersonJoined = "JOINED";
+    /// "VOICE".
+    PersonVoice = "VOICE";
+    /// "PLAYING".
+    PersonPlaying = "PLAYING";
+    /// The voice row of somebody in no voice channel.
+    PersonNoVoice = "Not in a room";
+    /// The playing row without a game.
+    PersonNoGame = "Nothing right now";
+    /// "ABOUT ME".
+    PersonAbout = "ABOUT ME";
+    /// The heading of the viewer's own note about someone.
+    PersonNote = "NOTE, ONLY YOU SEE THIS";
+    /// The empty note.
+    PersonNotePlaceholder = "Click to add a note";
+    /// Under the note when the server did not give it.
+    PersonNoteNotRead = "Note not loaded. Open the profile again to try once more.";
+    /// Under a note the server did not take.
+    PersonNoteNotSaved = "Note not saved";
+    /// Under a note over the server's limit.
+    PersonNoteTooLong = "A note can be at most {max} characters.";
+    /// How long someone has been a member: "1 y 9 m".
+    PersonAge = "{years} y {months} m";
+    /// "2 y".
+    PersonAgeYears = "{years} y";
+    /// "9 m".
+    PersonAgeMonths = "{months} m";
+    /// Below a month.
+    PersonAgeNew = "under a month";
+    /// "MEMBER" (the heading of a person's menu).
+    PersonMenu = "Member";
+    /// "Profile".
+    PersonOpenProfile = "Profile";
+    /// "Mention".
+    PersonMention = "Mention";
+    /// Why Mention is grey.
+    PersonMentionOff = "Open a text channel to mention someone";
+    /// "Message".
+    PersonMessage = "Message";
+    /// "Call".
+    PersonCall = "Call";
+    /// "Join {room}": the voice channel somebody is in.
+    PersonJoin = "Join {room}";
+    /// "Block".
+    PersonBlock = "Block";
+    /// "Unblock".
+    PersonUnblock = "Unblock";
+    /// "Copy User ID".
+    PersonCopyId = "Copy User ID";
+    /// Why Message and Call are grey without a connection.
+    PersonOffline = "You are not connected to the server right now.";
+    /// Why Message and Call are grey for a blocked person.
+    PersonBlockedReason = "You can't message or call someone while either of you has blocked the other.";
+    /// "Block {name}?".
+    PersonBlockTitle = "Block {name}?";
+    /// What blocking does.
+    PersonBlockBody =
+        "{name} can no longer message you on this server. They are not told now, but if they message you again they will see it wasn't sent. You can unblock them later.";
+    /// "Blocked {name}".
+    PersonBlocked = "Blocked {name}";
+    /// "Unblocked {name}".
+    PersonUnblocked = "Unblocked {name}";
+    /// "Failed to block user".
+    PersonBlockFailed = "Failed to block user";
+    /// "Failed to unblock user".
+    PersonUnblockFailed = "Failed to unblock user";
+}

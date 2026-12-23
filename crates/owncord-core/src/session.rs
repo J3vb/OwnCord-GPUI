@@ -36,6 +36,7 @@ use crate::outbox::Delivery;
 use crate::state::{DomainState, FetchTicket, PageTicket};
 use crate::subscriptions::{Subscriptions, VisiblePanes};
 
+mod age_gate;
 mod attempt;
 mod blocks;
 mod call_frames;
@@ -43,6 +44,7 @@ mod command;
 mod commands;
 mod dispatch;
 mod dm_requests;
+mod forum_posts;
 mod handle;
 mod history_fetch;
 mod msg_actions;
@@ -217,6 +219,7 @@ enum DmDone {
     RequestDecided(Box<dm_requests::RequestDecided>),
     BlocksRead(Box<blocks::BlocksRead>),
     BlockWritten(Box<blocks::BlockWritten>),
+    ConsentWritten(Box<age_gate::ConsentWritten>),
 }
 
 /// A group DM route answered.
@@ -379,6 +382,12 @@ struct Task {
     dms: Arc<dyn DmSource>,
     profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    channels_source: Arc<dyn crate::channels_api::ChannelsSource>,
+    /// The panes the user sees; the session follows those they agreed to
+    /// view ([`Task::agreed_panes`]).
+    shown_panes: VisiblePanes,
+    /// How often another device withdrew the consent for a channel.
+    consents_withdrawn: HashMap<ChannelId, u64>,
     dm_tx: mpsc::Sender<DmDone>,
     dm_rx: mpsc::Receiver<DmDone>,
     assets: Arc<dyn AssetSource>,
@@ -405,6 +414,8 @@ struct Task {
     act_rx: mpsc::Receiver<msg_actions::ActResult>,
     /// Edits, deletes and reactions waiting for their answer.
     actions: PendingActions,
+    /// New forum posts without a final answer.
+    posts: crate::forums::PendingPosts,
     /// The messages with files still in the outbox: who learns what became
     /// of them.
     file_sends: HashMap<ClientMessageId, mpsc::Sender<Delivery>>,
@@ -471,6 +482,9 @@ impl Task {
             dms: p.dms,
             profile_source: p.profile_source,
             privacy_source: p.privacy_source,
+            channels_source: p.channels_source,
+            shown_panes: VisiblePanes::default(),
+            consents_withdrawn: HashMap::new(),
             dm_tx,
             dm_rx,
             assets: p.assets,
@@ -540,6 +554,7 @@ impl Task {
             act_tx,
             act_rx,
             actions: PendingActions::default(),
+            posts: crate::forums::PendingPosts::default(),
             file_sends: HashMap::new(),
             rereading_dms: false,
             clock_known: false,

@@ -166,10 +166,9 @@ impl ThreadPanel {
             }),
         ];
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Thread, window, cx))
         };
         // A new window can open with a thread already shown (back from the
         // tray): no change would tell the panel.
@@ -614,6 +613,7 @@ impl ThreadPanel {
             archived,
             locked,
             auto_archive_minutes,
+            tags: None,
         };
         let answer = self.chat.thread_action(open.session, action, cx);
         super::rename_thread::report(answer, cx);
@@ -627,7 +627,9 @@ impl ThreadPanel {
         };
         let session = open.session;
         shell.update(cx, |s, cx| {
-            super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+            let dialog =
+                super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+            s.dialog_shows(session, row.id, dialog.entity_id());
         });
     }
 
@@ -640,7 +642,7 @@ impl ThreadPanel {
         };
         let (chat, session, thread) = (Rc::clone(&self.chat), open.session, open.thread);
         let host = shell.read(cx).overlay.clone();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &host,
             "delete-thread",
             Text::new(Key::ThreadDeleteTitle),
@@ -654,6 +656,9 @@ impl ThreadPanel {
             window,
             cx,
         );
+        shell.update(cx, |s, _| {
+            s.dialog_shows(session, thread, dialog.entity_id());
+        });
     }
 
     /// "in #general · Archived · Locked".
@@ -782,7 +787,7 @@ fn starter_view(
                     Rc::make_mut(&mut open.borrow_mut()).insert(id);
                     window.refresh();
                 }
-                other => follow(&shell, &models, &rich, other, cx),
+                other => follow(&shell, &models, &rich, other, window, cx),
             });
             let files = row.attachments.iter().map(|a| {
                 div()

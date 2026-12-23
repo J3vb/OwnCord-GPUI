@@ -18,7 +18,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::types::{UploadError, UploadPolicy};
+use owncord_client::types::{PicturePlace, UploadError, UploadPolicy};
 use owncord_client::uploads::{
     AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure, UploadFile,
     UploadId, UploadItem, UploadState, Uploads,
@@ -193,6 +193,7 @@ async fn connect(
             search: server.search(),
             profile_source: server.profile(),
             privacy_source: server.privacy(),
+            channels_source: server.channel_routes(),
             uploads: server.uploads(),
             config: SessionConfig::default(),
             clock: Arc::new(clock.clone()),
@@ -882,4 +883,30 @@ async fn a_message_that_is_not_taken_keeps_its_files() {
     assert_eq!(r.states(), [UploadState::Done]);
     settle().await;
     assert!(r.server.withdrawn_uploads().is_empty());
+}
+
+/// A profile picture goes to the server as it was given, one removed is
+/// sent as such, a refusal is told, and an ended session answers at once.
+#[tokio::test(start_paused = true)]
+async fn a_picture_is_set_and_removed() {
+    let r = Rig::new().await;
+    let set =
+        |place, bytes: Option<&'static [u8]>| r.up.set_picture(r.sid, place, bytes.map(Arc::from));
+    set(PicturePlace::Avatar, Some(b"face")).await.unwrap();
+    set(PicturePlace::GroupIcon(5), None).await.unwrap();
+    assert_eq!(
+        r.server.pictures(),
+        [
+            (PicturePlace::Avatar, Some(b"face".to_vec())),
+            (PicturePlace::GroupIcon(5), None),
+        ]
+    );
+    r.server.fail_next_picture(UploadError::Refused(405));
+    let refused = set(PicturePlace::Banner, Some(b"strip")).await;
+    assert_eq!(refused, Err(UploadError::Refused(405)));
+
+    r.h.teardown(r.sid, TeardownKind::SignOut).await;
+    let gone = set(PicturePlace::Avatar, Some(b"late")).await;
+    assert_eq!(gone, Err(UploadError::Network));
+    assert_eq!(r.server.pictures().len(), 2);
 }

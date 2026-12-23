@@ -48,7 +48,27 @@ impl Task {
                     let _ = reply.send(source.update_profile(edit).await);
                 });
             }
+            SessionCommand::Note { user, text, reply } => {
+                let source = Arc::clone(&self.profile_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(match text {
+                        Some(text) => source.set_note(user, text).await,
+                        None => source.note(user).await,
+                    });
+                });
+            }
             SessionCommand::Privacy { call, reply } => self.start_privacy(call, reply),
+            SessionCommand::AgeConsent {
+                channel,
+                agreed,
+                reply,
+            } => self.start_age_consent(channel, agreed, reply),
+            SessionCommand::ManageChannels { op, reply } => {
+                let source = Arc::clone(&self.channels_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(source.manage(op).await);
+                });
+            }
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 self.show_own_status();
@@ -313,6 +333,11 @@ impl Task {
                 action,
                 reply,
             } => self.thread_act(live, request, action, reply),
+            SessionCommand::CreatePost {
+                request,
+                post,
+                reply,
+            } => self.create_post(live, request, post, reply),
             SessionCommand::SetSidebarPin {
                 request,
                 channel,

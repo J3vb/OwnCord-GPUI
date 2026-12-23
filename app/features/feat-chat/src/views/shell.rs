@@ -40,9 +40,7 @@ use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
 use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
-use crate::actions::{
-    FocusMessageSearch, FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers,
-};
+use crate::actions::{SHELL_CONTEXT, ToggleMembers};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
@@ -93,6 +91,7 @@ pub struct ServerShell {
     /// The composer's box with its files (UI-23), its own view.
     pub(crate) tray: Entity<UploadTray>,
     pub(crate) posting: super::posting::PostingGate,
+    pub(super) age_gate: super::age_gate::AgeGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -153,7 +152,10 @@ pub struct ServerShell {
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// Where the press that last closed the picker was.
-    pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
+    pub(crate) picker_shut_at: Option<(
+        gpui::Point<gpui::Pixels>,
+        Option<super::expressions::PickerTab>,
+    )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
@@ -530,10 +532,9 @@ impl ServerShell {
         }));
 
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = cx.entity().downgrade();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Main, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
         };
         let sidebar_pane = CachedColumn::new(
             &models,
@@ -568,6 +569,7 @@ impl ServerShell {
             own_typing: OwnTyping::default(),
             waved: HashSet::new(),
             posting: super::posting::PostingGate::default(),
+            age_gate: super::age_gate::AgeGate::new(cx),
             open: None,
             today,
             today_cell,
@@ -618,6 +620,8 @@ impl ServerShell {
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
+        let people = super::people::ShellPeople(cx.entity().downgrade());
+        owncord_services::set_people_chat(Rc::new(people), cx);
         shell.sync_rooms(cx);
         shell.sync(window, cx);
         cx.defer_in(window, Self::sync_halted);
@@ -766,7 +770,8 @@ impl ServerShell {
         if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
-        let target = (session.zip(channel)).filter(|_| self.content(cx).is_none());
+        let target = (self.sync_age_gate(session.zip(channel), window, cx))
+            .filter(|_| self.content(cx).is_none());
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
         } else if let Some(open) = &self.open {
@@ -814,8 +819,8 @@ impl ServerShell {
         }
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
+            self.tray.update(cx, |t, cx| t.show(None, window, cx));
             if self.content(cx).is_some() {
-                self.tray.update(cx, |t, cx| t.show(None, window, cx));
                 // The message box is gone: the shell has the keys.
                 window.focus(&self.focus, cx);
             }
@@ -1058,10 +1063,15 @@ impl ServerShell {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(open) = &self.open {
-                open.pane.clone().update(cx, Conversation::show_sent);
-            }
+            self.show_sent(cx);
             self.own_typing.put("");
+        }
+    }
+
+    /// Scrolls to the message the viewer just sent.
+    pub(super) fn show_sent(&self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.open {
+            open.pane.clone().update(cx, Conversation::show_sent);
         }
     }
 
@@ -1131,34 +1141,6 @@ impl ServerShell {
             ReactionAction::Add
         };
         self.act(channel, message, MessageAction::React { emoji, action }, cx);
-    }
-
-    fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        let navigator = m.navigator.clone();
-        let Some(session) = navigator.read(cx).session() else {
-            return;
-        };
-        let from = navigator.read(cx).main_channel();
-        let layout = m.layout.read(cx);
-        let folded = |key: &owncord_viewmodel::GroupKey| {
-            m.server_key(session, cx)
-                .is_some_and(|server| layout.folded(server, key))
-        };
-        let pins = m.sidebar_pins.read(cx);
-        if let Some(next) =
-            m.shown_tree()
-                .read(cx)
-                .step_text_channel(from, step, pins, folded, |c| {
-                    m.left_out(session, c, from == Some(c), cx)
-                })
-        {
-            navigator.update(cx, |n, cx| {
-                if n.open_channel(session, next) {
-                    cx.notify();
-                }
-            });
-        }
     }
 
     /// Opens `channel` (a click in the tree).
@@ -1368,6 +1350,8 @@ impl ServerShell {
         {
             // Nothing left to close: back to the newest message.
             cx.stop_propagation();
+        } else if self.decline_age(cx) {
+            cx.stop_propagation();
         }
     }
 
@@ -1448,15 +1432,8 @@ impl Render for ServerShell {
             .id("server-shell")
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
-            .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
+            .map(|el| super::shortcuts::on_actions(el, cx))
             .on_action(cx.listener(Self::toggle_members))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_search(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
-                this.focus_message_search(window, cx);
-            }))
             .on_key_down(cx.listener(Self::on_key))
             .relative()
             .size_full()
@@ -1531,7 +1508,7 @@ impl Render for ServerShell {
                     .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, cx))
-            .children(self.reaction_picker().cloned())
+            .children(self.picker_view())
             .children(self.volume_menu.clone())
             .child(self.overlay.clone())
     }

@@ -8,13 +8,13 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Window, div, px, size,
 };
-use owncord_client::types::{SessionId, UserId};
-use owncord_services::{Spot, moving_picture};
-use owncord_ui::Avatar;
+use owncord_client::types::{PicturePlace, SessionId, UserId};
+use owncord_services::{Spot, banner_picture, change_picture, moving_picture, remove_picture};
 use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
+use owncord_ui::{Avatar, Banner, OverlayHost};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -29,6 +29,7 @@ use crate::search::marked;
 pub(crate) struct ProfilePage {
     models: Entity<ViewModels>,
     actions: Rc<dyn SettingsActions>,
+    overlay: Entity<OverlayHost>,
     editor: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
     /// colour that is not a swatch.
@@ -39,6 +40,7 @@ impl ProfilePage {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn SettingsActions>,
+        overlay: Entity<OverlayHost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -75,6 +77,7 @@ impl ProfilePage {
         Self {
             models,
             actions,
+            overlay,
             editor,
             banner_focus: (0..=profile::BANNER_SWATCHES.len() + 1)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -272,6 +275,45 @@ impl ProfilePage {
             )
     }
 
+    /// The buttons that change and remove the user's picture at `place`;
+    /// `has` tells whether there is one.
+    fn picture_buttons(
+        &self,
+        id: &'static str,
+        place: PicturePlace,
+        (change, has): (Key, bool),
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let session = self.own_row(cx).map(|(session, ..)| session);
+        let overlay = self.overlay.clone();
+        let button = |what: &str, kind, label| {
+            let id = SharedString::from(format!("{id}-{what}"));
+            let sel = id.to_string();
+            let button = Button::new(id, kind, Text::new(label)).disabled(session.is_none());
+            (sel, button)
+        };
+        let shown = |(sel, button): (String, Button)| {
+            div().debug_selector(move || sel.clone()).child(button)
+        };
+        let (sel, pick) = button("change", ButtonKind::Secondary, change);
+        let pick = pick.on_click(move |window, cx| {
+            if let Some(session) = session {
+                change_picture(&overlay, session, place, window, cx);
+            }
+        });
+        let (gone_sel, gone) = button("remove", ButtonKind::Ghost, Key::PictureRemove);
+        let gone = gone.on_click(move |_, cx| {
+            if let Some(session) = session {
+                remove_picture(session, place, cx);
+            }
+        });
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(shown((sel, pick)))
+            .when(has, |d| d.child(shown((gone_sel, gone))))
+    }
+
     /// The preview card: banner strip, avatar, name, handle, about me.
     fn profile_preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
@@ -281,8 +323,14 @@ impl ProfilePage {
         let username = (own.as_ref())
             .map(|(_, _, row)| row.username.to_string())
             .unwrap_or_default();
-        let picture = own.and_then(|(session, _, row)| {
-            moving_picture(session, row.avatar.as_ref()?, Spot("profile-preview", 0))
+        let spot = Spot("profile-preview", 0);
+        let (picture, banner) = own.map_or((None, None), |(session, _, row)| {
+            let avatar = row.avatar.as_ref();
+            let banner = row.banner.as_ref();
+            (
+                avatar.and_then(|a| moving_picture(session, a, spot)),
+                banner.and_then(|b| banner_picture(session, b, spot)),
+            )
         });
         let shown = if v.display_name.trim().is_empty() {
             username.clone()
@@ -293,7 +341,7 @@ impl ProfilePage {
             .banner_color
             .as_deref()
             .and_then(parse_hex)
-            .unwrap_or(c.bg_tertiary);
+            .unwrap_or(c.accent);
         div()
             .debug_selector(|| "settings-profile-preview".into())
             .w(px(280.))
@@ -303,7 +351,7 @@ impl ProfilePage {
             .border_1()
             .border_color(c.border)
             .bg(c.bg_secondary)
-            .child(div().h(px(56.)).bg(strip))
+            .child(Banner::new(size(px(278.), px(111.)), strip, banner))
             .child(
                 div()
                     .px(px(14.))
@@ -379,12 +427,49 @@ impl ProfilePage {
         .on_click(move |_, cx| {
             me.update(cx, |s, cx| s.save_profile(cx)).ok();
         });
+        let (has_picture, has_banner) = self.own_row(cx).map_or((false, false), |(_, _, row)| {
+            (row.avatar.is_some(), row.banner.is_some())
+        });
+        let pictures = [
+            (
+                Key::UploadsAvatar,
+                self.picture_buttons(
+                    "settings-avatar",
+                    PicturePlace::Avatar,
+                    (Key::PictureChange, has_picture),
+                    cx,
+                ),
+            ),
+            (
+                Key::PictureBanner,
+                self.picture_buttons(
+                    "settings-banner-picture",
+                    PicturePlace::Banner,
+                    (Key::PictureChangeBanner, has_banner),
+                    cx,
+                ),
+            ),
+        ];
         let fields = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(pictures.map(|(label, buttons)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(t.text.sm)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(marked(Text::new(label).resolve(), cx)),
+                    )
+                    .child(buttons)
+            }))
             .child(
                 div()
                     .flex()

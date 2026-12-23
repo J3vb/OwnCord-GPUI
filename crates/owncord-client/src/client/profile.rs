@@ -34,6 +34,48 @@ impl ClientHandle {
         }
     }
 
+    /// The signed-in user's own note about `user` on `session`'s server,
+    /// empty when there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn note(&self, session: SessionId, user: UserId) -> Result<String, PrivacyError> {
+        self.note_call(session, user, None).await
+    }
+
+    /// Saves `text` as the user's own note about `user` and answers the
+    /// stored one; an empty text deletes it. Longer than
+    /// [`MAX_NOTE_CHARS`](owncord_core::MAX_NOTE_CHARS) is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn set_note(
+        &self,
+        session: SessionId,
+        user: UserId,
+        text: String,
+    ) -> Result<String, PrivacyError> {
+        self.note_call(session, user, Some(text)).await
+    }
+
+    async fn note_call(
+        &self,
+        session: SessionId,
+        user: UserId,
+        text: Option<String>,
+    ) -> Result<String, PrivacyError> {
+        let rx = self
+            .session_handle(session)?
+            .note(user, text)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
+        }
+    }
+
     /// One privacy call on `session`'s server.
     async fn privacy_call(
         &self,

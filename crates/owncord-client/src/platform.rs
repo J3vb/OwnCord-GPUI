@@ -174,9 +174,10 @@ pub fn server_key_for(host: &LinkHost) -> Option<ServerKey> {
         .map(|a| a.key().clone())
 }
 
-/// The server key of an address as typed, when it is a valid one.
+/// The server key of an address as typed or pasted, when it is a valid one:
+/// the one a sign-in there or a saved server gets.
 pub fn server_key_of(address: &str) -> Option<ServerKey> {
-    ServerAddr::parse(address.trim(), AddrPolicy::default())
+    ServerAddr::parse_typed(address, AddrPolicy::default())
         .ok()
         .map(|a| a.key().clone())
 }

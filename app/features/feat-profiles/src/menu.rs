@@ -1,0 +1,105 @@
+//! The menu of a person: a right click on their row in a list.
+
+use gpui::{App, Bounds, ClipboardItem, WeakEntity, Window};
+use owncord_services::{Person, people_chat};
+use owncord_ui::kit::IconName;
+use owncord_ui::{Key, MenuItem, Text, UserText};
+
+use crate::{Profiles, is_me, member, talk_off};
+
+/// The entries for `person`; nothing for somebody not on the server's list.
+pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -> Vec<MenuItem> {
+    let Some(this) = profiles.upgrade() else {
+        return Vec::new();
+    };
+    let this = this.read(cx);
+    let m = this.models.read(cx);
+    let Some(row) = member(m, person, cx) else {
+        return Vec::new();
+    };
+    let me = is_me(m, person, cx);
+    let run = |f: fn(&mut Profiles, Person, &mut Window, &mut gpui::Context<Profiles>)| {
+        let profiles = profiles.clone();
+        move |window: &mut Window, cx: &mut App| {
+            drop(profiles.update(cx, |p, cx| f(p, person, window, cx)));
+        }
+    };
+    let mut items = vec![
+        MenuItem::header(
+            Text::new(Key::PersonMenu),
+            UserText::new(row.name.to_string()),
+        ),
+        MenuItem::new(
+            Text::new(Key::PersonOpenProfile),
+            run(|p, person, window, cx| {
+                let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+                p.open(person, at, window, cx);
+            }),
+        )
+        .icon(IconName::User),
+    ];
+    let chat = people_chat(cx);
+    let can_mention = chat.as_ref().is_some_and(|c| c.can_mention(person, cx));
+    items.push(
+        MenuItem::new(Text::new(Key::PersonMention), run(Profiles::mention))
+            .icon(IconName::AtSign)
+            .detail((!can_mention).then(|| Text::new(Key::PersonMentionOff).resolve()))
+            .disabled(!can_mention),
+    );
+    if !me {
+        let off = talk_off(m, person, cx);
+        let why = |item: MenuItem| {
+            item.detail(off.map(|key| Text::new(key).resolve()))
+                .disabled(off.is_some())
+        };
+        items.push(why(MenuItem::new(
+            Text::new(Key::PersonMessage),
+            run(Profiles::message),
+        )
+        .icon(IconName::Send)));
+        items.push(why(MenuItem::new(
+            Text::new(Key::PersonCall),
+            run(Profiles::call),
+        )
+        .icon(IconName::Phone)));
+        items.extend(chat.and_then(|chat| {
+            let tree = m.tree_of(person.session, cx)?;
+            let channel = *tree.voice_places().get(&person.user)?;
+            let room = UserText::new(tree.channel(channel)?.name.to_string()).0;
+            let there = m.voice.read(cx).place() == Some((person.session, channel));
+            (!there).then(|| {
+                let label = Text::new(Key::PersonJoin).arg("room", room);
+                MenuItem::new(label, move |_, cx| chat.join_room(channel, cx))
+                    .icon(IconName::Volume2)
+            })
+        }));
+    }
+    items.push(MenuItem::separator());
+    if this.actions.developer_mode() {
+        items.push(
+            MenuItem::new(Text::new(Key::PersonCopyId), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(person.user.to_string()));
+            })
+            .icon(IconName::Copy),
+        );
+    }
+    if me {
+        let profiles = profiles.clone();
+        items.push(
+            MenuItem::new(Text::new(Key::EditProfile), move |window, cx| {
+                drop(profiles.update(cx, |p, cx| p.edit_own(window, cx)));
+            })
+            .icon(IconName::Pencil),
+        );
+    } else {
+        let blocked = (m.blocks.read(cx)).is_blocked(person.session, person.user);
+        let key = if blocked {
+            Key::PersonUnblock
+        } else {
+            Key::PersonBlock
+        };
+        let item = MenuItem::new(Text::new(key), run(Profiles::toggle_block)).icon(IconName::Ban);
+        items.push(if blocked { item } else { item.danger() });
+    }
+    items
+}

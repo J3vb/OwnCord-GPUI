@@ -16,12 +16,14 @@ pub mod alerts;
 pub mod asset_api;
 pub mod blocks;
 pub mod calls;
+pub mod channels_api;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
 pub mod dm_requests;
 pub mod dms;
 pub mod error;
+pub mod forums;
 pub mod history;
 pub mod members;
 pub mod moderation;
@@ -51,6 +53,7 @@ pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use blocks::{BlockRead, BlockState};
 pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
+pub use channels_api::{ChannelOp, ChannelsSource, NoChannels, RestChannels};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -61,6 +64,9 @@ pub use dm_requests::{
     InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
 };
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
+pub use forums::{
+    ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow,
+};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use moderation::ModerationChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
@@ -68,7 +74,9 @@ pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
-pub use profile_api::{NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile};
+pub use profile_api::{
+    MAX_NOTE_CHARS, NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile,
+};
 pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,

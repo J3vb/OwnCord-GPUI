@@ -37,6 +37,7 @@ gpui_kit::assets::icon_assets!(
         Headphones,
         Users,
         MessageSquare,
+        Send,
         ShieldCheck,
         X,
         PictureInPicture2,
@@ -77,6 +78,7 @@ gpui_kit::assets::icon_assets!(
         Ellipsis,
         Copy,
         Pencil,
+        FolderPlus,
         Clock,
         FaceSlightlySmiling,
         FaceSlightlySmilingPlus,
@@ -128,7 +130,9 @@ gpui_kit::assets::icon_assets!(
         ChevronUp,
         ChevronsDownUp,
         Paperclip,
-        Upload
+        Upload,
+        SendHorizontal,
+        Sticker
     ]
 );
 
@@ -683,6 +687,16 @@ impl ComposerEditor {
         });
     }
 
+    /// Asks to send, as Enter does (the Send button).
+    pub fn submit(&self, cx: &mut App) {
+        self.state.update(cx, |_, cx| {
+            cx.emit(InputEvent::PressEnter {
+                secondary: false,
+                shift: false,
+            });
+        });
+    }
+
     /// Calls `f` on every change and on Enter.
     pub fn subscribe<T: 'static>(
         &self,
@@ -762,10 +776,16 @@ impl ComposerEditor {
 
     /// The element of a field made with [`Self::area`].
     pub fn render_area(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div().id(id).w_full().child(self.field())
+    }
+
+    /// As [`Self::render_area`] without the field's own box, for one drawn
+    /// around it.
+    pub fn render_area_bare(&self, id: ElementId) -> impl IntoElement + use<> {
         gpui::div()
             .id(id)
             .w_full()
-            .child(Textarea::new(&self.state))
+            .child(self.field().appearance(false))
     }
 }
 
