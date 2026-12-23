@@ -433,10 +433,12 @@ impl DomainState {
         let Some(m) = page.messages.iter().find(|m| m.id == ticket.message) else {
             return (Vec::new(), None);
         };
-        let fresh = win.with_marks_since(ticket.from, MessageRow::from_wire(m));
+        let mut fresh = win.with_marks_since(ticket.from, MessageRow::from_wire(m));
+        win.keep_newer_poll(ticket.message, &mut fresh);
         let row = win.change_row(ticket.message, |row| {
             row.reactions = Arc::clone(&fresh.reactions);
             row.pinned = fresh.pinned;
+            row.poll.clone_from(&fresh.poll);
             true
         });
         (replaced(ticket.window, row), None)

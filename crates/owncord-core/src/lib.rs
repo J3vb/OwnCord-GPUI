@@ -28,6 +28,7 @@ pub mod history;
 pub mod members;
 pub mod moderation;
 pub mod outbox;
+pub mod polls;
 pub mod posting;
 pub mod presence;
 pub mod privacy_api;
@@ -73,6 +74,7 @@ pub use forums::{
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use moderation::ModerationChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
+pub use polls::{PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,

@@ -49,6 +49,7 @@ mod forum_posts;
 mod handle;
 mod history_fetch;
 mod msg_actions;
+mod poll_actions;
 mod server_frames;
 mod signals;
 mod thread_actions;

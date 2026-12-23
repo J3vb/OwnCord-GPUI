@@ -17,6 +17,7 @@ use owncord_proto::{
 use owncord_text::{PlainTextLimits, RichText, is_blank, sanitize_plain};
 
 use crate::forums::ForumBoard;
+use crate::polls::PollRow;
 
 /// What a voice channel is and lets the viewer do in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -311,6 +312,8 @@ pub struct MessageRow {
     pub call: Option<Arc<CallLog>>,
     /// The sticker of a sticker message; `content` is then only a fallback.
     pub sticker: Option<MessageSticker>,
+    /// The poll of a poll message; `content` is then only a fallback.
+    pub poll: Option<Arc<PollRow>>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -631,6 +634,7 @@ impl MessageRow {
             group_event: m.group_event.clone(),
             call: m.call.clone().map(Arc::new),
             sticker: m.sticker.clone(),
+            poll: m.poll.as_ref().map(|p| Arc::new(PollRow::from_wire(p))),
             state: RowState::Delivered,
         }
     }

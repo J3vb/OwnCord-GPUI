@@ -1,13 +1,173 @@
-//! Poll frames from the server (protocol.md "Polls"): the acknowledgements
-//! and `poll_update`. Decoded for the contract; the polls reducer comes with
-//! the feature (section 5.5, "Polls").
+//! Polls (protocol.md "poll_create" to "poll_update"): the frames that post
+//! a poll, vote on it and end it, their acknowledgements, and the `poll`
+//! block a poll message carries.
 
-use serde::Deserialize;
+use std::fmt;
 
-use super::ServerPayload;
+use serde::{Deserialize, Serialize};
+
 use super::chat::Timestamp;
-use crate::ServerMsgType;
+use super::{ClientPayload, ServerPayload};
 use crate::ids::{ChannelId, ClientMessageId, MessageId, UserId};
+use crate::{ClientMsgType, ServerMsgType};
+
+/// The longest question, in characters.
+pub const MAX_POLL_QUESTION_CHARS: usize = 300;
+/// The longest answer, in characters.
+pub const MAX_POLL_ANSWER_CHARS: usize = 55;
+/// Fewest answers of a poll.
+pub const MIN_POLL_ANSWERS: usize = 2;
+/// Most answers of a poll.
+pub const MAX_POLL_ANSWERS: usize = 10;
+/// How long a poll may run, in hours.
+pub const POLL_HOURS: [u32; 6] = [1, 4, 8, 24, 72, 168];
+
+/// An answer of a poll being posted.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct NewPollAnswer {
+    /// 1 to [`MAX_POLL_ANSWER_CHARS`] characters, on one line.
+    pub text: String,
+    /// A Unicode emoji or a `:shortcode:`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+}
+
+/// `poll_create` (client to server): posts a poll as a message.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct PollCreate {
+    /// A retry carries the same id, so the poll is never posted twice.
+    pub client_message_id: ClientMessageId,
+    /// The channel, thread or DM.
+    pub channel_id: ChannelId,
+    /// 1 to [`MAX_POLL_QUESTION_CHARS`] characters, on one line.
+    pub question: String,
+    /// [`MIN_POLL_ANSWERS`] to [`MAX_POLL_ANSWERS`] of them.
+    pub answers: Vec<NewPollAnswer>,
+    /// One of [`POLL_HOURS`].
+    pub duration_hours: u32,
+    /// A voter may pick several answers.
+    pub allow_multiselect: bool,
+}
+
+impl ClientPayload for PollCreate {
+    const TYPE: ClientMsgType = ClientMsgType::PollCreate;
+}
+
+impl fmt::Debug for NewPollAnswer {
+    /// Never the text (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewPollAnswer")
+            .field("text_len", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for PollCreate {
+    /// Never the text (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PollCreate")
+            .field("client_message_id", &self.client_message_id)
+            .field("channel_id", &self.channel_id)
+            .field("question_len", &self.question.len())
+            .field("answers", &self.answers.len())
+            .field("duration_hours", &self.duration_hours)
+            .field("allow_multiselect", &self.allow_multiselect)
+            .finish()
+    }
+}
+
+/// `poll_vote` (client to server): the sender's whole selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PollVote {
+    /// The poll's message.
+    pub message_id: MessageId,
+    /// The answers picked; none removes the vote.
+    pub answer_ids: Vec<i64>,
+}
+
+impl ClientPayload for PollVote {
+    const TYPE: ClientMsgType = ClientMsgType::PollVote;
+}
+
+/// `poll_end` (client to server): ends a poll now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PollEnd {
+    /// The poll's message.
+    pub message_id: MessageId,
+}
+
+impl ClientPayload for PollEnd {
+    const TYPE: ClientMsgType = ClientMsgType::PollEnd;
+}
+
+/// One answer of a poll.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct PollAnswer {
+    /// 1 to n in creation order.
+    pub answer_id: i64,
+    /// Its text.
+    pub text: String,
+    /// A Unicode emoji or a `:shortcode:`.
+    #[serde(default)]
+    pub emoji: Option<String>,
+}
+
+/// Where a poll's votes stand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct PollResults {
+    /// Rises by one on every vote change and on the end.
+    pub version: u64,
+    /// Distinct voters.
+    pub total_voters: u64,
+    /// Every answer's count.
+    pub counts: Vec<PollCount>,
+    /// The reader's own answers (always empty on a live frame, which all
+    /// readers share).
+    #[serde(default)]
+    pub me: Vec<i64>,
+}
+
+/// The `poll` block of a poll message (protocol.md, `chat_message`).
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct MessagePoll {
+    /// The question.
+    pub question: String,
+    /// The answers, in creation order.
+    pub answers: Vec<PollAnswer>,
+    /// A voter may pick several.
+    #[serde(default)]
+    pub allow_multiselect: bool,
+    /// When voting closes by itself.
+    pub expires_at: Timestamp,
+    /// Voting is closed.
+    #[serde(default)]
+    pub ended: bool,
+    /// Where the votes stand.
+    #[serde(default)]
+    pub results: PollResults,
+}
+
+impl fmt::Debug for PollAnswer {
+    /// Never the text (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PollAnswer")
+            .field("answer_id", &self.answer_id)
+            .field("text_len", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for MessagePoll {
+    /// Never the text (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessagePoll")
+            .field("question_len", &self.question.len())
+            .field("answers", &self.answers.len())
+            .field("ended", &self.ended)
+            .field("results", &self.results)
+            .finish_non_exhaustive()
+    }
+}
 
 /// `poll_create_ok` (direct reply to `poll_create`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -207,6 +207,7 @@ mod tests {
             group_event: None,
             call: None,
             sticker: None,
+            poll: None,
         }
     }
 

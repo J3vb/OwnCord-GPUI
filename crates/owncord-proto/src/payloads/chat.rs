@@ -313,6 +313,11 @@ pub struct ChatMessage {
     /// fallback still shows.
     #[serde(default, deserialize_with = "lenient")]
     pub sticker: Option<MessageSticker>,
+    /// The poll of a poll message, whose `content` is only a readable
+    /// fallback. A malformed block reads as absent, so the fallback still
+    /// shows.
+    #[serde(default, deserialize_with = "lenient")]
+    pub poll: Option<super::MessagePoll>,
 }
 
 /// The `call` block of a DM call log row (protocol.md, `chat_message`).
@@ -378,6 +383,7 @@ impl fmt::Debug for ChatMessage {
             .field("group_event", &self.group_event.is_some())
             .field("call", &self.call.is_some())
             .field("sticker", &self.sticker.is_some())
+            .field("poll", &self.poll.is_some())
             .finish_non_exhaustive()
     }
 }
