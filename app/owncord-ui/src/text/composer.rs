@@ -43,6 +43,8 @@ keys! {
     ComposerTooLong = "{count} characters too long.";
     /// The same, by one character.
     ComposerTooLongOne = "1 character too long.";
+    /// Beside it: moves the text into a file called {name}.
+    ComposerTooLongAsFile = "Send as {name}";
     /// The message box ring's tooltip near the length limit.
     ComposerRoom = "{count} characters left";
     /// The message box ring's tooltip while slow mode counts down.

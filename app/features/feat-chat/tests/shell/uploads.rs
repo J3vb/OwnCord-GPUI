@@ -541,6 +541,58 @@ fn files_and_pictures_paste_as_tiles_and_text_as_text(cx: &mut TestAppContext) {
     assert_eq!(r.up.names(1).last().map(String::as_str), Some("Cargo.toml"));
 }
 
+/// A text too long to send goes into message.txt with one press, and waits
+/// there beside what is typed next. A paste that would be too long becomes
+/// that file at once; one that fits, also over a selection, stays text.
+#[gpui::test]
+fn a_long_text_goes_as_a_file(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    let long = "ä".repeat(3990);
+    r.paste(ClipboardItem::new_string(long.clone()));
+    assert_eq!(r.text(), long);
+    r.paste(ClipboardItem::new_string("b".repeat(11)));
+    assert_eq!(r.up.names(1), ["message.txt"], "4001 characters");
+    assert_eq!(r.text(), long, "the text in the box stays");
+    r.vcx.simulate_keystrokes("ctrl-a");
+    r.paste(ClipboardItem::new_string("b".repeat(4000)));
+    assert_eq!(r.up.names(1).len(), 1, "it takes the place of the rest");
+    assert_eq!(r.text().len(), 4000);
+
+    assert!(!r.drawn("composer-as-file"));
+    r.vcx.simulate_input("bb");
+    r.vcx.simulate_keystrokes("enter");
+    assert!(r.up.sent().is_empty());
+    click(&mut r.vcx, "composer-as-file");
+    assert_eq!(r.up.names(1), ["message.txt", "message.txt"]);
+    assert_eq!(r.text(), "");
+    assert!(!r.drawn("composer-too-long"));
+    r.vcx.simulate_input("my notes");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.up.sent(), [(ch(1), "my notes".to_owned(), 2)]);
+}
+
+/// Where the server takes no such file, a long text stays a text and the
+/// line over the box only says that it is too long.
+#[gpui::test]
+fn a_long_text_stays_where_no_file_is_taken(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    let long = "a".repeat(4001);
+    r.policy(2, |p| p.blocked_extensions = vec!["txt".to_owned()]);
+    r.paste(ClipboardItem::new_string(long.clone()));
+    assert_eq!(r.text(), long);
+    r.vcx.simulate_keystrokes("enter");
+    assert!(r.drawn("composer-too-long"));
+    assert!(!r.drawn("composer-as-file"));
+    // Too large for the server, then just not.
+    r.policy(3, |p| p.max_upload_bytes = 3991);
+    assert!(!r.drawn("composer-as-file"));
+    r.policy(4, |p| p.max_upload_bytes = 4001);
+    assert!(r.drawn("composer-as-file"));
+    r.permission(5, false);
+    assert!(!r.drawn("composer-as-file"));
+    assert!(r.up.names(1).is_empty());
+}
+
 /// Enter sends the text with the files, also while they still upload and
 /// also without text. What the outbox does not take comes back.
 #[gpui::test]

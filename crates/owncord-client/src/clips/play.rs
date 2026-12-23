@@ -4,7 +4,7 @@
 //! allocates.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::Clip;
@@ -48,6 +48,8 @@ pub struct Playhead {
     jumps: AtomicU64,
     playing: AtomicBool,
     muted: AtomicBool,
+    /// The bits of an `f32`, 0 to 1.
+    volume: AtomicU32,
 }
 
 impl Playhead {
@@ -66,6 +68,7 @@ impl Playhead {
             seek: AtomicU64::new(NO_SEEK),
             playing: AtomicBool::new(false),
             muted: AtomicBool::new(false),
+            volume: AtomicU32::new(1_f32.to_bits()),
         }
     }
 
@@ -114,7 +117,7 @@ impl Playhead {
 
     /// What makes a 16-bit sample a float one, or silence.
     pub(super) fn gain(&self) -> f32 {
-        if self.is_muted() { 0. } else { 1. / 32_768. }
+        self.volume() / 32_768.
     }
 
     /// Where playback is.
@@ -157,14 +160,24 @@ impl Playhead {
         self.jump_to(frame.min(self.frames));
     }
 
-    /// Whether the sound is off.
-    pub fn is_muted(&self) -> bool {
-        self.muted.load(Ordering::Acquire)
+    /// How loud it plays, 0 to 1; 0 while the sound is off.
+    pub fn volume(&self) -> f32 {
+        if self.muted.load(Ordering::Acquire) {
+            0.
+        } else {
+            f32::from_bits(self.volume.load(Ordering::Acquire))
+        }
     }
 
     /// Turns the sound off or on.
     pub fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Release);
+    }
+
+    /// Sets how loud it plays, 0 to 1.
+    pub fn set_volume(&self, volume: f32) {
+        self.volume
+            .store(volume.clamp(0., 1.).to_bits(), Ordering::Release);
     }
 }
 
