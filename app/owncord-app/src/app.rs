@@ -272,6 +272,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             models.clone(),
             cx,
         ));
+        crate::moderation::start_notices(&handle, &models, cx);
         let notices: Rc<[gpui::AnyView]> = Rc::new([
             call_card.into(),
             profiles.into(),

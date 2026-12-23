@@ -273,7 +273,15 @@ impl ChatActions for ClientChat {
         window: &mut gpui::Window,
         cx: &mut App,
     ) {
-        crate::moderation::report_message(&self.0, overlay, session, row, window, cx);
+        crate::moderation::report_message(
+            &self.0,
+            self.2.clone(),
+            overlay,
+            session,
+            row,
+            window,
+            cx,
+        );
     }
 
     fn developer_mode(&self) -> bool {

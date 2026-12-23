@@ -8,6 +8,8 @@ use owncord_transport::{AddrPolicy, ServerAddr};
 pub enum AdminSection {
     /// The audit log.
     Audit,
+    /// The members, with the newest accounts.
+    Members,
 }
 
 /// The admin panel of the server `key` (a server key: host and port), at
@@ -19,6 +21,7 @@ pub fn admin_panel_url(key: &str, section: Option<AdminSection>) -> Option<Strin
     let mut url = server.resolve("/admin").ok()?;
     url.set_fragment(section.map(|s| match s {
         AdminSection::Audit => "audit",
+        AdminSection::Members => "users",
     }));
     Some(url.into())
 }
@@ -36,6 +39,11 @@ mod tests {
                 "chat.example:8443",
                 audit,
                 "https://chat.example:8443/admin#audit",
+            ),
+            (
+                "chat.example",
+                Some(AdminSection::Members),
+                "https://chat.example/admin#users",
             ),
             // A key keeps an IPv6 address without brackets.
             ("::1", audit, "https://[::1]/admin#audit"),

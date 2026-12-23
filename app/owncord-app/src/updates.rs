@@ -91,7 +91,7 @@ pub fn start_with(
 ) -> (Task<()>, Subscription) {
     let updates = init_updates(host, cx);
     let bar = UpdateBar::new(updates.clone(), cx);
-    owncord_ui::chrome::set_under_top_bar(bar.into(), cx);
+    owncord_ui::chrome::under_top_bar(bar, cx);
     let first = {
         let (store, profiles) = (Arc::clone(&store), Arc::clone(&profiles));
         UpdateChecksLine::new(store, move || profiles.list().is_empty(), cx)
