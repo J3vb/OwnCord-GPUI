@@ -59,6 +59,7 @@ pub mod room_info;
 pub mod search;
 pub mod search_panel;
 pub mod search_suggest;
+mod server_buttons;
 pub(crate) mod server_menu;
 pub mod shell;
 pub mod status_menu;

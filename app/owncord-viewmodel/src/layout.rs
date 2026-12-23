@@ -101,6 +101,20 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Whether the sidebar leaves out the channels the user muted.
+    #[must_use]
+    pub fn hide_muted(&self) -> bool {
+        self.file.hide_muted
+    }
+
+    /// The user leaves muted channels out of the sidebar, or shows them.
+    /// Returns whether anything changed.
+    pub fn set_hide_muted(&mut self, hide: bool) -> bool {
+        let mut next = self.file.clone();
+        next.hide_muted = hide;
+        self.replace(next)
+    }
+
     /// The emoji picked last and the skin tone, as they were kept.
     #[must_use]
     pub fn recent_emoji(&self) -> RecentEmoji {

@@ -20,8 +20,9 @@ use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
     Theme, Toast, ToastKind, UserText,
 };
-use owncord_viewmodel::{ComeBack, OnConnect, SettingsTab, ViewModels};
+use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
+use super::server_buttons::open_admin_panel;
 use super::shell::ServerShell;
 use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
@@ -134,6 +135,34 @@ pub(super) fn server_items(
         })
         .icon(IconName::Bell),
     );
+    let layout = models.read(cx).layout.clone();
+    let hidden = layout.read(cx).hide_muted();
+    items.push(
+        MenuItem::new(Text::new(Key::ServerHideMuted), move |_, cx| {
+            layout.update(cx, |l, cx| {
+                if l.set_hide_muted(!hidden) {
+                    cx.notify();
+                }
+            });
+        })
+        .icon(IconName::EyeOff)
+        .checked(hidden),
+    );
+    if models
+        .read(cx)
+        .rights(session, cx)
+        .has(Right::VIEW_AUDIT_LOG)
+    {
+        items.push(MenuItem::separator());
+        let models = models.clone();
+        items.push(
+            MenuItem::new(Text::new(Key::ServerSettings), move |_, cx| {
+                open_admin_panel(&models, session, None, cx);
+            })
+            .icon(IconName::Settings)
+            .opens_browser(),
+        );
+    }
     items
 }
 

@@ -1137,10 +1137,12 @@ impl ServerShell {
                 .is_some_and(|server| layout.folded(server, key))
         };
         let pins = m.sidebar_pins.read(cx);
-        if let Some(next) = m
-            .shown_tree()
-            .read(cx)
-            .step_text_channel(from, step, pins, folded)
+        if let Some(next) =
+            m.shown_tree()
+                .read(cx)
+                .step_text_channel(from, step, pins, folded, |c| {
+                    m.left_out(session, c, from == Some(c), cx)
+                })
         {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {

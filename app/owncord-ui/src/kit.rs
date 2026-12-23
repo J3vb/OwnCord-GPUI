@@ -1073,6 +1073,7 @@ pub struct MenuItem {
     detail: Option<SharedString>,
     danger: bool,
     disabled: bool,
+    browser: bool,
 }
 
 /// What an entry is, with what a click does.
@@ -1119,6 +1120,7 @@ impl MenuItem {
             detail: None,
             danger: false,
             disabled: false,
+            browser: false,
         }
     }
 
@@ -1171,6 +1173,13 @@ impl MenuItem {
     #[must_use]
     pub fn detail(mut self, detail: Option<SharedString>) -> Self {
         self.detail = detail;
+        self
+    }
+
+    /// Marks the entry as one that opens the browser.
+    #[must_use]
+    pub fn opens_browser(mut self) -> Self {
+        self.browser = true;
         self
     }
 
@@ -1303,6 +1312,27 @@ fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
     .accessibility_label(item.label.clone())
 }
 
+/// An entry with the mark of one that leaves the app at its end.
+fn browser_entry(label: SharedString) -> PopupMenuItem {
+    let name = label.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let t = Theme::of(cx);
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.space.s4)
+            .child(label.clone())
+            .child(
+                icon(IconName::ExternalLink)
+                    .size(px(14.))
+                    .text_color(t.colors.text_muted),
+            )
+    })
+    .accessibility_label(name)
+}
+
 /// The room the kit keeps for icons, which a heading does not use.
 const ICON_ROOM: f32 = 16.;
 
@@ -1370,6 +1400,7 @@ fn fill_menu(
             EntryKind::Action(f) => {
                 let mut entry = match (item.key, item.detail.clone()) {
                     (Some(key), _) => keyed_entry(item, key),
+                    (None, None) if item.browser => browser_entry(label),
                     (None, None) => PopupMenuItem::new(label),
                     (None, Some(detail)) => PopupMenuItem::element(move |_, cx| {
                         detailed_row(label.clone(), detail.clone(), cx)

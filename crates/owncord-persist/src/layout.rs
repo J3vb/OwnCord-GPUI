@@ -79,6 +79,9 @@ pub struct LayoutFile {
     /// The user hid the member list.
     #[serde(default)]
     pub members_hidden: bool,
+    /// The sidebar leaves out the channels the user muted.
+    #[serde(default)]
+    pub hide_muted: bool,
     /// The emoji picked last, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_emoji: Vec<String>,
@@ -98,6 +101,7 @@ impl Document for LayoutFile {
     const KEYS: &'static [&'static str] = &[
         "window",
         "members_hidden",
+        "hide_muted",
         "recent_emoji",
         "skin_tone",
         "thread_width",
@@ -165,6 +169,7 @@ mod tests {
             },
         );
         doc.value.members_hidden = true;
+        doc.value.hide_muted = true;
         doc.value.recent_emoji = vec!["\u{1F440}".into(), ":wave:".into()];
         doc.value.skin_tone = 3;
         doc.value.thread_width = Some(512);
@@ -196,6 +201,7 @@ mod tests {
         std::fs::write(&file, old).unwrap();
         let read = LayoutFile::load(&file).unwrap().value;
         assert_eq!((read.window, read.members_hidden), (None, false));
+        assert!(!read.hide_muted);
         assert_eq!((read.skin_tone, read.thread_width), (0, None));
         assert!(read.recent_emoji.is_empty());
         let home = &read.servers["chat.example"];

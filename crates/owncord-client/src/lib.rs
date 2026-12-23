@@ -12,6 +12,7 @@
 //! notes: `docs/architecture-notes/session.md`.
 
 pub mod account;
+pub mod admin_panel;
 pub mod alert_queue;
 pub mod calls;
 pub mod client;
@@ -51,6 +52,7 @@ mod voice_trust;
 pub mod warm;
 
 pub use account::{Account, AccountApi, AccountError, AccountHooks};
+pub use admin_panel::{AdminSection, admin_panel_url};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
 pub use client::{

@@ -40,6 +40,7 @@ pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod requests;
+pub mod rights;
 pub mod room_info;
 pub mod router;
 pub mod search;
@@ -83,6 +84,7 @@ pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
+pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
 pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
