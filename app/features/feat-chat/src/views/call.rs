@@ -11,10 +11,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use owncord_client::types::{ChannelId, UserId, VideoKind, VideoSource};
+use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
 use owncord_ui::{Key, Text, Theme};
 
 use super::shell::ServerShell;
+use super::voice::CallButtons;
 
 /// The least width of the chat beside the call.
 const CHAT_MIN: f32 = 240.;
@@ -27,6 +28,8 @@ const EDGE: f32 = 6.;
 
 /// Builds a view, once per window.
 pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+/// Builds the volumes of what one person shares.
+pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> AnyView>;
 /// Keeps the chat's width in pixels.
 pub type KeepWidth = Rc<dyn Fn(u32, &mut App)>;
 /// Builds a small piece of a view, each time it is drawn.
@@ -46,6 +49,22 @@ pub struct CallParts {
     pub camera: Press,
     /// The arrow on that button, which lists the cameras.
     pub camera_arrow: Piece,
+    /// The voice panel's share button; `None` where no screen can be shared.
+    pub screen: Option<Press>,
+    /// The voice panel's music button.
+    pub music: Press,
+    /// Whose music the user listens to, in the voice panel; it draws nothing
+    /// while they listen to nobody.
+    pub listening: BuildView,
+    /// The pickers of a screen and of an app with sound, over the whole
+    /// window; it draws nothing while both are closed.
+    pub picker: BuildView,
+    /// The mini player, over the whole window; it draws nothing while the
+    /// user watches no shared screen elsewhere.
+    pub mini: BuildView,
+    /// How loud what a person shares plays, in their volume menu; it draws
+    /// nothing while they share no sound in the user's call.
+    pub volumes: BuildVolumes,
     /// The user dragged the chat to another width.
     pub keep_width: KeepWidth,
 }
@@ -55,6 +74,8 @@ pub(crate) struct CallSlots {
     parts: CallParts,
     view: Option<AnyView>,
     preview: AnyView,
+    picker: AnyView,
+    mini: AnyView,
     /// The space for the call and its chat at the last frame.
     room: Rc<std::cell::Cell<Size<Pixels>>>,
     /// The edge being dragged: where it was pressed, and the width then.
@@ -87,12 +108,20 @@ impl ServerShell {
 
     /// As [`Self::with_call`], on a shell that is open.
     pub fn set_call(&mut self, parts: CallParts, window: &mut Window, cx: &mut Context<Self>) {
-        let camera = (Rc::clone(&parts.camera), Rc::clone(&parts.camera_arrow));
+        let calls = CallButtons {
+            camera: Rc::clone(&parts.camera),
+            arrow: Rc::clone(&parts.camera_arrow),
+            screen: parts.screen.clone(),
+            music: Rc::clone(&parts.music),
+            listening: (parts.listening)(window, cx),
+        };
         self.voice_panel
-            .update(cx, |p, cx| p.set_camera_button(camera, cx));
+            .update(cx, |p, cx| p.set_call_buttons(calls, cx));
         let grid = self.models.read(cx).call_grid.clone();
         self.call = Some(CallSlots {
             preview: (parts.preview)(window, cx),
+            picker: (parts.picker)(window, cx),
+            mini: (parts.mini)(window, cx),
             parts,
             view: None,
             room: Rc::default(),
@@ -117,6 +146,38 @@ impl ServerShell {
     /// What the camera button does.
     pub(crate) fn camera_press(&self) -> Option<Press> {
         self.call.as_ref().map(|c| Rc::clone(&c.parts.camera))
+    }
+
+    /// What the share button does.
+    pub(crate) fn screen_press(&self) -> Option<Press> {
+        self.call.as_ref().and_then(|c| c.parts.screen.clone())
+    }
+
+    /// What the music button does.
+    pub(crate) fn music_press(&self) -> Option<Press> {
+        self.call.as_ref().map(|c| Rc::clone(&c.parts.music))
+    }
+
+    /// The pickers of what to share, for over the window.
+    pub(crate) fn share_picker(&self) -> Option<AnyView> {
+        self.call.as_ref().map(|c| c.picker.clone())
+    }
+
+    /// The volumes of what `user` shares, for in their volume menu.
+    pub(crate) fn shared_volumes(
+        &self,
+        session: SessionId,
+        user: UserId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let build = Rc::clone(&self.call.as_ref()?.parts.volumes);
+        Some(build(session, user, window, cx))
+    }
+
+    /// The mini player, for over the window.
+    pub(crate) fn mini_player(&self) -> Option<AnyView> {
+        self.call.as_ref().map(|c| c.mini.clone())
     }
 
     /// The call view, while the main pane shows the call.

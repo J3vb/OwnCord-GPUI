@@ -108,8 +108,8 @@ impl Setting {
 
 /// The Voice & video page's rows.
 const VOICE_VIDEO: &[Setting] = {
-    use crate::camera;
     use crate::microphone as mic;
+    use crate::{camera, share};
     &[
         INPUT_DEVICE,
         OUTPUT_DEVICE,
@@ -128,6 +128,11 @@ const VOICE_VIDEO: &[Setting] = {
         camera::AUTO_PLAY,
         camera::FORMAT,
         camera::CARD,
+        share::MODE,
+        share::QUALITY,
+        share::FPS,
+        share::CURSOR,
+        share::COPY,
     ]
 };
 
@@ -204,6 +209,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::MicSensitivityHeading,
             Key::MicProcessingHeading,
             Key::CameraHeading,
+            Key::ShareHeading,
         ],
         SettingsTab::TextImages => &[Key::ImagesMedia, Key::ImagesChatBar],
         SettingsTab::Keybinds => {

@@ -58,6 +58,17 @@ impl HeldSounds {
         self.back &= lost;
     }
 
+    /// Music is shared, or once the lost call is back.
+    pub(super) fn shares_music(&self) -> bool {
+        let music = self.sharing.get(&SharedSound::Music);
+        music.is_some_and(|s| !s.ended)
+    }
+
+    /// Music goes on once the lost call is back.
+    pub(super) fn resumes_music(&self) -> bool {
+        self.back && self.shares_music()
+    }
+
     /// The engine said that a shared sound ended by itself, or runs.
     pub(super) fn runs(&mut self, sound: SharedSound, runs: bool) {
         if let Some(shared) = self.sharing.get_mut(&sound) {

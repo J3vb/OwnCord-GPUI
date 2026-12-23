@@ -34,6 +34,7 @@ mod capture;
 mod duplication;
 mod encoder;
 mod gpu;
+mod previews;
 mod read;
 mod run;
 #[cfg(test)]
@@ -265,6 +266,8 @@ fn item(source: SourceId) -> Result<GraphicsCaptureItem, ScreenProblem> {
         }
     }
 }
+
+pub(in crate::screen) use previews::{previews, previews_show};
 
 pub(super) fn spawn(
     request: Request,

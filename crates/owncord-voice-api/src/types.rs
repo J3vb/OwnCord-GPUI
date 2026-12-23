@@ -331,6 +331,24 @@ pub enum ScreenSource {
     },
 }
 
+/// A small picture of a screen or window, for the user to pick from.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ScreenPreview {
+    /// Its size.
+    pub size: PictureSize,
+    /// Blue, green, red and 255 for each pixel, without gaps.
+    pub bgra: Vec<u8>,
+}
+
+impl fmt::Debug for ScreenPreview {
+    /// Without what is on the screen.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScreenPreview")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A screen or window that can be shared.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ShareableScreen {

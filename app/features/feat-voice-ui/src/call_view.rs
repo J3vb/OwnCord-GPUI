@@ -17,10 +17,13 @@ use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallGrid, PeoplePlace, TileKey, ViewModels};
 
+use crate::music::Music;
 use crate::popout::Press;
-use crate::preview::{CameraPreview, PreviewPlace, PreviewSlot};
+use crate::preview::{CameraPreview, PreviewPlace};
+use crate::share::{AboveButtons, ScreenShares};
 use crate::surface::{Shape, Surface, open, open_own};
-use crate::{CALL_CONTEXT, CallActions, ToggleFullScreen};
+use crate::volume::Volume;
+use crate::{CALL_CONTEXT, CallActions, Own, ToggleFullScreen};
 
 /// A tile lower than this has room for one button and no words.
 const LOW_TILE: f32 = 112.;
@@ -49,7 +52,11 @@ pub struct CallView {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) actions: Rc<dyn CallActions>,
     pub(crate) preview: Entity<CameraPreview>,
-    preview_slot: Entity<PreviewSlot>,
+    pub(crate) shares: Entity<ScreenShares>,
+    pub(crate) music: Entity<Music>,
+    /// The volume of each shared sound the user hears.
+    pub(crate) volumes: Vec<Volume>,
+    above: Entity<AboveButtons>,
     /// Which window it is in.
     pub(crate) at: PreviewPlace,
     /// Where the bar was pressed, to move the window with it.
@@ -73,10 +80,10 @@ pub struct CallView {
 
 impl CallView {
     /// The view over `models`.
-    pub fn new(
+    pub(crate) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
-        preview: Entity<CameraPreview>,
+        own: Own,
         at: PreviewPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -98,12 +105,19 @@ impl CallView {
             }),
             // The buttons show the user's own controls and the call's state.
             cx.observe(&voice, |_, _, cx| cx.notify()),
+            // Its volume changed, here or in another window.
+            cx.observe_in(&own.music, window, |this, _, window, cx| {
+                this.sync_volumes(window, cx);
+            }),
         ];
         let mut view = Self {
-            preview_slot: PreviewSlot::new(preview.clone(), at, window, cx),
+            above: crate::above_buttons(&own, at, window, cx),
             models,
             actions,
-            preview,
+            preview: own.preview,
+            shares: own.shares,
+            music: own.music,
+            volumes: Vec::new(),
             at,
             press: Press::default(),
             shown: false,
@@ -169,7 +183,14 @@ impl CallView {
                     open(view, window, cx)
                 };
                 let corners = Theme::of(cx).radius.md;
-                surface.update(cx, |s, _| s.set_corners(corners));
+                let screen = source.kind == VideoKind::Screen;
+                surface.update(cx, |s, cx| {
+                    s.set_corners(corners);
+                    s.allow_zoom(screen, self.focus.clone(), cx);
+                    if screen {
+                        s.count(cx);
+                    }
+                });
                 let subs = [
                     cx.subscribe(&surface, move |this, _, shape: &Shape, cx| {
                         this.shape(source, *shape, cx);
@@ -192,6 +213,7 @@ impl CallView {
             let hidden = !shown || full.is_some_and(|on| on != *source);
             surface.update(cx, |s, cx| s.set_hidden(hidden, cx));
         }
+        self.sync_volumes(window, cx);
         // The preview above this view's button goes with it, and so does the
         // camera it opened.
         let at = self.at;
@@ -201,6 +223,7 @@ impl CallView {
                     p.close(cx);
                 }
             });
+            self.shares.update(cx, |s, cx| s.left(at, cx));
         }
         cx.notify();
     }
@@ -241,10 +264,13 @@ impl CallView {
         self.idle = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CONTROLS_IDLE).await;
             this.update(cx, |this, cx| {
-                if let Some(p) = &mut this.pointer {
-                    p.idle = true;
-                    cx.notify();
+                match this.pointer {
+                    // The volume is being moved.
+                    Some(p) if cx.has_active_drag() => this.pointer_moved(p.on, cx),
+                    Some(ref mut p) => p.idle = true,
+                    None => {}
                 }
+                cx.notify();
             })
             .ok();
         }));
@@ -252,6 +278,10 @@ impl CallView {
 
     /// The pointer left the tile `key`.
     pub(crate) fn pointer_left(&mut self, key: TileKey, cx: &mut Context<Self>) {
+        // Moving the volume goes on outside the tile.
+        if cx.has_active_drag() {
+            return;
+        }
         if self.pointer.take_if(|p| p.on == key).is_some() {
             self.idle = None;
             cx.notify();
@@ -361,7 +391,7 @@ impl CallView {
     fn on_full_screen_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let under = self.pointer.and_then(|p| match p.on {
             TileKey::Video(v) => Some(v),
-            TileKey::Person(_) => None,
+            TileKey::Music(_) | TileKey::Person(_) => None,
         });
         let only = || {
             let mut all = self.surfaces.keys();
@@ -524,7 +554,7 @@ impl Render for CallView {
                             .absolute()
                             .left(px(10.))
                             .bottom(px(80.))
-                            .child(self.preview_slot.clone()),
+                            .child(self.above.clone()),
                     )
             })
             .children(full)

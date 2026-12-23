@@ -146,6 +146,9 @@ impl SettingsActions for Actions {
         let (cards, problem) = self.0.cards.borrow().clone();
         (Task::ready(cards), problem)
     }
+    fn can_share_screens(&self) -> bool {
+        true
+    }
     fn camera_preview(&self, _: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| Preview(Rc::clone(&self.0.camera))).into()
     }

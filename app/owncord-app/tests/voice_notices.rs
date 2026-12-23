@@ -9,8 +9,8 @@
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
-    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId,
-    VoiceError, VoiceNotice, WsErrorCode,
+    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
+    SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::shown;
@@ -226,4 +226,44 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
         let got = said(&notice, &models, cx);
         assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
     }
+}
+
+#[gpui::test]
+fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let refused = |code| VoiceNotice::ScreenShareRefused {
+        session: session(1),
+        channel: channel(LOUNGE),
+        code,
+    };
+    for (notice, text) in [
+        (
+            VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
+            "What you shared was closed",
+        ),
+        (
+            VoiceNotice::ScreenShare(ScreenShareProblem::Failed),
+            "Failed to start screen sharing",
+        ),
+        (
+            refused(Some(WsErrorCode::Forbidden)),
+            "You don't have permission to share your screen here",
+        ),
+        (refused(None), "The server did not start your screen share"),
+        (
+            VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::AppGone),
+            "That app is no longer playing sound. Pick it again.",
+        ),
+        (
+            VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::Failed),
+            "Couldn't share this app's sound",
+        ),
+    ] {
+        let got = said(&notice, &models, cx);
+        assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
+    }
+    // The picture goes on without its sound.
+    let quiet = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed);
+    let text = "Couldn't share this sound. The picture is still shared.".to_owned();
+    assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
 }

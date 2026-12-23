@@ -16,8 +16,8 @@ use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
     CallStatus, CameraState, ChannelId, ChannelKind, ChannelPlace, ChannelRow, DeltaGroup,
-    DeltaKind, EmojiRow, ServerPolicies, SessionId, SharedAccumulator, StickerRow, UserId,
-    VoiceRoom, WindowKey, voice_chat_on,
+    DeltaKind, EmojiRow, ServerPolicies, SessionId, SharedAccumulator, SoundShareState, StickerRow,
+    UserId, VoiceRoom, WindowKey, voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
@@ -1146,7 +1146,9 @@ impl ViewModels {
                 let identity = self.voice.read(cx).identity(session);
                 let me = self.me(session, cx);
                 if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
+                    let playing = self.playing(session, cx);
                     for p in here {
+                        p.music = playing.contains(&p.user);
                         p.shield = identity.shield(p.user, me);
                     }
                 }
@@ -1239,7 +1241,8 @@ impl ViewModels {
         // The rings and shields of the channel tree.
         let marks = |m: &Self, cx: &App| {
             let voice = m.voice.read(cx);
-            (m.shown_tree.read(cx).session()).map(|s| (voice.speaking(s), voice.identity(s)))
+            let of = |s| (voice.speaking(s), voice.identity(s), m.playing(s, cx));
+            m.shown_tree.read(cx).session().map(of)
         };
         let before = marks(self, cx);
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
@@ -1251,6 +1254,16 @@ impl ViewModels {
         }
         self.refresh_call(cx);
         self.refresh_call_grid(cx);
+    }
+
+    /// Who shares music in the held call when it is `session`'s, the user too.
+    fn playing(&self, session: SessionId, cx: &App) -> Vec<UserId> {
+        let voice = self.voice.read(cx);
+        let mut playing = voice.music_sharers(session);
+        if voice.music() == SoundShareState::On && voice.place().is_some_and(|p| p.0 == session) {
+            playing.extend(self.me(session, cx));
+        }
+        playing
     }
 
     /// Whether the call of `channel` on `session` has a text chat: a DM's
@@ -1273,6 +1286,7 @@ impl ViewModels {
         let people = place.map_or_else(Vec::new, |(session, channel)| {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
+            let playing = self.playing(session, cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx).map(MemberList::members);
             let name = |u: UserId| members?.iter().find(|m| m.user == u);
@@ -1299,13 +1313,15 @@ impl ViewModels {
                         },
                         camera: if own { own_camera } else { r.camera },
                         live: r.screenshare,
+                        music: playing.contains(&r.user_id),
                     }
                 })
                 .collect()
         });
+        let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
         self.call_grid.update(cx, |g, cx| {
-            if g.set_people(place, people) {
+            if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
         });
@@ -1433,7 +1449,8 @@ impl ViewModels {
     }
 
     /// Whether the main pane shows the call. One of a DM does so only while
-    /// somebody shows video: without, the DM's own call panel has it (UI-63).
+    /// somebody shows video or shares music: without, the DM's own call panel
+    /// has it (UI-63).
     pub fn call_open(&self, cx: &App) -> bool {
         let n = self.navigator.read(cx);
         let Some((session, channel)) = n.session().zip(n.main_channel()) else {
@@ -1442,7 +1459,7 @@ impl ViewModels {
         let grid = self.call_grid.read(cx);
         !grid.out()
             && self.voice.read(cx).place() == Some((session, channel))
-            && (grid.videos().next().is_some() || !self.direct.read(cx).is_dm(session, channel))
+            && (grid.anything_shared() || !self.direct.read(cx).is_dm(session, channel))
     }
 
     /// Forgets a ring that never went out once the user left that call or

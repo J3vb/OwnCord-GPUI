@@ -736,6 +736,7 @@ mod tests {
             session: SessionId::new(1).unwrap(),
             channel: ChannelId::new(2).unwrap(),
             moved: false,
+            resumes: Default::default(),
         }
     }
 
@@ -1098,6 +1099,7 @@ mod tests {
                 session: SessionId::new(1).unwrap(),
                 channel: ChannelId::new(2).unwrap(),
                 moved: false,
+                resumes: Default::default(),
             },
             cx,
         );

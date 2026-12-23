@@ -1,0 +1,25 @@
+//! Watching a shared screen. The texts are the current client's
+//! (J3vb/OwnCord `Client/src/i18n/voice.ts`, AGPL-3.0).
+
+keys! {
+    /// How loud something plays, or how large a picture is.
+    Percent = "{percent}%";
+    /// The size of what is sent, before its pictures are counted.
+    WatchHeight = "{height}p";
+    /// The size and the pictures a second of what is sent.
+    WatchQuality = "{height}p \u{b7} {fps} fps";
+    /// Who watches.
+    WatchViewers = "Watching: {names}";
+    /// Who watches, when there are many.
+    WatchViewersMore = "Watching: {names} and {count} more";
+    /// In a person's volume menu: how loud the music they share plays.
+    VolumeMusic = "Music volume";
+    /// The same for the sound of their screen.
+    VolumeStream = "Stream volume";
+    /// Ends the mini player: the call shows again.
+    MiniReturn = "Return to stream";
+    /// Shows the whole picture again.
+    ZoomReset = "Reset";
+    /// What the small map of a zoomed screen does.
+    ZoomNavigate = "Stream overview. Drag to move, or use the arrow keys. Shift moves further.";
+}

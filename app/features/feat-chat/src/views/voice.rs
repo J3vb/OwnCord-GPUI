@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight,
+    Anchor, AnyElement, AnyView, App, AppContext as _, Bounds, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::CameraState;
+use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
 pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
@@ -27,25 +27,29 @@ use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
 use crate::ChatActions;
 
-/// How row 3 shows the buttons of features not built yet (screen share,
-/// music). The owner picked dimmed (`docs/design.md` UI-11); this
-/// one switch changes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnbuiltButtons {
-    /// Drawn, dimmed and not clickable, with a "Not available yet" tooltip.
-    Disabled,
-    /// Not drawn: leave fills the row.
-    Hidden,
-}
-
-/// The current pick for [`UnbuiltButtons`].
-pub const UNBUILT_BUTTONS: UnbuiltButtons = UnbuiltButtons::Disabled;
-
 /// What the panel shows apart from the timer, to redraw only on change.
-type Shown = Option<(VoicePanel, Option<Arc<str>>, CameraState, bool)>;
+type Shown = Option<(
+    VoicePanel,
+    Option<Arc<str>>,
+    (CameraState, ScreenShareState, SoundShareState),
+    bool,
+)>;
 
-/// The camera button: what a press does, and its arrow.
-type CameraButton = (super::call::Press, super::call::Piece);
+/// The buttons and the bar of calls with video, from the feature that draws
+/// them.
+#[derive(Clone)]
+pub(crate) struct CallButtons {
+    /// The camera button.
+    pub(crate) camera: super::call::Press,
+    /// Its arrow.
+    pub(crate) arrow: super::call::Piece,
+    /// The share button; without a handler it is not there.
+    pub(crate) screen: Option<super::call::Press>,
+    /// The music button.
+    pub(crate) music: super::call::Press,
+    /// Whose music the user listens to.
+    pub(crate) listening: AnyView,
+}
 
 /// How the held call is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,9 +72,8 @@ pub struct VoicePanelView {
     card: Option<Entity<ConnectionCard>>,
     /// Where the ping was painted: a press on it is not one outside the card.
     ping_at: Rc<Cell<Bounds<Pixels>>>,
-    /// Presses the camera button, and draws its arrow; `None` without calls
-    /// with video.
-    camera: Option<CameraButton>,
+    /// `None` without calls with video.
+    calls: Option<CallButtons>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,7 +86,7 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
                 ..p
             },
             call.channel_name(),
-            call.camera(),
+            (call.camera(), call.screen(), call.music()),
             call.held(),
         )
     })
@@ -119,7 +122,7 @@ impl VoicePanelView {
             shown,
             card: None,
             ping_at: Rc::default(),
-            camera: None,
+            calls: None,
             _subscriptions: subs,
         }
     }
@@ -203,9 +206,9 @@ impl VoicePanelView {
         )
     }
 
-    /// Shows the camera button.
-    pub(crate) fn set_camera_button(&mut self, camera: CameraButton, cx: &mut Context<Self>) {
-        self.camera = Some(camera);
+    /// Shows the buttons of calls with video.
+    pub(crate) fn set_call_buttons(&mut self, calls: CallButtons, cx: &mut Context<Self>) {
+        self.calls = Some(calls);
         cx.notify();
     }
 
@@ -380,6 +383,35 @@ fn panel_button(
         .child(icon(glyph).size(px(18.)))
 }
 
+/// The button that shares a screen or music: lit while that is shared,
+/// dimmed until the call is held.
+fn share_button(
+    (id, glyph, label): (&'static str, IconName, Key),
+    (on, held): (bool, bool),
+    press: super::call::Press,
+    cx: &App,
+) -> AnyElement {
+    let c = Theme::of(cx).colors;
+    panel_button(id, glyph, label, false, cx)
+        .when(on, |d| {
+            d.border_0()
+                .bg(c.accent)
+                .text_color(c.on_accent)
+                .hover(move |s| s.bg(c.accent).opacity(0.9))
+        })
+        .map(|d| {
+            // One that is on stops also while a lost call is joined again.
+            if held || on {
+                d.cursor_pointer()
+            } else {
+                d.opacity(0.4)
+            }
+        })
+        .tooltip(tooltip(Text::new(label).resolve()))
+        .on_click(move |_, window, cx| press(window, cx))
+        .into_any_element()
+}
+
 impl Render for VoicePanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let slot = div()
@@ -399,13 +431,9 @@ impl Render for VoicePanelView {
         let (key, tone) = phase_text(panel.phase);
         let tone = tone_color(tone, cx);
         let name = self.channel_name(cx);
-        let unbuilt = [
-            ("voice-screen", IconName::Monitor, Key::VoiceScreenShare),
-            ("voice-music", IconName::Music, Key::VoiceMusic),
-        ];
-        let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
         let mut buttons: Vec<AnyElement> = Vec::new();
-        if let Some((press, arrow)) = self.camera.clone() {
+        if let Some(CallButtons { camera, arrow, .. }) = &self.calls {
+            let press = Rc::clone(camera);
             let call = self.models.read(cx).voice.read(cx);
             let (on, held) = (call.camera() != CameraState::Off, call.held());
             let label = if on {
@@ -441,15 +469,31 @@ impl Render for VoicePanelView {
                     .into_any_element(),
             );
         }
-        if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
-            for (id, glyph, label) in unbuilt {
-                buttons.push(
-                    panel_button(id, glyph, label, false, cx)
-                        .opacity(0.4)
-                        .tooltip(tooltip(not_yet.clone()))
-                        .into_any_element(),
-                );
-            }
+        if let Some(press) = self.calls.as_ref().and_then(|c| c.screen.clone()) {
+            let call = self.models.read(cx).voice.read(cx);
+            let on = call.screen() != ScreenShareState::Off;
+            let label = if on {
+                Key::ShareButtonOn
+            } else {
+                Key::ShareButton
+            };
+            buttons.push(share_button(
+                ("voice-screen", IconName::Monitor, label),
+                (on, call.held()),
+                press,
+                cx,
+            ));
+        }
+        if let Some(press) = self.calls.as_ref().map(|c| Rc::clone(&c.music)) {
+            let call = self.models.read(cx).voice.read(cx);
+            let on = call.music() != SoundShareState::Off;
+            let label = if on { Key::MusicStop } else { Key::MusicShare };
+            buttons.push(share_button(
+                ("voice-music", IconName::Music, label),
+                (on, call.held()),
+                press,
+                cx,
+            ));
         }
         let (chat, session) = (Rc::clone(&self.chat), panel.session);
         buttons.push(
@@ -544,6 +588,7 @@ impl Render for VoicePanelView {
                     .child(div().flex_1())
                     .when_some(panel.ping_ms, |d, ms| d.child(self.ping(ms, cx))),
             )
+            .children(self.calls.as_ref().map(|c| c.listening.clone()))
             .child(div().flex().gap(t.space.s2).children(buttons))
             .children(self.card(cx))
             .into_any_element()

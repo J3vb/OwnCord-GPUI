@@ -11,7 +11,7 @@ use gpui::{
 use gpui_kit::base::FocusTrapElement as _;
 
 use crate::kit::{Button, ButtonKind};
-use crate::overlay::OverlayHost;
+use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
 
@@ -46,7 +46,8 @@ pub fn close_later(
 
 /// `body` over the whole window, for what is drawn outside an
 /// [`OverlayHost`]: what is behind takes no click, and Tab stays inside
-/// once `focus` has the focus.
+/// once `focus` has the focus. The shortcuts of what is behind rest, as
+/// under any overlay.
 pub fn modal(
     t: &ThemeTokens,
     id: &'static str,
@@ -54,6 +55,7 @@ pub fn modal(
     body: impl IntoElement,
 ) -> AnyElement {
     div()
+        .key_context(OVERLAY_CONTEXT)
         .absolute()
         .inset_0()
         .occlude()

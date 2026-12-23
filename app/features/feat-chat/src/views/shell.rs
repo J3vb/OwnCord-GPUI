@@ -1541,8 +1541,10 @@ impl Render for ServerShell {
                     .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, window, cx))
+            .children(self.mini_player())
             .children(self.picker_view())
             .children(self.volume_menu.clone())
+            .children(self.share_picker())
             .child(self.overlay.clone())
     }
 }

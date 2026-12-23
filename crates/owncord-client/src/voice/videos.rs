@@ -54,7 +54,7 @@ pub(super) struct OwnVideos {
     /// with the connection.
     camera_back: bool,
     /// A lost call is joined again.
-    back: bool,
+    pub(super) back: bool,
     /// The engine was told that nobody watches in the held call.
     unwatched: bool,
 }
@@ -80,6 +80,11 @@ impl OwnVideos {
     pub(super) fn joining(&mut self, lost: bool) {
         self.back &= lost;
         self.camera_back &= lost;
+    }
+
+    /// A screen is shared, or once the lost call is back.
+    pub(super) fn shares(&self) -> bool {
+        self.share.as_ref().is_some_and(|s| !s.ended)
     }
 
     /// Another call is held: the server knows nothing of it.

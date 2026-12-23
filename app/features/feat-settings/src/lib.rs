@@ -27,6 +27,7 @@ pub mod profile;
 mod profile_page;
 pub mod release_notes;
 pub mod search;
+mod share;
 pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod text_images;
@@ -94,6 +95,10 @@ pub trait SettingsActions: 'static {
         let _ = cx;
         (Task::ready(Vec::new()), None)
     }
+
+    /// Whether this system can share its screens: without that their settings
+    /// are not shown.
+    fn can_share_screens(&self) -> bool;
 
     /// Forgets what the user let load from other sites, on every server, so
     /// each asks again.

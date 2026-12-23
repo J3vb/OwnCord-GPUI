@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
+use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource, VoiceWatching};
 
 use crate::tile_pack::{PAD, PackRect, PackTile, TileSize, pack_tiles};
 
@@ -63,6 +63,8 @@ pub struct CallPerson {
     pub camera: bool,
     /// They share a screen.
     pub live: bool,
+    /// They share music.
+    pub music: bool,
 }
 
 /// What the user chose in the View menu, kept over calls.
@@ -103,6 +105,8 @@ impl Default for CallViewChoices {
 pub enum TileKey {
     /// Somebody's camera or screen.
     Video(VideoSource),
+    /// The music somebody shares.
+    Music(UserId),
     /// Somebody without either.
     Person(UserId),
 }
@@ -155,6 +159,10 @@ pub struct CallGrid {
     focus: Option<Focus>,
     /// Shared screens the user watches.
     watched: HashSet<UserId>,
+    /// Whose music the user listens to.
+    listening: Option<UserId>,
+    /// Whose screens and music the others watch and hear.
+    others: Arc<[VoiceWatching]>,
     /// Cameras the user stopped.
     stopped: HashSet<UserId>,
     /// Cameras the user started, while they do not play by themselves.
@@ -269,7 +277,71 @@ impl CallGrid {
         let in_call = |u: &UserId| self.people.iter().any(|p| p.user == *u);
         self.stopped.retain(in_call);
         self.started.retain(in_call);
+        self.listening.take_if(|u| !in_call(u));
         true
+    }
+
+    /// Takes whose screens and music the others watch and hear. Whether that
+    /// changed.
+    pub fn set_others(&mut self, others: Arc<[VoiceWatching]>) -> bool {
+        let changed = self.others != others;
+        self.others = others;
+        changed
+    }
+
+    /// The others in the call of whom `does` says so, after the user when
+    /// `me`.
+    fn who(&self, me: bool, does: impl Fn(&VoiceWatching) -> bool) -> Vec<&CallPerson> {
+        let one = |p: &&CallPerson| {
+            if p.me {
+                return me;
+            }
+            self.others.iter().any(|w| w.user_id == p.user && does(w))
+        };
+        let mut who: Vec<_> = self.people.iter().filter(one).collect();
+        who.sort_by_key(|p| !p.me);
+        who
+    }
+
+    /// Who watches the screen `user` shares, the user first.
+    pub fn viewers(&self, user: UserId) -> Vec<&CallPerson> {
+        self.who(self.watched.contains(&user), |w| w.user_ids.contains(&user))
+    }
+
+    /// Who listens to the music `user` shares, the user first.
+    pub fn listeners(&self, user: UserId) -> Vec<&CallPerson> {
+        self.who(self.listening == Some(user), |w| w.music_id == Some(user))
+    }
+
+    /// Whose music the user listens to. They may have stopped sharing a
+    /// moment ago.
+    pub fn listening(&self) -> Option<UserId> {
+        self.listening
+    }
+
+    /// Whose music the user hears now.
+    pub fn hears(&self) -> Option<&CallPerson> {
+        self.person(self.listening?).filter(|p| p.music)
+    }
+
+    /// Listens to the music of `user`, or to nobody's. Whether that changed
+    /// anything.
+    pub fn listen(&mut self, user: Option<UserId>) -> bool {
+        if user.is_some_and(|u| !self.person(u).is_some_and(|p| p.music && !p.me)) {
+            return false;
+        }
+        std::mem::replace(&mut self.listening, user) != user
+    }
+
+    /// Whether there is something to see or to listen to, beyond the people.
+    pub fn anything_shared(&self) -> bool {
+        self.videos().next().is_some() || self.music().next().is_some()
+    }
+
+    /// Whose music has a tile, in order.
+    fn music(&self) -> impl Iterator<Item = UserId> {
+        let shares = |p: &&CallPerson| p.music && !p.me;
+        self.people.iter().filter(shares).map(|p| p.user)
     }
 
     /// The videos with a tile, in order: the user's own camera only when it
@@ -502,7 +574,7 @@ impl CallGrid {
     pub fn layout(&self, width: f32, height: f32) -> CallLayout {
         let mut videos: Vec<VideoSource> = self.videos().collect();
         let without = self.without_video().count();
-        if videos.is_empty() {
+        if videos.is_empty() && self.music().next().is_none() {
             return CallLayout {
                 tiles: Vec::new(),
                 people: match without {
@@ -535,14 +607,16 @@ impl CallGrid {
                 pinned: self.pinned(*v),
             })
             .collect();
-        let person = |p: &CallPerson| {
-            let tile = PackTile {
-                aspect: WIDE,
-                size: TileSize::Small,
-                pinned: false,
-            };
-            (TileKey::Person(p.user), tile)
+        let plain = |size| PackTile {
+            aspect: WIDE,
+            size,
+            pinned: false,
         };
+        for user in self.music() {
+            keys.push(TileKey::Music(user));
+            tiles.push(plain(TileSize::Medium));
+        }
+        let person = |p: &CallPerson| (TileKey::Person(p.user), plain(TileSize::Small));
         let staged = |keys: &[TileKey]| {
             let on = self.stage()?;
             // An arranged tile beside the stage: the packer shows that.
@@ -682,6 +756,7 @@ mod tests {
             deafened: false,
             camera,
             live,
+            music: false,
         }
     }
 
@@ -740,6 +815,59 @@ mod tests {
         g.set_people(place(10), people()[..2].to_vec());
         g.set_people(place(10), people());
         assert!(g.plays(camera(3)));
+    }
+
+    fn watching(user: i64, screens: &[i64], music: Option<i64>) -> VoiceWatching {
+        VoiceWatching {
+            user_id: uid(user),
+            user_ids: screens.iter().map(|n| uid(*n)).collect(),
+            music_id: music.map(uid),
+        }
+    }
+
+    #[test]
+    fn music_has_a_tile_and_says_who_listens() {
+        let names =
+            |who: Vec<&CallPerson>| -> Vec<i64> { who.iter().map(|p| p.user.get()).collect() };
+        let mut g = grid();
+        let mut playing = people();
+        for at in [0, 1, 3] {
+            playing[at].music = true;
+        }
+        g.set_people(place(10), playing.clone());
+        let l = keys(&g, 900.0, 600.0);
+        assert!(!l.contains(&TileKey::Music(uid(ME))), "not the user's own");
+        assert!(l.contains(&TileKey::Music(uid(2))) && l.contains(&TileKey::Music(uid(4))));
+
+        assert!(
+            !g.listen(Some(uid(3))) && !g.listen(Some(uid(ME))),
+            "no music"
+        );
+        assert!(g.listen(Some(uid(4))) && !g.listen(Some(uid(4))));
+        assert!(g.set_others([watching(3, &[2], Some(4)), watching(9, &[2], None)].into()));
+        g.play(screen(2), true);
+        assert_eq!(names(g.listeners(uid(4))), [ME, 3]);
+        assert_eq!(names(g.viewers(uid(2))), [ME, 3], "9 is not in the call");
+        assert!(g.listeners(uid(2)).is_empty());
+
+        // The music stops for a moment: the user still listens.
+        g.set_people(place(10), people());
+        assert_eq!((g.listening(), g.hears()), (Some(uid(4)), None));
+        g.set_people(place(10), playing);
+        assert_eq!(g.hears().map(|p| p.user), Some(uid(4)));
+        g.set_people(place(10), people()[..3].to_vec());
+        assert_eq!(g.listening(), None, "gone");
+    }
+
+    #[test]
+    fn music_alone_is_a_tile_beside_the_people() {
+        let mut g = CallGrid::new();
+        let mut two = vec![person(ME, false, false), person(2, false, false)];
+        two[1].music = true;
+        g.set_people(place(10), two);
+        let l = g.layout(900.0, 600.0);
+        assert_eq!(l.tiles[0].0, TileKey::Music(uid(2)));
+        assert!(matches!(l.people, PeoplePlace::Strip { .. }));
     }
 
     #[test]

@@ -1038,6 +1038,7 @@ async fn a_server_move_rejoins_the_new_channel_once() {
         session: sid,
         channel: ch(12),
         moved: true,
+        resumes: Default::default(),
     };
     until("joining 12", || *h.call_status().borrow() == moving).await;
     server.release_voice_tokens();
@@ -3860,6 +3861,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
             session: sid,
             channel: ch(10),
             moved: false,
+            resumes: Default::default(),
         },
         "from the click"
     );

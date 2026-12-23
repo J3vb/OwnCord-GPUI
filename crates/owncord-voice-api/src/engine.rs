@@ -1,10 +1,10 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
 use crate::types::{
-    DeviceInfo, MicLevel, ScreenShareProblem, ShareableScreen, SoundApp, SoundShareProblem,
-    TalkGate, VoiceDirective, VoiceOutput,
+    DeviceInfo, MicLevel, ScreenPreview, ScreenShareProblem, ScreenSource, ShareableScreen,
+    SoundApp, SoundShareProblem, TalkGate, VoiceDirective, VoiceOutput,
 };
-use crate::video::{VideoViews, video_channel};
+use crate::video::{PictureSize, VideoViews, video_channel};
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::mpsc;
@@ -66,6 +66,31 @@ pub trait VoiceEngine: Send + Sync + 'static {
     /// Why there is no list.
     fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
         Err(ScreenShareProblem::Unsupported)
+    }
+
+    /// Hands a small picture of each of `sources` that gives one to `each`,
+    /// with its place in the list, as they come. It covers `at_least`, and is
+    /// less than twice as large. `each` says whether to go on, and so does
+    /// `wanted` between two pictures. Takes a few hundred milliseconds, so off
+    /// the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// When this system gives no pictures at all.
+    fn screen_previews(
+        &self,
+        _sources: &[ScreenSource],
+        _at_least: PictureSize,
+        _each: &mut dyn FnMut(usize, ScreenPreview) -> bool,
+        _wanted: &dyn Fn() -> bool,
+    ) -> Result<(), ScreenShareProblem> {
+        Err(ScreenShareProblem::Unsupported)
+    }
+
+    /// Whether the user sees on their screen that small pictures are taken:
+    /// then they are not taken again and again.
+    fn screen_previews_show(&self) -> bool {
+        false
     }
 
     /// The microphone's level since the last reading; `None` while it is
