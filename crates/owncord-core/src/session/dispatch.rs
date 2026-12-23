@@ -246,6 +246,8 @@ impl Task {
             // away is not replayed: only the inbox has it (D-135).
             self.start_request_read();
             self.start_block_read();
+            let d = self.domain.moderation_mut().connected();
+            self.emit(d);
         }
     }
 
@@ -399,6 +401,8 @@ impl Task {
                 self.start_list_read();
                 self.start_request_read();
                 self.start_block_read();
+                let d = self.domain.moderation_mut().connected();
+                self.emit(d);
                 self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.

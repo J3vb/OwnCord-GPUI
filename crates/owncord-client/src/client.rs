@@ -16,6 +16,7 @@
 
 mod dms;
 mod messages;
+mod moderation;
 mod profile;
 mod voice;
 

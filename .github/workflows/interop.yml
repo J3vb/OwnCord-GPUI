@@ -9,9 +9,9 @@ name: Voice interop
 # Both sides send a known tone and must decode the other's; a call moves
 # between the two clients both ways. Linux and Windows.
 #
-# Nothing here gates a merge until the go/stop decision (O-14): PR runs are
-# path-filtered, the nightly run covers the rest, and the `dev` head row is
-# early warning only (never on a PR).
+# ci.yml calls this on PRs whose files it covers, and it gates the merge there
+# (D-460). The scheduled run covers the rest, and its `dev` head row is early
+# warning only (never on a PR).
 
 on:
   schedule:
@@ -23,24 +23,13 @@ on:
         description: J3vb/OwnCord commit for the pinned rows (default, the pinned commit)
         required: false
         default: ""
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/interop.yml"
-      - "tests/interop/**"
-      # The peer's whole dependency closure lives under crates/ (the pinned
-      # OwnCord commit file is there too).
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".cargo/**"
-      - "scripts/webrtc-toolchain.sh"
+  workflow_call:
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A literal prefix: called from ci.yml, github.workflow is the caller's.
+  group: interop-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -51,8 +40,6 @@ env:
 jobs:
   plan:
     name: Plan
-    # Drafts wait: runners are shared by every open PR.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -117,10 +104,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libglib2.0-dev libasound2-dev pkg-config
-      # clang >= 21 and the prebuilt libwebrtc, pinned by SHA-256; sets CC,
-      # CXX and LK_CUSTOM_WEBRTC for later steps.
-      - name: libwebrtc toolchain (Linux)
-        if: runner.os == 'Linux'
+      # The prebuilt libwebrtc pinned by SHA-256, and clang >= 21 on Linux;
+      # sets LK_CUSTOM_WEBRTC for later steps.
+      - name: libwebrtc toolchain
         run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal

@@ -194,7 +194,7 @@ async fn direct_messages_and_groups() {
 #[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
 async fn profile_privacy_and_presence() {
     let world = World::start().await;
-    let (alice, alice_id) = world.device("alice").await;
+    let (mut alice, alice_id) = world.device("alice").await;
     let (mut bob, bob_id) = world.device("bob").await;
     let h = alice.h();
     let sid = alice.sid();
@@ -216,6 +216,16 @@ async fn profile_privacy_and_presence() {
     assert_eq!(h.blocked_users(sid).await.unwrap(), [bob_id]);
     h.unblock(sid, bob_id).await.unwrap();
     assert!(h.blocked_users(sid).await.unwrap().is_empty());
+
+    // A newcomer's `member_join` follows their connect by a moment and holds
+    // the profile as it was then, so the change waits for it.
+    seen(&mut alice, "bob online", |d| {
+        d.view
+            .presence
+            .get(&bob_id)
+            .is_some_and(|p| p.status == UserStatus::Online)
+    })
+    .await;
 
     let changes = ProfileChanges {
         display_name: Some("Alice A".into()),
