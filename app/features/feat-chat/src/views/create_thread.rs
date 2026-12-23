@@ -16,6 +16,7 @@ use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, MessageId, MessageRow, SessionId,
     ThreadAction, WsErrorCode, thread_name_is_valid,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::search::{breaks_line, plain_lines};
 
@@ -47,17 +48,21 @@ pub(crate) fn suggest_name(content: &str, named: impl Fn(&str) -> String) -> Str
 pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done | ActionOutcome::Refused(Some(WsErrorCode::ThreadExists))) => None,
-        Some(ActionOutcome::Refused(Some(code))) => Some(match code {
-            WsErrorCode::Forbidden => Key::ThreadCreateForbidden,
-            WsErrorCode::NotFound => Key::ThreadCreateGone,
-            WsErrorCode::RateLimited | WsErrorCode::SlowMode => Key::ThreadCreateRateLimited,
-            WsErrorCode::BadRequest => Key::ThreadCreateBadRequest,
-            WsErrorCode::TimedOut => Key::ThreadCreateTimedOut,
-            _ => Key::ThreadCreateFailed,
-        }),
+        Some(ActionOutcome::Refused(code)) => Some(refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::ThreadCreateForbidden),
+                (WsErrorCode::NotFound, Key::ThreadCreateGone),
+                (WsErrorCode::RateLimited, Key::ThreadCreateRateLimited),
+                (WsErrorCode::SlowMode, Key::ThreadCreateRateLimited),
+                (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
+                (WsErrorCode::TimedOut, Key::ThreadCreateTimedOut),
+            ],
+            Key::ThreadCreateFailed,
+        )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
         Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
-        Some(ActionOutcome::Refused(None)) | None => Some(Key::ThreadCreateFailed),
+        None => Some(Key::ThreadCreateFailed),
     }
 }
 
