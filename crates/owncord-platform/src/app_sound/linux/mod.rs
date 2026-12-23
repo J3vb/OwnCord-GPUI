@@ -366,7 +366,8 @@ impl Link {
                         }
                         self.follow(out, &listing.wanted(target, me, parent_of))?;
                     }
-                    Err(Fail::Refused(why)) => {
+                    // The next one may do.
+                    Err(Fail::Refused(why)) if *started => {
                         tracing::debug!(target: "owncord_platform", why, "streams not listed");
                     }
                     Err(error) => return Err(error),

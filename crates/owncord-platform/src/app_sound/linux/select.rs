@@ -20,6 +20,9 @@ const PIPEWIRE_PROCESS: &CStr = c"pipewire.sec.pid";
 const PROCESS: &CStr = c"application.process.id";
 const PROGRAM: &CStr = c"application.process.binary";
 const NAME: &CStr = c"application.name";
+/// On both ends of something that passes sound on: a loopback, a filter,
+/// several speakers as one (PipeWire `module-loopback` and the like).
+const PASSED_ON: &CStr = c"node.link-group";
 
 /// What the sound server has open.
 #[derive(Debug, Default)]
@@ -84,9 +87,11 @@ impl Listing {
         by_name || self.processes(stream).any(|p| own.contains(&p))
     }
 
-    /// The streams of others on the default output. An output that a filter
-    /// makes (echo cancelling, several speakers as one) ends there too, with
-    /// everything in it, so the others are left out.
+    /// The streams of other apps on the default output. An output that a
+    /// filter makes (echo cancelling, several speakers as one) ends there
+    /// too, with everything in it, so the others are left out; and so is
+    /// what passes such an output on, as the call may play there. With
+    /// PulseAudio itself that is a stream without a client.
     fn others(
         &self,
         me: u32,
@@ -94,7 +99,10 @@ impl Listing {
     ) -> impl Iterator<Item = &SinkInputInfo> {
         let own = self.tree(me, parent);
         self.streams.iter().filter(move |stream| {
-            Some(stream.sink_index) == self.output && !self.is_ours(stream, me, &own)
+            Some(stream.sink_index) == self.output
+                && stream.client_index.is_some()
+                && text(&stream.props, PASSED_ON).is_none()
+                && !self.is_ours(stream, me, &own)
         })
     }
 
@@ -284,6 +292,28 @@ pub(super) mod tests {
         assert_eq!(everything(&listing), [10]);
         listing.output = None;
         assert!(everything(&listing).is_empty());
+    }
+
+    /// Edge case: the call plays on an output that is passed on to the
+    /// default one.
+    #[test]
+    fn what_passes_another_output_on_is_left_out() {
+        let mut loopback = stream(11, 1, 1, &[(NAME, "Loopback")]);
+        loopback.client_index = None;
+        let listing = listing(
+            vec![
+                client(1, "player", &[]),
+                client(2, "cpal-pulseaudio-1234", &[]),
+                client(3, "pw-loopback", &[]),
+            ],
+            vec![
+                stream(9, 2, 2, &[]),
+                stream(10, 1, 1, &[]),
+                loopback,
+                stream(12, 1, 3, &[(PASSED_ON, "loopback-88-12")]),
+            ],
+        );
+        assert_eq!(everything(&listing), [10]);
     }
 
     #[test]

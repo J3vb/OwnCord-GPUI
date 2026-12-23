@@ -262,23 +262,45 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
 /// again after a full reconnect, under a new id, so nothing reaches that new
 /// sender before it was checked too.
 #[derive(Clone, Default)]
-pub(super) struct Checked(Arc<Mutex<HashSet<TrackSid>>>);
+pub(super) struct Checked(Arc<Mutex<Publications>>);
+
+#[derive(Default)]
+struct Publications {
+    checked: HashSet<TrackSid>,
+    /// Those their owner ended. One ended while the SDK was publishing its
+    /// track again comes back under a new id, and ends once it has.
+    withdrawn: HashSet<TrackSid>,
+}
 
 impl Checked {
-    fn all(&self) -> MutexGuard<'_, HashSet<TrackSid>> {
+    fn all(&self) -> MutexGuard<'_, Publications> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn add(&self, publication: TrackSid) {
-        self.all().insert(publication);
+        self.all().checked.insert(publication);
     }
 
-    pub(super) fn remove(&self, publication: &TrackSid) {
-        self.all().remove(publication);
+    fn remove(&self, publication: &TrackSid) {
+        self.all().checked.remove(publication);
     }
 
     pub(super) fn contains(&self, publication: &TrackSid) -> bool {
-        self.all().contains(publication)
+        self.all().checked.contains(publication)
+    }
+
+    fn withdraw(&self, publication: TrackSid) {
+        let mut all = self.all();
+        all.checked.remove(&publication);
+        all.withdrawn.insert(publication);
+    }
+
+    /// Whether the owner of a track that was published again, as `now`,
+    /// ended it on the way. The SDK gives the track its new id a little
+    /// before it says so.
+    fn ended_meanwhile(&self, before: &TrackSid, now: &TrackSid) -> bool {
+        let withdrawn = &self.all().withdrawn;
+        withdrawn.contains(before) || withdrawn.contains(now)
     }
 }
 
@@ -326,8 +348,14 @@ fn subscribe(
     None
 }
 
+/// Ends a publication for its owner; nothing captured reaches it any more.
+pub(super) async fn withdraw(room: &Room, checked: &Checked, publication: TrackSid) {
+    checked.withdraw(publication.clone());
+    unpublish(room, &publication).await;
+}
+
 /// Ends a publication of this client, bounded in time.
-pub(super) async fn unpublish(room: &Room, publication: &TrackSid) {
+async fn unpublish(room: &Room, publication: &TrackSid) {
     let participant = room.local_participant();
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, participant.unpublish_track(publication)).await;
 }
@@ -448,6 +476,21 @@ async fn forward(
                 // Never send media the server took unencrypted.
                 unpublish(&room, &publication.sid()).await;
                 RoomSignal::Withdrawn
+            }
+            // After a full reconnect, under a new id.
+            RoomEvent::LocalTrackRepublished {
+                previous_sid,
+                publication,
+                participant,
+                ..
+            } => {
+                let sid = publication.sid();
+                if checked.ended_meanwhile(&previous_sid, &sid) {
+                    unpublish(&room, &sid).await;
+                } else if publication.source() == TrackSource::ScreenshareAudio {
+                    stereo::watch(participant, sid);
+                }
+                continue;
             }
             RoomEvent::ParticipantPermissionChanged {
                 participant: Participant::Local(_),
@@ -809,9 +852,7 @@ impl LocalMic for LiveKitMic {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let sid = self.track.sid();
-            self.sink.checked.remove(&sid);
-            unpublish(&self.room, &sid).await;
+            withdraw(&self.room, &self.sink.checked, self.track.sid()).await;
         })
     }
 }
@@ -848,9 +889,8 @@ impl LocalSound for LiveKitSound {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let sid = self.sink.track.sid();
-            self.sink.checked.remove(&sid);
-            unpublish(&self.room, &sid).await;
+            let SourceSink { track, checked, .. } = &*self.sink;
+            withdraw(&self.room, checked, track.sid()).await;
         })
     }
 }
@@ -911,6 +951,24 @@ impl Drop for LiveKitRoom {
 )]
 mod tests {
     use super::*;
+
+    /// Edge case: a track ended while the SDK publishes it again.
+    #[test]
+    fn a_track_ended_while_it_is_published_again_is_known() {
+        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
+        let (old, new) = (sid("TR_a"), sid("TR_b"));
+        let checked = Checked::default();
+        checked.add(old.clone());
+        assert!(!checked.ended_meanwhile(&old, &new));
+        // It had its old id, or already the new one.
+        for ended in [&old, &new] {
+            let checked = Checked::default();
+            checked.add(ended.clone());
+            checked.withdraw(ended.clone());
+            assert!(!checked.contains(ended));
+            assert!(checked.ended_meanwhile(&old, &new));
+        }
+    }
 
     #[test]
     fn only_checked_publications_take_captured_media() {

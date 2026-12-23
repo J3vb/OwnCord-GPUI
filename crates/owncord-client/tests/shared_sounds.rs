@@ -152,10 +152,25 @@ fn watches(server: &FakeServer) -> Vec<Value> {
 }
 
 async fn restart(server: &FakeServer, h: &ClientHandle, sid: SessionId) -> VoiceOwner {
+    restart_with(server, h, sid, || {}).await
+}
+
+/// The call is lost, the user does `meanwhile`, and it is joined again.
+async fn restart_with(
+    server: &FakeServer,
+    h: &ClientHandle,
+    sid: SessionId,
+    meanwhile: impl FnOnce(),
+) -> VoiceOwner {
     let before = owner(h, sid);
+    server.script(|s| s.hold_voice_joins = true);
     server.restart_notice(2, 1_000);
     settle().await;
     server.restart_process(0);
+    until("lost", || owner(h, sid).is_none()).await;
+    meanwhile();
+    settle().await;
+    server.release_voice_joins();
     until("rejoined", || {
         owner(h, sid).is_some_and(|o| Some(o) != before)
     })
@@ -240,6 +255,51 @@ async fn music_is_back_after_a_lost_call_only() {
     settle().await;
     assert!(shared(&engine, other).is_empty());
     assert!(heard(&engine, other).is_empty());
+    h.shutdown().await;
+}
+
+/// Edge case: what the user stops, picks or turns down while a lost call is
+/// joined again counts for that call.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_does_while_a_call_is_lost_counts() {
+    use SharedSound::{Music, Stream};
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (sid, call) = held(&server, &h).await;
+    h.share_sound(Music, Some(SoundTarget::Everything));
+    h.listen_to_music(Some(user(3)));
+    settle().await;
+    assert_eq!(heard(&engine, call).len(), 1);
+
+    let again = restart_with(&server, &h, sid, || {
+        h.share_sound(Music, None);
+        h.share_sound(Stream, Some(SoundTarget::Everything));
+        h.listen_to_music(None);
+    })
+    .await;
+    assert_eq!(shared(&engine, again), [(Stream, true)]);
+    assert!(heard(&engine, again).is_empty());
+    h.shutdown().await;
+}
+
+/// Edge case: the app picked first quits just as another one is picked. The
+/// one picked last comes back with a lost call.
+#[tokio::test(start_paused = true)]
+async fn a_late_problem_does_not_end_the_sound_picked_since() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (sid, call) = held(&server, &h).await;
+    let music = SharedSound::Music;
+    h.share_sound(music, Some(SoundTarget::Everything));
+    let gone = VoiceError::SoundShare(music, SoundShareProblem::AppGone);
+    let state = |state| VoiceOutputKind::SoundShare(music, state);
+    emit(&engine, call, VoiceOutputKind::Error(gone)).await;
+    emit(&engine, call, state(SoundShareState::Off)).await;
+    emit(&engine, call, state(SoundShareState::Starting)).await;
+    let again = restart(&server, &h, sid).await;
+    assert_eq!(shared(&engine, again), [(music, true)]);
     h.shutdown().await;
 }
 

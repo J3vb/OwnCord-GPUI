@@ -2200,8 +2200,11 @@ impl VoiceOrchestrator {
                     self.notify_user(VoiceNotice::Camera(*problem));
                 }
                 VoiceOutputKind::Error(VoiceError::SoundShare(sound, problem)) => {
-                    st.sounds.stopped(*sound);
+                    st.sounds.runs(*sound, false);
                     self.notify_user(VoiceNotice::SoundShare(*sound, *problem));
+                }
+                VoiceOutputKind::SoundShare(sound, state) if *state != SoundShareState::Off => {
+                    st.sounds.runs(*sound, true);
                 }
                 VoiceOutputKind::Camera(_) => self.sync_self(&mut st, output.owner),
                 VoiceOutputKind::State(EngineState::Disconnected(_)) => {

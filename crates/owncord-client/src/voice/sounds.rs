@@ -17,15 +17,25 @@ use owncord_voice_api::{
 use super::{State, VoiceOrchestrator};
 use crate::peer_volumes::PeerSound;
 
+/// A sound this user shares.
+#[derive(Debug)]
+struct Shared {
+    target: SoundTarget,
+    /// It ended by itself: a lost call goes on without it. A target picked
+    /// just then runs after that was said, so this may be taken back.
+    ended: bool,
+}
+
 /// The sounds of the held call.
 #[derive(Debug, Default)]
 pub(super) struct HeldSounds {
     /// What this user shares.
-    sharing: BTreeMap<SharedSound, SoundTarget>,
+    sharing: BTreeMap<SharedSound, Shared>,
     /// Whose music they listen to.
     listening: Option<UserId>,
-    /// How loud each sound plays, while the app runs.
-    volumes: HashMap<(SessionId, SoundSource), PeerSound>,
+    /// How loud each sound plays that is not at the default, by server key
+    /// (user ids are per server), while the app runs.
+    volumes: HashMap<(Arc<str>, SoundSource), PeerSound>,
     /// What the engine was last told to play.
     heard: Vec<(SoundSource, PeerVolume)>,
     /// The call is joined again after it was lost with the connection.
@@ -48,41 +58,65 @@ impl HeldSounds {
         self.back &= lost;
     }
 
-    /// A shared sound stopped by itself.
-    pub(super) fn stopped(&mut self, sound: SharedSound) {
-        self.sharing.remove(&sound);
+    /// The engine said that a shared sound ended by itself, or runs.
+    pub(super) fn runs(&mut self, sound: SharedSound, runs: bool) {
+        if let Some(shared) = self.sharing.get_mut(&sound) {
+            shared.ended = !runs;
+        }
+    }
+
+    fn share(&mut self, sound: SharedSound, target: Option<SoundTarget>) {
+        match target {
+            Some(target) => {
+                let ended = false;
+                self.sharing.insert(sound, Shared { target, ended });
+            }
+            None => {
+                self.sharing.remove(&sound);
+            }
+        }
+    }
+}
+
+impl State {
+    /// The key of the server `session` is on.
+    fn server(&self, session: SessionId) -> Option<Arc<str>> {
+        self.sessions.get(&session).map(|s| s.volumes.key())
     }
 }
 
 impl VoiceOrchestrator {
     /// Shares a sound of this computer in the held call, or stops that with
-    /// `None`; without a call it does nothing. How it goes is in
+    /// `None`; without a call it does nothing. While a lost call is joined
+    /// again it counts for when that is back. How it goes is in
     /// [`super::CallMedia`], and a problem comes as a
     /// [`super::VoiceNotice::SoundShare`].
     pub fn share_sound(&self, sound: SharedSound, target: Option<SoundTarget>) {
         let mut st = self.lock();
         if let Some(owner) = st.held {
-            match &target {
-                Some(target) => st.sounds.sharing.insert(sound, target.clone()),
-                None => st.sounds.sharing.remove(&sound),
-            };
+            st.sounds.share(sound, target.clone());
             let share = VoiceDirective::ShareSound {
                 owner,
                 sound,
                 target,
             };
             self.submit(&mut st, share);
+        } else if st.sounds.back {
+            st.sounds.share(sound, target);
         }
         self.release(st);
     }
 
-    /// Listens to the music of `user` in the held call, or to nobody's.
+    /// Listens to the music of `user` in the held call, or in the lost one
+    /// once it is back; or to nobody's.
     pub fn set_listening(&self, user: Option<UserId>) {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             st.sounds.listening = user;
             self.sync_self(&mut st, owner);
             self.sync_heard(&mut st, owner);
+        } else if st.sounds.back {
+            st.sounds.listening = user;
         }
         self.release(st);
     }
@@ -91,7 +125,14 @@ impl VoiceOrchestrator {
     /// in the held call and later ones, until the app ends.
     pub fn set_shared_sound(&self, session: SessionId, source: SoundSource, sound: PeerSound) {
         let mut st = self.lock();
-        st.sounds.volumes.insert((session, source), sound);
+        let Some(server) = st.server(session) else {
+            return;
+        };
+        if sound == PeerSound::DEFAULT {
+            st.sounds.volumes.remove(&(server, source));
+        } else {
+            st.sounds.volumes.insert((server, source), sound);
+        }
         if let Some(owner) = st.held {
             self.sync_heard(&mut st, owner);
         }
@@ -100,20 +141,25 @@ impl VoiceOrchestrator {
 
     /// How a shared sound of somebody on `session`'s server plays.
     pub fn shared_sound(&self, session: SessionId, source: SoundSource) -> PeerSound {
-        let volumes = &self.lock().sounds.volumes;
-        let sound = volumes.get(&(session, source));
-        sound.copied().unwrap_or(PeerSound::DEFAULT)
+        let st = self.lock();
+        let sound = st
+            .server(session)
+            .and_then(|server| st.sounds.volumes.get(&(server, source)).copied());
+        sound.unwrap_or(PeerSound::DEFAULT)
     }
 
     /// Hands the engine what the user hears, when that changed.
     pub(super) fn sync_heard(&self, st: &mut State, owner: VoiceOwner) {
+        let Some(server) = st.server(owner.session_id) else {
+            return;
+        };
         let screens = st.watching.iter().map(|user| (*user, SharedSound::Stream));
         let music = st.sounds.listening.map(|user| (user, SharedSound::Music));
         let heard: Vec<_> = screens
             .chain(music)
             .map(|(user, sound)| {
                 let source = SoundSource { user, sound };
-                let plays = st.sounds.volumes.get(&(owner.session_id, source));
+                let plays = st.sounds.volumes.get(&(server.clone(), source));
                 (source, plays.map_or(PeerVolume::DEFAULT, |p| p.heard()))
             })
             .collect();
@@ -132,7 +178,10 @@ impl VoiceOrchestrator {
             st.sounds.listening = None;
             st.sounds.sharing.clear();
         }
-        for (sound, target) in st.sounds.sharing.clone() {
+        st.sounds.sharing.retain(|_, shared| !shared.ended);
+        let sharing = st.sounds.sharing.iter();
+        let sharing: Vec<_> = sharing.map(|(s, of)| (*s, of.target.clone())).collect();
+        for (sound, target) in sharing {
             let target = Some(target);
             let share = VoiceDirective::ShareSound {
                 owner,

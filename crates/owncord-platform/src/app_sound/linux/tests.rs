@@ -41,6 +41,8 @@ struct Scene {
     connections: Vec<Arc<AtomicBool>>,
     /// The other side closed its connection.
     closed: bool,
+    /// It tells nobody what plays.
+    secret: bool,
 }
 
 type Shared = Arc<Mutex<Scene>>;
@@ -60,6 +62,7 @@ fn scene(streams: &[(u32, u32, u32, f32)]) -> Shared {
         kill: None,
         connections: Vec::new(),
         closed: false,
+        secret: false,
     }))
 }
 
@@ -83,6 +86,10 @@ fn answer(
         Command::SetClientName(_) => {
             let reply = SetClientNameReply { client_id: 1 };
             protocol::write_reply_message(socket, number, &reply, v)
+        }
+        Command::GetServerInfo if scene.secret => {
+            let refused = PulseError::AccessDenied;
+            protocol::write_error(socket, number, &refused)
         }
         Command::GetServerInfo => {
             let reply = ServerInfo {
@@ -383,6 +390,17 @@ fn no_server_at_the_start_ends_the_capture() {
     let none = || Err(io::ErrorKind::NotFound.into());
     let end = run_with(QUICK, none, &Target::Everything, &stop, &mut sink);
     assert_eq!(end, Err(SoundProblem::Unsupported));
+}
+
+/// Edge case: a share that can never start says so.
+#[test]
+fn a_server_that_lists_nothing_at_the_start_ends_the_capture() {
+    let scene = scene(&[(1, 11, 1, 400.0)]);
+    at(&scene).secret = true;
+    let mut run = start(&scene, Target::Everything);
+    let end = run.thread.take().unwrap().join().unwrap();
+    assert_eq!(end, Err(SoundProblem::Unsupported));
+    assert!(!run.started.load(Ordering::Acquire));
 }
 
 #[test]
