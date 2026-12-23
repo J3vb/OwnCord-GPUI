@@ -85,6 +85,7 @@ pub mod search;
 pub mod search_panel;
 pub mod search_suggest;
 mod server_buttons;
+mod server_folders;
 pub(crate) mod server_menu;
 pub mod shell;
 mod shortcuts;

@@ -140,7 +140,11 @@ gpui_kit::assets::icon_assets!(
         Paperclip,
         Upload,
         SendHorizontal,
-        Sticker
+        Sticker,
+        ArrowLeft,
+        FolderMinus,
+        Palette,
+        Settings2
     ]
 );
 
@@ -1163,6 +1167,14 @@ pub struct MenuItem {
     danger: bool,
     disabled: bool,
     browser: bool,
+    server: Option<ServerRow>,
+}
+
+/// A server in a menu.
+#[derive(Clone)]
+struct ServerRow {
+    key: SharedString,
+    mentions: u32,
 }
 
 /// What an entry is, with what a click does.
@@ -1210,7 +1222,29 @@ impl MenuItem {
             danger: false,
             disabled: false,
             browser: false,
+            server: None,
         }
+    }
+
+    /// An entry for the server `key`, called `name`: its icon before the
+    /// name and its unread mentions at the end.
+    pub fn server(
+        key: impl Into<SharedString>,
+        name: UserText,
+        mentions: u32,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let key = key.into();
+        let server = Some(ServerRow { key, mentions });
+        Self {
+            server,
+            ..Self::user(name, on_click)
+        }
+    }
+
+    /// An entry showing user content that opens `items` beside the menu.
+    pub fn user_submenu(label: UserText, items: Vec<Self>) -> Self {
+        Self::labelled(label.0, EntryKind::Submenu(items))
     }
 
     /// A line between groups of entries.
@@ -1427,6 +1461,58 @@ fn browser_entry(label: SharedString) -> PopupMenuItem {
     .accessibility_label(name)
 }
 
+/// The entry of a server.
+fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuItem {
+    let spoken = name.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let t = Theme::of(cx);
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .child(crate::ServerIcon::new(
+                server.key.clone(),
+                name.clone(),
+                px(16.),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .max_w(px(260.))
+                    .truncate()
+                    .child(name.clone()),
+            )
+            .when(server.mentions > 0, |d| {
+                d.child(mention_pill(server.mentions, cx))
+            })
+    })
+    .accessibility_label(spoken)
+}
+
+/// The red count of unread mentions.
+pub fn mention_pill(count: u32, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .flex_none()
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
+        .rounded_full()
+        .bg(t.colors.red)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(t.text.xxs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(if count > 99 {
+            Text::new(Key::CountOver99).resolve()
+        } else {
+            SharedString::from(count.to_string())
+        })
+}
+
 /// The room the kit keeps for icons, which a heading does not use.
 const ICON_ROOM: f32 = 16.;
 
@@ -1493,6 +1579,7 @@ fn fill_menu(
             }
             EntryKind::Action(f) => {
                 let mut entry = match (item.key, item.detail.clone()) {
+                    _ if let Some(server) = item.server.clone() => server_entry(label, server),
                     (Some(key), _) => keyed_entry(item, key),
                     (None, None) if item.browser => browser_entry(label),
                     (None, None) => PopupMenuItem::new(label),

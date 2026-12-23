@@ -26,7 +26,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     RowFocus, Text, TextField, Theme, Toast, ToastKind,
 };
-use owncord_viewmodel::{Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow};
+use owncord_viewmodel::{
+    Date, DraftKey, GonePlace, Side, TabItem, TimeZone, ViewModels, today, until_tomorrow,
+};
 
 use super::cached::CachedColumn;
 use super::call_card::may_join;
@@ -99,6 +101,8 @@ pub struct ServerShell {
     pub(crate) today_cell: Rc<Cell<Date>>,
     /// The server-tab area's width at the last frame (UI-08 fitting).
     pub(crate) tabs_width: Rc<Cell<f32>>,
+    /// The server tab a dragged one is over, and what a drop there does.
+    pub(crate) tab_over: Option<(TabItem, Side)>,
     /// The top bar's search field and its picked result (UI-09).
     pub(crate) search: TextField,
     pub(crate) search_pick: usize,
@@ -616,6 +620,7 @@ impl ServerShell {
             today,
             today_cell,
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
+            tab_over: None,
             search,
             search_pick: 0,
             jump_list: super::search::JumpList::default(),
