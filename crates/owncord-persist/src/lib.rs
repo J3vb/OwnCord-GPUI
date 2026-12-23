@@ -36,6 +36,7 @@ pub mod pins;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
+pub mod themes;
 pub mod trusted_sites;
 pub mod unsent;
 pub mod update_state;
@@ -88,6 +89,10 @@ pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
     SnapshotUnread,
+};
+pub use themes::{
+    MAX_THEME_COLORS, MAX_THEME_NAME_CHARS, MAX_THEMES, SavedTheme, ThemePicture, ThemeTrial,
+    ThemesFile, valid_theme_id,
 };
 pub use trusted_sites::{MAX_TRUSTED_SITE_BYTES, MAX_TRUSTED_SITES, TrustedSitesFile};
 pub use unsent::{UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend};

@@ -29,6 +29,8 @@ owncord-platform.workspace = true
 owncord-desktop.workspace = true
 owncord-core.workspace = true
 owncord-parse.workspace = true
+cssparser.workspace = true
+cssparser-color.workspace = true
 image.workspace = true
 jiff.workspace = true
 fastrand.workspace = true
@@ -50,6 +52,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync",
 tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 zeroize.workspace = true
 
 [dev-dependencies]

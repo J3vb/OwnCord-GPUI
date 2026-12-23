@@ -144,6 +144,12 @@ impl AppPaths {
         self.config.join("import.json")
     }
 
+    /// `<config>/themes.json`: the user's own themes.
+    #[must_use]
+    pub fn themes_file(&self) -> PathBuf {
+        self.config.join("themes.json")
+    }
+
     /// `<config>/games.json`: what the user decided about their games.
     #[must_use]
     pub fn games_file(&self) -> PathBuf {

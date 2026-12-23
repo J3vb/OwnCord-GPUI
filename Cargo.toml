@@ -106,6 +106,10 @@ url = "2.5.7"
 # Open Graph tags of external pages (EXT-3, D-159), only in owncord-transport:
 # the spec tokenizer, linear on hostile input. The current client's line.
 html5ever = "0.40.1"
+# The colours of a theme file (UI-126), only in owncord-client: the browser
+# engine's own CSS reader.
+cssparser = "0.38.0"
+cssparser-color = "0.6.0"
 # Markup (owncord-text): finite-automata regexes (REN-1), host display.
 regex = "1.13.2"
 idna = "1.1.0"
