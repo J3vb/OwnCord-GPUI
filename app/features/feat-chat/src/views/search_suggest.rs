@@ -3,6 +3,7 @@
 //! and Down move, Tab or a click completes, Enter searches the words as
 //! they are.
 
+use owncord_ui::dialog::popup;
 use std::sync::Arc;
 
 use gpui::{
@@ -72,14 +73,14 @@ impl ServerShell {
         };
         let m = self.models.read(cx);
         let members: Vec<_> = m
-            .members
+            .shown_members()
             .read(cx)
             .members()
             .iter()
             .map(|x| Arc::clone(&x.row))
             .collect();
         let channels: Vec<Arc<ChannelRow>> = m
-            .tree
+            .shown_tree()
             .read(cx)
             .groups()
             .iter()
@@ -291,18 +292,12 @@ pub(crate) fn filter_list(
                 .position(point(px(0.), px(32.)))
                 .snap_to_window()
                 .child(
-                    div()
+                    popup(&t)
                         .debug_selector(|| "filter-list".into())
-                        .occlude()
                         .w(px(372.))
                         .p(t.space.s2)
                         .flex()
                         .flex_col()
-                        .rounded(t.radius.md)
-                        .bg(c.bg_secondary)
-                        .border_1()
-                        .border_color(c.border)
-                        .shadow_lg()
                         .text_size(t.text.sm)
                         .child(
                             div()

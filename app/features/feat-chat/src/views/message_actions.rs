@@ -153,7 +153,7 @@ impl ServerShell {
         let threads = m.threads.read(cx);
         let thread = threads.get(open.session, row.channel);
         let authority = thread.map_or(row.channel, |t| t.parent);
-        let channel = m.tree.read(cx).channel(authority).cloned();
+        let channel = m.shown_tree().read(cx).channel(authority).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
         gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(open.session, row.channel);
@@ -200,7 +200,7 @@ impl ServerShell {
         let m = self.models.read(cx);
         let threads = m.threads.read(cx);
         threads.get(open.session, channel).is_none_or(|t| {
-            let parent = m.tree.read(cx).channel(t.parent).cloned();
+            let parent = m.shown_tree().read(cx).channel(t.parent).cloned();
             let me = m.servers.read(cx).user(open.session);
             t.may_write(t.rights(parent.as_deref(), me))
         })
@@ -221,7 +221,7 @@ impl ServerShell {
         }
         let threads = m.threads.read(cx);
         let authority = threads.get(session, channel).map_or(channel, |t| t.parent);
-        let channel = m.tree.read(cx).channel(authority);
+        let channel = m.shown_tree().read(cx).channel(authority);
         (channel.is_some_and(|c| c.can_react == Some(false)))
             .then(|| Text::new(Key::ReactionChannelLocked).resolve())
     }

@@ -148,7 +148,7 @@ impl SettingsWindow {
         let navigator = models.read(cx).navigator.clone();
         let (members, servers) = {
             let m = models.read(cx);
-            (m.members.clone(), m.servers.clone())
+            (m.shown_members().clone(), m.servers.clone())
         };
         let profile = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));

@@ -42,7 +42,7 @@ pub(super) fn candidates(
     skip: impl Fn(UserId) -> bool,
     cx: &App,
 ) -> Vec<Candidate> {
-    let members = m.members.read(cx);
+    let members = m.shown_members().read(cx);
     if members.session() != Some(session) {
         return Vec::new();
     }
@@ -119,7 +119,7 @@ impl PeoplePick {
             // Who is online and who is in the group move under the picker.
             let (members, direct) = {
                 let m = models.read(cx);
-                (m.members.clone(), m.direct.clone())
+                (m.shown_members().clone(), m.direct.clone())
             };
             Self {
                 id,

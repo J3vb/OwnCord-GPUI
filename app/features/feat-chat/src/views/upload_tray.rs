@@ -104,7 +104,7 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
     let channel = threads
         .get(at.session, at.channel)
         .map_or(at.channel, |t| t.parent);
-    let tree = m.tree.read(cx);
+    let tree = m.shown_tree().read(cx);
     let can_attach = (tree.session() == Some(at.session))
         .then(|| tree.channel(channel).and_then(|c| c.can_attach))
         .flatten();
@@ -290,7 +290,8 @@ impl UploadTray {
         cx: &mut Context<Self>,
     ) -> Self {
         let m = models.read(cx);
-        let (servers, tree, threads) = (m.servers.clone(), m.tree.clone(), m.threads.clone());
+        let (servers, tree, threads) =
+            (m.servers.clone(), m.shown_tree().clone(), m.threads.clone());
         let mut subs = vec![
             // A policy that changed moves the server list too.
             cx.observe(&servers, |this, _, cx| {
@@ -646,7 +647,11 @@ impl UploadTray {
         if let Some(t) = m.threads.read(cx).get(at.session, at.channel) {
             return t.name.to_string().into();
         }
-        let name = m.tree.read(cx).channel(at.channel).map(|c| c.name.clone());
+        let name = m
+            .shown_tree()
+            .read(cx)
+            .channel(at.channel)
+            .map(|c| c.name.clone());
         format!("#{}", name.unwrap_or_default()).into()
     }
 

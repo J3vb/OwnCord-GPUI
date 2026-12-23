@@ -109,7 +109,7 @@ fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
 fn the_edit_field_shows_names_and_saves_ids(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let (id, name) = vcx.read_entity(&models, |m, cx| {
-        let member = &m.members.read(cx).members()[1];
+        let member = &m.shown_members().read(cx).members()[1];
         (member.user, member.name.to_string())
     });
     let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();

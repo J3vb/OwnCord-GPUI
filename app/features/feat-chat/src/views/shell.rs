@@ -239,8 +239,8 @@ impl ServerShell {
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
-            m.tree.clone(),
-            m.members.clone(),
+            m.shown_tree().clone(),
+            m.shown_members().clone(),
             m.navigator.clone(),
             m.activity.clone(),
             m.direct.clone(),
@@ -709,7 +709,7 @@ impl ServerShell {
     /// session and swaps the message window when the channel changes.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let (navigator, tree) = (m.navigator.clone(), m.shown_tree().clone());
         if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
             // The view moves on by itself; say why.
             let why = match gone {
@@ -1011,7 +1011,7 @@ impl ServerShell {
         let Some(channel) = self.open_channel() else {
             return;
         };
-        let tree = self.models.read(cx).tree.clone();
+        let tree = self.models.read(cx).shown_tree().clone();
         let dm = self.open_dm_title(cx);
         let row = tree.read(cx).channel(channel);
         let voice = row.is_some_and(|c| c.kind == ChannelKind::Voice);
@@ -1124,7 +1124,11 @@ impl ServerShell {
                 .is_some_and(|server| layout.folded(server, key))
         };
         let pins = m.sidebar_pins.read(cx);
-        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, pins, folded) {
+        if let Some(next) = m
+            .shown_tree()
+            .read(cx)
+            .step_text_channel(from, step, pins, folded)
+        {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1172,8 +1176,8 @@ impl ServerShell {
         if !shown.contains(&Some(channel)) {
             let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
             let main = parent.unwrap_or(channel);
-            let seen =
-                m.tree.read(cx).channel(main).is_some() || m.direct.read(cx).is_dm(session, main);
+            let seen = m.shown_tree().read(cx).channel(main).is_some()
+                || m.direct.read(cx).is_dm(session, main);
             if !seen {
                 return;
             }

@@ -1,0 +1,161 @@
+//! What a dialog with a form is built from: showing it on the
+//! [`OverlayHost`], closing it when its request answers, and the box, lines
+//! and buttons they share. The host traps Tab, takes Escape and a click on
+//! the scrim, and gives the focus back.
+
+use gpui::{
+    AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    WeakEntity, Window, div, px,
+};
+use gpui_kit::base::FocusTrapElement as _;
+
+use crate::kit::{Button, ButtonKind};
+use crate::overlay::OverlayHost;
+use crate::text::{Key, Text};
+use crate::theme::ThemeTokens;
+
+/// Shows `view` on `host` as a dialog that Escape and a click on the scrim
+/// close.
+pub fn present<V: Render>(
+    host: &Entity<OverlayHost>,
+    view: &Entity<V>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    host.update(cx, |o, cx| {
+        o.push(view.clone().into(), Some(Box::new(|_, _| {})), window, cx);
+    });
+}
+
+/// Closes the dialog `view`, and that one only, once the current update is
+/// over (the answer of a request comes from anywhere).
+pub fn close_later(
+    host: &WeakEntity<OverlayHost>,
+    view: EntityId,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    let host = host.clone();
+    cx.defer(move |cx| {
+        drop(window.update(cx, |_, window, cx| {
+            drop(host.update(cx, |o, cx| o.close(view, window, cx)));
+        }));
+    });
+}
+
+/// `body` over the whole window, for what is drawn outside an
+/// [`OverlayHost`]: what is behind takes no click, and Tab stays inside
+/// once `focus` has the focus.
+pub fn modal(
+    t: &ThemeTokens,
+    id: &'static str,
+    focus: &FocusHandle,
+    body: impl IntoElement,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.colors.bg_overlay)
+        .child(body)
+        .focus_trap(id, focus)
+        .into_any_element()
+}
+
+/// The panel of a popup at a point (a menu, a picker, a result list): not
+/// clicked through, so what is under it takes nothing.
+pub fn popup(t: &ThemeTokens) -> gpui::Div {
+    div()
+        .occlude()
+        .rounded(t.radius.md)
+        .bg(t.colors.bg_secondary)
+        .border_1()
+        .border_color(t.colors.border)
+        .shadow_lg()
+}
+
+/// The dialog's box, empty.
+pub fn card(t: &ThemeTokens) -> gpui::Div {
+    div()
+        .w(px(440.))
+        .p(t.space.s6)
+        .rounded(t.radius.lg)
+        .bg(t.colors.bg_primary)
+        .border_1()
+        .border_color(t.colors.border)
+}
+
+/// The dialog's heading.
+pub fn title(t: &ThemeTokens, text: Text) -> gpui::Div {
+    div()
+        .mb(t.space.s3)
+        .text_size(t.text.xl)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.header_primary)
+        .child(text.resolve())
+}
+
+/// The box with its heading, for the rows under it.
+pub fn frame(t: &ThemeTokens, heading: Text) -> gpui::Div {
+    card(t).child(title(t, heading))
+}
+
+/// A muted line of help.
+pub fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
+    div()
+        .mb(t.space.s2)
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_muted)
+        .child(text.resolve())
+}
+
+/// The refusal line, under the field.
+pub fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
+    div()
+        .debug_selector(move || id.into())
+        .mt(t.space.s2)
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_danger)
+        .child(text.resolve())
+}
+
+/// Cancel and the main button, right-aligned.
+pub fn buttons(
+    t: &ThemeTokens,
+    id: &'static str,
+    confirm: Text,
+    enabled: bool,
+    busy: bool,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let (cancel_id, confirm_id) = (format!("{id}-cancel"), format!("{id}-confirm"));
+    let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
+    div()
+        .mt(t.space.s5)
+        .flex()
+        .justify_end()
+        .gap(t.space.s2)
+        .child(
+            div().debug_selector(move || cancel_sel.clone()).child(
+                Button::new(
+                    SharedString::from(cancel_id),
+                    ButtonKind::Secondary,
+                    Text::new(Key::Cancel),
+                )
+                .on_click(on_cancel),
+            ),
+        )
+        .child(
+            div().debug_selector(move || confirm_sel.clone()).child(
+                Button::new(SharedString::from(confirm_id), ButtonKind::Primary, confirm)
+                    .disabled(!enabled || busy)
+                    .loading(busy)
+                    .on_click(on_confirm),
+            ),
+        )
+}

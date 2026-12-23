@@ -119,7 +119,7 @@ fn fake_session(started: Started, cx: &mut App) {
                     println!(
                         "DEBUG pending={} groups={} route={:?} frames={} badge={:?}",
                         deltas.group_count(),
-                        m.tree.read(cx).groups().len(),
+                        m.shown_tree().read(cx).groups().len(),
                         m.navigator.read(cx).main(),
                         metrics::frames(),
                         m.servers.read(cx).active().map(|e| e.badge)

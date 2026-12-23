@@ -135,8 +135,11 @@ impl CallPanel {
     ) -> Self {
         let m = models.read(cx);
         let (calls, servers, voice) = (m.calls.clone(), m.servers.clone(), m.voice.clone());
-        let (direct, members, navigator) =
-            (m.direct.clone(), m.members.clone(), m.navigator.clone());
+        let (direct, members, navigator) = (
+            m.direct.clone(),
+            m.shown_members().clone(),
+            m.navigator.clone(),
+        );
         let subs = vec![
             cx.observe(&calls, |this: &mut Self, _, cx| this.follow(cx)),
             cx.observe(&servers, |this, _, cx| this.follow(cx)),
@@ -225,7 +228,7 @@ fn name_of(m: &ViewModels, shown: SessionId, dm: ChannelId, user: UserId, cx: &A
             &p.display_name
         });
     }
-    let members = m.members.read(cx);
+    let members = m.shown_members().read(cx);
     (members.members().iter())
         .filter(|_| members.session() == Some(shown))
         .find(|x| x.user == user)

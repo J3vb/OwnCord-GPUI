@@ -583,3 +583,26 @@ fn the_backup_codes_stay_while_two_factor_is_turned_on(cx: &mut TestAppContext) 
     p.vcx.run_until_parked();
     assert_eq!(p.hold(), Hold::Free);
 }
+
+/// The box takes the keyboard while it is up, and Tab stays on its buttons.
+#[gpui::test]
+fn the_kept_secret_holds_the_keyboard(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    let mut kept = beside(cx, KeptSecret::install);
+    p.click("account-kit");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    let Page { view, mut vcx, .. } = p;
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    kept.run_until_parked();
+    assert!(kept.debug_bounds("kept-secret").is_some());
+    let focused = |kept: &mut VisualTestContext| kept.update(|window, cx| window.focused(cx));
+    let held = focused(&mut kept).expect("the box has the focus");
+    kept.update(|window, cx| window.focus_next(cx));
+    kept.run_until_parked();
+    assert!(
+        kept.update(|window, cx| held.contains_focused(window, cx)),
+        "still in the box"
+    );
+}

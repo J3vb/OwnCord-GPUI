@@ -10,14 +10,14 @@
 //! cards, or whose card holds only an image: it is previewed through the
 //! broker (D-211), a YouTube link as a video card.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use owncord_client::ExternalChoice;
 use owncord_client::images::SitePreview;
 use owncord_client::types::{LinkPreview, LinkPreviewImage};
 use owncord_text::embed_link::{
-    MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_id,
+    MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_id, youtube_oembed,
+    youtube_still,
 };
 use owncord_text::link::check_link;
 use owncord_text::{LinkForm, PlainTextLimits, RichText, is_blank, sanitize_plain};
@@ -143,13 +143,6 @@ impl EmbedKinds {
 /// The size of YouTube's `mqdefault.jpg` still.
 pub const YOUTUBE_STILL: (u32, u32) = (320, 180);
 
-/// Whether an item from another site shows only its "Load external content"
-/// button: unless the server's choice is to load automatically, an item
-/// shows once the user admitted it this run.
-pub fn concealed(choice: Option<ExternalChoice>, admitted: &HashSet<Arc<str>>, url: &str) -> bool {
-    choice != Some(ExternalChoice::Auto) && !admitted.contains(url)
-}
-
 /// What the Load button of a concealed item does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadPress {
@@ -193,10 +186,8 @@ fn site(url: &str) -> Option<Embed> {
         return Some(Embed::SiteVideo {
             url: open,
             host,
-            still: Arc::from(format!("https://img.youtube.com/vi/{id}/mqdefault.jpg")),
-            oembed: Arc::from(format!(
-                "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json"
-            )),
+            still: Arc::from(youtube_still(&id)),
+            oembed: Arc::from(youtube_oembed(&id)),
         });
     }
     (open.starts_with("https://")).then_some(Embed::SitePage { url: open, host })
@@ -523,23 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_from_another_site_shows_after_auto_or_its_own_admission() {
-        let url = "https://i.example.net/cat.png";
-        let mut admitted = HashSet::new();
-        assert!(concealed(None, &admitted, url));
-        assert!(concealed(Some(ExternalChoice::Ask), &admitted, url));
-        assert!(!concealed(Some(ExternalChoice::Auto), &admitted, url));
-        admitted.insert(Arc::from(url));
-        assert!(!concealed(Some(ExternalChoice::Ask), &admitted, url));
-        assert!(!concealed(None, &admitted, url));
-        assert!(
-            concealed(
-                Some(ExternalChoice::Ask),
-                &admitted,
-                "https://i.example.net/dog.png"
-            ),
-            "admitting one item admits only that one"
-        );
+    fn the_first_load_press_on_a_server_asks() {
         assert_eq!(load_press(None), LoadPress::AskServer);
         assert_eq!(load_press(Some(ExternalChoice::Ask)), LoadPress::Admit);
     }

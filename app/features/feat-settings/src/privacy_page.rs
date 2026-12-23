@@ -300,7 +300,7 @@ impl PrivacyPage {
     /// The name of `user` and, when a nickname hides it, "@username".
     fn blocked_name(&self, user: UserId, cx: &App) -> (SharedString, Option<SharedString>) {
         let m = self.models.read(cx);
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         members
             .members()
             .iter()

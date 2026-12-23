@@ -19,7 +19,7 @@ fn with_image_links(
         .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
         .unwrap();
     let p = Arc::clone(&profiles);
-    vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
+    vcx.update(|_, cx| feat_chat::init_external_content(owncord_client::Consent::over(p), cx));
     let mut texts = vec!["hello"; 12];
     texts.push("look https://i.example.net/cat.png");
     texts.push("and https://i.example.net/dog.png");
@@ -266,7 +266,7 @@ fn with_site_links(
         .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
         .unwrap();
     let p = Arc::clone(&profiles);
-    vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
+    vcx.update(|_, cx| feat_chat::init_external_content(owncord_client::Consent::over(p), cx));
     let mut all = vec!["hello"; 12];
     all.extend_from_slice(texts);
     let rows = fixtures::messages_with(fixtures::GENERAL, &all);

@@ -445,7 +445,7 @@ pub fn dispatch(
 /// Retries the waiting link (if any) each time the channel tree changes,
 /// until it opens, is refused, or is older than [`PENDING_LINK_TTL`].
 pub fn watch_pending_links(models: &Entity<ViewModels>, cx: &mut App) -> Subscription {
-    let tree = models.read(cx).tree.clone();
+    let tree = models.read(cx).shown_tree().clone();
     let models = models.clone();
     cx.observe(&tree, move |_, cx| {
         let Some((link, since)) = cx.try_global::<PendingLink>().and_then(|p| p.0.clone()) else {
@@ -694,7 +694,7 @@ fn open_channel(
     cx: &mut App,
 ) -> Attempt {
     let m = models.read(cx);
-    let tree = m.tree.read(cx);
+    let tree = m.shown_tree().read(cx);
     match tree.session() {
         // Still loading: wait for it.
         None => return Attempt::NotYet,
