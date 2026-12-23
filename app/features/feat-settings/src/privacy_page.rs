@@ -9,7 +9,8 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, member_picture};
+use owncord_ui::Avatar;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -372,7 +373,12 @@ impl PrivacyPage {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(Avatar::new(name.clone(), px(28.)))
+                            .child(Avatar::new(name.clone(), px(28.)).picture(
+                                self.state.session.and_then(|session| {
+                                    let spot = Spot("blocked", user.get());
+                                    member_picture(self.models.read(cx), session, user, spot, cx)
+                                }),
+                            ))
                             .child(
                                 div()
                                     .flex_1()

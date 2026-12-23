@@ -28,13 +28,36 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::decode::{
-    DecodeFailure, DecodedImage, Fit, MAX_FRAME_PIXELS, MAX_INPUT_BYTES, animate, decode,
-    frame_pixels,
+    DecodeFailure, DecodedImage, Fit, MAX_FRAME_PIXELS, MAX_INPUT_BYTES, Shape, animate_with,
+    decode_with, frame_pixels,
 };
 use super::previews::SitePreview;
 
 /// A boxed future, for the fetch seam.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The sizes a profile picture is kept in: the server makes a small still
+/// of 128 and one of 256 pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AvatarSize {
+    /// 128 pixels, for rows and lists.
+    Small,
+    /// 256 pixels, for cards.
+    Large,
+    /// The file as it was uploaded, which may move.
+    Original,
+}
+
+impl AvatarSize {
+    /// The still to ask for to fill a square of `side` physical pixels.
+    pub fn for_side(side: u32) -> Self {
+        if side <= 128 {
+            Self::Small
+        } else {
+            Self::Large
+        }
+    }
+}
 
 /// Where a picture comes from. Paths are built here from validated parts,
 /// never taken from the server (TLS-8).
@@ -47,6 +70,14 @@ pub enum ImageSource {
         id: Arc<str>,
         /// Ask for `/thumb`.
         thumb: bool,
+    },
+    /// A person's or a group's picture stored on the server; it fills its
+    /// box, cut to the box's shape. A new one gets a new id.
+    Avatar {
+        /// The file id.
+        id: Arc<str>,
+        /// Which size of it.
+        size: AvatarSize,
     },
     /// A link card's thumbnail.
     LinkCard(ImageHash),
@@ -68,15 +99,27 @@ impl ImageSource {
     /// An attachment source; `None` unless `id` is 1 to 64 of
     /// `[A-Za-z0-9_-]` (the server's ids are UUIDs).
     pub fn attachment(id: &str, thumb: bool) -> Option<Self> {
-        let ok = !id.is_empty()
-            && id.len() <= 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        ok.then(|| Self::Attachment {
+        valid_file_id(id).then(|| Self::Attachment {
             id: Arc::from(id),
             thumb,
         })
+    }
+
+    /// The profile picture with file id `id`; `None` as for
+    /// [`ImageSource::attachment`].
+    pub fn avatar(id: &str, size: AvatarSize) -> Option<Self> {
+        valid_file_id(id).then(|| Self::Avatar {
+            id: Arc::from(id),
+            size,
+        })
+    }
+
+    /// How it goes into its box.
+    fn shape(&self) -> Shape {
+        match self {
+            Self::Avatar { .. } => Shape::Cover,
+            _ => Shape::Whole,
+        }
     }
 
     /// A sticker's image; `None` unless `id` is positive.
@@ -115,6 +158,17 @@ impl ImageSource {
                     owncord_crypto::sha256_hex(id.as_bytes())
                 ))
             }
+            Self::Avatar { id, size } => {
+                let kind = match size {
+                    AvatarSize::Small => "a128",
+                    AvatarSize::Large => "a256",
+                    AvatarSize::Original => "f",
+                };
+                Some(format!(
+                    "{kind}-{}",
+                    owncord_crypto::sha256_hex(id.as_bytes())
+                ))
+            }
             Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
             Self::Sticker(id) => Some(format!("s-{id}")),
             Self::Emoji(id) => Some(format!("e-{id}")),
@@ -127,12 +181,31 @@ impl ImageSource {
         match self {
             Self::Attachment { id, thumb: true } => Some(format!("/api/v1/files/{id}/thumb")),
             Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
+            Self::Avatar { id, size } => Some(match size {
+                AvatarSize::Small => format!("/api/v1/files/{id}/thumb?size=128"),
+                AvatarSize::Large => format!("/api/v1/files/{id}/thumb?size=256"),
+                AvatarSize::Original => format!("/api/v1/files/{id}"),
+            }),
             Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
             Self::Sticker(id) => Some(format!("/api/v1/stickers/{id}/image")),
             Self::Emoji(id) => Some(format!("/api/v1/emoji/{id}/image")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
+}
+
+fn valid_file_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The blob key of a still whose original moves: the mark the server sent
+/// with it is part of the name.
+fn moving_key(key: &str) -> String {
+    format!("m{key}")
 }
 
 /// The longest URL an external image source takes (the broker's own cap).
@@ -203,6 +276,13 @@ pub trait MediaFetch: Send + Sync + 'static {
         _url: Arc<str>,
     ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
         Box::pin(async { Err(Failure::Unavailable) })
+    }
+
+    /// Whether the user lets content from `url` on another site load for
+    /// `session`'s server; asked before [`MediaFetch::external`] by what
+    /// shows without a Load button.
+    fn external_allowed(&self, _session: SessionId, _url: &str) -> bool {
+        false
     }
 
     /// The preview of the page at `url` on another site, through the broker
@@ -513,13 +593,14 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             let play = move || {
                 let _slots = slots;
                 loop {
-                    let round = animate(&bytes, key.fit, |frame, shown| {
-                        !cancel.is_cancelled()
-                            && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                (inner.prepare)(frame)
-                            }))
-                            .is_ok_and(|p| tx.blocking_send((p, shown)).is_ok())
-                    });
+                    let round =
+                        animate_with(&bytes, key.fit, key.source.shape(), |frame, shown| {
+                            !cancel.is_cancelled()
+                                && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    (inner.prepare)(frame)
+                                }))
+                                .is_ok_and(|p| tx.blocking_send((p, shown)).is_ok())
+                        });
                     if tx.is_closed() || cancel.is_cancelled() || !matches!(round, Ok(2..)) {
                         return;
                     }
@@ -607,16 +688,17 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             all,
             blobs,
             from_disk,
+            moves,
         } = self.bytes(key, permits).await?;
         let decoder = Arc::clone(&self.decoders)
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let fit = key.fit;
+        let (fit, shape) = (key.fit, key.source.shape());
         // The decoder permit lives as long as the decode itself: a decode
         // that ran over its budget keeps its slot until it really ends.
         let job = tokio::task::spawn_blocking(move || {
-            let decoded = decode(&bytes, Some(fit));
+            let decoded = decode_with(&bytes, Some(fit), shape);
             drop(decoder);
             (decoded, bytes, all)
         });
@@ -641,13 +723,14 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
                 _ => {}
             }
         }
-        let decoded = decoded.map_err(|e| {
+        let mut decoded = decoded.map_err(|e| {
             if from_disk {
                 ImageFailure::Unavailable
             } else {
                 ImageFailure::Decode(e)
             }
         })?;
+        decoded.animated |= moves;
         let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
         let prepared =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
@@ -695,19 +778,29 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             .source
             .blob_key()
             .and_then(|k| Some((self.fetch.blobs(key.session)?, k)));
+        let still = matches!(
+            &key.source,
+            ImageSource::Avatar { size, .. } if *size != AvatarSize::Original
+        );
         let cached = match &blobs {
             Some((b, k)) => {
                 let (b, k) = (Arc::clone(b), k.clone());
-                tokio::task::spawn_blocking(move || b.get(&k))
-                    .await
-                    .ok()
-                    .flatten()
+                tokio::task::spawn_blocking(move || {
+                    b.get(&k).map(|bytes| (bytes, false)).or_else(|| {
+                        let bytes = still.then(|| b.get(&moving_key(&k))).flatten()?;
+                        Some((bytes, true))
+                    })
+                })
+                .await
+                .ok()
+                .flatten()
             }
             None => None,
         };
         let from_disk = cached.is_some();
+        let mut moves = cached.as_ref().is_some_and(|(_, m)| *m);
         let bytes = match (cached, &key.source) {
-            (Some(bytes), _) => Arc::new(bytes),
+            (Some((bytes, _)), _) => Arc::new(bytes),
             (None, ImageSource::External(url)) => self
                 .fetch
                 .external(key.session, Arc::clone(url))
@@ -721,29 +814,35 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             (None, source) => {
                 let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
                 let path = source.path().ok_or(ImageFailure::Unavailable)?;
-                Arc::new(
-                    self.fetch
-                        .fetch(key.session, path, cap)
-                        .await
-                        .map_err(|e| match (e, source) {
-                            (TransportError::Http { status: 404, .. }, ImageSource::Sticker(_)) => {
-                                ImageFailure::Missing
-                            }
-                            (TransportError::BodyTooLarge { .. }, _) => {
-                                ImageFailure::Decode(DecodeFailure::TooLarge)
-                            }
-                            _ => ImageFailure::Unavailable,
-                        })?
-                        .bytes,
-                )
+                let mut reply = self.fetch.fetch(key.session, path, cap).await;
+                // No small still of it: the file itself.
+                if let (true, ImageSource::Avatar { id, .. }, Err(TransportError::Http { .. })) =
+                    (still, source, &reply)
+                {
+                    let path = format!("/api/v1/files/{id}");
+                    reply = self.fetch.fetch(key.session, path, cap).await;
+                }
+                let reply = reply.map_err(|e| match (e, source) {
+                    (TransportError::Http { status: 404, .. }, ImageSource::Sticker(_)) => {
+                        ImageFailure::Missing
+                    }
+                    (TransportError::BodyTooLarge { .. }, _) => {
+                        ImageFailure::Decode(DecodeFailure::TooLarge)
+                    }
+                    _ => ImageFailure::Unavailable,
+                })?;
+                moves = reply.animated;
+                Arc::new(reply.bytes)
             }
         };
         drop(mine);
+        let blobs = blobs.map(|(b, k)| (b, if moves { moving_key(&k) } else { k }));
         Ok(Loaded {
             bytes,
             all,
             blobs,
             from_disk,
+            moves,
         })
     }
 
@@ -792,6 +891,8 @@ struct Loaded {
     /// Where the disk cache keeps them.
     blobs: Option<(Arc<BlobCache>, String)>,
     from_disk: bool,
+    /// The server says the original of this still moves.
+    moves: bool,
 }
 
 /// Frames decoded before they are taken.

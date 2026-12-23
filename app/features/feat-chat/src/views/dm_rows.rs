@@ -8,10 +8,11 @@ use gpui::{
 };
 use owncord_client::types::SessionId;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::play_on_hover;
 use owncord_ui::{Key, Text, Theme};
 
 use super::direct::DirectDock;
-use super::dm_bar::{count_pill, dm_face, sub_line, title_color};
+use super::dm_bar::{DmPictures, count_pill, dm_face, sub_line, title_color};
 use super::dm_data::{ChatLine, chat_line};
 
 const ROW_H: f32 = 50.;
@@ -130,8 +131,8 @@ impl DirectDock {
         let badge = (line.count > 0).then(|| {
             count_pill(line.count, line.pill(), cx).group_hover(hovered.clone(), |s| s.opacity(0.))
         });
-        let row = div()
-            .id(("direct-row", ix))
+        let pictures = DmPictures::of(line, ["dm-row", "dm-row-2"]);
+        let row = play_on_hover(div().id(("direct-row", ix)), pictures.all())
             .group(hovered.clone())
             .debug_selector(move || format!("direct-row-{ix}"))
             .relative()
@@ -160,7 +161,7 @@ impl DirectDock {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.pick_chat(id, Self::narrow(window), cx);
             }))
-            .child(dm_face(line, px(36.), c.bg_secondary))
+            .child(dm_face(line, pictures, px(36.), c.bg_secondary))
             .child(
                 div()
                     .flex_1()

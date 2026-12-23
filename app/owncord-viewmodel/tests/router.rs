@@ -67,6 +67,7 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         author: UserId::new(7).unwrap(),
         author_name: Arc::from("me"),
         byline: Byline::Member,
+        author_avatar: None,
         kind: None,
         content: Arc::from("hello"),
         rich: owncord_client::types::rich_of("hello"),

@@ -2198,6 +2198,7 @@ impl DomainState {
             author: me.id,
             author_name: me.name,
             byline: Byline::Member,
+            author_avatar: None,
             kind: None,
             content,
             rich,

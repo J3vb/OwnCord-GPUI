@@ -104,6 +104,7 @@ impl ClipFetch for Fetch {
             Poll::Ready(Ok(MediaReply {
                 bytes: wav(8_000),
                 content_type: Some("audio/wav".into()),
+                animated: false,
             }))
         }))
     }

@@ -19,11 +19,14 @@ use gpui::{
     StyledText, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
-use owncord_ui::components::Avatar;
+use owncord_services::Spot;
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{RowLook, under_dividers};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::call_minutes;
+
+use super::rich::NameIndex;
 
 /// The height of a call's row, live or ended: with its button or without, so
 /// the chat does not move when the call ends.
@@ -52,7 +55,7 @@ pub(crate) enum Look {
     /// All red: a missed call.
     Missed,
     /// The joiner's avatar instead of an icon, and normal text.
-    Welcome(SharedString),
+    Welcome(UserId, SharedString),
 }
 
 /// The button a kind row may show, where the viewer can use it.
@@ -218,7 +221,7 @@ pub(crate) fn welcome_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> 
         text: Text::new(greeting).arg("name", name.clone()).resolve(),
         message_link: None,
         pins_link: None,
-        look: Look::Welcome(name.into()),
+        look: Look::Welcome(row.author, name.into()),
         offer: (who.me != Some(row.author)).then_some(Offer::Wave),
     })
 }
@@ -383,7 +386,7 @@ pub(crate) fn offer_button(
 /// list's look, then the icon, the sentence, its `button` and the time
 /// (the same in every look).
 pub(crate) fn kind_row(
-    ix: usize,
+    (ix, names): (usize, &NameIndex),
     line: KindLine,
     time: SharedString,
     (day, new_line, look): (Option<SharedString>, bool, RowLook),
@@ -397,10 +400,12 @@ pub(crate) fn kind_row(
         Look::Quiet => (c.text_muted, c.text_muted),
         Look::Green => (c.green, c.text_muted),
         Look::Missed => (c.text_danger, c.text_danger),
-        Look::Welcome(_) => (c.text_normal, c.text_normal),
+        Look::Welcome(..) => (c.text_normal, c.text_normal),
     };
     let lead = match &line.look {
-        Look::Welcome(name) => Avatar::new(name.clone(), px(24.)).into_any_element(),
+        Look::Welcome(user, name) => Avatar::new(name.clone(), px(24.))
+            .picture(names.picture(*user, Spot("welcome", ix as i64)))
+            .into_any_element(),
         _ => icon(line.icon)
             .size(px(16.))
             .text_color(lead)

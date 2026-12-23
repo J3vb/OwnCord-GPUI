@@ -14,7 +14,9 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
-use owncord_ui::components::{Avatar, emoji_or_text};
+use owncord_services::Spot;
+use owncord_ui::Avatar;
+use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, parse_hex};
 use owncord_viewmodel::EmojiCatalog;
@@ -386,10 +388,11 @@ pub(super) fn autocomplete_list(
                     id, token, label, ..
                 }) => {
                     let member = members.members().iter().find(|m| m.user == *id);
+                    let avatar = Avatar::new(label.to_string(), px(24.))
+                        .picture(names.picture(*id, Spot("mention", id.get())));
                     let avatar = match member {
-                        Some(m) => Avatar::new(label.to_string(), px(24.))
-                            .status(m.status(), c.bg_tertiary),
-                        None => Avatar::new(label.to_string(), px(24.)),
+                        Some(m) => avatar.status(m.status(), c.bg_tertiary),
+                        None => avatar,
                     };
                     (
                         avatar.into_any_element(),

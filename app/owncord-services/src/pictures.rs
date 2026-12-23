@@ -70,6 +70,8 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
         })
         .detach();
     }
+    cx.observe(&tick, |_, cx| crate::avatars::redraw_waiting(cx))
+        .detach();
     cx.set_global(Pictures {
         fetch,
         store,
@@ -234,7 +236,7 @@ impl Pictures {
         }
     }
 
-    fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
+    pub(crate) fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
             (Some(p), Some(k)) => match p.store.get(&k) {
                 ImageState::Ready(p) => ImageState::Ready(p.image),
@@ -275,6 +277,20 @@ impl Pictures {
         };
         let p = cx.try_global::<Self>()?;
         (p.store.peek(&key)?.animated).then_some(key)
+    }
+
+    /// Whether the picture of `key` is there and moves.
+    pub(crate) fn moves(key: &ImageKey, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|p| p.store.peek(key))
+            .is_some_and(|p| p.animated)
+    }
+
+    /// Whether the user lets `url` on another site load for `session`'s
+    /// server.
+    pub(crate) fn external_allowed(session: SessionId, url: &str, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|p| p.fetch.external_allowed(session, url))
     }
 
     /// Plays the animation of `key`.

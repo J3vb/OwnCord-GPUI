@@ -31,6 +31,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         author: UserId::new(1).unwrap(),
         author_name: Arc::from("a"),
         byline: Byline::Member,
+        author_avatar: None,
         kind: None,
         content: Arc::from(text),
         rich: crate::rows::rich_of(text),

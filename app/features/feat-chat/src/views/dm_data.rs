@@ -2,6 +2,8 @@
 //! dock lays them out: the sizes, how many tabs fit, a conversation's
 //! line (title, last line, "typing…", counts, age).
 
+use std::sync::Arc;
+
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, SessionId, UserStatus};
 use owncord_ui::{Key, Text, one_line};
@@ -119,8 +121,11 @@ pub(super) struct ChatLine {
     /// The name the avatar takes its letter and colour from.
     pub(crate) avatar_name: SharedString,
     pub(crate) status: UserStatus,
-    /// The first two names of a group, for its picture.
-    pub(crate) faces: Option<[SharedString; 2]>,
+    /// The first two people of a group without an icon, for its picture.
+    pub(crate) faces: Option<[(SharedString, Arc<str>); 2]>,
+    /// The other person's picture, or the group's icon; empty for none.
+    pub(crate) avatar: Arc<str>,
+    pub(crate) session: SessionId,
     /// How many people a group has, the viewer included; `None` for a 1:1.
     pub(crate) members: Option<usize>,
     /// What a 1:1's other person plays or listens to.
@@ -252,12 +257,21 @@ pub(super) fn chat_line(
         };
         one_line(&entry.row.preview, &resolve)
     };
+    let icon = Some(&entry.row.icon).filter(|i| group && !i.is_empty());
+    let avatar = match (icon, member) {
+        (Some(icon), _) => Arc::clone(icon),
+        (None, _) if group => Arc::default(),
+        (None, Some(member)) => member.row.avatar.clone().unwrap_or_default(),
+        (None, None) => first.map(|p| Arc::clone(&p.avatar)).unwrap_or_default(),
+    };
+    let face = |p: &owncord_client::types::DmPeer| (peer_name(p), Arc::clone(&p.avatar));
     ChatLine {
         id: entry.id(),
+        session,
         title: SharedString::from(entry.title.to_string()),
-        faces: group
+        faces: (group && icon.is_none())
             .then(|| match &*entry.row.peers {
-                [a, b, ..] => Some([peer_name(a), peer_name(b)]),
+                [a, b, ..] => Some([face(a), face(b)]),
                 _ => None,
             })
             .flatten(),
@@ -266,6 +280,7 @@ pub(super) fn chat_line(
         active: nav.open_dm() == Some(entry.id()) || nav.main_channel() == Some(entry.id()),
         tab: nav.dm_tabs().contains(&entry.id()),
         avatar_name,
+        avatar,
         status,
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),

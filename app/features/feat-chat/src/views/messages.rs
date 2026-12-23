@@ -17,8 +17,10 @@ use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
     SessionId, UserId,
 };
+use owncord_services::Spot;
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
+use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
     JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     is_jumbo, link_to_open, time_text,
@@ -184,6 +186,7 @@ fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
 fn live_quote(
     author: &str,
     byline: &Byline,
+    picture: Option<AvatarPicture>,
     text: &str,
     names: &NameIndex,
     quotes: &Quotes,
@@ -196,6 +199,7 @@ fn live_quote(
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
         byline: byline.clone(),
+        picture,
         text: (!line.is_empty()).then(|| UserText::new(line.to_string())),
     }
 }
@@ -211,21 +215,34 @@ fn reply_quote(
     quotes: &Quotes,
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
+    let spot = Spot("reply", row.server_id().map_or(0, |id| id.get()));
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
             author,
             author_name,
             byline,
+            avatar,
             text,
             ..
-        }) => match author.and_then(|id| names.member_name(id)) {
-            Some(name) => live_quote(&name, byline, text, names, quotes),
-            None => live_quote(author_name, byline, text, names, quotes),
-        },
+        }) => {
+            let picture = names.byline_picture(*author, byline, avatar.as_deref(), spot);
+            match author.and_then(|id| names.member_name(id)) {
+                Some(name) => live_quote(&name, byline, picture, text, names, quotes),
+                None => live_quote(author_name, byline, picture, text, names, quotes),
+            }
+        }
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
             let p = &p.row;
-            live_quote(&p.author_name, &p.byline, &p.content, names, quotes)
+            let picture = names.author_picture(p, spot);
+            live_quote(
+                &p.author_name,
+                &p.byline,
+                picture,
+                &p.content,
+                names,
+                quotes,
+            )
         }),
     })
 }
@@ -485,7 +502,7 @@ fn row(
             }) as super::kind_row::Open
         });
         let el = super::kind_row::kind_row(
-            ix,
+            (ix, &ctx.names.borrow()),
             line,
             time,
             (day, new_line, look),
@@ -708,11 +725,19 @@ fn row(
                 )),
         );
     let (author, username) = author_names(&r.row, &ctx.names.borrow());
+    let picture = starts_group
+        .then(|| {
+            let spot = match r.row.server_id() {
+                Some(id) => Spot("message", id.get()),
+                None => Spot("echo", i64::try_from(ix).unwrap_or(0)),
+            };
+            ctx.names.borrow().author_picture(&r.row, spot)
+        })
+        .flatten();
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let el = div()
-        .id(row_element(key))
+    let el = play_on_hover(div().id(row_element(key)), &picture)
         .debug_selector(move || format!("message-row-{ix}"))
         .when_some(
             r.row.server_id().filter(|_| gates.can.mark_unread),
@@ -757,6 +782,7 @@ fn row(
         .child(
             MessageRowView::new(UserText::new(author), body, time, starts_group)
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+                .picture(picture)
                 .look(look)
                 .day(day)
                 .new_line(new_line)
@@ -1421,6 +1447,7 @@ mod tests {
                     author,
                     author_name: Arc::from("ada"),
                     byline: owncord_client::types::Byline::Member,
+                    avatar: None,
                     text: Arc::from(text),
                     has_attachments: false,
                 }),
