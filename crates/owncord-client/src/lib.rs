@@ -12,8 +12,10 @@
 //! notes: `docs/architecture-notes/session.md`.
 
 pub mod account;
+pub mod admin_panel;
 pub mod alert_queue;
 pub mod calls;
+mod channel_error;
 pub mod client;
 pub mod clips;
 pub mod connection_test;
@@ -29,6 +31,7 @@ pub mod images;
 pub mod import;
 pub mod layout;
 pub mod logs;
+pub mod member_actions;
 pub mod moderation;
 pub mod my_uploads;
 pub mod notify;
@@ -42,6 +45,7 @@ pub mod servers;
 pub mod settings;
 pub mod signin;
 pub mod sounds;
+pub mod standing;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;
@@ -54,8 +58,10 @@ mod voice_trust;
 pub mod warm;
 
 pub use account::{Account, AccountApi, AccountError, AccountHooks};
+pub use admin_panel::{AdminSection, admin_panel_url};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
+pub use channel_error::ChannelError;
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
     PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,

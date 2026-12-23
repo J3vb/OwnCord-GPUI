@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use owncord_proto::payloads::UploadReply;
-use owncord_transport::{Transport, UploadBody, UploadError};
+use owncord_transport::{PicturePlace, Transport, UploadBody, UploadError};
 use secrecy::SecretString;
 
 use crate::connection::BoxFuture;
@@ -25,6 +25,14 @@ pub trait UploadSource: Send + Sync + 'static {
 
     /// Deletes an upload no message holds.
     fn withdraw(&self, id: String) -> BoxFuture<'static, Result<(), ApiError>>;
+
+    /// Uploads `body` as the picture at `place`, or removes the one there
+    /// with `None`.
+    fn set_picture(
+        &self,
+        place: PicturePlace,
+        body: Option<UploadBody>,
+    ) -> BoxFuture<'static, Result<(), UploadError>>;
 }
 
 /// A session without the upload routes: every upload fails.
@@ -43,6 +51,14 @@ impl UploadSource for NoUploads {
 
     fn withdraw(&self, _id: String) -> BoxFuture<'static, Result<(), ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn set_picture(
+        &self,
+        _place: PicturePlace,
+        _body: Option<UploadBody>,
+    ) -> BoxFuture<'static, Result<(), UploadError>> {
+        Box::pin(async { Err(UploadError::Network) })
     }
 }
 
@@ -81,5 +97,19 @@ impl UploadSource for RestUploads {
     fn withdraw(&self, id: String) -> BoxFuture<'static, Result<(), ApiError>> {
         let this = self.clone();
         Box::pin(async move { Ok(this.transport.withdraw_upload(&id, &this.token).await?) })
+    }
+
+    fn set_picture(
+        &self,
+        place: PicturePlace,
+        body: Option<UploadBody>,
+    ) -> BoxFuture<'static, Result<(), UploadError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            match body {
+                Some(body) => this.transport.set_picture(place, body, &this.token).await,
+                None => this.transport.remove_picture(place, &this.token).await,
+            }
+        })
     }
 }

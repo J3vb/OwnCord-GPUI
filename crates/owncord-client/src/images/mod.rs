@@ -3,10 +3,12 @@
 //! section 8 "Images", D-210), and the previews of pages on other sites
 //! (D-211).
 
+pub mod crop;
 pub mod decode;
 pub mod previews;
 pub mod store;
 
+pub use crop::{ChosenPicture, CutPicture, Part, PictureProblem, PictureRules};
 pub use decode::{
     DecodeFailure, DecodedImage, Fit, ImageFormat, animate, bmp_to_png, decode, encode_png,
     fit_size, sniff,

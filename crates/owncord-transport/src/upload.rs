@@ -260,6 +260,28 @@ fn is_upload_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// A picture somebody, or a group, is drawn with: each has a route that
+/// takes one and removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PicturePlace {
+    /// The signed-in user's profile picture.
+    Avatar,
+    /// The strip on the signed-in user's profile card.
+    Banner,
+    /// The icon of the group DM with this channel id.
+    GroupIcon(i64),
+}
+
+impl PicturePlace {
+    fn path(self) -> String {
+        match self {
+            Self::Avatar => "/api/v1/users/me/avatar".into(),
+            Self::Banner => "/api/v1/users/me/banner".into(),
+            Self::GroupIcon(channel) => format!("/api/v1/dms/{channel}/icon"),
+        }
+    }
+}
+
 impl Transport {
     /// Uploads `body` as `name` (its base name only). `sent` counts the
     /// body's bytes as they are handed to the connection. Dropping the
@@ -277,7 +299,66 @@ impl Transport {
         bearer: &SecretString,
         sent: Arc<AtomicU64>,
     ) -> Result<UploadReply, UploadError> {
-        let url = self.addr().resolve("/api/v1/uploads")?;
+        let (status, reply) = self
+            .post_file("/api/v1/uploads", name, body, bearer, sent)
+            .await?;
+        std::str::from_utf8(&reply)
+            .ok()
+            .and_then(|t| decode_json::<UploadReply>("upload reply", t).ok())
+            .filter(|r| is_upload_id(&r.id))
+            .ok_or(UploadError::Refused(status))
+    }
+
+    /// Uploads `body` as the picture at `place`. The server tells everyone,
+    /// this client included, with an event, so its reply is not read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::upload`]; [`UploadError::Refused`] with 404 or 405
+    /// from a server that stores no files.
+    pub async fn set_picture(
+        &self,
+        place: PicturePlace,
+        body: UploadBody,
+        bearer: &SecretString,
+    ) -> Result<(), UploadError> {
+        self.post_file(&place.path(), "picture", body, bearer, Arc::default())
+            .await
+            .map(drop)
+    }
+
+    /// Removes the picture at `place`; one that is not there is no error.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::set_picture`].
+    pub async fn remove_picture(
+        &self,
+        place: PicturePlace,
+        bearer: &SecretString,
+    ) -> Result<(), UploadError> {
+        let path = place.path();
+        let gone = self.delete(&path, Some(bearer), Some(MAX_ERROR_BODY_BYTES));
+        match gone.await {
+            Ok(_) => Ok(()),
+            Err(TransportError::Http { status, .. }) => {
+                Err(UploadError::from_refusal(status, None, &[]))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Posts `body` as the one `file` part of `path`, and returns the status
+    /// and body of a reply that says yes.
+    async fn post_file(
+        &self,
+        path: &str,
+        name: &str,
+        body: UploadBody,
+        bearer: &SecretString,
+        sent: Arc<AtomicU64>,
+    ) -> Result<(u16, Vec<u8>), UploadError> {
+        let url = self.addr().resolve(path)?;
         let size = body.size();
         let (moved_tx, moved) = watch::channel(Moved {
             at: Instant::now(),
@@ -333,11 +414,7 @@ impl Transport {
                 let body = body.unwrap_or_default();
                 return Err(UploadError::from_refusal(status, retry_after, &body));
             }
-            std::str::from_utf8(&body?)
-                .ok()
-                .and_then(|t| decode_json::<UploadReply>("upload reply", t).ok())
-                .filter(|r| is_upload_id(&r.id))
-                .ok_or(UploadError::Refused(status))
+            Ok((status, body?))
         };
         // Cancel safety: the loser is dropped for good; dropping `exchange`
         // ends the request.

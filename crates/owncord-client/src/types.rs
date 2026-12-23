@@ -18,7 +18,7 @@ pub use owncord_core::{
     AlertSink, AnsweredCall, AttemptId, Byline, CallEvent, CallsView, ChannelRow, ConnectionState,
     Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert, MemberRow,
-    MemberTimeout, Mentions, MessageKey, MessageRow, OutgoingCall, PresenceRow, QueueChanges,
+    MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall, PresenceRow,
     Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev,
     RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
     SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey,
@@ -30,18 +30,20 @@ pub use owncord_core::{
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, LinkPreview,
-    LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
-    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReactionUser, RegistrationMode,
-    SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, ThreadPage,
-    Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow,
-    WebhookAuthor, message_too_long,
+    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
+    LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS,
+    MAX_VOICE_STATUS_CHARS, MessageKind, MessageSticker, NotificationLevel, ReactionAction,
+    ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
+    ThreadInfo, ThreadPage, Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning,
+    VoiceStateRow, WebhookAuthor, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
+pub use owncord_transport::{
+    AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, UploadError,
+};
 pub use owncord_voice_api::{
     CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
     DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,

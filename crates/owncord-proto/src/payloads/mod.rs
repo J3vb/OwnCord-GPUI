@@ -21,6 +21,7 @@ mod members;
 mod moderation;
 mod moderation_queue;
 mod my_uploads;
+mod own_moderation;
 mod polls;
 mod presence;
 mod read_state;
@@ -82,6 +83,7 @@ pub use moderation_queue::{
     ReportTarget,
 };
 pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
+pub use own_moderation::{MyAppeal, MyReport, OwnAction, OwnAppealRef};
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,

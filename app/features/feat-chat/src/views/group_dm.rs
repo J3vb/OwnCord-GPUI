@@ -16,8 +16,8 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::DmError;
-use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
-use owncord_services::{Spot, avatar_picture};
+use owncord_client::types::{ChannelId, PicturePlace, SessionId, UserId, UserStatus};
+use owncord_services::{Spot, avatar_picture, change_picture, remove_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
@@ -576,7 +576,7 @@ impl ServerShell {
 }
 
 /// The menu of a DM's tab and its row in the Direct panel's Chats list: for
-/// a group Rename Group and Leave Group, for a 1:1 DM Close DM. The current
+/// a group Rename Group, its icon and Leave Group, for a 1:1 DM Close DM. The current
 /// client's other entries come with their features.
 pub(crate) fn dm_menu_items(
     models: &Entity<ViewModels>,
@@ -595,15 +595,20 @@ pub(crate) fn dm_menu_items(
     let shared = source.map(|s| s.dm(channel, cx)).unwrap_or_default();
     let rest = if entry.row.is_group {
         let (rename, leave) = (shell.clone(), shell.clone());
-        vec![
-            MenuItem::new(Text::new(Key::DmRenameGroup), move |window, cx| {
+        let mut items = vec![MenuItem::new(
+            Text::new(Key::DmRenameGroup),
+            move |window, cx| {
                 drop(rename.update(cx, |s, cx| s.open_rename(channel, window, cx)));
-            }),
+            },
+        )];
+        items.extend(icon_items(shell, session, &entry.row));
+        items.push(
             MenuItem::new(Text::new(Key::DmLeaveGroup), move |window, cx| {
                 drop(leave.update(cx, |s, cx| s.ask_leave(channel, window, cx)));
             })
             .danger(),
-        ]
+        );
+        items
     } else {
         let close = shell.clone();
         vec![
@@ -614,6 +619,33 @@ pub(crate) fn dm_menu_items(
         ]
     };
     shared.into_iter().chain(rest).collect()
+}
+
+/// Change Group Icon and, with one, Remove Group Icon: any member may, on a server that
+/// names a group's owner (an older one has no icons).
+fn icon_items(
+    shell: &WeakEntity<ServerShell>,
+    session: SessionId,
+    row: &owncord_client::types::DmRow,
+) -> Vec<MenuItem> {
+    if row.owner.is_none() {
+        return Vec::new();
+    }
+    let (place, shell) = (PicturePlace::GroupIcon(row.id.get()), shell.clone());
+    let mut items = vec![MenuItem::new(
+        Text::new(Key::DmChangeIcon),
+        move |window, cx| {
+            drop(shell.update(cx, |s, cx| {
+                change_picture(&s.overlay, session, place, window, cx);
+            }));
+        },
+    )];
+    if !row.icon.is_empty() {
+        items.push(MenuItem::new(Text::new(Key::DmRemoveIcon), move |_, cx| {
+            remove_picture(session, place, cx)
+        }));
+    }
+    items
 }
 
 impl super::direct::DirectDock {

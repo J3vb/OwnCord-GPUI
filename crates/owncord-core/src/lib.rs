@@ -16,6 +16,7 @@ pub mod alerts;
 pub mod asset_api;
 pub mod blocks;
 pub mod calls;
+pub mod channels_api;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -51,6 +52,7 @@ pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use blocks::{BlockRead, BlockState};
 pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
+pub use channels_api::{ChannelsSource, NoChannels, RestChannels};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -62,7 +64,7 @@ pub use dm_requests::{
 };
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
-pub use moderation::QueueChanges;
+pub use moderation::ModerationChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{

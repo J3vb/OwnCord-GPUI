@@ -1,0 +1,44 @@
+# Fuzz targets for what the client reads from outside (cargo-fuzz, nightly
+# toolchain):
+#   ./seed.sh && cargo +nightly fuzz run frames -- -dict=frames.dict
+# The markup parser's target is in crates/owncord-text/fuzz.
+[package]
+name = "owncord-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+owncord-client = { path = "../crates/owncord-client" }
+owncord-proto = { path = "../crates/owncord-proto" }
+owncord-text = { path = "../crates/owncord-text" }
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "images"
+path = "fuzz_targets/images.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deep_link"
+path = "fuzz_targets/deep_link.rs"
+test = false
+doc = false
+bench = false
+
+# Not a member of the app workspace: built only with cargo-fuzz.
+[workspace]
+members = ["."]

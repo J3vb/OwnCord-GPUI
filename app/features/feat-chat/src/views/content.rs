@@ -66,8 +66,12 @@ impl ServerShell {
     }
 
     /// What stands in place of the chat now. Content nobody draws is none:
-    /// its channel opens as a chat.
+    /// its channel opens as a chat. The question before an age-restricted
+    /// channel comes first.
     pub fn content(&self, cx: &App) -> Option<MainContent> {
+        if self.asks_age() {
+            return None;
+        }
         let content = self.models.read(cx).main_content(cx)?;
         (self.contents.parts.0.contains_key(&content)).then_some(content)
     }

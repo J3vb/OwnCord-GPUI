@@ -28,7 +28,9 @@ impl Task {
     fn changed_warm(&mut self) -> Option<WarmStart> {
         self.warm_sink.as_ref()?;
         self.warm_next?;
-        let mut now = self.domain.warm_start(self.last_main);
+        // The next start opens on no question.
+        let last = self.last_main.filter(|c| !self.domain.age_gated(*c));
+        let mut now = self.domain.warm_start(last);
         now.idle_chosen = self.presence.idle_chosen();
         let failed = self.warm_failed.swap(false, Ordering::AcqRel);
         if !failed && self.warm_saved.as_ref() == Some(&now) {

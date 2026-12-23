@@ -534,7 +534,7 @@ pub struct DeltaView {
     /// Where that list stands.
     pub dm_inbox: crate::dm_requests::InboxState,
     /// How often the moderation queues changed.
-    pub moderation: crate::moderation::QueueChanges,
+    pub moderation: crate::moderation::ModerationChanges,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -718,7 +718,7 @@ impl DeltaView {
             DeltaKind::DmInboxChanged { state } => {
                 self.dm_inbox = *state;
             }
-            DeltaKind::ModerationQueuesChanged { changes } => {
+            DeltaKind::ModerationChanged { changes } => {
                 self.moderation = *changes;
             }
             DeltaKind::PoliciesChanged { policies } => {

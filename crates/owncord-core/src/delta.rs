@@ -288,9 +288,9 @@ pub enum DeltaKind {
     },
     /// A report or appeal changed, or a change may have been missed: an open
     /// Moderation Center reads again. Last write wins.
-    ModerationQueuesChanged {
+    ModerationChanged {
         /// The counters.
-        changes: crate::moderation::QueueChanges,
+        changes: crate::moderation::ModerationChanges,
     },
     /// The viewer's sidebar pins, oldest first. Last write wins.
     SidebarPinsChanged {
@@ -386,7 +386,7 @@ impl DeltaKind {
                 | Self::DmRequestsChanged { .. }
                 | Self::BlocksChanged { .. }
                 | Self::DmInboxChanged { .. }
-                | Self::ModerationQueuesChanged { .. }
+                | Self::ModerationChanged { .. }
         )
     }
 

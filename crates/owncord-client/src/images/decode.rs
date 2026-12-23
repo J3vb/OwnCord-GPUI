@@ -142,6 +142,14 @@ impl DecodedImage {
         self.pixels.as_raw().len()
     }
 
+    /// The pixels as RGBA, for the encoders.
+    pub(super) fn into_rgba(mut self) -> RgbaImage {
+        for px in self.pixels.pixels_mut() {
+            px.0.swap(0, 2);
+        }
+        self.pixels
+    }
+
     /// The frame GPUI's `RenderImage` takes (BGRA, as it expects).
     pub fn into_frame(self) -> image::Frame {
         image::Frame::new(self.pixels)

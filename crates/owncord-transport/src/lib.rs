@@ -41,5 +41,5 @@ pub use tls::{
     PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };
 pub use updates::{UpdateDownload, UpdateFetchError, UpdateFetcher};
-pub use upload::{UploadBody, UploadError, upload_name};
+pub use upload::{PicturePlace, UploadBody, UploadError, upload_name};
 pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use owncord_client::types::{
-    ActionOutcome, MessageAction, MessageSticker, ReplyTo, SearchRequest, ThreadAction, ThreadQuery,
+    ActionOutcome, MessageAction, MessageSticker, PicturePlace, ReplyTo, SearchRequest,
+    ThreadAction, ThreadQuery,
 };
 use owncord_client::uploads::{UploadData, UploadFile, UploadState};
 use owncord_client::{DmPrivacy, ProfileChanges};
@@ -19,13 +20,13 @@ use tokio::sync::oneshot;
 
 use crate::harness::{Device, Seeded, Server, password_sign_in, post, until};
 
-struct World {
-    server: Server,
-    seeded: Seeded,
+pub(super) struct World {
+    pub(super) server: Server,
+    pub(super) seeded: Seeded,
 }
 
 impl World {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         Self::on(Server::start().await).await
     }
 
@@ -34,7 +35,7 @@ impl World {
         Self { server, seeded }
     }
 
-    async fn device(&self, name: &'static str) -> (Device, UserId) {
+    pub(super) async fn device(&self, name: &'static str) -> (Device, UserId) {
         let t = self.server.transport(self.server.port).await;
         let token = password_sign_in(&t, name).await;
         let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
@@ -73,7 +74,7 @@ async fn understood(rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client:
     );
 }
 
-async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
+pub(super) async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
     until(&format!("{}: {what}", device.name), || {
         device.pump();
         f(device)
@@ -190,6 +191,11 @@ async fn direct_messages_and_groups() {
     }
 }
 
+/// A picture of 8 by 8 pixels in one colour.
+const PNG: &[u8; 74] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x08\0\0\0\x08\x08\x02\0\0\0\
+    \x4b\x6d\x29\xdc\0\0\0\x11IDAT\x78\xda\x63\x30\x4e\x9b\x89\x15\x31\x0c\x2d\x09\0\
+    \xca\xfb\x4c\x81\x7d\x0d\xb8\xb5\0\0\0\0IEND\xae\x42\x60\x82";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
 async fn profile_privacy_and_presence() {
@@ -238,6 +244,25 @@ async fn profile_privacy_and_presence() {
             .members
             .get(&alice_id)
             .is_some_and(|m| m.display_name.as_deref() == Some("Alice A"))
+    })
+    .await;
+
+    let png: Arc<[u8]> = Arc::from(*PNG);
+    let up = h.uploads();
+    for place in [PicturePlace::Avatar, PicturePlace::Banner] {
+        up.set_picture(sid, place, Some(Arc::clone(&png)))
+            .await
+            .unwrap();
+    }
+    seen(&mut bob, "the pictures", |d| {
+        (d.view.members.get(&alice_id)).is_some_and(|m| m.avatar.is_some() && m.banner.is_some())
+    })
+    .await;
+    up.set_picture(sid, PicturePlace::Avatar, None)
+        .await
+        .unwrap();
+    seen(&mut bob, "the picture gone", |d| {
+        (d.view.members.get(&alice_id)).is_some_and(|m| m.avatar.is_none())
     })
     .await;
 
@@ -469,14 +494,11 @@ async fn files_up_and_down() {
     alice.shutdown().await;
 }
 
-/// A transparent picture of one pixel.
-const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-
 /// The admin's upload of a sticker, which this client has no screen for.
 async fn add_sticker(server: &Server, admin: &secrecy::SecretString, name: &str) {
     use secrecy::ExposeSecret as _;
 
-    let png = data_encoding::BASE64.decode(PNG.as_bytes()).unwrap();
+    let png = PNG.to_vec();
     let file = std::env::temp_dir().join(format!("owncord-sticker-{}.png", server.port));
     std::fs::write(&file, png).unwrap();
     let status = tokio::process::Command::new("curl")
@@ -687,12 +709,13 @@ fn every_action_has_a_scenario() {
     };
     let scenarios = concat!(
         include_str!("actions.rs"),
+        include_str!("channels.rs"),
         include_str!("../realserver.rs"),
         include_str!("../harness/mod.rs"),
     );
 
     let mut missing = BTreeSet::new();
-    for file in ["dms", "profile", "messages", "voice"] {
+    for file in ["channels", "dms", "profile", "messages", "voice"] {
         let source = read(&format!("owncord-client/src/client/{file}.rs"));
         for line in source.lines() {
             let Some(rest) = line

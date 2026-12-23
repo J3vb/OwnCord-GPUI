@@ -123,6 +123,7 @@ impl Harness {
             assets: server.assets(),
             profile_source: server.profile(),
             privacy_source: server.privacy(),
+            channels_source: server.channel_routes(),
             warm: None,
             unsent: None,
             clock: Arc::new(clock.clone()),

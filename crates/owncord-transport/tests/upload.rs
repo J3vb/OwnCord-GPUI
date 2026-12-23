@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use owncord_transport::{
-    AddrPolicy, PinStore, ServerAddr, Transport, TransportOptions, UploadBody, UploadError,
+    AddrPolicy, PicturePlace, PinStore, ServerAddr, Transport, TransportOptions, UploadBody,
+    UploadError,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -236,5 +237,48 @@ async fn a_withdrawal_names_the_upload() {
     assert!(
         seen.to_ascii_lowercase()
             .contains("authorization: bearer tok")
+    );
+}
+
+#[tokio::test]
+async fn a_picture_goes_to_its_place_and_is_removed_there() {
+    let places = [
+        (PicturePlace::Avatar, "/api/v1/users/me/avatar"),
+        (PicturePlace::Banner, "/api/v1/users/me/banner"),
+        (PicturePlace::GroupIcon(7), "/api/v1/dms/7/icon"),
+    ];
+    for (place, path) in places {
+        let (t, seen) = serve(Then::Answer("204 No Content", "")).await;
+        let body = UploadBody::bytes(Arc::from(vec![9; 5]));
+        t.set_picture(place, body, &tok()).await.unwrap();
+        drop(t);
+        let seen = seen.await.unwrap();
+        assert!(seen.starts_with(format!("POST {path} ").as_bytes()));
+        assert!(seen.windows(5).any(|w| w == [9; 5]));
+
+        let (t, seen) = serve(Then::Answer("204 No Content", "")).await;
+        t.remove_picture(place, &tok()).await.unwrap();
+        drop(t);
+        let seen = String::from_utf8(seen.await.unwrap()).unwrap();
+        assert!(seen.starts_with(&format!("DELETE {path} ")));
+        assert!(
+            seen.to_ascii_lowercase()
+                .contains("authorization: bearer tok")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_without_storage_refuses_a_picture_by_status() {
+    let (t, _seen) = serve(Then::Answer("405 Method Not Allowed", "")).await;
+    let body = UploadBody::bytes(Arc::from(vec![9; 5]));
+    assert_eq!(
+        t.set_picture(PicturePlace::Avatar, body, &tok()).await,
+        Err(UploadError::Refused(405))
+    );
+    let (t, _seen) = serve(Then::Answer("404 Not Found", "")).await;
+    assert_eq!(
+        t.remove_picture(PicturePlace::Banner, &tok()).await,
+        Err(UploadError::Refused(404))
     );
 }

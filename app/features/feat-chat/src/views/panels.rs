@@ -18,6 +18,7 @@ use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
 
+use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
 use super::voice_rooms;
@@ -81,7 +82,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 occupied: !tree.voice_participants(id).is_empty()
                     || (call.is_some() && call == session.map(|s| (s, id))),
             };
-            if folded && !shown.shows() {
+            let left_out = session.is_some_and(|s| m.left_out(s, id, shown.open, cx));
+            if left_out || (folded && !shown.shows()) {
                 continue;
             }
             let mut row = ChannelRowView::new(
@@ -92,6 +94,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            if ch.nsfw {
+                row = row.trailing(super::age_gate::mark(id, cx));
+            }
             let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {
@@ -182,6 +187,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     }
 
     let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
+    let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
     div()
         .debug_selector(|| "sidebar".into())
         .w(t.layout.sidebar_width)
@@ -196,11 +202,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .child(
             div()
                 .debug_selector(|| "server-menu".into())
-                .h(t.layout.header_height)
+                .min_h(t.layout.header_height)
                 .flex_none()
                 .border_b_1()
                 .border_color(c.border)
-                .children(header),
+                .children(header)
+                .children(buttons),
         )
         .child(
             div()
