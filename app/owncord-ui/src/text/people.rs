@@ -13,6 +13,10 @@ keys! {
     PersonNoVoice = "Not in a room";
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
+    /// Closes the profile beside a direct message.
+    PersonPanelClose = "Close Profile";
+    /// The top bar's button for it.
+    PersonPanelToggle = "Show User Profile";
     /// "ABOUT ME".
     PersonAbout = "ABOUT ME";
     /// The heading of the viewer's own note about someone.

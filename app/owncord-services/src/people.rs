@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Bounds, Global, Pixels, Window};
+use gpui::{AnyView, App, Bounds, Global, Pixels, Window};
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::{MenuItem, OnPerson};
 
@@ -17,10 +17,22 @@ pub struct Person {
     pub user: UserId,
 }
 
+/// Hides a [`profile_panel`].
+pub type HidePanel = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What draws profiles.
 pub trait People: 'static {
     /// Opens the profile of `person` beside `beside`, in window coordinates.
     fn open(&self, person: Person, beside: Bounds<Pixels>, window: &mut Window, cx: &mut App);
+
+    /// The profile of `person` as a panel; `hide` runs when the user closes it.
+    fn panel(
+        &self,
+        person: Person,
+        hide: HidePanel,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView>;
 
     /// The menu of `person`.
     fn menu(&self, person: Person, cx: &App) -> Vec<MenuItem>;
@@ -67,6 +79,19 @@ pub fn open_profile(person: Person, beside: Bounds<Pixels>, window: &mut Window,
     if let Some(people) = people {
         people.open(person, beside, window, cx);
     }
+}
+
+/// The profile of `person` as a panel beside their direct message, the same
+/// one until it is asked for another person. `None` when they are not on the
+/// server's list and before [`init_people`].
+pub fn profile_panel(
+    person: Person,
+    hide: HidePanel,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyView> {
+    let people = cx.try_global::<Registered>()?.people.clone()?;
+    people.panel(person, hide, window, cx)
 }
 
 /// A press that opens the profile of `person` beside what was pressed.
