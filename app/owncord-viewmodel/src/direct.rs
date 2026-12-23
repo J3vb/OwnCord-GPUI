@@ -61,6 +61,9 @@ pub fn title_of(row: &DmRow) -> Arc<str> {
             }
         })
         .collect();
+    if names.is_empty() && row.is_group {
+        return Arc::from("Empty group");
+    }
     Arc::from(names.join(", "))
 }
 

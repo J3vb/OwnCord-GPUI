@@ -646,6 +646,12 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.self_muted", flag("localMuted")),
         ("voice.self_deafened", flag("localDeafened")),
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
+        ("voice.auto_play_cameras", flag("autoPlayCameras")),
+        ("voice.mirror_camera", flag("mirrorSelfCamera")),
+        ("voice.call_people", flag("callShowNonVideo")),
+        ("voice.call_self_camera", flag("callShowSelfCamera")),
+        ("voice.call_strip", flag("callShowStrip")),
+        ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
@@ -1437,6 +1443,27 @@ mod tests {
             map_settings(&zoom),
             vec![("appearance.zoom", SettingValue::Int(125))]
         );
+    }
+
+    #[test]
+    fn the_camera_and_call_view_choices_come_along() {
+        let names = [
+            ("autoPlayCameras", "voice.auto_play_cameras"),
+            ("mirrorSelfCamera", "voice.mirror_camera"),
+            ("callShowNonVideo", "voice.call_people"),
+            ("callShowSelfCamera", "voice.call_self_camera"),
+            ("callShowStrip", "voice.call_strip"),
+            ("callChatOpen", "voice.call_chat"),
+        ];
+        let prefs: BTreeMap<String, String> = names
+            .iter()
+            .map(|(name, _)| (format!("{PREF}{name}"), "false".to_owned()))
+            .collect();
+        let found = map_settings(&prefs);
+        for (_, key) in names {
+            assert!(found.contains(&(key, SettingValue::Bool(false))), "{key}");
+        }
+        assert_eq!(found.len(), names.len());
     }
 
     /// The density comes along as the current client drew it, and the

@@ -2023,9 +2023,9 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
     );
 }
 
-/// Ctrl+K lists everything before the user types: channels by the sidebar's
-/// order with their category, the DMs, the other servers, each with its
-/// unread mark. A muted channel is marked for a mention only.
+/// Ctrl+K lists everything before the user types: what is unread first, then
+/// channels by the sidebar's order with their category and the DMs, then the
+/// other servers, each with its unread mark. A muted channel is marked for a mention only.
 #[gpui::test]
 fn ctrl_k_lists_every_place_with_its_marks(cx: &mut TestAppContext) {
     use feat_chat::views::search::{JumpItem, JumpTarget};
@@ -2061,18 +2061,18 @@ fn ctrl_k_lists_every_place_with_its_marks(cx: &mut TestAppContext) {
     assert_eq!(
         seen,
         [
-            ("general", "Text Channels", false, 0),
             ("games", "Text Channels", true, 0),
-            ("music", "Text Channels", false, 0),
             ("photos", "Text Channels", false, 2),
+            ("ann", "", true, 0),
+            ("general", "Text Channels", false, 0),
+            ("music", "Text Channels", false, 0),
             ("Lounge", "Voice Channels", false, 0),
             ("Game room", "Voice Channels", false, 0),
-            ("ann", "", true, 0),
             ("Other", "", false, 0),
         ]
     );
-    bounds(&mut vcx, "jump-unread-1");
-    assert!(vcx.debug_bounds("jump-unread-2").is_none());
+    bounds(&mut vcx, "jump-unread-0");
+    assert!(vcx.debug_bounds("jump-unread-3").is_none());
 
     // The DM opens in the main pane, a voice channel is joined.
     vcx.simulate_input("ANN");
@@ -4419,6 +4419,15 @@ fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].message, "Copied");
+
+    // Somebody named in the message comes out by name.
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    row.content = Arc::from("hey <@2>, **look** <@999>");
+    let (row, weak) = (Arc::new(row), shell.downgrade());
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &row, cx));
+    pick(&mut vcx, &menu, "Copy Text");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("hey @fox, **look** <@999>"));
 }
 
 /// A refused create keeps the dialog, the name and says why; an empty name
@@ -6498,7 +6507,8 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
         [
             "Mark Category as Read",
             "Expand Category",
-            "Collapse All Categories"
+            "Collapse All Categories",
+            "Expand All Categories"
         ]
     );
     choose(&mut vcx, &items, &["Mark Category as Read"]);
@@ -6519,6 +6529,8 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
     choose(&mut vcx, &items, &["Expand Category"]);
     assert_eq!(drawn(&mut vcx), [true, true, true, true, false]);
     assert_eq!(labels(&menu(&mut vcx))[1], "Collapse Category");
+    choose(&mut vcx, &items, &["Expand All Categories"]);
+    assert_eq!(drawn(&mut vcx), [true; 5]);
 }
 
 /// A message that was not sent says why under it, with Retry and Delete;
@@ -7131,6 +7143,26 @@ fn the_heavy_parts_are_drawn_again_only_on_a_change(cx: &mut TestAppContext) {
         changed.iter().zip(typed).all(|(now, was)| *now > was),
         "{typed:?} {changed:?}"
     );
+}
+
+/// Ctrl+K with nothing typed starts with where the user was before, so
+/// Enter goes back.
+#[gpui::test]
+fn ctrl_k_and_enter_go_back(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let jump = |query: &str, vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("ctrl-k");
+        vcx.simulate_input(query);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+    };
+    jump("music", &mut vcx);
+    jump("games", &mut vcx);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    jump("", &mut vcx);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(3)));
+    jump("", &mut vcx);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
 }
 
 /// Lets the app and the picture threads run for `ticks` of 50 ms.
