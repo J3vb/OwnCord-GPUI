@@ -42,6 +42,9 @@ struct Sent {
     poll_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
     /// How many message ids were asked for.
     message_ids: Cell<u8>,
+    /// What was forwarded, and the answers to come (then: it worked).
+    forwards: RefCell<Vec<owncord_client::types::ForwardAction>>,
+    forward_outcomes: RefCell<VecDeque<Option<owncord_client::types::ActionOutcome>>>,
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     paging: RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
@@ -229,6 +232,17 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.polls.borrow_mut().push(action);
         gpui::Task::ready(self.0.poll_outcome.get())
+    }
+    fn forward(
+        &self,
+        _: SessionId,
+        action: owncord_client::types::ForwardAction,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.forwards.borrow_mut().push(action);
+        let next = self.0.forward_outcomes.borrow_mut().pop_front();
+        let done = Some(owncord_client::types::ActionOutcome::Done);
+        gpui::Task::ready(next.unwrap_or(done))
     }
     fn new_message_id(
         &self,
@@ -1339,6 +1353,8 @@ mod emoji;
 mod external;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/forward.rs"]
+mod forward;
 #[path = "shell/gifs.rs"]
 mod gifs;
 #[path = "shell/input.rs"]

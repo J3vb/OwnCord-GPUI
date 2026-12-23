@@ -147,7 +147,8 @@ gpui_kit::assets::icon_assets!(
         Palette,
         Settings2,
         SquareCheck,
-        ChartBar
+        ChartBar,
+        Forward
     ]
 );
 
