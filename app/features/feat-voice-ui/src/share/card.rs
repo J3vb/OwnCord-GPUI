@@ -11,7 +11,7 @@ use gpui::{
 use owncord_client::types::{ScreenSource, SoundShareState, VideoKind, VideoSource};
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
-use owncord_ui::{Button, ButtonKind, Key, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
 use super::{ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, words};
@@ -208,6 +208,7 @@ impl Render for ShareCard {
         };
         let what = match shared.source {
             ScreenSource::Screen { .. } => Key::ShareCardScreen,
+            ScreenSource::Desktop { .. } => Key::ShareCardAny,
             _ => Key::ShareCardWindow,
         };
         let shares = self.shares.clone();
@@ -228,7 +229,10 @@ impl Render for ShareCard {
             "share-card-quality",
             qualities(choice, false),
             choice.quality,
-            move |quality, cx| set(ShareChoice { quality, ..choice }, cx),
+            {
+                let set = set.clone();
+                move |quality, cx| set(ShareChoice { quality, ..choice }, cx)
+            },
             cx,
         );
         body.debug_selector(|| "share-card".into())
@@ -265,14 +269,16 @@ impl Render for ShareCard {
                             .child(words(what)),
                     ),
             )
-            .child(
-                div()
-                    .debug_selector(|| "share-card-name".into())
-                    .truncate()
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(shared.name.clone()),
-            )
+            .when(!shared.name.is_empty(), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "share-card-name".into())
+                        .truncate()
+                        .text_size(t.text.sm)
+                        .text_color(c.text_muted)
+                        .child(shared.name.clone()),
+                )
+            })
             .child(self.view(cx))
             .child(
                 div()
@@ -289,6 +295,23 @@ impl Render for ShareCard {
                         d.child(pill(words(key), sound_on, cx))
                     }),
             )
+            .when(matches!(shared.source, ScreenSource::Desktop { .. }), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(t.text.sm)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(c.text_normal)
+                        .child(words(Key::ShareAllSound))
+                        .child(div().debug_selector(|| "share-card-sound".into()).child(
+                            Toggle::new("share-card-sound", choice.sound).on_change(
+                                move |sound, _, cx| set(ShareChoice { sound, ..choice }, cx),
+                            ),
+                        )),
+                )
+            })
             .child(heading(Key::ShareModeHeading, cx))
             .child(mode)
             .child(heading(Key::ShareQualityHeading, cx))

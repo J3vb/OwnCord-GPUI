@@ -62,6 +62,8 @@ keys! {
     ShareCardWindow = "You're sharing a window";
     /// The card's title.
     ShareCardScreen = "You're sharing a screen";
+    /// The card's title when only the desktop knows what the user picked.
+    ShareCardAny = "You're sharing";
     /// On the user's own picture.
     ShareWhatOthersSee = "What others see";
     /// On it until the first picture.
@@ -74,6 +76,8 @@ keys! {
     ShareSoundOn = "Sound on";
     /// It does not.
     ShareSoundOff = "Sound off";
+    /// Switch on the card, where only the sound of everything can go along.
+    ShareAllSound = "Share this computer's sound";
     /// Above the ways to share.
     ShareModeHeading = "MODE";
     /// Above the qualities.

@@ -124,9 +124,12 @@ after three in a minute no new one is started (section 6).
 **Linux**
 
 - Wayland: the ScreenCast portal (`ashpd`, in the workspace already), pictures
-  through GStreamer's `pipewiresrc`. The portal shows its own picker.
-- X11: GStreamer's `ximagesrc` with our picker.
-- Encoder: `vah264enc` or `nvh264enc` when installed. Sharing picture memory
+  through GStreamer's `pipewiresrc`, which needs the package
+  `gstreamer1.0-pipewire`. The desktop's own dialog takes the place of our
+  picker, and only the desktop knows what was picked. It asks again for every new
+  share, also when a lost call is joined again.
+- X11: our own reader with our picker (D-294).
+- Encoder (step 6, after its own hand test): `vah264enc` or `nvh264enc` when installed. Sharing picture memory
   between PipeWire and the encoder differs per driver, so a pipeline that does
   not start within two seconds is built again through normal memory, and after
   that in the general lane.
@@ -235,6 +238,9 @@ Each is one PR or a short stack.
    lanes. Before it is on by default: a run with packet loss, a change of size, and
    a first viewer after a pause, all against the web client.
 5. **Picker, share card and preview** on Windows. Drawn options first.
-6. **Linux**: general lane first, then the fast one behind its own hand test.
+6. **Linux**: general lane first, then the fast one behind its own hand test. The
+   general lane is built. Its tests run against a real X server and a real
+   PipeWire with a stand-in for the desktop's dialog; a real Wayland desktop is
+   tried by hand.
 7. **Share sound.**
 8. Later, only if wanted: smaller layers (option C), H.265, HDR.

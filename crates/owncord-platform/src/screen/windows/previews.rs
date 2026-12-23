@@ -109,7 +109,7 @@ pub(in crate::screen) fn previews_show() -> bool {
 /// Such a window gives no pictures.
 fn minimised(source: SourceId) -> bool {
     match source {
-        SourceId::Screen { .. } => false,
+        SourceId::Screen { .. } | SourceId::Portal { .. } => false,
         // SAFETY: a plain question; a dead window gives false.
         SourceId::Window { window, .. } => unsafe { IsIconic(HWND(pointer(window))) }.as_bool(),
     }

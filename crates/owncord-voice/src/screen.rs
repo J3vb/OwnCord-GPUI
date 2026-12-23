@@ -14,6 +14,7 @@ use livekit::webrtc::prelude::I420Buffer;
 use owncord_platform::screen as system;
 pub use owncord_platform::screen::{
     Event, Method, Output, Picture, Pixels, Request, ScreenProblem, Shape, Size, SourceId, Started,
+    name_app,
 };
 use owncord_voice_api::{
     PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareMode,
@@ -30,6 +31,11 @@ pub type Tell = Box<dyn FnMut(Event<'_>) + Send>;
 
 /// Where the pictures of screens come from.
 pub trait Screens: Send + Sync + 'static {
+    /// The source that opens the desktop's own dialog, where that one picks.
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        None
+    }
+
     /// The screens, then the windows from front to back, without this app's
     /// own. Waits for the system.
     ///
@@ -82,6 +88,10 @@ pub trait RunningScreen: Send + Sync {
 pub struct SystemScreens;
 
 impl Screens for SystemScreens {
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        system::desktop_picks().map(source_of)
+    }
+
     fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {
         Ok(system::sources()?.into_iter().map(shareable).collect())
     }
@@ -137,12 +147,17 @@ impl RunningScreen for system::Share {
     }
 }
 
+fn source_of(id: SourceId) -> ScreenSource {
+    match id {
+        SourceId::Screen { monitor } => ScreenSource::Screen { monitor },
+        SourceId::Window { window, process } => ScreenSource::Window { window, process },
+        SourceId::Portal { ask } => ScreenSource::Desktop { ask },
+    }
+}
+
 fn shareable(source: system::Source) -> ShareableScreen {
     ShareableScreen {
-        source: match source.id {
-            SourceId::Screen { monitor } => ScreenSource::Screen { monitor },
-            SourceId::Window { window, process } => ScreenSource::Window { window, process },
-        },
+        source: source_of(source.id),
         title: source.title.into(),
         number: source.number,
         size: PictureSize {
@@ -158,6 +173,7 @@ pub(crate) fn problem(problem: ScreenProblem) -> ScreenShareProblem {
     match problem {
         ScreenProblem::Unsupported => ScreenShareProblem::Unsupported,
         ScreenProblem::Gone => ScreenShareProblem::Gone,
+        ScreenProblem::Declined => ScreenShareProblem::Declined,
         _ => ScreenShareProblem::Failed,
     }
 }
@@ -217,6 +233,7 @@ fn source_id(source: ScreenSource) -> Option<SourceId> {
     match source {
         ScreenSource::Screen { monitor } => Some(SourceId::Screen { monitor }),
         ScreenSource::Window { window, process } => Some(SourceId::Window { window, process }),
+        ScreenSource::Desktop { ask } => Some(SourceId::Portal { ask }),
         _ => None,
     }
 }
@@ -365,6 +382,35 @@ impl ScreenCapture {
             running.set_shape(new.shape);
         }
         true
+    }
+
+    /// Goes on with the size and rate of `share`, whatever that shares.
+    pub(crate) fn reshape(&mut self, share: &ScreenShare, rests: bool) {
+        if let (Some(new), Some(old)) = (request(share, rests), &mut self.request)
+            && new.shape != old.shape
+        {
+            old.shape = new.shape;
+            if let Some(running) = &self.running {
+                running.set_shape(new.shape);
+            }
+        }
+    }
+
+    /// Nothing came of the question `next` was for: this one goes on, and is
+    /// what is shared under that name.
+    pub(crate) fn stay_for(&mut self, next: &Self) {
+        if let (Some(request), Some(next)) = (&mut self.request, next.request) {
+            *request = Request {
+                shape: request.shape,
+                ..next
+            };
+        }
+    }
+
+    /// The desktop asks the user what to share, and has no answer yet.
+    pub(crate) fn asks(&self) -> bool {
+        let desktop = |r: &Request| matches!(r.source, SourceId::Portal { .. });
+        self.request.as_ref().is_some_and(desktop) && self.state() == CaptureState::Starting
     }
 
     pub(crate) fn state(&self) -> CaptureState {

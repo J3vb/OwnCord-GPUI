@@ -5,6 +5,10 @@ use std::thread::JoinHandle;
 
 use super::{Link, Preview, Request, ScreenProblem, Sink, Size, Source, SourceId};
 
+pub(super) fn desktop_picks() -> Option<SourceId> {
+    None
+}
+
 pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
     Err(ScreenProblem::Unsupported)
 }

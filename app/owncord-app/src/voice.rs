@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
+use owncord_client::platform::APP_ID;
 use owncord_client::recorder::{MicFault, MicInput, MicState, MicStream, Sound};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap, SettingsStore};
@@ -52,6 +53,7 @@ pub fn start_client(
     if !owncord_client::register_voice_signalling(pins) {
         tracing::warn!("LiveKit signalling clients are not ours; voice calls will be refused");
     }
+    owncord_voice::screen::name_app(APP_ID);
     let servers = ServerMap::new();
     let (engine, outputs) = LiveKitEngine::start(
         &runtime,

@@ -329,6 +329,12 @@ pub enum ScreenSource {
         /// The process that owns it.
         process: u32,
     },
+    /// What the user picks in the desktop's own dialog, which opens when the
+    /// share starts: some desktops let no app list screens and windows.
+    Desktop {
+        /// Another number is another question.
+        ask: u32,
+    },
 }
 
 /// A small picture of a screen or window, for the user to pick from.
@@ -438,6 +444,8 @@ pub enum ScreenShareProblem {
     Unsupported,
     /// The window was closed or the screen unplugged.
     Gone,
+    /// The user picked nothing in the desktop's dialog.
+    Declined,
     /// It could not be captured for another reason.
     Failed,
     /// It could not be sent to the call.
