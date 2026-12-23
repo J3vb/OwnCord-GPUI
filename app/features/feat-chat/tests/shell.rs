@@ -1168,6 +1168,8 @@ mod message_actions;
 mod navigation;
 #[path = "shell/panels.rs"]
 mod panels;
+#[path = "shell/people.rs"]
+mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
 #[path = "shell/posting.rs"]

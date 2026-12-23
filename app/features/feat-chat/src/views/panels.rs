@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
-use owncord_services::{Spot, member_picture};
+use owncord_services::{Person, Spot, member_picture, opens_profile};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
     section_label,
@@ -152,6 +152,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         me.update(cx, |s, cx| s.click_participant(id, user, cx))
                             .ok();
                     });
+                } else if let Some(session) = session {
+                    row = row.on_person(opens_profile(Person {
+                        session,
+                        user: p.user,
+                    }));
                 }
                 if let Some(silence) = p.silence {
                     row = row.mark(silence_mark(silence));

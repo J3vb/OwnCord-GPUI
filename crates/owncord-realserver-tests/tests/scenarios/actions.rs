@@ -223,6 +223,13 @@ async fn profile_privacy_and_presence() {
     h.unblock(sid, bob_id).await.unwrap();
     assert!(h.blocked_users(sid).await.unwrap().is_empty());
 
+    assert_eq!(h.note(sid, bob_id).await.unwrap(), "");
+    let note = "met on the hike".to_owned();
+    assert_eq!(h.set_note(sid, bob_id, note.clone()).await.unwrap(), note);
+    assert_eq!(h.note(sid, bob_id).await.unwrap(), note);
+    let theirs = bob.h().note(bob.sid(), alice_id).await.unwrap();
+    assert_eq!(theirs, "", "a note is its writer's own");
+
     // A newcomer's `member_join` follows their connect by a moment and holds
     // the profile as it was then, so the change waits for it.
     seen(&mut alice, "bob online", |d| {

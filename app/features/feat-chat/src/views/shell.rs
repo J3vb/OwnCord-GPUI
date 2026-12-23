@@ -620,6 +620,8 @@ impl ServerShell {
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
+        let people = super::people::ShellPeople(cx.entity().downgrade());
+        owncord_services::set_people_chat(Rc::new(people), cx);
         shell.sync_rooms(cx);
         shell.sync(window, cx);
         cx.defer_in(window, Self::sync_halted);

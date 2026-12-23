@@ -9,8 +9,9 @@ use gpui::{
     div, list,
 };
 use owncord_client::types::SessionId;
-use owncord_services::{Spot, avatar_picture};
+use owncord_services::{Person, Spot, avatar_picture, opens_profile, person_menu};
 use owncord_ui::components::{MemberRowView, section_label};
+use owncord_ui::kit::context_menu;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Theme, UserText};
 use owncord_viewmodel::MemberList;
@@ -121,7 +122,11 @@ fn member_row(
     in_voice: bool,
     cx: &App,
 ) -> AnyElement {
-    MemberRowView::new(
+    let person = session.map(|session| Person {
+        session,
+        user: member.user,
+    });
+    let row = MemberRowView::new(
         ("member", member.user.get().unsigned_abs()),
         UserText::new(member.name.to_string()),
     )
@@ -129,10 +134,19 @@ fn member_row(
     .color(Theme::name_color(color.and_then(parse_hex), cx))
     .line(member_line(member))
     .in_voice(in_voice)
+    .on_press(person.map(opens_profile))
     .picture(
         session
             .zip(member.row.avatar.as_deref())
             .and_then(|(s, avatar)| avatar_picture(s, avatar, Spot("member", member.user.get()))),
-    )
-    .into_any_element()
+    );
+    let Some(person) = person else {
+        return row.into_any_element();
+    };
+    let user = person.user;
+    let row = div()
+        .id(("member-menu", user.get().unsigned_abs()))
+        .debug_selector(move || format!("member-{user}"))
+        .child(row);
+    context_menu(row, move |cx| person_menu(person, cx)).into_any_element()
 }

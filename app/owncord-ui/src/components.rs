@@ -11,9 +11,9 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, div, point,
-    prelude::FluentBuilder as _, px, size,
+    MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, size,
 };
 
 use owncord_client::types::{Byline, UserStatus};
@@ -445,6 +445,7 @@ pub struct VoiceParticipantRow {
     camera: bool,
     live: bool,
     on_click: Option<ClickHandler>,
+    on_person: Option<OnPerson>,
     picture: Option<AvatarPicture>,
 }
 
@@ -464,6 +465,7 @@ impl VoiceParticipantRow {
             camera: false,
             live: false,
             on_click: None,
+            on_person: None,
             picture: None,
         }
     }
@@ -500,6 +502,13 @@ impl VoiceParticipantRow {
     #[must_use]
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// What a click does without [`Self::on_click`] (their profile opens).
+    #[must_use]
+    pub fn on_person(mut self, f: OnPerson) -> Self {
+        self.on_person = Some(f);
         self
     }
 
@@ -544,10 +553,13 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
-            .when(self.menu.is_some() || self.on_click.is_some(), |d| {
-                let hover = t.colors.bg_hover;
-                d.rounded(t.radius.sm).hover(move |s| s.bg(hover))
-            })
+            .when(
+                self.menu.is_some() || self.on_click.is_some() || self.on_person.is_some(),
+                |d| {
+                    let hover = t.colors.bg_hover;
+                    d.rounded(t.radius.sm).hover(move |s| s.bg(hover))
+                },
+            )
             .when_some(self.menu, |d, open| {
                 d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
                     cx.stop_propagation();
@@ -581,9 +593,12 @@ impl RenderOnce for VoiceParticipantRow {
             })
             .when(self.live, |d| d.child(live_badge(cx)))
             .children(self.end)
-            .when_some(self.on_click, |d, f| {
-                d.cursor_pointer()
-                    .on_click(move |_, window, cx| f(window, cx))
+            .map(|d| match (self.on_click, self.on_person) {
+                (Some(f), _) => d
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| f(window, cx)),
+                (None, Some(person)) => opens_person(d, person),
+                (None, None) => d,
             })
     }
 }
@@ -750,6 +765,7 @@ pub struct MemberRowView {
     line: Option<SharedString>,
     in_voice: bool,
     picture: Option<AvatarPicture>,
+    on_press: Option<OnPerson>,
 }
 
 impl MemberRowView {
@@ -763,7 +779,15 @@ impl MemberRowView {
             line: None,
             in_voice: false,
             picture: None,
+            on_press: None,
         }
+    }
+
+    /// What a click on the row does (their profile opens).
+    #[must_use]
+    pub fn on_press(mut self, f: Option<OnPerson>) -> Self {
+        self.on_press = f;
+        self
     }
 
     /// The member's picture.
@@ -809,6 +833,7 @@ impl RenderOnce for MemberRowView {
         let away = matches!(self.status, UserStatus::Offline | UserStatus::Invisible);
         let name_color = self.color.unwrap_or(c.text_muted);
         play_on_hover(div().id(self.id), self.picture.as_ref())
+            .when_some(self.on_press, opens_person)
             .mx(t.space.s2)
             .px(t.space.s2)
             .py(px(6.))
@@ -854,6 +879,26 @@ impl RenderOnce for MemberRowView {
                 )
             })
     }
+}
+
+/// What a press on someone does; it gets where the pressed element is drawn.
+pub type OnPerson = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// Calls `on_press` on a click on `el`, or Enter while it has the focus.
+pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpui::Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let drawn = Rc::clone(&place);
+    el.relative()
+        .cursor_pointer()
+        .child(
+            canvas(move |b, _, _| drawn.set(b), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_press(place.get(), window, cx);
+        })
 }
 
 /// A section label (`ONLINE — 3` style headers).

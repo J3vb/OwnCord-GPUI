@@ -231,6 +231,16 @@ pub enum SessionCommand {
         /// when the user's member row is not known yet.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Reads the signed-in user's own note about `user`, or saves `text` as
+    /// it; the reply is the stored note.
+    Note {
+        /// Whom the note is about.
+        user: owncord_proto::UserId,
+        /// The new text; `None` only reads.
+        text: Option<String>,
+        /// The stored note.
+        reply: oneshot::Sender<Result<String, crate::error::ApiError>>,
+    },
     /// One call of the privacy routes ([`crate::privacy_api`]); the reply
     /// answers when the server has.
     Privacy {
@@ -389,6 +399,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::GroupDm { .. } => "GroupDm",
             Self::DmRequest { .. } => "DmRequest",
             Self::UpdateProfile { .. } => "UpdateProfile",
+            Self::Note { .. } => "Note",
             Self::Privacy { .. } => "Privacy",
             Self::AgeConsent { .. } => "AgeConsent",
             Self::Act { .. } => "Act",

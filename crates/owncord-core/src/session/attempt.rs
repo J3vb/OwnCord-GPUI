@@ -779,6 +779,9 @@ impl Task {
                 SessionCommand::UpdateProfile { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
+                SessionCommand::Note { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 SessionCommand::Privacy { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }

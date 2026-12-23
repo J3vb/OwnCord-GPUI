@@ -46,6 +46,7 @@ pub(crate) mod new_message;
 pub mod offline;
 pub(crate) mod own_typing;
 pub mod panels;
+mod people;
 mod people_pick;
 pub(crate) mod picture_menu;
 pub(crate) mod pictures;

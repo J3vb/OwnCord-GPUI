@@ -1,0 +1,536 @@
+//! The profile card (UI-83): banner, picture, names, what they do now,
+//! about me, the viewer's note and the actions. It opens beside what was
+//! pressed, with an arrow to it.
+//!
+//! The rows and where the card goes follow J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/features/profiles/userProfileDeck.ts` and
+//! `Client/src/features/profiles/profilePlacement.ts`.
+
+use std::rc::Rc;
+
+use gpui::{
+    Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
+    Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder as _, px, size,
+};
+use owncord_services::{Person, Spot, banner_picture, moving_picture, people_chat};
+use owncord_ui::components::status_label;
+use owncord_ui::dialog::popup;
+use owncord_ui::kit::{IconName, tooltip};
+use owncord_ui::theme::{ThemeTokens, parse_hex};
+use owncord_ui::{Avatar, Banner, Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_viewmodel::profile::Joined;
+use owncord_viewmodel::{Member, MemberList, ViewModels};
+
+use crate::note::NoteField;
+use crate::{ProfileActions, Profiles, is_me, member, talk_off};
+
+const WIDTH: Pixels = px(320.);
+const BANNER: Pixels = px(104.);
+const PICTURE: Pixels = px(76.);
+/// The picture's edge, in the card's colour.
+const RIM: Pixels = px(4.);
+/// Space kept to the window's edges.
+const EDGE: Pixels = px(8.);
+/// Space to what the card points at; the arrow lies in it.
+const GAP: Pixels = px(10.);
+/// How near the arrow comes to the card's corners.
+const ARROW_INSET: Pixels = px(18.);
+const ARROW: Pixels = px(7.);
+
+/// Where the card goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    /// The card's own corner that lies at `at`.
+    corner: Anchor,
+    at: Point<Pixels>,
+}
+
+/// Beside `anchor` in a window `width` wide: to its right when the card fits
+/// there, else to its left, else on the side with more room.
+fn beside(anchor: Bounds<Pixels>, width: Pixels) -> Place {
+    let fits_right = anchor.right() + GAP + WIDTH <= width - EDGE;
+    let fits_left = anchor.left() - GAP - WIDTH >= EDGE;
+    let roomier = width - anchor.right() >= anchor.left();
+    if fits_right || (!fits_left && roomier) {
+        Place {
+            corner: Anchor::TopLeft,
+            at: point(anchor.right() + GAP, anchor.top()),
+        }
+    } else {
+        Place {
+            corner: Anchor::TopRight,
+            at: point(anchor.left() - GAP, anchor.top()),
+        }
+    }
+}
+
+/// The open card.
+pub struct ProfileCard {
+    models: Entity<ViewModels>,
+    layer: WeakEntity<Profiles>,
+    person: Person,
+    beside: Bounds<Pixels>,
+    /// Nobody writes a note about themselves.
+    note: Option<Entity<NoteField>>,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ProfileCard {
+    pub(crate) fn new(
+        models: Entity<ViewModels>,
+        actions: Rc<dyn ProfileActions>,
+        layer: WeakEntity<Profiles>,
+        person: Person,
+        beside: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let note = (!is_me(models.read(cx), person, cx))
+            .then(|| cx.new(|cx| NoteField::new(actions, person, window, cx)));
+        let _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
+        Self {
+            models,
+            layer,
+            person,
+            beside,
+            note,
+            focus: cx.focus_handle(),
+            _subscriptions,
+        }
+    }
+
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// The note, on anybody's card but the viewer's own.
+    pub fn note(&self) -> Option<&Entity<NoteField>> {
+        self.note.as_ref()
+    }
+
+    pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = &self.note {
+            note.update(cx, NoteField::closed);
+        }
+    }
+
+    /// Escape closes the card, unless an input method takes it.
+    fn on_key(&self) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static {
+        let (layer, note) = (self.layer.clone(), self.note.clone());
+        move |ev, window, cx| {
+            let composing = (note.as_ref()).is_some_and(|n| n.read(cx).editor().is_composing(cx));
+            if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() || composing {
+                return;
+            }
+            cx.stop_propagation();
+            drop(layer.update(cx, |l, cx| l.close(window, cx)));
+        }
+    }
+
+    /// What a button does: `f` on the profiles.
+    fn on(
+        &self,
+        f: impl Fn(&mut Profiles, Person, &mut Window, &mut Context<Profiles>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let (layer, person) = (self.layer.clone(), self.person);
+        move |window, cx| drop(layer.update(cx, |l, cx| f(l, person, window, cx)))
+    }
+
+    fn top(&self, member: &Member, t: &ThemeTokens) -> Div {
+        let c = t.colors;
+        let (session, row) = (self.person.session, &member.row);
+        let spot = Spot("profile", member.user.get());
+        let banner = (row.banner.as_deref()).and_then(|b| banner_picture(session, b, spot));
+        let picture = (row.avatar.as_deref()).and_then(|a| moving_picture(session, a, spot));
+        let color = (row.banner_color.as_deref())
+            .and_then(parse_hex)
+            .unwrap_or(c.accent);
+        let status = Text::new(status_label(member.status())).resolve();
+        div()
+            .child(Banner::new(size(WIDTH - px(2.), BANNER), color, banner))
+            .child(
+                div()
+                    .id("profile-picture")
+                    .debug_selector(|| "profile-picture".into())
+                    .mt(-(PICTURE / 2. + RIM))
+                    .ml(px(12.))
+                    .size(PICTURE + RIM * 2.)
+                    .p(RIM)
+                    .rounded_full()
+                    .bg(c.bg_secondary)
+                    .tooltip(tooltip(status))
+                    .child(
+                        Avatar::new(member.name.to_string(), PICTURE)
+                            .picture(picture)
+                            .status(member.status(), c.bg_secondary),
+                    ),
+            )
+    }
+
+    fn rows(&self, member: &Member, list: &MemberList, t: &ThemeTokens, cx: &App) -> Div {
+        let c = t.colors;
+        let m = self.models.read(cx);
+        let muted = |text: SharedString| div().text_color(c.text_muted).child(text);
+        let row = |id: &'static str, label: Key, value: AnyElement| {
+            div()
+                .debug_selector(move || id.into())
+                .flex()
+                .items_start()
+                .child(
+                    eyebrow(label, t)
+                        .w(px(72.))
+                        .flex_none()
+                        .line_height(px(20.)),
+                )
+                .child(div().flex_1().min_w_0().line_height(px(20.)).child(value))
+        };
+        let joined = (member.row.created_at.as_deref())
+            .and_then(|at| Joined::of(at, m.times.read(cx), m.tz()))
+            .map(|j| {
+                let ago = format!("\u{00B7} {}", age(&j).resolve());
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(4.))
+                    .child(SharedString::from(j.date))
+                    .child(muted(ago.into()))
+                    .into_any_element()
+            });
+        let room = m.tree_of(self.person.session, cx).and_then(|tree| {
+            let channel = *tree.voice_places().get(&member.user)?;
+            Some(tree.channel(channel)?.name.to_string())
+        });
+        let voice = room.map_or_else(
+            || muted(Text::new(Key::PersonNoVoice).resolve()),
+            |room| div().truncate().child(UserText::new(room).0),
+        );
+        let p = &member.presence;
+        let playing = match (&p.activity, &p.listening) {
+            (Some(game), _) => div()
+                .truncate()
+                .child(UserText::new(game.name.to_string()).0),
+            (None, Some(song)) => {
+                let song = UserText::new(song.title.to_string()).0;
+                let text = Text::new(Key::MemberListening).arg("song", song);
+                div().truncate().child(text.resolve())
+            }
+            (None, None) => muted(Text::new(Key::PersonNoGame).resolve()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .children(
+                role_chips(member, list, t)
+                    .map(|roles| row("profile-role", Key::PersonRole, roles)),
+            )
+            .children(joined.map(|at| row("profile-joined", Key::PersonJoined, at)))
+            .child(row(
+                "profile-voice",
+                Key::PersonVoice,
+                voice.into_any_element(),
+            ))
+            .child(row(
+                "profile-playing",
+                Key::PersonPlaying,
+                playing.into_any_element(),
+            ))
+    }
+
+    /// The buttons under a profile: what the viewer can do with this person.
+    fn actions(&self, cx: &App) -> Div {
+        let m = self.models.read(cx);
+        let row = div().flex().items_center().gap(px(6.));
+        let shown = |id: &'static str, why: Option<Key>, button: Button| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .when_some(why, |d, why| d.tooltip(tooltip(Text::new(why).resolve())))
+                .child(button.disabled(why.is_some()))
+        };
+        if is_me(m, self.person, cx) {
+            let edit = Button::new(
+                "profile-edit-button",
+                ButtonKind::Secondary,
+                Text::new(Key::EditProfile),
+            )
+            .leading_icon(IconName::Pencil)
+            .on_click(self.on(|l, _, window, cx| l.edit_own(window, cx)));
+            return row.child(shown("profile-edit", None, edit));
+        }
+        let off = talk_off(m, self.person, cx);
+        let mention_off = people_chat(cx)
+            .is_none_or(|chat| !chat.can_mention(self.person, cx))
+            .then_some(Key::PersonMentionOff);
+        let blocked = (m.blocks.read(cx)).is_blocked(self.person.session, self.person.user);
+        let block = if blocked {
+            Key::PersonUnblock
+        } else {
+            Key::PersonBlock
+        };
+        row.child(shown(
+            "profile-message",
+            off,
+            Button::new(
+                "profile-message-button",
+                ButtonKind::Primary,
+                Text::new(Key::PersonMessage),
+            )
+            .leading_icon(IconName::Send)
+            .on_click(self.on(Profiles::message)),
+        ))
+        .child(shown(
+            "profile-call",
+            off,
+            Button::new(
+                "profile-call-button",
+                ButtonKind::Secondary,
+                Text::new(Key::PersonCall),
+            )
+            .leading_icon(IconName::Phone)
+            .on_click(self.on(Profiles::call)),
+        ))
+        .child(div().flex_1())
+        .child(shown(
+            "profile-mention",
+            mention_off,
+            Button::icon(
+                "profile-mention-button",
+                IconName::AtSign,
+                Text::new(Key::PersonMention),
+            )
+            .on_click(self.on(Profiles::mention)),
+        ))
+        .child(shown(
+            "profile-block",
+            None,
+            Button::icon("profile-block-button", IconName::Ban, Text::new(block))
+                .on_click(self.on(Profiles::toggle_block)),
+        ))
+    }
+}
+
+fn eyebrow(label: Key, t: &ThemeTokens) -> Div {
+    div()
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_muted)
+        .child(Text::new(label).resolve())
+}
+
+fn age(j: &Joined) -> Text {
+    let (years, months) = (j.years.to_string(), j.months.to_string());
+    match (j.years, j.months) {
+        (0, 0) => Text::new(Key::PersonAgeNew),
+        (0, _) => Text::new(Key::PersonAgeMonths).arg("months", months),
+        (_, 0) => Text::new(Key::PersonAgeYears).arg("years", years),
+        _ => Text::new(Key::PersonAge)
+            .arg("years", years)
+            .arg("months", months),
+    }
+}
+
+/// The roles of `member`, the highest first; `None` without any.
+fn role_chips(member: &Member, list: &MemberList, t: &ThemeTokens) -> Option<AnyElement> {
+    let c = t.colors;
+    let mut roles: Vec<_> = (list.roles().iter())
+        .filter(|r| !r.is_default && member.row.role_ids.contains(&r.id))
+        .collect();
+    roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+    let chips: Vec<_> = roles
+        .iter()
+        .map(|r| {
+            let color = r.color.as_deref().and_then(parse_hex);
+            div()
+                .max_w_full()
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(t.radius.sm)
+                .bg(c.bg_tertiary)
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(9.))
+                        .rounded_full()
+                        .bg(color.unwrap_or(c.text_muted)),
+                )
+                .child(div().truncate().child(UserText::new(r.name.to_string()).0))
+        })
+        .collect();
+    (!chips.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .children(chips)
+            .into_any_element()
+    })
+}
+
+/// The arrow from the card's edge to the middle of `anchor`; it learns where
+/// the card is when it is drawn.
+fn arrow(anchor: Bounds<Pixels>, place: Place, t: &ThemeTokens) -> impl IntoElement + use<> {
+    let (fill, line) = (t.colors.bg_secondary, t.colors.border);
+    canvas(
+        |_, _, _| {},
+        move |card, (), window, _| {
+            let low = (card.bottom() - ARROW_INSET).max(card.top() + ARROW_INSET);
+            let y = anchor.center().y.clamp(card.top() + ARROW_INSET, low);
+            let (x, out) = match place.corner {
+                Anchor::TopLeft => (card.left() + px(1.), -ARROW),
+                _ => (card.right() - px(1.), ARROW),
+            };
+            let corners = [point(x, y - ARROW), point(x + out, y), point(x, y + ARROW)];
+            let mut shape = PathBuilder::fill();
+            let mut edge = PathBuilder::stroke(px(1.));
+            for (i, corner) in corners.into_iter().enumerate() {
+                if i == 0 {
+                    shape.move_to(corner);
+                    edge.move_to(corner);
+                } else {
+                    shape.line_to(corner);
+                    edge.line_to(corner);
+                }
+            }
+            if let (Ok(shape), Ok(edge)) = (shape.build(), edge.build()) {
+                window.paint_path(shape, fill);
+                window.paint_path(edge, line);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+impl Render for ProfileCard {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let m = self.models.read(cx);
+        let (Some(member), Some(list)) = (
+            member(m, self.person, cx),
+            m.members_of(self.person.session, cx),
+        ) else {
+            return div().into_any_element();
+        };
+        let window_size = window.viewport_size();
+        let place = beside(self.beside, window_size.width);
+        let words = |text: &str| UserText::new(text.to_owned()).0;
+        let custom = member.presence.custom_status.as_deref();
+        let about = member.row.about.as_deref();
+        let filled = |s: &&str| !s.trim().is_empty();
+        let handle = Text::new(Key::ProfileHandle).arg("username", words(&member.row.username));
+        let content = div()
+            .px(px(16.))
+            .pt(px(8.))
+            .pb(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .child(
+                        div()
+                            .debug_selector(|| "profile-name".into())
+                            .truncate()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(c.header_primary)
+                            .child(words(&member.name)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(c.text_muted)
+                            .child(handle.resolve()),
+                    ),
+            )
+            .children(custom.filter(filled).map(|status| {
+                div()
+                    .debug_selector(|| "profile-custom-status".into())
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(t.radius.sm)
+                    .bg(c.bg_tertiary)
+                    .child(words(status))
+            }))
+            .child(self.rows(member, list, &t, cx))
+            .children(about.filter(filled).map(|about| {
+                div()
+                    .debug_selector(|| "profile-about".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(eyebrow(Key::PersonAbout, &t))
+                    .child(div().child(words(about)))
+            }))
+            .children(self.note.clone().map(|note| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(eyebrow(Key::PersonNote, &t))
+                    .child(note)
+            }))
+            .child(self.actions(cx));
+        let card = popup(&t)
+            .id("profile-card")
+            .debug_selector(|| "profile-card".into())
+            .track_focus(&self.focus)
+            .w(WIDTH)
+            .max_h(window_size.height - EDGE * 2.)
+            .overflow_y_scroll()
+            .text_size(t.text.sm)
+            .text_color(c.text_normal)
+            .capture_key_down(self.on_key())
+            .on_mouse_down_out({
+                let layer = self.layer.clone();
+                move |_, window, cx| drop(layer.update(cx, |l, cx| l.close(window, cx)))
+            })
+            .child(self.top(member, &t))
+            .child(content);
+        deferred(
+            anchored()
+                .position_mode(AnchoredPositionMode::Window)
+                .anchor(place.corner)
+                .position(place.at)
+                .snap_to_window_with_margin(EDGE)
+                .child(
+                    div()
+                        .relative()
+                        .child(card)
+                        .child(arrow(self.beside, place, &t)),
+                ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The card stands beside what it is about, never over it, unless the
+    /// window is too narrow for both.
+    #[test]
+    fn the_card_goes_where_it_fits() {
+        let row = |x: f32, w: f32| Bounds::new(point(px(x), px(40.)), size(px(w), px(30.)));
+        let place = |x, w, width: f32| {
+            let p = beside(row(x, w), px(width));
+            (p.corner, f32::from(p.at.x))
+        };
+        assert_eq!(place(300., 100., 1280.), (Anchor::TopLeft, 410.));
+        // The member list, at the right edge.
+        assert_eq!(place(1040., 230., 1280.), (Anchor::TopRight, 1030.));
+        // Neither side: the roomier one.
+        assert_eq!(place(200., 50., 500.), (Anchor::TopLeft, 260.));
+        assert_eq!(place(280., 50., 500.), (Anchor::TopRight, 270.));
+    }
+}

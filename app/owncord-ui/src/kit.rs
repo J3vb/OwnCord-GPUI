@@ -37,6 +37,7 @@ gpui_kit::assets::icon_assets!(
         Headphones,
         Users,
         MessageSquare,
+        Send,
         ShieldCheck,
         X,
         PictureInPicture2,
@@ -762,10 +763,16 @@ impl ComposerEditor {
 
     /// The element of a field made with [`Self::area`].
     pub fn render_area(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div().id(id).w_full().child(self.field())
+    }
+
+    /// As [`Self::render_area`] without the field's own box, for one drawn
+    /// around it.
+    pub fn render_area_bare(&self, id: ElementId) -> impl IntoElement + use<> {
         gpui::div()
             .id(id)
             .w_full()
-            .child(Textarea::new(&self.state))
+            .child(self.field().appearance(false))
     }
 }
 
