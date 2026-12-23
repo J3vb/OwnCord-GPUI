@@ -13,6 +13,7 @@ pub mod avatars;
 pub mod clips;
 pub mod downloads;
 pub mod external;
+pub mod games;
 pub mod gifs;
 pub mod people;
 pub mod picture_upload;
@@ -28,6 +29,7 @@ pub use avatars::{
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
+pub use games::{GameDesk, GameNow, init_games};
 pub use gifs::{GifDesk, init_gifs};
 pub use people::{
     HidePanel, People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat,

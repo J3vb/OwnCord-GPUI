@@ -138,6 +138,12 @@ impl AppPaths {
         self.config.join("import.json")
     }
 
+    /// `<config>/games.json`: what the user decided about their games.
+    #[must_use]
+    pub fn games_file(&self) -> PathBuf {
+        self.config.join("games.json")
+    }
+
     /// `<config>/peer_volumes.json`: the volume set for each person.
     #[must_use]
     pub fn peer_volumes_file(&self) -> PathBuf {

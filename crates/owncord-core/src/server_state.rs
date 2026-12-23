@@ -135,6 +135,7 @@ impl ServerState {
             link_cards: self.policies.link_cards,
             threads: self.policies.threads,
             forums: self.policies.forums,
+            games_supported: self.policies.games_supported,
             sidebar_pins: self.policies.sidebar_pins,
             new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
         };
@@ -163,6 +164,14 @@ impl ServerState {
     pub fn apply_forums(&mut self, on: bool) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
         p.forums = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.game_activity`: whether the server shows games,
+    /// for one that states no policy.
+    pub fn apply_games_supported(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.games_supported = on;
         self.set_policies(p)
     }
 

@@ -202,6 +202,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         crate::streamer::start(handle.settings(), &models, cx);
+        owncord_services::init_games(Arc::clone(&persistence.games), &handle, &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds

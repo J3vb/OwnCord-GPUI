@@ -26,6 +26,8 @@ pub const MAX_LAYOUT_STICKERS: usize = 8;
 pub const MAX_WINDOW_SIDE: u32 = 32_767;
 /// The farthest a window's corner may be from the first screen's.
 pub const MAX_WINDOW_OFFSET: i32 = 1_000_000;
+/// Longest name of a server folder, in characters.
+pub const MAX_FOLDER_NAME_CHARS: usize = 32;
 /// Most recent emoji kept.
 pub const MAX_LAYOUT_EMOJI: usize = 20;
 /// Longest server key, group id or emoji in bytes.
@@ -49,6 +51,50 @@ pub struct ServerLayout {
     /// The account (user id) that sent them; `None` without any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sticker_user: Option<i64>,
+}
+
+/// A place in the row of server tabs: one server, or a folder of them.
+/// Servers are named by key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabPlace {
+    /// A server on its own.
+    Server(String),
+    /// Several servers under one tab.
+    Folder(TabFolder),
+}
+
+/// A folder in the row of server tabs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabFolder {
+    /// Tells it apart from the other folders.
+    pub id: u32,
+    /// Its name; empty until the user gives one.
+    #[serde(default)]
+    pub name: String,
+    /// Its colour, by place in the palette.
+    #[serde(default)]
+    pub color: u8,
+    /// Its servers, in order.
+    pub servers: Vec<String>,
+}
+
+impl TabPlace {
+    /// The servers it holds, in order.
+    #[must_use]
+    pub fn servers(&self) -> &[String] {
+        match self {
+            Self::Server(key) => std::slice::from_ref(key),
+            Self::Folder(folder) => &folder.servers,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Server(_) => "",
+            Self::Folder(folder) => &folder.name,
+        }
+    }
 }
 
 /// Where the main window stood, in logical pixels.
@@ -105,6 +151,10 @@ pub struct LayoutFile {
     /// The server shown last, by key: a launch shows it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown_server: Option<String>,
+    /// The order of the server tabs and their folders; a server not named
+    /// here stands at the end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<TabPlace>,
     /// The layouts, by server key.
     #[serde(default)]
     pub servers: BTreeMap<String, ServerLayout>,
@@ -121,6 +171,7 @@ impl Document for LayoutFile {
         "skin_tone",
         "thread_width",
         "shown_server",
+        "tabs",
         "servers",
     ];
 
@@ -138,6 +189,11 @@ impl LayoutFile {
             && self.recent_emoji.len() <= MAX_LAYOUT_EMOJI
             && self.recent_emoji.iter().all(fits)
             && self.shown_server.as_ref().is_none_or(fits)
+            && self.tabs.iter().map(|p| p.servers().len()).sum::<usize>() <= MAX_LAYOUT_SERVERS
+            && self.tabs.len() <= MAX_LAYOUT_SERVERS
+            && (self.tabs.iter()).all(|p| {
+                p.servers().iter().all(fits) && p.name().chars().count() <= MAX_FOLDER_NAME_CHARS
+            })
             && self.servers.len() <= MAX_LAYOUT_SERVERS
             && self.servers.iter().all(|(key, s)| {
                 fits(key)
@@ -193,6 +249,15 @@ mod tests {
         doc.value.recent_emoji = vec!["\u{1F440}".into(), ":wave:".into()];
         doc.value.skin_tone = 3;
         doc.value.thread_width = Some(512);
+        doc.value.tabs = vec![
+            TabPlace::Server("home.example".into()),
+            TabPlace::Folder(TabFolder {
+                id: 2,
+                name: "Hobby".into(),
+                color: 3,
+                servers: vec!["chat.example".into(), "club.example".into()],
+            }),
+        ];
         doc.value.window = Some(WindowPlace {
             x: -1200,
             y: 40,
@@ -223,7 +288,7 @@ mod tests {
         assert_eq!((read.window, read.members_hidden), (None, false));
         assert!(!read.hide_muted);
         assert_eq!((read.skin_tone, read.thread_width), (0, None));
-        assert!(read.recent_emoji.is_empty());
+        assert!(read.recent_emoji.is_empty() && read.tabs.is_empty());
         let home = &read.servers["chat.example"];
         assert!(home.folded.contains("cat:7") && home.dm_tabs.is_empty());
     }

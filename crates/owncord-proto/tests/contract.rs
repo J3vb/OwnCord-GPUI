@@ -732,6 +732,7 @@ const ADDED_KEYS: &[(&str, &[&str])] = &[(
 /// Types this client sends for which the server records no frame at the
 /// pinned commit.
 const NO_FIXTURE: &[&str] = &[
+    "activity_update",
     "channel_focus",
     "sidebar_pin",
     "thread_create",
@@ -743,7 +744,7 @@ const NO_FIXTURE: &[&str] = &[
 ];
 
 /// Types this client does not send yet.
-const NOT_SENT: &[&str] = &["activity_update", "chat_command", "listening_update"];
+const NOT_SENT: &[&str] = &["chat_command", "listening_update"];
 
 /// Every `ClientMsgType` this crate has a payload for, read from the source.
 fn types_with_a_payload() -> BTreeSet<&'static str> {

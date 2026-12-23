@@ -359,6 +359,18 @@ pub const AVATAR_COLORS: [u32; 10] = [
     0x5c6b7a,
 ];
 
+/// What a folder of server tabs can be coloured: blue, green, yellow, red,
+/// pink and grey (`FOLDER_COLORS` in `Client/src/lib/prefs/serverRailLayout.ts`).
+pub const FOLDER_COLORS: [u32; 6] = [0x5865f2, 0x3ba55d, 0xfaa61a, 0xed4245, 0xeb459e, 0x747f8d];
+
+/// The folder colour at `at` in [`FOLDER_COLORS`].
+pub fn folder_color(at: u8) -> Hsla {
+    c(FOLDER_COLORS
+        .get(usize::from(at))
+        .copied()
+        .unwrap_or(FOLDER_COLORS[0]))
+}
+
 /// The avatar colour of `name`: FNV-1a over UTF-16 code units with a final
 /// avalanche, as `pickAvatarColor` does, so both clients agree.
 pub fn avatar_color(name: &str) -> Hsla {

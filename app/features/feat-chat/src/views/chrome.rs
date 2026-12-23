@@ -5,6 +5,7 @@
 //! the Direct button are `super::direct` (UI-12).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -15,14 +16,17 @@ use owncord_client::types::SessionId;
 use owncord_services::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
-use owncord_ui::kit::{IconName, context_menu, tooltip};
+use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout};
+use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
 use super::dm_bar::probe;
 use super::own_status::status_menu;
+use super::server_folders::{
+    FolderLook, folder_extra, folder_name, folder_tab, movable, server_rows, tab_slots,
+};
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
 use super::status_menu::status_name;
@@ -52,30 +56,8 @@ const TAB_SIZES: TabSizes = TabSizes {
     gap: TAB_GAP,
 };
 
-fn mention_pill(count: u32, cx: &gpui::App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .flex_none()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px(px(4.))
-        .rounded_full()
-        .bg(t.colors.red)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(t.text.xxs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.on_fill)
-        .child(if count > 99 {
-            owncord_ui::Text::new(owncord_ui::Key::CountOver99).resolve()
-        } else {
-            SharedString::from(count.to_string())
-        })
-}
-
-/// The full width of a tab showing `name`, as the bar draws it.
-fn full_tab_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::App) -> f32 {
+/// The width of a tab showing `name`, as the bar draws it, but for its icon.
+fn name_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::App) -> f32 {
     let t = Theme::of(cx);
     let run = TextRun {
         len: name.len(),
@@ -96,7 +78,7 @@ fn full_tab_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui
         10..=99 => 30.,
         _ => 38.,
     };
-    TAB_ICON + 8. + f32::from(text).min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
+    8. + f32::from(text).min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
 }
 
 /// The width left for the active tab when the others gave way to it;
@@ -119,7 +101,7 @@ fn active_room(fitted: &Fitted, room: f32) -> Option<f32> {
 }
 
 /// Opens `session`'s server.
-fn open_server(
+pub(super) fn open_server(
     models: &gpui::Entity<owncord_viewmodel::ViewModels>,
     session: SessionId,
     cx: &mut gpui::App,
@@ -152,26 +134,57 @@ fn server_tabs(
     let active = entries
         .iter()
         .position(|e| Some(&e.key) == active_key.as_ref());
-    let names: Vec<SharedString> = entries
+    let slots = tab_slots(shell.models.read(cx), cx);
+    let mentions = |slot: &TabSlot| -> u32 {
+        let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
+        inside.map(|e| e.mentions).sum()
+    };
+    let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
+    let widths: Vec<f32> = slots
         .iter()
-        .map(|e| SharedString::from(e.name.to_string()))
-        .collect();
-    let widths: Vec<f32> = names
-        .iter()
-        .zip(entries)
-        .map(|(n, e)| full_tab_width(n, e.mentions, window, cx))
+        .map(|slot| {
+            let (name, faces) = match slot {
+                TabSlot::Server(at) => (name_of(*at), TAB_ICON),
+                TabSlot::Folder(f) => (folder_name(f), folder_extra(f.servers.len())),
+            };
+            faces + name_width(&name, mentions(slot), window, cx)
+        })
         .collect();
     let room = shell.tabs_width.get() - TAB_ADD - TAB_GAP;
-    let fitted = fit_tabs(room, &widths, active, TAB_SIZES);
+    let active_slot = active.and_then(|a| slots.iter().position(|s| s.servers().contains(&a)));
+    let fitted = fit_tabs(room, &widths, active_slot, TAB_SIZES);
     let active_max = active_room(&fitted, room);
     let me = cx.entity().downgrade();
     let add = add_button(shell, cx);
     let keys = &shell.server_tabs;
     keys.begin();
-    let tabs = entries.iter().enumerate().filter_map(|(i, e)| {
-        let mode = fitted.modes.get(i).copied().flatten()?;
+    let mut tabs = Vec::new();
+    for (at, slot) in slots.iter().enumerate() {
+        let Some(mode) = fitted.modes.get(at).copied().flatten() else {
+            continue;
+        };
+        let i = match slot {
+            TabSlot::Server(i) => *i,
+            TabSlot::Folder(folder) => {
+                let width = match mode {
+                    TabMode::Full if Some(at) == active_slot => {
+                        active_max.map_or(widths[at], |max| max.min(widths[at]))
+                    }
+                    TabMode::Full => widths[at],
+                    TabMode::Icon => TAB_SIZES.icon,
+                };
+                let look = FolderLook {
+                    mode,
+                    width,
+                    active,
+                };
+                tabs.push(folder_tab(shell, folder, &look, cx));
+                continue;
+            }
+        };
+        let e = &entries[i];
         let is_active = Some(i) == active;
-        let name = names[i].clone();
+        let name = name_of(i);
         let (models, session) = (shell.models.clone(), e.session);
         let key = e.key.to_string();
         let tab = (keys.row(key, cx).on(div().id(("server-tab", i)), cx))
@@ -251,38 +264,45 @@ fn server_tabs(
                     )
                 }),
             });
+        let key = SharedString::from(e.key.to_string());
+        let item = TabItem::Server(Arc::clone(&e.key));
+        let tab = movable(tab, item, key, name, shell, cx);
         let Some(session) = session else {
-            return Some(tab.into_any_element());
+            tabs.push(tab.into_any_element());
+            continue;
         };
         // A right click on a tab: its server's menu (UI-49).
         let (models, chat, me) = (shell.models.clone(), Rc::clone(&shell.chat), me.clone());
-        Some(
+        tabs.push(
             context_menu(tab, move |cx| tab_items(&models, &chat, &me, session, cx))
                 .into_any_element(),
-        )
-    });
-    let tabs: Vec<_> = tabs.collect();
+        );
+    }
     let shown = active.and_then(|i| entries.get(i));
     keys.end(shown.map(|e| e.key.to_string().into()).as_ref());
     // Only servers with a session can be opened from the menu.
-    let hidden: Vec<usize> = fitted
+    let hidden: Vec<(&TabSlot, Vec<MenuItem>)> = fitted
         .overflow()
         .into_iter()
-        .filter(|&i| entries[i].session.is_some())
+        .map(|at| {
+            let inside = slots[at].servers().iter().map(|i| &entries[*i]);
+            (&slots[at], server_rows(&shell.models, inside))
+        })
+        .filter(|(_, rows)| !rows.is_empty())
         .collect();
     let more = (!hidden.is_empty()).then(|| {
-        let sum: u32 = hidden.iter().map(|&i| entries[i].mentions).sum();
+        let count = hidden.len();
+        let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
         let items = hidden
-            .iter()
-            .filter_map(|&i| {
-                let session = entries[i].session?;
-                let models = shell.models.clone();
-                Some(MenuItem::user(
-                    UserText::new(names[i].clone()),
-                    move |_, cx| {
-                        open_server(&models, session, cx);
-                    },
-                ))
+            .into_iter()
+            .flat_map(|(slot, rows)| match slot {
+                TabSlot::Server(_) => rows,
+                TabSlot::Folder(folder) => {
+                    vec![MenuItem::user_submenu(
+                        UserText::new(folder_name(folder)),
+                        rows,
+                    )]
+                }
             })
             .collect();
         div()
@@ -294,7 +314,7 @@ fn server_tabs(
                 Button::new(
                     "server-tabs-more",
                     ButtonKind::Ghost,
-                    Text::new(Key::TabsMore).arg("count", hidden.len().to_string()),
+                    Text::new(Key::TabsMore).arg("count", count.to_string()),
                 )
                 .with_menu(items),
             )

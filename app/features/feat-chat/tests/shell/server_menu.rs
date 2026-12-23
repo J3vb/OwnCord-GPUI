@@ -198,19 +198,20 @@ fn the_tab_menu_acts_on_its_own_server(cx: &mut TestAppContext) {
     pick_in_tab_menu(&mut vcx, tab, 2);
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("https://club:8443"));
-    pick_in_tab_menu(&mut vcx, tab, 3);
+    // The third row is the tab's place.
+    pick_in_tab_menu(&mut vcx, tab, 4);
     assert_eq!(
         sent.server_calls.borrow().as_slice(),
         ["read 100", "close 100"]
     );
 
-    pick_in_tab_menu(&mut vcx, tab, 4);
+    pick_in_tab_menu(&mut vcx, tab, 5);
     assert!(sent.log_outs.borrow().is_empty(), "asks first");
     click(&mut vcx, "log-out-confirm");
     assert_eq!(sent.log_outs.borrow().as_slice(), [other]);
 
     // The server goes away under the question: the dialog goes with it.
-    pick_in_tab_menu(&mut vcx, tab, 5);
+    pick_in_tab_menu(&mut vcx, tab, 6);
     bounds(&mut vcx, "remove-server-confirm");
     vcx.update(|_, cx| {
         let servers = models.read(cx).servers.clone();

@@ -460,6 +460,66 @@ keys! {
     /// The member got none.
     ModDecisionNoNote = "The member got no note.";
 
+    /// The window that bans a member outside a report: what it does.
+    ModBanMemberBody = "They are disconnected now and can't sign in until the ban ends or is lifted.";
+    /// Over the lengths of a ban.
+    ModBanLength = "Ban length";
+    /// A ban for good.
+    ModBanForever = "Forever";
+    /// A length.
+    ModBan1h = "1 hour";
+    /// A length.
+    ModBan1d = "1 day";
+    /// A length.
+    ModBan7d = "7 days";
+    /// A length.
+    ModBan30d = "30 days";
+    /// Over the reason.
+    ModBanReason = "Reason, shown to the member once the ban ends";
+    /// Over what is deleted.
+    ModBanDelete = "Also delete their recent messages (can't be undone)";
+    /// Nothing.
+    ModBanKeep = "Don't delete any";
+    /// How far back.
+    ModBanDelete1h = "Previous hour";
+    /// How far back.
+    ModBanDelete6h = "Previous 6 hours";
+    /// How far back.
+    ModBanDelete12h = "Previous 12 hours";
+    /// How far back.
+    ModBanDelete24h = "Previous 24 hours";
+    /// How far back.
+    ModBanDelete3d = "Previous 3 days";
+    /// How far back.
+    ModBanDelete7d = "Previous 7 days";
+    /// Goes on deleting.
+    ModBanRetry = "Retry";
+    /// It worked.
+    ModBanned = "Banned {name}.";
+    /// It worked, with the messages.
+    ModBannedDeleted = "Banned {name} and deleted {count} messages.";
+    /// The same with one.
+    ModBannedDeletedOne = "Banned {name} and deleted {count} message.";
+    /// The same when nobody knows how many.
+    ModBannedDeletedAll = "Banned {name} and deleted their recent messages.";
+    /// The server cannot delete along with a ban.
+    ModBannedKept = "Banned {name}. This server can't delete message history, so their messages were kept.";
+    /// The deletion stopped early.
+    ModBanPart = "{name} is banned, but only {count} messages have been deleted so far. Retry to delete the rest.";
+    /// The same with one.
+    ModBanPartOne = "{name} is banned, but only {count} message has been deleted so far. Retry to delete the rest.";
+    /// The same when nobody knows how many.
+    ModBanPartSome = "{name} is banned, but not all of their messages have been deleted yet. Retry to delete the rest.";
+    /// Closed before the rest was deleted.
+    ModBanStopped = "{name} is banned. Only {count} messages were deleted before the window closed.";
+    /// The same with one.
+    ModBanStoppedOne = "{name} is banned. Only {count} message was deleted before the window closed.";
+    /// The same when nobody knows how many.
+    ModBanStoppedSome = "{name} is banned. Not all of their messages were deleted before the window closed.";
+    /// Closed without an answer.
+    ModBanUnconfirmed = "Couldn't confirm that {name} was banned. Check the member list before you try again.";
+    /// Too late to go on.
+    ModBanRetryOver = "Too much time has passed to go on deleting. Check the fields and ban again.";
     /// It worked: the ban is lifted.
     ModUnbanned = "Unbanned {name}.";
     /// The window that deletes a channel's newest messages: its title.

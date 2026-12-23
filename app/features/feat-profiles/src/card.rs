@@ -6,6 +6,7 @@
 //! `Client/src/features/profiles/userProfileDeck.ts` and
 //! `Client/src/features/profiles/profilePlacement.ts`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -18,9 +19,12 @@ use gpui::{
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture, people_chat};
 use owncord_ui::components::{status_color, status_label};
 use owncord_ui::dialog::popup;
-use owncord_ui::kit::{IconName, tooltip};
+use owncord_ui::kit::{IconName, MenuSide, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
-use owncord_ui::{Avatar, Banner, Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{
+    Avatar, Banner, Button, ButtonKind, Key, MenuHandler, MenuItem, OverlayHost, Text, Theme,
+    UserText,
+};
 use owncord_viewmodel::profile::Joined;
 use owncord_viewmodel::{Member, MemberList, ViewModels};
 
@@ -80,7 +84,12 @@ fn beside(anchor: Bounds<Pixels>, width: Pixels) -> Place {
 /// An open profile.
 pub struct ProfileCard {
     models: Entity<ViewModels>,
+    actions: Rc<dyn ProfileActions>,
     layer: WeakEntity<Profiles>,
+    /// Where the windows of the card's menus open.
+    overlay: Entity<OverlayHost>,
+    /// Which of its menus is open: a press beside the card is for that menu.
+    menu_open: Rc<Cell<Option<&'static str>>>,
     person: Person,
     shape: Shape,
     /// Nobody writes a note about themselves.
@@ -93,18 +102,21 @@ impl ProfileCard {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn ProfileActions>,
-        layer: WeakEntity<Profiles>,
+        (layer, overlay): (WeakEntity<Profiles>, Entity<OverlayHost>),
         person: Person,
         shape: Shape,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
-            .then(|| cx.new(|cx| NoteField::new(actions, person, window, cx)));
+            .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
         let _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
         Self {
             models,
+            actions,
             layer,
+            overlay,
+            menu_open: Rc::default(),
             person,
             shape,
             note,
@@ -165,7 +177,7 @@ impl ProfileCard {
         move |window, cx| drop(layer.update(cx, |l, cx| f(l, person, window, cx)))
     }
 
-    fn top(&self, member: &Member, width: Pixels, t: &ThemeTokens) -> Div {
+    fn top(&self, member: &Member, width: Pixels, t: &ThemeTokens, cx: &App) -> Div {
         let c = t.colors;
         let (session, row) = (self.person.session, &member.row);
         let spot = Spot("profile", member.user.get());
@@ -175,7 +187,17 @@ impl ProfileCard {
             .and_then(parse_hex)
             .unwrap_or(c.accent);
         let status = Text::new(status_label(member.status())).resolve();
+        let more = self.more(cx).map(|more| {
+            div()
+                .absolute()
+                .top(px(8.))
+                .right(px(8.))
+                .rounded(t.radius.sm)
+                .bg(c.bg_secondary)
+                .child(more)
+        });
         div()
+            .relative()
             .child(Banner::new(size(width - px(2.), BANNER), color, banner))
             .child(
                 div()
@@ -195,6 +217,87 @@ impl ProfileCard {
                             .phone(member.presence.mobile),
                     ),
             )
+            .children(more)
+    }
+
+    /// `button` opens the menu `items` builds; nothing when that is empty
+    /// now, and in the panel (UI-121).
+    fn menu(
+        &self,
+        id: &'static str,
+        button: Button,
+        items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let open = Rc::clone(&self.menu_open);
+        let closed = move |open: &Cell<_>| {
+            if open.get() == Some(id) {
+                open.set(None);
+            }
+        };
+        if matches!(self.shape, Shape::Panel(_)) {
+            return None;
+        }
+        if items(cx).is_empty() {
+            // Its menu went with it.
+            closed(&open);
+            return None;
+        }
+        let toggled = move |on, _: &mut Window, _: &mut App| {
+            if on {
+                open.set(Some(id));
+            } else {
+                closed(&open);
+            }
+        };
+        let button = button.with_menu_at(MenuSide::Below, items, toggled);
+        let named = div().debug_selector(move || id.into());
+        Some(named.child(button).into_any_element())
+    }
+
+    /// The roles they have, and the menu that changes them.
+    fn roles(
+        &self,
+        member: &Member,
+        list: &MemberList,
+        t: &ThemeTokens,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let chips = role_chips(member, list, t);
+        let (actions, person) = (Rc::clone(&self.actions), self.person);
+        let label = Text::new(Key::PersonChangeRoles);
+        let button = Button::icon("profile-roles-button", IconName::Plus, label);
+        let change = self.menu(
+            "profile-roles",
+            button,
+            move |cx| actions.roles(person, cx),
+            cx,
+        );
+        (!chips.is_empty() || change.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .children(chips)
+                .children(change)
+                .into_any_element()
+        })
+    }
+
+    /// Reporting and moderating them; the card closes for the window.
+    fn more(&self, cx: &App) -> Option<AnyElement> {
+        let (actions, person) = (Rc::clone(&self.actions), self.person);
+        let (layer, overlay) = (self.layer.clone(), self.overlay.clone());
+        let close: MenuHandler =
+            Rc::new(move |window, cx| drop(layer.update(cx, |l, cx| l.close(window, cx))));
+        let items = move |cx: &App| {
+            let items = actions.moderate(person, &overlay, cx).into_iter();
+            items.map(|i| i.after(&close)).collect()
+        };
+        let label = Text::new(Key::PersonMore);
+        let button = Button::icon("profile-more-button", IconName::Ellipsis, label);
+        self.menu("profile-more", button, items, cx)
     }
 
     fn rows(&self, member: &Member, list: &MemberList, t: &ThemeTokens, cx: &App) -> Div {
@@ -236,9 +339,18 @@ impl ProfileCard {
         );
         let p = &member.presence;
         let playing = match (&p.activity, &p.listening) {
-            (Some(game), _) => div()
-                .truncate()
-                .child(UserText::new(game.name.to_string()).0),
+            (Some(game), _) => {
+                let since = playing_for(game.started_at_ms, unix_ms()).resolve();
+                div()
+                    .flex()
+                    .gap_x(px(4.))
+                    .child(
+                        div()
+                            .truncate()
+                            .child(UserText::new(game.name.to_string()).0),
+                    )
+                    .child(muted(format!("\u{00B7} {since}").into()).flex_none())
+            }
             (None, Some(song)) => {
                 let song = UserText::new(song.title.to_string()).0;
                 let text = Text::new(Key::MemberListening).arg("song", song);
@@ -251,7 +363,7 @@ impl ProfileCard {
             .flex_col()
             .gap(px(4.))
             .children(
-                role_chips(member, list, t)
+                self.roles(member, list, t, cx)
                     .map(|roles| row("profile-role", Key::PersonRole, roles)),
             )
             .children(joined.map(|at| row("profile-joined", Key::PersonJoined, at)))
@@ -367,14 +479,14 @@ fn age(j: &Joined) -> Text {
     }
 }
 
-/// The roles of `member`, the highest first; `None` without any.
-fn role_chips(member: &Member, list: &MemberList, t: &ThemeTokens) -> Option<AnyElement> {
+/// The roles of `member`, the highest first.
+fn role_chips(member: &Member, list: &MemberList, t: &ThemeTokens) -> Vec<Div> {
     let c = t.colors;
     let mut roles: Vec<_> = (list.roles().iter())
         .filter(|r| !r.is_default && member.row.role_ids.contains(&r.id))
         .collect();
     roles.sort_by_key(|r| std::cmp::Reverse(r.position));
-    let chips: Vec<_> = roles
+    roles
         .iter()
         .map(|r| {
             let color = r.color.as_deref().and_then(parse_hex);
@@ -395,15 +507,7 @@ fn role_chips(member: &Member, list: &MemberList, t: &ThemeTokens) -> Option<Any
                 )
                 .child(div().truncate().child(UserText::new(r.name.to_string()).0))
         })
-        .collect();
-    (!chips.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .children(chips)
-            .into_any_element()
-    })
+        .collect()
 }
 
 /// The arrow from the card's edge to the middle of `anchor`; it learns where
@@ -513,8 +617,8 @@ impl Render for ProfileCard {
             }))
             .child(self.actions(cx));
         match &self.shape {
-            Shape::Beside(beside) => self.card(*beside, member, content, window, &t),
-            Shape::Panel(hide) => self.panel(Rc::clone(hide), member, content, &t),
+            Shape::Beside(beside) => self.card(*beside, member, content, window, cx),
+            Shape::Panel(hide) => self.panel(Rc::clone(hide), member, content, cx),
         }
     }
 }
@@ -526,8 +630,9 @@ impl ProfileCard {
         member: &Member,
         content: Div,
         window: &Window,
-        t: &ThemeTokens,
+        cx: &App,
     ) -> AnyElement {
+        let t = Theme::of(cx);
         let window_size = window.viewport_size();
         let place = beside(anchor, window_size.width);
         let hide = self.hide();
@@ -541,8 +646,15 @@ impl ProfileCard {
             .text_size(t.text.sm)
             .text_color(t.colors.text_normal)
             .capture_key_down(self.on_key())
-            .on_mouse_down_out(move |_, window, cx| hide(window, cx))
-            .child(self.top(member, WIDTH, t))
+            .on_mouse_down_out({
+                let menu_open = Rc::clone(&self.menu_open);
+                move |_, window, cx| {
+                    if menu_open.get().is_none() {
+                        hide(window, cx);
+                    }
+                }
+            })
+            .child(self.top(member, WIDTH, t, cx))
             .child(content);
         deferred(
             anchored()
@@ -557,7 +669,8 @@ impl ProfileCard {
     }
 
     /// The column beside a direct message, as wide as its place.
-    fn panel(&self, hide: HidePanel, member: &Member, content: Div, t: &ThemeTokens) -> AnyElement {
+    fn panel(&self, hide: HidePanel, member: &Member, content: Div, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
         let c = t.colors;
         let close = Button::icon(
             "profile-panel-close",
@@ -584,7 +697,7 @@ impl ProfileCard {
                     .id("profile-panel-rows")
                     .size_full()
                     .overflow_y_scroll()
-                    .child(self.top(member, PANEL_WIDTH, t))
+                    .child(self.top(member, PANEL_WIDTH, t, cx))
                     .child(content),
             )
             .child(
@@ -620,9 +733,39 @@ fn status_line(member: &Member, t: &ThemeTokens) -> Div {
         .child(Text::new(status_label(status)).resolve())
 }
 
+fn unix_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// How long a game runs. The clocks of two computers differ, so a start in
+/// the future counts as just now.
+fn playing_for(started_at_ms: i64, now_ms: i64) -> Text {
+    let minutes = now_ms.saturating_sub(started_at_ms) / 60_000;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match (hours, rest) {
+        _ if minutes < 1 => Text::new(Key::GameJustStarted),
+        (0, _) => Text::new(Key::GameForMinutes).arg("count", minutes.to_string()),
+        (_, 0) => Text::new(Key::GameForHours).arg("hours", hours.to_string()),
+        _ => Text::new(Key::GameForHoursMinutes)
+            .arg("hours", hours.to_string())
+            .arg("minutes", rest.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_says_how_long_it_runs() {
+        let after = |minutes: i64| playing_for(1_000, 1_000 + minutes * 60_000).resolve();
+        assert_eq!(after(-5), "just started");
+        assert_eq!(after(0), "just started");
+        assert_eq!(after(23), "for 23 min");
+        assert_eq!(after(120), "for 2 h");
+        assert_eq!(after(121), "for 2 h 1 min");
+    }
 
     /// The card stands beside what it is about, never over it, unless the
     /// window is too narrow for both.

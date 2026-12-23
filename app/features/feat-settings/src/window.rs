@@ -52,6 +52,7 @@ use crate::search::{self, marked};
 use crate::standing::Standing;
 use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
+use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
@@ -100,6 +101,8 @@ pub struct SettingsWindow {
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
     pub(crate) accent_focus: Vec<FocusHandle>,
+    /// Advanced > Your games.
+    pub(crate) your_games: Entity<YourGames>,
     /// The accent as text and sliders.
     pub(crate) accent_field: ColorField,
     /// The consent for other sites was taken back since the window opened.
@@ -184,7 +187,9 @@ impl SettingsWindow {
         let voice_keys = actions
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
+        let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
+            cx.observe(&your_games, |_, _, cx| cx.notify()),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&standing, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
@@ -321,6 +326,7 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             accent_field,
+            your_games,
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
             sliders,
@@ -398,6 +404,7 @@ impl SettingsWindow {
         // Closed from outside (sign-out): the edits go with the session.
         self.profile.update(cx, |p, cx| p.discard(window, cx));
         self.privacy.update(cx, |p, _| p.forget());
+        self.your_games.update(cx, YourGames::close);
         self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
@@ -560,10 +567,13 @@ impl SettingsWindow {
         self.search.focus(window, cx);
     }
 
-    /// Escape: the first one in a search field with words clears it.
+    /// Escape: the first one in a search field with words clears it, and one
+    /// with a game's name or the list of programs open closes that.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
             self.clear_search(window, cx);
+        } else if self.your_games.update(cx, YourGames::close) {
+            window.focus(&self.focus, cx);
         } else {
             self.close(window, cx);
         }
@@ -658,6 +668,7 @@ impl SettingsWindow {
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
+        self.your_games.update(cx, YourGames::close);
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             let changed = match to {

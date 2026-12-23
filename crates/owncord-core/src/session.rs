@@ -382,6 +382,8 @@ struct Task {
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
     presence: crate::presence::PresenceOut,
+    /// The game this device shares.
+    game: crate::game::GameOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
@@ -556,6 +558,7 @@ impl Task {
             video_cap: 0,
             watching: Arc::default(),
             presence: crate::presence::PresenceOut::new(idle_chosen, status_timer),
+            game: crate::game::GameOut::default(),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,

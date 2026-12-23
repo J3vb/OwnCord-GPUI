@@ -24,6 +24,7 @@ use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
 use super::categories::create_item;
 use super::server_buttons::open_admin_panel;
+use super::server_folders::place_rows;
 use super::shell::ServerShell;
 use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
@@ -188,6 +189,7 @@ pub(super) fn tab_items(
     let Some(entry) = models.read(cx).servers.read(cx).entry(session).cloned() else {
         return Vec::new();
     };
+    let key = Arc::clone(&entry.key);
     let row =
         |key: Key,
          icon: IconName,
@@ -219,6 +221,11 @@ pub(super) fn tab_items(
         })
         .icon(IconName::Copy),
     );
+    let place = place_rows(models, shell, &key, cx);
+    if !place.is_empty() {
+        let menu = MenuItem::submenu(Text::new(Key::TabPlaceMenu), place);
+        items.push(menu.icon(IconName::ArrowRight));
+    }
     items.push(MenuItem::separator());
     items.push(row(Key::EndedCloseTab, IconName::X, |s, session, _, cx| {
         s.close_server_tab(session, cx);

@@ -24,6 +24,7 @@ pub mod dm_requests;
 pub mod dms;
 pub mod error;
 pub mod forums;
+pub mod game;
 pub mod history;
 pub mod members;
 pub mod moderation;

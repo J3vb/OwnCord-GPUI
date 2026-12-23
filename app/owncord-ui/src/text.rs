@@ -48,6 +48,7 @@ mod diagnostics;
 mod dms;
 mod forums;
 mod forward;
+mod games;
 mod invites;
 mod keybinds;
 mod manage;

@@ -40,6 +40,7 @@ pub mod update_button;
 pub mod voice_keys;
 pub mod whats_new;
 pub mod window;
+pub mod your_games;
 
 use std::future::Future;
 use std::path::PathBuf;

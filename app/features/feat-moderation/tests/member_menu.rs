@@ -124,10 +124,11 @@ fn labels(rights: &[Right], timed_out: bool, user: i64, cx: &mut TestAppContext)
     })
 }
 
-const ALL: [Right; 3] = [
+const ALL: [Right; 4] = [
     Right::MANAGE_NICKNAMES,
     Right::MODERATE_MEMBERS,
     Right::KICK_MEMBERS,
+    Right::BAN_MEMBERS,
 ];
 
 #[gpui::test]
@@ -138,10 +139,20 @@ fn each_right_adds_its_own_entries(cx: &mut TestAppContext) {
     assert_eq!(labels(&[], false, 2, cx), ["Report"]);
     assert_eq!(
         labels(&ALL, false, 2, cx),
-        ["Report", "Change nickname", "Log out everywhere"]
+        [
+            "Report",
+            "Change nickname",
+            "Warn",
+            "Time out",
+            "Log out everywhere",
+            "Ban"
+        ]
     );
     let few = [Right::MODERATE_MEMBERS];
-    assert_eq!(labels(&few, true, 2, cx), ["Report", "End the timeout"]);
+    assert_eq!(
+        labels(&few, true, 2, cx),
+        ["Report", "Warn", "End the timeout"]
+    );
 }
 
 /// Edge case: the right alone is not enough against an equal or somebody

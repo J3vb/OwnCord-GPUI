@@ -413,6 +413,8 @@ pub const STREAMER_MODE: &str = "app.streamer_mode";
 pub const STREAMER_ON_SHARE: &str = "app.streamer_on_share";
 /// `app.streamer_on_obs`: it is on while a streaming program runs.
 pub const STREAMER_ON_OBS: &str = "app.streamer_on_obs";
+/// `app.share_game`: others see which game the user plays.
+pub const SHARE_GAME: &str = "app.share_game";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -1053,6 +1055,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["stream", "streamlabs", "xsplit", "record", "automatic"],
+            ),
+            def(
+                SHARE_GAME,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["game", "playing", "activity", "status"],
             ),
         ]
     })

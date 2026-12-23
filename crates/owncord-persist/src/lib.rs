@@ -22,6 +22,7 @@ pub mod atomic;
 pub mod blobs;
 pub mod document;
 mod error;
+pub mod games;
 pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
@@ -51,14 +52,19 @@ pub use blobs::{
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
+pub use games::{
+    AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
+    MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
+};
 pub use identity_pins::{
     IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_ENTRIES_PER_SERVER,
     MAX_IDENTITY_PIN_KEY_BYTES, MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
 pub use layout::{
-    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, MAX_LAYOUT_STICKERS,
-    MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
+    LayoutFile, MAX_FOLDER_NAME_CHARS, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS,
+    MAX_LAYOUT_SERVERS, MAX_LAYOUT_STICKERS, MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE,
+    ServerLayout, TabFolder, TabPlace, WindowPlace,
 };
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use notices::third_party_notices;

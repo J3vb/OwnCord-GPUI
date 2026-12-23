@@ -1,0 +1,167 @@
+//! The order of the server tabs and their folders (UI-155).
+
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point};
+use owncord_viewmodel::{TabSlot, arranged};
+
+use super::*;
+
+/// Three servers: the fixture's own at 0, "Book club" and "Work chat".
+fn open_three(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<ServerShell>, VisualTestContext, Entity<ViewModels>) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(width), px(720.)));
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", SessionId::new(100).unwrap());
+            s.signed_in("work:8443", "Work chat", SessionId::new(101).unwrap());
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    (shell, vcx, models)
+}
+
+/// The tabs as drawn: "0 [1 2]", by place among the open servers.
+fn row(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(models, |m, cx| {
+        let servers = m.servers.read(cx);
+        let open: Vec<&str> = servers.entries().iter().map(|e| &*e.key).collect();
+        let slots = arranged(m.layout.read(cx).tabs(), &open);
+        let part = |s: &TabSlot| {
+            let inside: Vec<String> = s.servers().iter().map(usize::to_string).collect();
+            match s {
+                TabSlot::Server(_) => inside.concat(),
+                TabSlot::Folder(_) => format!("[{}]", inside.join(" ")),
+            }
+        };
+        slots.iter().map(part).collect::<Vec<_>>().join(" ")
+    })
+}
+
+/// A place in `bounds`, `part` of the way from left to right.
+fn within(b: Bounds<Pixels>, part: f32) -> Point<Pixels> {
+    point(b.left() + b.size.width * part, b.center().y)
+}
+
+/// Drags the tab `from` to `part` of the way over the tab `to`.
+fn drag(vcx: &mut VisualTestContext, from: &'static str, to: &'static str, part: f32) {
+    let start = bounds(vcx, from).center();
+    let end = within(bounds(vcx, to), part);
+    let (left, none) = (MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(start, None, none);
+    vcx.simulate_mouse_down(start, left, none);
+    vcx.simulate_mouse_move(start + point(px(8.), px(0.)), Some(left), none);
+    vcx.simulate_mouse_move(end, Some(left), none);
+    vcx.simulate_mouse_move(end, Some(left), none);
+    vcx.simulate_mouse_up(end, left, none);
+    vcx.run_until_parked();
+}
+
+fn keys(vcx: &mut VisualTestContext, keys: &str) {
+    vcx.simulate_keystrokes(keys);
+    vcx.run_until_parked();
+}
+
+fn right_click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = bounds(vcx, name).center();
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// A drop at the edge moves, one on the middle makes a folder; a drop beside
+/// the tabs changes nothing.
+#[gpui::test]
+fn dragging_a_tab_moves_it_or_makes_a_folder(cx: &mut TestAppContext) {
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    assert_eq!(row(&models, &mut vcx), "0 1 2");
+    drag(&mut vcx, "server-tab-2", "server-tab-0", 0.1);
+    assert_eq!(row(&models, &mut vcx), "2 0 1");
+    assert!(bounds(&mut vcx, "server-tab-2").left() < bounds(&mut vcx, "server-tab-0").left());
+
+    drag(&mut vcx, "server-tab-2", "server-online", 0.5);
+    assert_eq!(row(&models, &mut vcx), "2 0 1");
+
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    assert_eq!(row(&models, &mut vcx), "0 [1 2]");
+    drag(&mut vcx, "server-tab-0", "server-folder-1", 0.5);
+    assert_eq!(row(&models, &mut vcx), "[1 2 0]");
+}
+
+/// A folder's tab lists its servers, opens one, and is named and taken
+/// apart from its menu.
+#[gpui::test]
+fn a_folder_lists_its_servers_and_has_a_menu(cx: &mut TestAppContext) {
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    // "Create folder with next server": left, right, group.
+    right_click(&mut vcx, "server-tab-1");
+    keys(&mut vcx, "down down down right down down enter");
+    assert_eq!(row(&models, &mut vcx), "0 [1 2]");
+    assert!(vcx.debug_bounds("server-tab-1").is_none());
+
+    click(&mut vcx, "server-folder-1");
+    keys(&mut vcx, "down down enter");
+    let active = vcx.read_entity(&models, |m, cx| {
+        let servers = m.servers.read(cx);
+        servers.active().map(|e| e.name.to_string())
+    });
+    assert_eq!(
+        active.as_deref(),
+        Some("Work chat"),
+        "the second one opened"
+    );
+
+    right_click(&mut vcx, "server-folder-1");
+    keys(&mut vcx, "down enter");
+    bounds(&mut vcx, "rename-folder-dialog");
+    vcx.simulate_input("Hobby");
+    keys(&mut vcx, "enter");
+    assert!(vcx.debug_bounds("rename-folder-dialog").is_none());
+    let name = vcx.read_entity(&models, |m, cx| {
+        let open = ["club:8443", "work:8443"];
+        match arranged(m.layout.read(cx).tabs(), &open).as_slice() {
+            [TabSlot::Folder(f)] => f.name.to_string(),
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(name, "Hobby");
+
+    // Rename, colour, move left, ungroup.
+    right_click(&mut vcx, "server-folder-1");
+    keys(&mut vcx, "down down down down enter");
+    assert_eq!(row(&models, &mut vcx), "0 1 2");
+}
+
+/// Edge case: a narrow bar shrinks a folder to its icons, then puts it in
+/// the +N menu, and the server that is open stays in the bar.
+#[gpui::test]
+fn a_folder_fits_a_narrow_bar(cx: &mut TestAppContext) {
+    let (_, mut vcx, _) = open_three(cx, 1280.);
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    let wide = bounds(&mut vcx, "server-folder-1").size.width;
+    vcx.simulate_resize(size(px(560.), px(720.)));
+    vcx.run_until_parked();
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    let narrow = vcx.debug_bounds("server-folder-1").map(|b| b.size.width);
+    assert!(narrow.is_none_or(|w| w < wide), "{narrow:?} {wide:?}");
+    bounds(&mut vcx, "server-tab-0");
+}
+
+/// A folder is a stop of its own for Tab, after the servers beside it; Enter
+/// opens its list.
+#[gpui::test]
+fn a_folder_opens_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, mut vcx, models) = open_three(cx, 1280.);
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    assert_eq!(row(&models, &mut vcx), "0 [1 2]");
+    row_keys::tab_to(&shell, &mut vcx, "servers");
+    row_keys::press(&mut vcx, "tab enter down enter");
+    let active = vcx.read_entity(&models, |m, cx| {
+        m.servers.read(cx).active().and_then(|e| e.session)
+    });
+    assert_eq!(active, SessionId::new(100));
+}
