@@ -50,6 +50,7 @@ use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
 use crate::standing::Standing;
+use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
 
@@ -103,6 +104,8 @@ pub struct SettingsWindow {
     pub(crate) accent_field: ColorField,
     /// The consent for other sites was taken back since the window opened.
     pub(crate) consent_reset: bool,
+    /// Text & images: the trusted sites.
+    pub(crate) trusted_sites: Entity<TrustedSitesList>,
     /// The slider of each number a page sets with one.
     pub(crate) sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
@@ -319,6 +322,7 @@ impl SettingsWindow {
                 .collect(),
             accent_field,
             consent_reset: false,
+            trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
             sliders,
             notifications,
             theme_focus: pages::THEME_TILES

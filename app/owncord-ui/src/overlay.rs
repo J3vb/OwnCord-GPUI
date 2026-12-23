@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement as _, Render, Styled as _, Window, actions, div,
+    MouseButton, MouseDownEvent, ParentElement as _, Render, Styled as _, Window, actions, div,
 };
 use gpui_kit::base::FocusTrapElement as _;
 
@@ -203,8 +203,11 @@ impl Render for OverlayHost {
                     .bg(scrim)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            if !this.stack.last().is_some_and(|o| o.keep_on_scrim) {
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            let keep = this.stack.last().is_some_and(|o| o.keep_on_scrim);
+                            // The second press of the double click that
+                            // opened the dialog is not one beside it.
+                            if ev.click_count < 2 && !keep {
                                 this.dismiss(window, cx);
                             }
                         }),

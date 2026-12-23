@@ -22,8 +22,8 @@ use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
-    JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    is_jumbo, link_to_open, time_text,
+    JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
+    time_text,
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
@@ -107,9 +107,9 @@ pub(crate) struct PressedLink {
     message: MessageKey,
     /// As it is copied.
     pub(super) url: String,
-    /// What Open Link opens; `None` while the ask before opening it is not
-    /// built.
-    pub(super) opens: Option<String>,
+    /// The message's text, and which of its links this is.
+    pub(super) rich: RichText,
+    pub(super) ix: u32,
 }
 
 /// The web link behind `action` in `rich`.
@@ -125,10 +125,8 @@ fn web_link(message: MessageKey, rich: &RichText, action: &RichAction) -> Option
     Some(PressedLink {
         message,
         url: target.to_string(),
-        opens: match link_to_open(rich, *ix) {
-            LinkOpen::Open(url) => Some(url),
-            LinkOpen::Confirm { .. } | LinkOpen::Refused => None,
-        },
+        rich: rich.clone(),
+        ix: *ix,
     })
 }
 
@@ -665,9 +663,12 @@ fn message(
     let menu = {
         let items = super::message_actions::menu_source(&r.row, &ctx.shell);
         let pressed = Rc::clone(&ctx.pressed_link);
+        let shell = ctx.shell.clone();
         move |window: &mut Window, cx: &mut App| {
             let link = pressed.borrow_mut().take().filter(|l| l.message == key);
-            let mut all = link.map_or_else(Vec::new, super::message_actions::link_items);
+            let mut all = link.map_or_else(Vec::new, |l| {
+                super::message_actions::link_items(l, shell.clone())
+            });
             let selected = owncord_ui::selected_in(place_in_text(key, ix), window, cx);
             all.extend(super::message_actions::with_selection(items(cx), selected));
             all
@@ -935,12 +936,7 @@ pub(super) fn follow(
 ) {
     match action {
         RichAction::Spoiler(_) => {}
-        RichAction::Link(ix) => match link_to_open(rich, ix) {
-            LinkOpen::Open(url) => cx.open_url(&url),
-            // The ask before leaving for an untrusted host is a later
-            // screen; until then such a link stays shut.
-            LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
-        },
+        RichAction::Link(ix) => super::leaving::follow_link(shell, rich, ix, window, cx),
         RichAction::Message { channel, message } => {
             drop(shell.update(cx, |shell, cx| shell.jump_to(channel, message, cx)));
         }

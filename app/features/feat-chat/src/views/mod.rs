@@ -48,6 +48,7 @@ pub(crate) mod identity;
 mod invites;
 mod keys;
 pub(crate) mod kind_row;
+pub(crate) mod leaving;
 pub(crate) mod links;
 mod media_window;
 pub(crate) mod member_rows;

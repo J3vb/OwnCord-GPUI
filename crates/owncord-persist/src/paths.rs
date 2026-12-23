@@ -144,6 +144,13 @@ impl AppPaths {
         self.config.join("peer_volumes.json")
     }
 
+    /// `<config>/trusted_sites.json`: the sites whose links open without
+    /// asking.
+    #[must_use]
+    pub fn trusted_sites_file(&self) -> PathBuf {
+        self.config.join("trusted_sites.json")
+    }
+
     /// `<data>/logs`: the log files (DIAG-5).
     #[must_use]
     pub fn logs_dir(&self) -> PathBuf {

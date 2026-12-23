@@ -128,6 +128,14 @@ keys! {
     ImagesResetButton = "Reset";
     /// Text & images settings.
     ImagesResetDone = "Done. Content from other sites asks again.";
+    /// Text & images settings: a section and its row.
+    TrustedSites = "Trusted sites";
+    /// Text & images settings.
+    TrustedSitesDesc = "Named links to these sites open without asking first";
+    /// Text & images settings: no site is trusted.
+    TrustedSitesEmpty = "No trusted sites yet. You can add one when a link asks before it opens.";
+    /// Text & images settings: beside a trusted site.
+    TrustedSitesRemove = "Remove";
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.

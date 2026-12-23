@@ -185,6 +185,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
+        owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
         owncord_services::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),

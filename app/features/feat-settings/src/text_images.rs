@@ -60,6 +60,7 @@ pub const SETTINGS: &[Setting] = &[
     BUTTONS[0],
     BUTTONS[1],
     BUTTONS[2],
+    crate::trusted_sites::SITES,
 ];
 
 pub(crate) fn page(
@@ -98,6 +99,7 @@ pub(crate) fn page(
     vec![
         section(Key::ImagesMedia, rows, cx),
         section(Key::ImagesChatBar, buttons, cx),
+        view.trusted_sites.clone().into_any_element(),
     ]
 }
 

@@ -52,6 +52,7 @@ pub mod standing;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod trusted_sites;
 pub mod types;
 mod unsent;
 pub mod updater;
@@ -85,7 +86,7 @@ pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, MAX_NOTE_CHARS, OutboxError, ProfileChanges, SendTicket};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
-pub use owncord_text::{profile_input, username_input};
+pub use owncord_text::{link, profile_input, username_input};
 pub use peer_volumes::{PeerSound, PeerVolumeSink, PeerVolumeStore, ServerVolumes};
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
@@ -100,6 +101,7 @@ pub use signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
     TotpChallenge, check_kept_session, recover, register, sign_in,
 };
+pub use trusted_sites::TrustedSites;
 pub use unsent::SavedDraft;
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
