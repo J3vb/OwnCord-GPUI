@@ -1,0 +1,438 @@
+//! The settings window: appearance, accessibility, text and images, notifications, advanced.
+
+keys! {
+    /// Appearance settings.
+    AppearancePreview = "Preview";
+    /// Appearance settings.
+    AppearanceSampleOne = "Anyone up for a game night later?";
+    /// Appearance settings.
+    AppearanceSampleTwo = "Yes! Details on https://games.example/friday";
+    /// Appearance settings.
+    AppearanceSampleThree = "I will bring the snacks.";
+    /// Appearance settings.
+    AppearanceAccent = "Accent colour";
+    /// Appearance settings.
+    AppearanceAccentDesc =
+        "Where a colour would be hard to read, text and focus outlines keep the theme's own.";
+    /// Appearance settings.
+    AppearanceAccentTheme = "The theme's own colour";
+    /// Appearance settings.
+    AppearanceAccentHex = "Theme colour";
+    /// "Clear search".
+    SettingsSearchClear = "Clear search";
+    /// The colour field's button: "Mix a colour".
+    ColorMix = "Mix a colour";
+    /// "Hue".
+    ColorHue = "Hue";
+    /// "Saturation".
+    ColorSaturation = "Saturation";
+    /// "Lightness".
+    ColorLightness = "Lightness";
+    /// Appearance settings.
+    AppearanceTextSize = "Text & size";
+    /// Appearance settings.
+    AppearanceFontSize = "Font size";
+    /// Appearance settings.
+    AppearanceZoom = "Zoom level";
+    /// Appearance settings.
+    AppearanceZoomDesc = "Makes everything in the window larger or smaller";
+    /// Appearance settings.
+    AppearanceZoomReset = "Reset";
+    /// Appearance settings.
+    AppearanceDensity = "Chat density";
+    /// Appearance settings.
+    AppearanceDensityDesc = "Log puts the time, name and message on one line";
+    /// Appearance settings.
+    AppearanceTime = "Date & time";
+    /// Appearance settings.
+    AppearanceClock = "Time format";
+    /// Appearance settings.
+    AppearanceClockDesc = "Choose 12-hour or 24-hour clocks for timestamps";
+    /// Appearance settings.
+    AppearanceClock12 = "12-hour";
+    /// Appearance settings.
+    AppearanceClock24 = "24-hour";
+    /// Appearance settings.
+    AppearanceDate = "Date format";
+    /// Appearance settings.
+    AppearanceDateDesc = "Auto follows your region";
+    /// Appearance settings.
+    AppearanceDateMdy = "MM/DD/YYYY";
+    /// Appearance settings.
+    AppearanceDateDmy = "DD/MM/YYYY";
+    /// Appearance settings.
+    AppearanceDateYmd = "YYYY-MM-DD";
+    /// The clock or the date as the region writes it.
+    AppearanceAuto = "Auto";
+    /// Appearance settings.
+    AppearanceCosy = "Cosy";
+    /// Appearance settings.
+    AppearanceCompact = "Compact";
+    /// Appearance settings.
+    AppearanceLog = "Log";
+    /// Appearance settings.
+    AccessTextSize = "Text size";
+    /// Appearance settings.
+    AccessTextSizeDesc = "Set in Appearance";
+    /// Appearance settings.
+    SettingPixels = "{value} px";
+    /// Accessibility settings.
+    AccessMotion = "Motion";
+    /// Accessibility settings.
+    AccessReadability = "Readability";
+    /// Accessibility settings.
+    AccessColours = "Colours";
+    /// Accessibility settings.
+    AccessChat = "Chat";
+    /// Text & images settings.
+    ImagesMedia = "Links & media";
+    /// Text & images settings.
+    ImagesLinkPreview = "Link preview";
+    /// Text & images settings.
+    ImagesLinkPreviewDesc =
+        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site";
+    /// Text & images settings.
+    ImagesEmbeds = "Show embeds";
+    /// Text & images settings.
+    ImagesEmbedsDesc = "Shows a video card for YouTube links";
+    /// Text & images settings.
+    ImagesInline = "Inline attachment preview";
+    /// Text & images settings.
+    ImagesInlineDesc = "Shows linked pictures and GIFs in the chat";
+    /// Text & images settings.
+    ImagesAnimate = "Animate GIFs";
+    /// Text & images settings.
+    ImagesAnimateDesc =
+        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
+    /// Text & images settings.
+    ImagesReset = "Reset external content consent";
+    /// Text & images settings.
+    ImagesResetDesc =
+        "Asks again before your computer loads link previews and pictures from other sites";
+    /// Text & images settings.
+    ImagesResetButton = "Reset";
+    /// Text & images settings.
+    ImagesResetDone = "Done. Content from other sites asks again.";
+    /// Accessibility settings.
+    AccessReduceMotion = "Reduce motion";
+    /// Accessibility settings.
+    AccessReduceMotionDesc = "Turns animations and transitions off";
+    /// Accessibility settings.
+    AccessSyncMotion = "Sync with the system";
+    /// Accessibility settings.
+    AccessSyncMotionAsking = "Follow your system setting. It is asking for less motion right now.";
+    /// Accessibility settings.
+    AccessSyncMotionNotAsking =
+        "Follow your system setting. It is not asking for less motion right now.";
+    /// Accessibility settings.
+    AccessSyncMotionOff = "Follow your system setting when it asks for less motion.";
+    /// Accessibility settings.
+    AccessHighContrast = "High contrast";
+    /// Accessibility settings.
+    AccessHighContrastDesc = "Stronger text colours for better readability";
+    /// Accessibility settings.
+    AccessLargeFont = "Large font";
+    /// Accessibility settings.
+    AccessLargeFontDesc = "Larger text throughout the app";
+    /// Accessibility settings.
+    AccessUnderline = "Always underline links";
+    /// Accessibility settings.
+    AccessUnderlineDesc = "Underlines links in messages";
+    /// Accessibility settings.
+    AccessSaturation = "Saturation";
+    /// Accessibility settings.
+    AccessSaturationDesc =
+        "How vivid coloured names and the main buttons are. Pictures and video do not change.";
+    /// Accessibility settings.
+    AccessRoleColours = "Role colours";
+    /// Accessibility settings.
+    AccessRoleColoursDesc = "Shows names in the colour of their role";
+    /// Accessibility settings.
+    SettingPercent = "{value} %";
+    /// "Settings".
+    Settings = "Settings";
+    /// "User" (settings breadcrumb).
+    SettingsCrumbUser = "User";
+    /// "App" (settings breadcrumb).
+    SettingsCrumbApp = "App";
+    /// "User settings" (nav heading).
+    SettingsUserHeading = "User settings";
+    /// "App settings" (nav heading).
+    SettingsAppHeading = "App settings";
+    /// "Search settings".
+    SettingsSearch = "Search settings";
+    /// No tab matches the search.
+    SettingsNoMatch = "No settings match";
+    /// "Close settings".
+    SettingsClose = "Close settings";
+    /// "Version {version}".
+    SettingsVersion = "Version {version}";
+    /// Settings tab.
+    TabAccount = "Account";
+    /// Settings tab.
+    TabPrivacySafety = "Privacy & safety";
+    /// Settings tab.
+    TabMyUploads = "My uploads";
+    /// The heading over the user's files.
+    UploadsHeading = "Your files";
+    /// What the page is for.
+    UploadsIntro =
+        "Files you've uploaded across all channels and DMs. Remove one to free up space.";
+    /// How much the files take.
+    UploadsUsed = "{used} used of {quota}";
+    /// How much the files take on a server without a limit.
+    UploadsUsedNoLimit = "{used} used, no limit";
+    /// Sorts the files by date.
+    UploadsNewest = "Newest";
+    /// Sorts the files by size.
+    UploadsLargest = "Largest";
+    /// The search field's placeholder.
+    UploadsSearch = "Search file names";
+    /// A page is on its way.
+    UploadsLoading = "Loading your uploads…";
+    /// A page did not come.
+    UploadsLoadFailed = "Couldn't load your uploads.";
+    /// Asks for the page again.
+    UploadsRetry = "Retry";
+    /// Asks for the next page.
+    UploadsLoadMore = "Load more";
+    /// The user has no files.
+    UploadsEmpty = "You haven't uploaded any files yet.";
+    /// The search found no files.
+    UploadsNoMatch = "No uploads match your search.";
+    /// The file is in a direct message.
+    UploadsInDm = "DM with {name}";
+    /// The file is in a channel the user does not see.
+    UploadsNoChannel = "Unavailable channel";
+    /// The file was never sent.
+    UploadsPending = "Not sent";
+    /// The file is the profile picture.
+    UploadsAvatar = "Profile picture";
+    /// The file is the profile banner.
+    UploadsBanner = "Profile banner";
+    /// The file is a group's icon.
+    UploadsGroupIcon = "Group icon";
+    /// The message with the file is deleted.
+    UploadsDeleted = "Deleted message";
+    /// Removes the file.
+    UploadsRemove = "Remove";
+    /// The file is being removed.
+    UploadsRemoving = "Removing…";
+    /// Title of the question before a file goes.
+    UploadsRemoveTitle = "Remove this file?";
+    /// What removing does.
+    UploadsRemoveBody =
+        "{name} will be deleted for good and its {size} freed. If it was sent in a message, it disappears from that message for everyone.";
+    /// The file was not removed.
+    UploadsRemoveFailed = "Couldn't remove the file. Try again.";
+    /// A picture in use cannot go.
+    UploadsInUse =
+        "This file is in use as a profile picture, banner or group icon. Change that first.";
+    /// Settings tab.
+    TabAppearance = "Appearance";
+    /// Settings tab.
+    TabAccessibility = "Accessibility";
+    /// Settings tab.
+    TabVoiceVideo = "Voice & video";
+    /// Settings tab.
+    TabTextImages = "Text & images";
+    /// Settings tab.
+    TabNotifications = "Notifications";
+    /// Settings tab.
+    TabKeybinds = "Keybinds";
+    /// Settings tab.
+    TabStreamerMode = "Streamer mode";
+    /// Settings tab.
+    TabAdvanced = "Advanced";
+    /// Settings tab.
+    TabLogs = "Diagnostics & logs";
+    /// Settings tab.
+    TabAbout = "About";
+    /// Voice & video section.
+    SettingsDevices = "Devices";
+    /// "Theme".
+    SettingsTheme = "Theme";
+    /// Notifications section heading.
+    SettingsNotificationsHeading = "Alerts";
+    /// Which messages alert you.
+    SettingsLevel = "Notification level";
+    /// Its description.
+    SettingsLevelDesc = "Which messages alert you";
+    /// "Level for {server}".
+    SettingsServerLevel = "Level for {server}";
+    /// Its description.
+    SettingsServerLevelDesc = "Only for this server";
+    /// Every message alerts.
+    NotifyLevelAll = "All messages";
+    /// Only mentions alert.
+    NotifyLevelMentions = "Only @mentions";
+    /// Nothing alerts.
+    NotifyLevelNothing = "Nothing";
+    /// A server without a level of its own.
+    NotifyFollowGlobal = "Follow global setting";
+    /// The same, while the server admin's "{level}" counts.
+    NotifyFollowServer = "Use server default ({level})";
+    /// The Notifications page's channels section.
+    SettingsChannelsHeading = "Channels";
+    /// The list of muted channels.
+    SettingsMutedChannels = "Muted channels";
+    /// What a mute does.
+    SettingsMutedChannelsDesc = "A muted channel only alerts you when a message mentions you";
+    /// No channel is muted.
+    SettingsMutedChannelsEmpty = "Nothing is muted.";
+    /// Ends a mute.
+    SettingsUnmute = "Unmute";
+    /// "Until {time}": the end of a mute, today.
+    NotifyMutedUntil = "Until {time}";
+    /// The same on another day.
+    NotifyMutedUntilDate = "Until {date}, {time}";
+    /// A listed channel that is gone, by its number.
+    NotifyUnknownChannel = "Channel {id}";
+    /// The list of channels with their own level.
+    SettingsChannelLevels = "Channel notification overrides";
+    /// What such a level does.
+    SettingsChannelLevelsDesc = "Channels with their own level, whatever the server level is";
+    /// No channel has one.
+    SettingsChannelLevelsEmpty = "No channel has its own level.";
+    /// Takes a channel's own level away.
+    SettingsLevelReset = "Reset";
+    /// Desktop notifications switch.
+    SettingsDesktopNotifications = "Desktop notifications";
+    /// Its description.
+    SettingsDesktopNotificationsDesc =
+        "A popup for messages and mentions while the app is not in front";
+    /// Whether the system lets the app show notifications.
+    SettingsPermission = "System notification permission";
+    /// It does.
+    SettingsPermissionAllowed = "Allowed";
+    /// It does not.
+    SettingsPermissionBlocked = "Blocked";
+    /// What to do about it.
+    SettingsPermissionBlockedDesc = "Allow OwnCord in your system settings.";
+    /// Opens the system's settings.
+    SettingsPermissionAllow = "Allow notifications";
+    /// The popup switch's description while the system blocks them.
+    SettingsDesktopNotificationsBlocked = "Blocked by your system. Allow notifications above.";
+    /// Unread badge switch.
+    SettingsUnreadBadge = "Unread badge";
+    /// Its description.
+    SettingsUnreadBadgeDesc = "The unread count on the taskbar button";
+    /// Flash taskbar switch.
+    SettingsFlashTaskbar = "Flash taskbar";
+    /// Its description.
+    SettingsFlashTaskbarDesc =
+        "The taskbar button lights up for messages while the app is not in front";
+    /// Suppress @everyone and @here switch.
+    SettingsSuppressEveryone = "Suppress @everyone and @here";
+    /// Its description.
+    SettingsSuppressEveryoneDesc = "Messages that name you still alert you";
+    /// The Notifications page's sounds section.
+    SettingsSoundsHeading = "Sounds";
+    /// The app sounds' volume.
+    SettingsSoundVolume = "App sounds volume";
+    /// "{percent}%".
+    SettingsPercent = "{percent}%";
+    /// Which set of sounds plays.
+    SettingsSoundStyle = "Sound style";
+    /// The musical set.
+    SettingsSoundModern = "Modern";
+    /// The plain set.
+    SettingsSoundClassic = "Classic";
+    /// Over the sound tiles.
+    SettingsSoundTiles = "Play a sound for";
+    /// How the tiles work.
+    SettingsSoundTilesDesc = "Click to turn one on or off, the arrow plays it";
+    /// The message sound's tile.
+    SettingsSoundMessage = "Messages";
+    /// The mention sound's tile.
+    SettingsSoundMention = "Mentions";
+    /// The tile of a call that rings.
+    SettingsSoundRing = "Someone calls you";
+    /// The tile of the user's own call ringing at the others.
+    SettingsSoundRingback = "Calling someone";
+    /// The tile of joins, leaves and moves.
+    SettingsSoundJoinLeave = "Join and leave";
+    /// The tile of mute and deafen.
+    SettingsSoundMuteDeafen = "Mute and deafen";
+    /// The tile of a call dropping and coming back.
+    SettingsSoundConnection = "Connection";
+    /// "Play" (a tile's arrow).
+    SettingsSoundPlay = "Play";
+    /// "Stop" (the same, while it plays).
+    SettingsSoundStop = "Stop";
+    /// A switch's on segment.
+    SettingOn = "On";
+    /// A switch's off segment.
+    SettingOff = "Off";
+    /// "Dark".
+    ThemeDark = "Dark";
+    /// "Neon glow".
+    ThemeNeonGlow = "Neon glow";
+    /// "Midnight".
+    ThemeMidnight = "Midnight";
+    /// "Gunmetal".
+    ThemeGunmetal = "Gunmetal";
+    /// "Light".
+    ThemeLight = "Light";
+    /// "Match my computer".
+    ThemeSystem = "Match my computer";
+    /// "Input device".
+    SettingsInputDevice = "Input device";
+    /// "Output device".
+    SettingsOutputDevice = "Output device";
+    /// Slider: how loud the microphone goes out.
+    SettingsInputVolume = "Input volume";
+    /// Slider: how loud a call plays here.
+    SettingsOutputVolume = "Output volume";
+    /// The OS default device.
+    SettingsDeviceDefault = "System default";
+    /// A saved device that is not plugged in ({name}).
+    SettingsDeviceMissing = "{name} (not connected)";
+    /// About section.
+    SettingsAboutApp = "OwnCord desktop";
+    /// "Version".
+    SettingsAboutVersion = "Version";
+    /// "Licence".
+    SettingsAboutLicence = "Licence";
+    /// The app's licence.
+    SettingsAboutLicenceValue = "AGPL-3.0";
+    /// Advanced section.
+    AdvancedGeneral = "General";
+    /// Row label.
+    DeveloperMode = "Developer mode";
+    /// What Developer mode adds.
+    DeveloperModeDesc = "Add Copy Message ID to right-click menus";
+    /// Row label.
+    CloseToTray = "Close to tray";
+    /// What Close to tray does.
+    CloseToTrayDesc =
+        "Closing the window keeps OwnCord running in the tray, if your desktop shows one. Quit from the tray menu.";
+    /// Advanced section.
+    StorageHeading = "Storage & cache";
+    /// Row label.
+    ClearImages = "Clear image cache";
+    /// What Clear image cache does.
+    ClearImagesDesc =
+        "Remove cached images and link previews. They will be re-downloaded as needed.";
+    /// Row label.
+    ClearLogs = "Clear log files";
+    /// What Clear log files does.
+    ClearLogsDesc = "Remove the log files and the event log from this PC.";
+    /// Row label.
+    ClearAll = "Clear all cache & restart";
+    /// What Clear all cache & restart does.
+    ClearAllDesc =
+        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+    /// The button of Clear all cache & restart.
+    CacheClearRestart = "Clear & restart";
+    /// That button after the first click.
+    CacheClearConfirm = "Are you sure? Click again";
+    /// The clear button.
+    CacheClear = "Clear";
+    /// The clear button while it runs.
+    CacheClearing = "Clearing\u{2026}";
+    /// The clear button after it worked.
+    CacheCleared = "Cleared!";
+    /// The clear button after a file could not be removed.
+    CacheClearFailed = "Failed";
+}

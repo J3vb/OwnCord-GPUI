@@ -1,0 +1,189 @@
+//! Connection test, help and logs.
+
+keys! {
+    /// The connection test's heading.
+    DiagTitle = "Connection test";
+    /// What the test does.
+    DiagIntro =
+        "Checks this client's connection. To check incoming voice, join a call with someone speaking before you start. The test does not join a call or send microphone audio.";
+    /// The tick box for the microphone step.
+    DiagMicrophone = "Include a brief microphone check";
+    /// Starts the test.
+    DiagStart = "Start connection test";
+    /// Starts it again.
+    DiagAgain = "Run again";
+    /// Stops it.
+    DiagCancel = "Cancel test";
+    /// It runs.
+    DiagTesting = "Testing…";
+    /// The user stopped it.
+    DiagCancelled = "Test cancelled.";
+    /// It ended before its last step.
+    DiagUnfinished = "The test could not finish. Try again.";
+    /// The server changed while it ran.
+    DiagServerChanged = "You changed to another server. Run a new test for this one.";
+    /// No step failed.
+    DiagAllWell = "Test complete. Everything tested is working.";
+    /// One step failed.
+    DiagProblemOne = "Test complete. 1 problem found.";
+    /// Several steps failed.
+    DiagProblems = "Test complete. {count} problems found.";
+    /// No step could be tested.
+    DiagNothing = "Test complete. Nothing could be tested yet.";
+    /// How many steps passed.
+    DiagCountPassed = "{count} passed";
+    /// How many failed.
+    DiagCountFailed = "{count} failed";
+    /// How many had nothing to test.
+    DiagCountNotTested = "{count} not tested";
+    /// One step in words.
+    DiagStepLine = "{step}: {status}. {detail}";
+    /// A step works.
+    DiagPassed = "Passed";
+    /// A step runs.
+    DiagRunning = "Running";
+    /// A step does not work.
+    DiagFailed = "Failed";
+    /// A step had nothing to test.
+    DiagNotTested = "Not tested";
+    /// Unfolds the test's limits.
+    DiagLimits = "What this test does not check";
+    /// The test's limits.
+    DiagLimitsText =
+        "Results describe this device and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
+    /// The first step.
+    DiagStepServer = "Server";
+    /// The second.
+    DiagStepSignIn = "Sign-in";
+    /// The third.
+    DiagStepMessages = "Messages";
+    /// The fourth.
+    DiagStepMicrophone = "Microphone";
+    /// The fifth.
+    DiagStepVoice = "Voice";
+    /// The sixth.
+    DiagStepMedia = "Media";
+    /// A step works on it.
+    DiagChecking = "Checking…";
+    /// The last step waits for sound.
+    DiagListening =
+        "Listening for sound from the call for a few seconds. Ask someone in it to speak.";
+    /// The server answered.
+    DiagServerReached =
+        "This client reached the server through its normal certificate-checked connection.";
+    /// No server is open.
+    DiagNoServer = "Choose and connect to a server, then run this test again.";
+    /// The server was too late.
+    DiagServerTimeout =
+        "The server did not respond in time. Check your connection and server address, then retry.";
+    /// The server could not be reached.
+    DiagServerRefused =
+        "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry.";
+    /// The sign-in works.
+    DiagSignInAccepted = "The server accepted a fresh request for your signed-in account.";
+    /// It does not.
+    DiagSignInRefused = "The account request failed. Reconnect or sign in again, then retry.";
+    /// Nobody is signed in.
+    DiagSignInFirst = "Sign in, then run this test again.";
+    /// The live connection answered.
+    DiagMessagesAnswered = "A fresh reply arrived on your live message connection.";
+    /// It did not.
+    DiagMessagesSilent =
+        "No reply arrived on the live message connection. Wait until it reconnects, or check whether your network allows WebSocket connections.";
+    /// The microphone works.
+    DiagMicrophoneHeard =
+        "Your microphone opened and reported audio. Nothing was recorded or sent.";
+    /// The default one works.
+    DiagMicrophoneDefaultHeard =
+        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent.";
+    /// It sent nothing.
+    DiagMicrophoneSilent =
+        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings.";
+    /// There is no microphone.
+    DiagMicrophoneMissing = "No input device was found. Plug one in and run the test again.";
+    /// It did not open.
+    DiagMicrophoneFailed =
+        "The microphone could not open. Allow it in your system's privacy settings, check Voice & video settings and reconnect your device.";
+    /// It took too long.
+    DiagMicrophoneTimeout = "The microphone did not open in time. Reconnect it, then retry.";
+    /// A call uses it.
+    DiagMicrophoneInCall =
+        "You are in a call that already uses your microphone, so it was not opened again.";
+    /// The user left it out.
+    DiagMicrophoneSkipped = "The microphone check was not selected.";
+    /// The call is connected.
+    DiagVoiceConnected = "Your current call is connected.";
+    /// It is not.
+    DiagVoiceDisconnected =
+        "Your current call is not connected. Wait until it recovers, or leave and join the channel again.";
+    /// The user is in no call.
+    DiagVoiceNoCall = "Join a voice channel yourself, then run this test again.";
+    /// Sound arrived.
+    DiagMediaHeard =
+        "Sound from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity.";
+    /// None arrived.
+    DiagMediaQuiet =
+        "No sound arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network.";
+    /// The call changed meanwhile.
+    DiagMediaCallChanged = "The call changed during the check. Run it again in your current call.";
+    /// The user is in no call.
+    DiagMediaNoCall = "Join a call with another person speaking to test incoming sound.";
+    /// The call has to connect first.
+    DiagMediaNoVoice = "The voice connection has to work before incoming sound can be checked.";
+    /// The heading over what to send when asking for help.
+    HelpTitle = "Get help";
+    /// Copies a report about the app.
+    HelpCopy = "Copy diagnostics";
+    /// Shows the log files.
+    HelpFolder = "Open log folder";
+    /// What the two buttons do.
+    HelpNote =
+        "Nothing is sent anywhere. Copy or open the files and share them yourself. Read them first: a log line can name your server.";
+    /// It could not be shown.
+    HelpFolderFailed = "The log folder could not be opened.";
+    /// Something was copied.
+    HelpCopied = "Copied!";
+    /// The event log's switch.
+    EventLogLabel = "Keep a diagnostic event log";
+    /// What the event log holds.
+    EventLogDesc =
+        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and is part of Copy diagnostics. Turning it off deletes it.";
+    /// The heading over the folded parts.
+    LogsTechnical = "Technical details";
+    /// Unfolds the log's lines.
+    LogsClient = "Client logs";
+    /// How many lines.
+    LogsEntries = "{count} entries";
+    /// One line.
+    LogsEntriesOne = "1 entry";
+    /// How many warnings.
+    LogsWarnings = "{count} warnings";
+    /// One warning.
+    LogsWarningsOne = "1 warning";
+    /// How many errors.
+    LogsErrors = "{count} errors";
+    /// One error.
+    LogsErrorsOne = "1 error";
+    /// Which lines are listed.
+    LogsShow = "Show";
+    /// Every line.
+    LogsAll = "All";
+    /// Details too.
+    LogsDebug = "Debug";
+    /// What happens.
+    LogsInfo = "Info";
+    /// Warnings.
+    LogsWarn = "Warnings";
+    /// Errors.
+    LogsError = "Errors";
+    /// The least serious level the log takes.
+    LogsLevel = "Record from";
+    /// Copies the listed lines.
+    LogsCopyAll = "Copy all";
+    /// Empties the list.
+    LogsClear = "Clear";
+    /// The list is empty.
+    LogsEmpty = "No log entries.";
+    /// Unfolds the voice engine's state.
+    LogsVoice = "Voice engine state";
+}
