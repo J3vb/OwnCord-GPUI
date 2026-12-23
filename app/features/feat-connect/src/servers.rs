@@ -117,7 +117,8 @@ impl ServerDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = TextField::new(Text::new(Key::ServersAddNamePlaceholder), false, window, cx);
-        let address = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx);
+        let address = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         if let Some(server) = edits {
             let given = server.given_name().unwrap_or_default().to_owned();
             name.set_value(given, window, cx);

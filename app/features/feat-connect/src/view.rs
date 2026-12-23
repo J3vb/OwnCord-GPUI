@@ -25,7 +25,7 @@ use owncord_ui::kit::IconName;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
-    OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
+    OverlayHost, ServerIcon, Text, TextField, Theme, UserText, streamer,
 };
 use owncord_viewmodel::{
     ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeZone, ViewModels, local_time,
@@ -133,7 +133,8 @@ impl ConnectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx);
+        let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
         let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
@@ -1538,6 +1539,13 @@ impl ConnectView {
         let c = t.colors;
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
+        // A server without a name goes by its address.
+        let shown = UserText::new(name.clone()).0;
+        let shown = if name == server.address {
+            streamer::cover(shown, cx)
+        } else {
+            shown.into_any_element()
+        };
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
         let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
@@ -1624,7 +1632,7 @@ impl ConnectView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(t.text.md)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
+                                    .child(shown),
                             )
                             .when(auto_on, |d| {
                                 d.child(
@@ -1648,7 +1656,7 @@ impl ConnectView {
                             .truncate()
                             .text_size(t.text.sm)
                             .text_color(c.text_muted)
-                            .child(UserText::new(server.address.clone()).0),
+                            .child(streamer::cover(UserText::new(server.address.clone()).0, cx)),
                     )
                     .child(
                         div()

@@ -33,6 +33,7 @@ mod row_focus;
 mod selectable;
 pub mod server_icon;
 mod span_tips;
+pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;

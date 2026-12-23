@@ -16,6 +16,7 @@ use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, present, title};
 use owncord_ui::kit::{IconName, MenuItem};
+use owncord_ui::streamer;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
@@ -355,7 +356,7 @@ impl Invites {
                             .text_size(t.text.sm)
                             .text_color(c.text_normal)
                             .truncate()
-                            .child(SharedString::from(link.clone())),
+                            .child(streamer::cover(SharedString::from(link.clone()), cx)),
                     )
                     .child(
                         div()
@@ -520,7 +521,7 @@ impl Invites {
                             } else {
                                 c.text_muted
                             })
-                            .child(short)
+                            .child(streamer::cover(short, cx))
                             .children(mark.map(|m| {
                                 div()
                                     .px(px(7.))

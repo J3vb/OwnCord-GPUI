@@ -310,6 +310,9 @@ pub const DEAFEN_KEY: &str = "voice.deafen_key";
 /// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
 /// no key.
 pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.streamer_key`: the key that turns streamer mode on and off with
+/// Ctrl+Shift; 0 is no key.
+pub const STREAMER_KEY: &str = "voice.streamer_key";
 /// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
 /// next start asks for them again. No page shows it.
 pub const KEYS_BOUND: &str = "voice.keys_bound";
@@ -391,6 +394,12 @@ pub const SEEN_VERSION: &str = "app.seen_version";
 pub const FEEDBACK: &str = "app.feedback";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
+/// `app.streamer_mode`: the user switched streamer mode on.
+pub const STREAMER_MODE: &str = "app.streamer_mode";
+/// `app.streamer_on_share`: it is on while this device shares its screen.
+pub const STREAMER_ON_SHARE: &str = "app.streamer_on_share";
+/// `app.streamer_on_obs`: it is on while a streaming program runs.
+pub const STREAMER_ON_OBS: &str = "app.streamer_on_obs";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -789,6 +798,13 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(0),
                 &["shortcut", "hotkey", "hang up", "leave"],
             ),
+            def(
+                STREAMER_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                &["shortcut", "hotkey", "stream", "hide"],
+            ),
             def(KEYS_BOUND, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_MUTED, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_DEAFENED, Voice, Bool, SettingValue::Bool(false), &[]),
@@ -967,6 +983,27 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 &["copy id", "debug"],
+            ),
+            def(
+                STREAMER_MODE,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                &["stream", "hide", "privacy", "address"],
+            ),
+            def(
+                STREAMER_ON_SHARE,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["stream", "screen share", "automatic"],
+            ),
+            def(
+                STREAMER_ON_OBS,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["stream", "streamlabs", "xsplit", "record", "automatic"],
             ),
         ]
     })

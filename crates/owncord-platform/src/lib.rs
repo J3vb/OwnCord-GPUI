@@ -38,6 +38,7 @@ pub mod notify;
 pub mod perms;
 pub mod player;
 pub mod process;
+pub mod programs;
 pub mod region;
 pub mod scheme;
 pub mod screen;

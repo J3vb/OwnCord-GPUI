@@ -12,7 +12,8 @@ use owncord_client::types::ExposeSecret as _;
 use owncord_client::username_input::MAX_USERNAME_CHARS;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{
-    Button, ButtonKind, CheckBox, Key, Text, TextField, Theme, UserText, device_text, time_text,
+    Button, ButtonKind, CheckBox, Key, Text, TextField, Theme, UserText, device_text, streamer,
+    time_text,
 };
 use owncord_viewmodel::{device_label, server_time_label};
 
@@ -815,7 +816,7 @@ impl AccountPage {
             parts.push(
                 div()
                     .debug_selector(|| "account-qr".into())
-                    .child(qr.render(px(200.)))
+                    .child(streamer::cover(qr.render(px(200.)), cx))
                     .into_any_element(),
             );
         }
@@ -873,7 +874,7 @@ impl AccountPage {
     fn list_row(
         &self,
         title: AnyElement,
-        detail: SharedString,
+        detail: impl IntoElement,
         button: Option<AnyElement>,
         cx: &Cx,
     ) -> AnyElement {
@@ -914,9 +915,14 @@ impl AccountPage {
             UserText::new(d.ip.clone()).0
         };
         let detail = Text::new(Key::AccountSignedInDetail)
-            .arg("ip", ip)
+            .arg("ip", ip.clone())
             .arg("time", self.time(&d.last_used, cx))
             .resolve();
+        let detail = if d.ip.is_empty() {
+            detail.into_any_element()
+        } else {
+            streamer::cover_in(detail, &ip, cx)
+        };
         let (id, agent) = (d.id, UserText::new(d.device.clone()).0);
         let title = div()
             .id(SharedString::from(format!("account-device-name-{id}")))

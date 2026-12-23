@@ -61,6 +61,7 @@ mod servers;
 mod settings;
 mod shell;
 mod standing;
+mod streamer;
 mod updates;
 mod video;
 mod voice;

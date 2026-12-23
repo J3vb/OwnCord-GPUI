@@ -200,6 +200,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let times = models.read(cx).times.clone();
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
+        crate::streamer::start(handle.settings(), &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds

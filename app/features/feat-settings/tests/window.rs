@@ -39,18 +39,16 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     let (_, _, mut vcx, models) = open(cx);
     assert!(vcx.debug_bounds("settings-window").is_none(), "closed");
 
-    // The user bar opens the nav's first tab, Account; a tab that is not
-    // built yet shows the first built page and is not in the nav.
+    // The user bar opens the nav's first tab, Account; every tab has a page
+    // and is in the nav.
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
     bounds(&mut vcx, "settings-profile-name");
+    assert_eq!(feat_settings::pages::BUILT, SettingsTab::ALL);
     open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
-    bounds(&mut vcx, "settings-profile-name");
-    assert!(
-        vcx.debug_bounds("settings-tab-streamermode").is_none(),
-        "no dead tab"
-    );
+    assert!(vcx.debug_bounds("settings-profile-name").is_none());
+    bounds(&mut vcx, "settings-tab-streamer-mode");
 
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
