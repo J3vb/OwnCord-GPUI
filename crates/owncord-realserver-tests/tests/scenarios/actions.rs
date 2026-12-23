@@ -598,7 +598,11 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
 #[test]
 fn every_action_has_a_scenario() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    // A Windows checkout ends its lines with CRLF (G-788).
+    let read = |path: &str| {
+        let source = std::fs::read_to_string(root.join(path)).unwrap();
+        source.replace("\r\n", "\n")
+    };
     let scenarios = concat!(
         include_str!("actions.rs"),
         include_str!("../realserver.rs"),
