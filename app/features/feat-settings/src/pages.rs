@@ -151,6 +151,9 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
         SettingsTab::Notifications => crate::notifications::SEARCH_LABELS,
         SettingsTab::PrivacySafety => {
             const ROWS: &[Setting] = &[
+                Setting::new("", Key::StandHeading),
+                Setting::new("", Key::StandHistory),
+                Setting::new("", Key::StandReports),
                 Setting::new("", Key::PrivacyDmHeading),
                 Setting::new("", Key::PrivacyAllowDms),
                 Setting::new("", Key::PrivacyRequests),

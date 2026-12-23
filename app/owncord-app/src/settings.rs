@@ -23,6 +23,7 @@ use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::sounds::AppSound;
+use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeviceInfo, PresenceChange, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -217,6 +218,10 @@ impl SettingsActions for ClientSettings {
 
     fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
         Some(Arc::new(self.0.my_uploads(session)?))
+    }
+
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        Some(Arc::new(self.0.moderation(session)?))
     }
 
     fn picture(

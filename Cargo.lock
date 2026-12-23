@@ -2447,6 +2447,8 @@ dependencies = [
  "owncord-services",
  "owncord-ui",
  "owncord-viewmodel",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

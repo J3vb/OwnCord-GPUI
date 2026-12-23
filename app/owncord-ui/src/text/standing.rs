@@ -1,8 +1,123 @@
-//! Reporting something to a server's moderators.
+//! The user's own account standing, appeals and reports, and reporting.
 //!
-//! Ported from J3vb/OwnCord `Client/src/i18n/reports.ts` (AGPL-3.0).
+//! Ported from J3vb/OwnCord `Client/src/i18n/safety.ts`, `appeals.ts` and
+//! `reports.ts` (AGPL-3.0).
 
 keys! {
+    /// The section with the state of the account.
+    StandHeading = "Account standing";
+    /// No restriction.
+    StandGood = "Your account is in good standing.";
+    /// A timeout runs.
+    StandTimedOut = "1 active restriction: timed out until {time}. You can't send messages or react until then.";
+    /// The section with what moderators did.
+    StandHistory = "Moderation history";
+    /// Under its rows.
+    StandHistoryHint = "Only you see this. Moderators, reporters and internal notes are never shown.";
+    /// On its way.
+    StandLoading = "Loading…";
+    /// It did not come.
+    StandHistoryFailed = "Your moderation history couldn't be loaded.";
+    /// The appeals did not come.
+    StandAppealsFailed = "The details of your appeals couldn't be loaded.";
+    /// The reports did not come.
+    StandReportsFailed = "Your reports couldn't be loaded.";
+    /// Asks again.
+    StandRetry = "Try again";
+    /// No rows.
+    StandHistoryNone = "Nothing to show.";
+    /// A row's reason.
+    StandReason = "Reason: {reason}";
+    /// A row without one.
+    StandNoReason = "No reason was given.";
+    /// A warning's state.
+    StandAcknowledged = "Acknowledged";
+    /// A warning's state.
+    StandNotAcknowledged = "Not yet acknowledged";
+    /// A running timeout or ban.
+    StandActiveUntil = "Active until {time}";
+    /// One that was undone.
+    StandLifted = "Lifted {time}";
+    /// One that is over.
+    StandEnded = "Ended {time}";
+    /// Opens the appeal window.
+    StandAppeal = "Appeal";
+    /// An appeal's state.
+    StandAppealOpen = "Your appeal is waiting for review";
+    /// An appeal's state.
+    StandAppealAssigned = "Your appeal is under review";
+    /// An appeal's state.
+    StandAppealUpheld = "Your appeal was decided: the action stays";
+    /// An appeal's state.
+    StandAppealOverturned = "Your appeal was decided: the action is undone";
+    /// An appeal's state.
+    StandAppealWithdrawn = "You withdrew your appeal";
+    /// An appeal's state this build does not know.
+    StandAppealUnknown = "You appealed this";
+    /// When it was sent.
+    StandAppealFiled = "Filed {time}. You see the decision and a note here.";
+    /// When it was sent, once it is over.
+    StandAppealFiledShort = "Filed {time}";
+    /// When it was decided.
+    StandAppealDecided = "Decided {time}";
+    /// What the moderators answered.
+    StandAppealNote = "Moderator's note: {note}";
+    /// A removal was overturned.
+    StandAppealRemoval = "The removed message does not come back.";
+    /// The action of an appeal is erased.
+    StandAppealErased = "The action this appeal was about no longer exists.";
+    /// Takes an appeal back.
+    StandWithdraw = "Withdraw";
+    /// Before it is taken back.
+    StandWithdrawTitle = "Withdraw your appeal?";
+    /// What it means.
+    StandWithdrawBody = "You can't appeal this action again after withdrawing.";
+    /// Does it.
+    StandWithdrawSend = "Withdraw appeal";
+    /// It did not work.
+    StandWithdrawFailed = "Your appeal wasn't withdrawn. Try again.";
+    /// It was decided meanwhile.
+    StandWithdrawClosed = "This appeal can no longer be withdrawn.";
+    /// The appeal window's title.
+    StandAppealTitle = "Appeal: {kind}, {time}";
+    /// The rules.
+    StandAppealRules = "Your appeal goes only to this server's moderators. You can appeal each action once, and file up to 3 appeals in 24 hours.";
+    /// The empty field.
+    StandAppealBody = "Why should the moderators reconsider this? (optional)";
+    /// Sends it.
+    StandAppealSend = "Send appeal";
+    /// It was appealed before.
+    StandAppealTwice = "An appeal against this action already exists.";
+    /// Too many.
+    StandAppealLimit = "You've filed 3 appeals in the last 24 hours. Try again later.";
+    /// The action is gone.
+    StandAppealGone = "This action can't be appealed any more.";
+    /// The text is too long.
+    StandAppealTooLong = "Your appeal is too long to send. Shorten it and try again.";
+    /// It may have arrived.
+    StandAppealUnconfirmed = "The connection dropped, so your appeal may have been sent. Check your moderation history before you try again.";
+    /// It did not work.
+    StandAppealFailed = "Your appeal wasn't sent. Try again.";
+    /// The section with the user's reports.
+    StandReports = "My reports";
+    /// Under its rows.
+    StandReportsHint = "Reports you sent to this server's moderators. Only you can see this list.";
+    /// No rows.
+    StandReportsNone = "You haven't reported anything on this server.";
+    /// A report's state.
+    StandReportOpen = "Waiting for review";
+    /// A report's state.
+    StandReportAssigned = "In review";
+    /// A report's state.
+    StandReportActioned = "Closed: action taken";
+    /// A report's state.
+    StandReportNoAction = "Closed: no action taken";
+    /// A report's state.
+    StandReportDuplicate = "Closed: already reported";
+    /// A report's state.
+    StandReportErased = "Closed: the reported account was deleted";
+    /// A report's state this build does not know.
+    StandReportClosed = "Closed";
     /// The window that reports a message.
     ReportMessageTitle = "Report message";
     /// The window that reports a member.
@@ -22,13 +137,13 @@ keys! {
     /// Sends it.
     ReportSend = "Send report";
     /// It arrived.
-    ReportSent = "Report sent to this server's moderators.";
+    ReportSent = "Report sent. You can follow it in Settings, Privacy & safety.";
     /// No reason picked.
     ReportNoReason = "Choose a reason.";
     /// The details are too long.
     ReportTooLong = "Details can be at most {max} characters.";
     /// There is one already.
-    ReportTwice = "You already have an open report about this.";
+    ReportTwice = "You already have an open report about this. You can follow it in Settings, Privacy & safety.";
     /// Too many.
     ReportLimit = "You've sent too many reports. Try again in a few minutes.";
     /// It is gone.
@@ -36,7 +151,7 @@ keys! {
     /// Refused.
     ReportInvalid = "The server refused this report. Check the details and try again.";
     /// It may have arrived.
-    ReportUnconfirmed = "The connection dropped, so your report may have been sent. You can try again: the server keeps one open report about this.";
+    ReportUnconfirmed = "The connection dropped, so your report may have been sent. Check My reports in Settings, Privacy & safety before you try again.";
     /// It did not work.
     ReportFailed = "Couldn't send the report. Check your connection and try again.";
 }
