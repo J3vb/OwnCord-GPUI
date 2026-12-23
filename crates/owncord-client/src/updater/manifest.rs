@@ -23,11 +23,12 @@ pub(super) const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
 /// The largest package a manifest may name.
 const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 /// The manifest format this app reads.
-const SCHEMA: u32 = 1;
+pub(super) const SCHEMA: u32 = 1;
 
 /// A release as its channel announces it. Only made by [`Manifest::open`],
 /// so one that exists was signed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "release-tool", derive(serde::Serialize))]
 pub(super) struct Manifest {
     pub channel: String,
     pub version: Version,
@@ -50,6 +51,7 @@ pub(super) struct Manifest {
 
 /// How many installs are offered the release without asking for it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "release-tool", derive(serde::Serialize))]
 pub(super) struct Rollout {
     pub percent: u8,
     #[serde(default)]
@@ -67,6 +69,7 @@ impl Default for Rollout {
 
 /// One package of a release.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "release-tool", derive(serde::Serialize))]
 pub struct Package {
     /// Where it is; its signature is at the same address plus `.minisig`.
     pub url: String,
