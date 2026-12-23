@@ -1,0 +1,17 @@
+# YouTube probe. Throwaway: plays one YouTube video through YouTube's own
+# embedded player in the system web view (WebView2 on Windows, WebKitGTK on
+# Linux) and measures what the web view costs in memory while it plays and
+# after it closes. CI: .github/workflows/youtube-probe.yml.
+#
+# Standalone package with its own lockfile; excluded from the workspace.
+[package]
+name = "owncord-youtube-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+tao = "=0.38.0"
+wry = "=0.58.2"
