@@ -19,8 +19,9 @@ use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts;
 use owncord_app::platform::{
-    JumpTo, MainWindow, ReopenMain, apply, follow_settings, note_focus_lost, set_tray_present,
-    tray_live, tray_tooltip, unread_badge, watch_pending_links, watch_unread, window_closed,
+    JumpTo, MainWindow, ReopenMain, TRAY_WAIT, apply, follow_settings, note_focus_lost,
+    set_tray_present, start_hidden, starts_hidden, tray_live, tray_tooltip, unread_badge,
+    watch_pending_links, watch_unread, window_closed,
 };
 use owncord_client::platform::{
     DeepLink, LinkHost, Notice, NoticeTag, NoticeTarget, Notifier, PlatformEvent, TrayCommand,
@@ -204,6 +205,52 @@ fn a_closed_window_comes_back_on_activate_and_when_the_tray_goes(cx: &mut TestAp
     cx.update(|cx| apply(PlatformEvent::TrayShown(false), &models, cx));
     assert_eq!(reopened.get(), 2, "no tray and no window: open one");
     assert!(!cx.update(|cx| tray_live(cx)));
+}
+
+/// D-361: started at login into the tray. The tray that comes up late still
+/// gets its app; a desktop without one gets the window after a while.
+#[gpui::test]
+fn a_start_in_the_tray_opens_the_window_only_without_a_tray(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(TRAY_WAIT);
+        cx.run_until_parked();
+    };
+    cx.update(|cx| {
+        cx.set_global(MainWindow::default());
+        start_hidden(cx);
+        apply(PlatformEvent::TrayShown(false), &models, cx);
+    });
+    assert_eq!(reopened.get(), 0, "the tray may still come up");
+    cx.update(set_tray_present);
+    wait(cx);
+    assert_eq!(reopened.get(), 0);
+    cx.update(|cx| apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx));
+    assert_eq!(reopened.get(), 1);
+
+    cx.update(|cx| {
+        cx.set_global(MainWindow::default());
+        start_hidden(cx);
+        apply(PlatformEvent::TrayShown(false), &models, cx);
+    });
+    wait(cx);
+    assert_eq!(reopened.get(), 2, "no tray: the window opens after all");
+}
+
+/// Only the system's start, and only when the user asked for it.
+#[test]
+fn a_start_is_hidden_only_at_login_with_the_setting_on() {
+    let store = owncord_client::SettingsStore::new();
+    assert!(!starts_hidden(true, &store), "off at first");
+    store
+        .set(
+            owncord_client::settings::registry::START_MINIMIZED,
+            owncord_client::SettingValue::Bool(true),
+        )
+        .unwrap();
+    assert!(starts_hidden(true, &store));
+    assert!(!starts_hidden(false, &store), "the user opened it");
 }
 
 /// Closing the main window keeps the app while a tray shows the icon.

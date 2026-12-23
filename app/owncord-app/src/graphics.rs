@@ -29,6 +29,11 @@ pub fn pick(store: &Arc<SettingsStore>, persistence: &Persistence) -> Card {
 }
 
 impl Card {
+    /// The app starts without a window: the card is tried with the first.
+    pub fn wait_for_window(&self) {
+        self.0.borrow_mut().not_yet();
+    }
+
     fn on_screen(&self) {
         let mut start = self.0.borrow_mut();
         if start.card.is_some() && passed_over() {
@@ -49,12 +54,19 @@ fn passed_over() -> bool {
     failed
 }
 
+/// A window is about to open: the card is tried now.
+pub fn try_card(cx: &App) {
+    if let Some(card) = cx.try_global::<Card>() {
+        card.0.borrow_mut().trying();
+    }
+}
+
 /// Waits for the first frame of `window`, which has opened: the card works
 /// then. So it does when the app quits in order before one (a window that
 /// stayed minimised).
 pub fn watch_first_frame(window: &mut Window, cx: &mut App) {
     // A callback runs as a frame starts: with the second, one is out.
-    let Some(card) = cx.try_global::<Card>().cloned() else {
+    let Some(card) = (cx.try_global::<Card>().cloned()).filter(|c| c.0.borrow().is_tried()) else {
         return;
     };
     let quit = card.clone();

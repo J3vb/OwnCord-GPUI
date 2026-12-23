@@ -362,6 +362,44 @@ struct HiddenToTray(bool);
 
 impl gpui::Global for HiddenToTray {}
 
+/// How long an app that started without a window waits for a tray to show its
+/// icon, before it opens the window after all. At login the tray often comes
+/// up after the app.
+pub const TRAY_WAIT: Duration = Duration::from_secs(10);
+
+/// The app started without a window and still waits for its tray.
+struct AwaitingTray(bool);
+
+impl gpui::Global for AwaitingTray {}
+
+/// Whether this start leaves the window in the tray (D-361): the system
+/// started the app and the user asked for it.
+#[must_use]
+pub fn starts_hidden(at_login: bool, store: &SettingsStore) -> bool {
+    at_login
+        && store
+            .group(SettingGroup::App)
+            .bool(registry::START_MINIMIZED)
+}
+
+/// The app runs without a window from here on. Without a tray to open it
+/// from, the window opens after [`TRAY_WAIT`].
+pub fn start_hidden(cx: &mut App) {
+    cx.set_global(HiddenToTray(true));
+    cx.set_global(AwaitingTray(true));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(TRAY_WAIT).await;
+        cx.update(|cx| {
+            cx.set_global(AwaitingTray(false));
+            if running(cx) && !tray_live(cx) && main_window(cx).is_none() {
+                tracing::info!("no tray shows the app: opening its window");
+                bring_forward(cx);
+            }
+        });
+    })
+    .detach();
+}
+
 /// Whether the app goes on without a window: a live tray can bring it
 /// back, and the user hid it there or has Close to tray on (D-42, D-185).
 fn stays_in_tray(cx: &App) -> bool {
@@ -508,7 +546,8 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                 });
             }
             // Without a tray a closed window could never come back.
-            if shown || main_window(cx).is_some() {
+            let awaited = cx.try_global::<AwaitingTray>().is_some_and(|a| a.0);
+            if shown || awaited || main_window(cx).is_some() {
                 return;
             }
         }

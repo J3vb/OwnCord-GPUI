@@ -12,6 +12,7 @@ pub mod flow;
 pub mod recover;
 pub mod register;
 pub mod servers;
+pub mod unseen;
 pub mod view;
 
 use std::rc::Rc;

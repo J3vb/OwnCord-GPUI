@@ -13,11 +13,12 @@ pub use owncord_desktop::{
     SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel,
     TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
+use owncord_platform::autostart::{self, LoginEntry};
 pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
-    Reply, ShutdownSwitch, Startup, launch_from_args,
+    Reply, ShutdownSwitch, Startup, launch_from_args, started_at_login,
 };
 pub use owncord_platform::player;
 pub use owncord_platform::process::{
@@ -35,6 +36,42 @@ pub const APP_ID: &str = "com.owncord.native";
 
 /// The name the OS shows during the transition (section 13).
 pub const DISPLAY_NAME: &str = "OwnCord (Native)";
+
+/// The app's login entry (D-360).
+const LOGIN_ENTRY: LoginEntry<'static> = LoginEntry {
+    app_id: APP_ID,
+    display_name: DISPLAY_NAME,
+    value_name: "OwnCordNative",
+};
+
+/// Whether the app starts when the user signs in to the computer; `None`
+/// when the system does not say. Blocking: call it off the UI thread, like
+/// the two below.
+#[must_use]
+pub fn launch_at_login() -> Option<bool> {
+    autostart::is_on(LOGIN_ENTRY)
+        .inspect_err(|e| tracing::warn!(error = %e, "launch at login could not be read"))
+        .ok()
+}
+
+/// Turns that on or off; `false` when the system refused.
+#[must_use]
+pub fn set_launch_at_login(on: bool) -> bool {
+    std::env::current_exe()
+        .and_then(|exe| autostart::set(LOGIN_ENTRY, &exe, on))
+        .inspect_err(|e| tracing::warn!(error = %e, on, "launch at login was not changed"))
+        .is_ok()
+}
+
+/// Points a login entry whose program is gone at this app.
+pub fn repair_login_entry() {
+    let repaired = std::env::current_exe().and_then(|exe| autostart::repair(LOGIN_ENTRY, &exe));
+    match repaired {
+        Ok(true) => tracing::info!("the login entry points at this app again"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "the login entry was not checked"),
+    }
+}
 
 /// Gives the process its app id and registers its display name (Windows:
 /// toasts and the taskbar group under it). Call in `main` after logging

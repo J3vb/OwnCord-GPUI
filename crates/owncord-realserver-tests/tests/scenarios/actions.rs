@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use owncord_client::types::{
-    ActionOutcome, MessageAction, PicturePlace, ReplyTo, SearchRequest, ThreadAction, ThreadQuery,
+    ActionOutcome, MessageAction, MessageSticker, PicturePlace, ReplyTo, SearchRequest,
+    ThreadAction, ThreadQuery,
 };
 use owncord_client::uploads::{UploadData, UploadFile, UploadState};
 use owncord_client::{DmPrivacy, ProfileChanges};
@@ -491,6 +492,75 @@ async fn files_up_and_down() {
 
     alice.assert_protocol_clean();
     alice.shutdown().await;
+}
+
+/// The admin's upload of a sticker, which this client has no screen for.
+async fn add_sticker(server: &Server, admin: &secrecy::SecretString, name: &str) {
+    use secrecy::ExposeSecret as _;
+
+    let png = PNG.to_vec();
+    let file = std::env::temp_dir().join(format!("owncord-sticker-{}.png", server.port));
+    std::fs::write(&file, png).unwrap();
+    let status = tokio::process::Command::new("curl")
+        .args(["--silent", "--show-error", "--fail", "--insecure"])
+        .args(["--noproxy", "*", "--output", "/dev/null"])
+        .arg("--header")
+        .arg(format!("Authorization: Bearer {}", admin.expose_secret()))
+        .args(["--form", &format!("name={name}"), "--form"])
+        .arg(format!("file=@{}", file.display()))
+        .arg(format!("https://127.0.0.1:{}/api/v1/stickers", server.port))
+        .status()
+        .await
+        .unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert!(status.success(), "the server refused the sticker");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_new_sticker_can_be_sent_and_answered_with() {
+    let world = World::start().await;
+    let general = world.seeded.general;
+    let (mut alice, _) = world.device("alice").await;
+    let (mut bob, _) = world.device("bob").await;
+    let asked = say(&mut bob, general, "how are you?").await;
+
+    let t = world.server.transport(world.server.port).await;
+    let admin = password_sign_in(&t, "owner").await;
+    add_sticker(&world.server, &admin, "Wave").await;
+    let mut wave = None;
+    seen(&mut alice, "the new sticker", |d| {
+        wave = d.view.stickers.first().map(|s| MessageSticker {
+            id: Some(s.id),
+            name: s.name.to_string(),
+        });
+        wave.is_some()
+    })
+    .await;
+    let wave = wave.unwrap();
+
+    let to = ReplyTo {
+        id: asked,
+        ping: false,
+    };
+    let ticket = alice
+        .h()
+        .send_sticker(alice.sid(), general, wave.clone(), Some(to))
+        .unwrap();
+    ticket.result.await.unwrap().unwrap();
+    // The row the client makes from the answer reads as the server's.
+    alice.wait_delivered(general, "[Sticker: Wave]").await;
+    bob.wait_delivered(general, "[Sticker: Wave]").await;
+    for device in [&mut alice, &mut bob] {
+        let row = Arc::clone(&device.with_content(general, "[Sticker: Wave]")[0]);
+        assert_eq!(row.sticker.as_ref(), Some(&wave));
+        assert_eq!(row.reply.as_ref().map(|r| r.id), Some(asked));
+    }
+
+    for device in [alice, bob] {
+        device.assert_protocol_clean();
+        device.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

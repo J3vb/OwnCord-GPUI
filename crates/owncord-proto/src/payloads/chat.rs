@@ -44,6 +44,10 @@ pub struct ChatSend {
     /// Retry-safe id; the same on every transport retry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_message_id: Option<ClientMessageId>,
+    /// Sends this custom sticker of the server; `content` and `attachments`
+    /// are then empty and `client_message_id` is required.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sticker_id: Option<i64>,
 }
 
 impl ClientPayload for ChatSend {
@@ -506,6 +510,7 @@ mod tests {
             reply_ping: false,
             attachments: Vec::new(),
             client_message_id: None,
+            sticker_id: None,
         };
         assert_eq!(
             serde_json::to_string(&s).unwrap(),
@@ -522,6 +527,7 @@ mod tests {
             reply_ping: false,
             attachments: Vec::new(),
             client_message_id: None,
+            sticker_id: None,
         };
         assert!(!format!("{s:?}").contains("sentinel-content"));
         let m: ChatMessage = serde_json::from_str(

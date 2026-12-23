@@ -1,33 +1,40 @@
-//! Advanced (UI-15): two switches, the import from the current client again
+//! Advanced (UI-15): the switches, the import from the current client again
 //! (UI-34) and the clear buttons. The current client's other rows join once this
 //! client can do what they say (no dead UI).
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div, px,
 };
 use owncord_client::settings::registry;
 use owncord_ui::import_card::{self, ImportCard, ImportServer};
 use owncord_ui::{Button, ButtonKind, Key, Text};
 use owncord_viewmodel::SettingsTab;
 
+use crate::controls::{SetSwitch, on_off};
 use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
 
-const SWITCHES: [Setting; 2] = [
-    Setting::noted(
-        registry::DEVELOPER_MODE,
-        Key::DeveloperMode,
-        Key::DeveloperModeDesc,
-    ),
-    Setting::noted(
-        registry::CLOSE_TO_TRAY,
-        Key::CloseToTray,
-        Key::CloseToTrayDesc,
-    ),
-];
+const DEVELOPER_MODE: Setting = Setting::noted(
+    registry::DEVELOPER_MODE,
+    Key::DeveloperMode,
+    Key::DeveloperModeDesc,
+);
+/// Kept by the system, not in the settings file.
+const LAUNCH_AT_LOGIN: Setting = Setting::noted("", Key::LaunchAtLogin, Key::LaunchAtLoginDesc);
+const CLOSE_TO_TRAY: Setting = Setting::noted(
+    registry::CLOSE_TO_TRAY,
+    Key::CloseToTray,
+    Key::CloseToTrayDesc,
+);
+const START_MINIMIZED: Setting = Setting::noted(
+    registry::START_MINIMIZED,
+    Key::StartMinimized,
+    Key::StartMinimizedDesc,
+);
 
 const CLEARS: [(Clear, Setting); 3] = [
     (
@@ -46,8 +53,10 @@ const CLEARS: [(Clear, Setting); 3] = [
 
 /// The page's rows, for the search.
 pub const SETTINGS: &[Setting] = &[
-    SWITCHES[0],
-    SWITCHES[1],
+    DEVELOPER_MODE,
+    LAUNCH_AT_LOGIN,
+    CLOSE_TO_TRAY,
+    START_MINIMIZED,
     Setting::new("", Key::StorageHeading),
     CLEARS[0].1,
     CLEARS[1].1,
@@ -87,9 +96,23 @@ pub enum ClearState {
     Failed,
 }
 
+/// Launch on login, as the system has it.
+struct LoginRow {
+    /// `None` until read, and where the system does not say: no row then.
+    on: Option<bool>,
+    /// The last change was refused.
+    refused: bool,
+    /// A change is under way: the system has not answered yet.
+    changing: bool,
+    focus: [FocusHandle; 2],
+    /// The read or change under way. A newer one replaces it, so an answer
+    /// that comes late cannot undo a click.
+    work: Option<Task<()>>,
+}
+
 /// The Advanced page's state.
-#[derive(Default)]
 pub struct AdvancedState {
+    login: LoginRow,
     /// The current client's servers, read each time the window opens.
     offer: Vec<ImportServer>,
     card: ImportCard,
@@ -102,6 +125,29 @@ pub struct AdvancedState {
 }
 
 impl AdvancedState {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            login: LoginRow {
+                on: None,
+                refused: false,
+                changing: false,
+                focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                work: None,
+            },
+            offer: Vec::new(),
+            card: ImportCard::default(),
+            clear: [ClearState::default(); 3],
+            read: None,
+            clearing: [None, None, None],
+        }
+    }
+
+    /// What the Launch on login row shows; `None` without the row.
+    #[must_use]
+    pub fn launch_at_login(&self) -> Option<bool> {
+        self.login.on
+    }
+
     /// The import card.
     #[must_use]
     pub fn card(&self) -> &ImportCard {
@@ -144,6 +190,64 @@ impl SettingsWindow {
             })
             .ok();
         }));
+    }
+
+    pub(crate) fn read_launch_at_login(&mut self, cx: &mut Context<Self>) {
+        if self.advanced.login.changing {
+            return;
+        }
+        let read = self.actions.launch_at_login(cx);
+        self.advanced.login.refused = false;
+        self.advanced.login.work = Some(cx.spawn(async move |this, cx| {
+            let on = read.await;
+            this.update(cx, |this, cx| {
+                this.advanced.login.on = on;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The switch shows the pick at once and goes back when the system
+    /// refuses it.
+    fn set_launch_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
+        let login = &mut self.advanced.login;
+        // One change at a time, so the last one to finish is the last pick.
+        if login.on == Some(on) || login.changing {
+            return;
+        }
+        login.on = Some(on);
+        login.refused = false;
+        login.changing = true;
+        let change = self.actions.set_launch_at_login(on, cx);
+        self.advanced.login.work = Some(cx.spawn(async move |this, cx| {
+            let done = change.await;
+            this.update(cx, |this, cx| {
+                let login = &mut this.advanced.login;
+                login.changing = false;
+                if !done {
+                    login.on = Some(!on);
+                    login.refused = true;
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn login_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let login = &self.advanced.login;
+        let set: SetSwitch<Self> = Rc::new(|this, on, cx| this.set_launch_at_login(on, cx));
+        let name = "launch_at_login";
+        let control = on_off(name, &login.focus, login.on?, true, set, window, cx);
+        let note = if login.refused {
+            Key::LaunchAtLoginFailed
+        } else {
+            Key::LaunchAtLoginDesc
+        };
+        let note = Some(Text::new(note).resolve());
+        Some(row(Key::LaunchAtLogin, note, control, cx))
     }
 
     /// The row's button: the card with the servers found.
@@ -221,9 +325,12 @@ impl SettingsWindow {
     }
 
     pub(crate) fn advanced_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let rows: Vec<AnyElement> = SWITCHES
-            .iter()
-            .map(|setting| setting.row(self.switch(setting.key, window, cx), cx))
+        let switch = |setting: Setting, cx: &mut Context<Self>| {
+            setting.row(self.switch(setting.key, window, cx), cx)
+        };
+        let rows: Vec<AnyElement> = std::iter::once(switch(DEVELOPER_MODE, cx))
+            .chain(self.login_row(window, cx))
+            .chain([switch(CLOSE_TO_TRAY, cx), switch(START_MINIMIZED, cx)])
             .collect();
         std::iter::once(section(Key::AdvancedGeneral, rows, cx))
             .chain(self.import_section(cx))

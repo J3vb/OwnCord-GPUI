@@ -34,6 +34,7 @@ use tokio::task::JoinSet;
 
 pub use frame::{
     FrameError, InstanceRequest, Launch, MAX_FRAME, MAX_TOKEN, Reply, launch_from_args,
+    started_at_login,
 };
 
 #[cfg(target_os = "linux")]

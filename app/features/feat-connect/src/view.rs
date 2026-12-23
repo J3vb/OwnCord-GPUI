@@ -1801,7 +1801,7 @@ impl ConnectView {
 
 /// Puts a finished sign-in into the app: its drafts, its tab and, when the
 /// sign-in screen is still shown, its place. Needs no window.
-fn apply_signed_in(
+pub(crate) fn apply_signed_in(
     info: SignedInfo,
     models: &Entity<ViewModels>,
     saved: &[SavedServer],
