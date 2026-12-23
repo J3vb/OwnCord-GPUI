@@ -175,6 +175,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             std::sync::Arc::new(crate::voice::ClipDevice),
             cx,
         );
+        #[cfg(windows)]
+        if let Some((paths, _)) = persistence.disk() {
+            crate::youtube::start(paths.cache_dir().join("player"), cx);
+        }
         let models = build_models(&handle, cx);
         owncord_services::follow_reconnects(&models, cx);
         let times = models.read(cx).times.clone();

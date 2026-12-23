@@ -42,6 +42,7 @@ use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
 use owncord_services::downloads::{Download, Downloads, failure_text};
+use owncord_services::youtube::VideoKey;
 use owncord_services::{ExternalContent, Pictures};
 use owncord_ui::dialog::present;
 
@@ -104,6 +105,17 @@ impl Opener {
     /// Names the message among all on show.
     pub(super) fn owner(&self) -> String {
         format!("{:?}-{:?}", self.source.entity_id(), self.key)
+    }
+
+    /// The video `url`, the message's embed `place`.
+    pub(super) fn video(&self, place: usize, url: Arc<str>) -> VideoKey {
+        VideoKey {
+            session: self.session,
+            list: self.source.entity_id(),
+            message: self.key,
+            place,
+            url,
+        }
     }
 
     /// Opens the viewer on `target`; nothing happens while one is open or

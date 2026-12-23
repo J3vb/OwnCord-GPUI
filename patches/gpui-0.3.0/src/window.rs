@@ -2627,7 +2627,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(position / window.content_zoom)
                     })
                     .ok()
                     .flatten()

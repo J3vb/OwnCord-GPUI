@@ -2,7 +2,9 @@
 //!
 //! 1. Connection-opening APIs appear only in owncord-transport (and
 //!    `Room::connect` in owncord-voice's room module).
-//! 2. GPUI's `img()` never receives a network URI: GPUI must not fetch, so a
+//! 2. A web view fetches on its own, so there is one: YouTube's player
+//!    (D-456), in owncord-platform's player module, opened by the app only.
+//! 3. GPUI's `img()` never receives a network URI: GPUI must not fetch, so a
 //!    literal (or `format!`) with a `scheme://` passed to `img()` fails.
 //!    Images reach `img()` only as `ImageStore` handles or bundled assets.
 //!
@@ -22,6 +24,13 @@ use crate::workspace::Workspace;
 pub const TRANSPORT_CRATE: &str = "owncord-transport";
 /// Files where `Room::connect` is allowed (the voice room module).
 pub const ROOM_MODULE_PREFIXES: &[&str] = &["crates/owncord-voice/src/room"];
+
+/// Web view paths, each with the only place that may name it.
+const WEB_VIEW_PATHS: &[(&str, &str)] = &[
+    ("webview2_com", "crates/owncord-platform/src/player/"),
+    ("webview2_com_sys", "crates/owncord-platform/src/player/"),
+    ("player::open", "app/owncord-app/src/youtube.rs"),
+];
 
 /// Paths that open connections, matched on whole contiguous segments.
 const EGRESS_PATHS: &[&str] = &[
@@ -92,6 +101,12 @@ struct Finder<'a> {
 
 impl Finder<'_> {
     fn check_path(&mut self, segs: &[String], at: usize) {
+        for (pat, home) in WEB_VIEW_PATHS {
+            if contains_segments(segs, pat) && !self.rel.starts_with(home) {
+                self.problems
+                    .push(format!("{}:{at}: `{pat}` outside {home} (D-456)", self.rel));
+            }
+        }
         if self.egress_allowed {
             return;
         }
@@ -265,6 +280,19 @@ mod tests {
         );
         let benign = r#"use crate::MyClient; fn f() { connect(); ws::Room::new(); }"#;
         assert!(check("owncord-core", "crates/owncord-core/src/a.rs", benign).is_empty());
+    }
+
+    #[test]
+    fn a_web_view_only_for_the_player() {
+        let host = r#"use webview2_com::take_pwstr; fn f() { webview2_com::pwstr(); }"#;
+        let open = r#"async fn f() { let _ = player::open(w, d, v).await; }"#;
+        let player = "crates/owncord-platform/src/player/windows.rs";
+        assert!(check("owncord-platform", player, host).is_empty());
+        assert!(check("owncord-app", "app/owncord-app/src/youtube.rs", open).is_empty());
+        let other = "crates/owncord-platform/src/tray.rs";
+        assert_eq!(check("owncord-platform", other, host).len(), 2);
+        let feature = "app/features/feat-chat/src/a.rs";
+        assert_eq!(check("feat-chat", feature, open).len(), 1);
     }
 
     #[test]

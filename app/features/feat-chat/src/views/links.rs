@@ -3,7 +3,8 @@
 //! 420 px: the host, the title as a link, the description, and an 80 px
 //! thumbnail at the right or, for a wide picture, a large one under the
 //! text. A YouTube card shows the title and a 16:9 still with a play
-//! button; playing opens the browser. A link to an image on another site
+//! button, which plays the video in its place (D-455) where the system can,
+//! and else opens the browser. A link to an image on another site
 //! is drawn by `external` (UI-21). On a server without cards the same page
 //! and video cards are filled from the site itself through the broker
 //! (D-211), behind the same Load button.
@@ -24,16 +25,17 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::embeds::{
     CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
-    site_video_title,
+    site_video_title, youtube_id,
 };
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
-use super::external::{external_image, load_button};
+use super::external::{self, external_image, load_button};
 use super::memo::Memo;
 use super::shell::ServerShell;
 use super::viewer::Opener;
 use owncord_services::ExternalContent;
 use owncord_services::pictures::Pictures;
+use owncord_services::youtube::{VideoKey, VideoView, YouTube};
 
 /// Side thumbnail, square, in logical pixels.
 const SIDE: f32 = 80.;
@@ -123,9 +125,18 @@ pub(crate) fn embeds(
                 let text = (title.as_deref(), description.as_deref());
                 Some(card(session, at, &open, &host, text, &image, scale, cx))
             }
-            Embed::Video { open, title, still } => {
+            Embed::Video {
+                open: url,
+                title,
+                still,
+            } => {
                 let still = still.as_ref().map(Pic::server);
-                Some(video(session, at, &open, title, still.as_ref(), scale, cx))
+                let play = VideoPress {
+                    video: opener().video(ix, Arc::clone(&url)),
+                    server: key.get_or_insert_with(|| server(cx)).clone(),
+                    shell: shell.clone(),
+                };
+                Some(video(session, at, play, title, still.as_ref(), scale, cx))
             }
             Embed::ExternalImage { url, host } => {
                 let Some(k) = key.get_or_insert_with(|| server(cx)).clone() else {
@@ -165,7 +176,12 @@ pub(crate) fn embeds(
                         source: Source::Url(still),
                         size: Some(YOUTUBE_STILL),
                     };
-                    Some(video(session, at, &url, title, Some(&still), scale, cx))
+                    let play = VideoPress {
+                        video: opener().video(ix, Arc::clone(&url)),
+                        server: Some(k),
+                        shell: shell.clone(),
+                    };
+                    Some(video(session, at, play, title, Some(&still), scale, cx))
                 }
             }
         };
@@ -522,10 +538,133 @@ fn card(
         .into_any_element()
 }
 
+/// What a press on a video's play button needs.
+#[derive(Clone)]
+struct VideoPress {
+    video: VideoKey,
+    /// The key of the saved server, which holds the consent for other sites.
+    server: Option<Arc<str>>,
+    shell: WeakEntity<ServerShell>,
+}
+
+impl VideoPress {
+    /// Plays the video in its card, once its server lets content from other
+    /// sites load. What cannot play here opens in the browser.
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        let url = &self.video.url;
+        let id = youtube_id(url).filter(|_| YouTube::plays_here(cx));
+        let (Some(id), Some(server)) = (id, &self.server) else {
+            cx.open_url(url);
+            return;
+        };
+        if ExternalContent::concealed(server, url, cx) {
+            let video = self.video.clone();
+            let play = Rc::new(move |window: &mut Window, cx: &mut App| {
+                YouTube::play(video.clone(), &id, window, cx);
+            });
+            external::press(&self.shell, server, url, Some(play), window, cx);
+        } else {
+            YouTube::play(self.video.clone(), &id, window, cx);
+        }
+    }
+}
+
+/// The still with a play button over it, or a spinner while the player opens.
+fn video_still(
+    (row, ix): (usize, usize),
+    picture: AnyElement,
+    opening: bool,
+    press: VideoPress,
+    cx: &App,
+) -> AnyElement {
+    let c = Theme::of(cx).colors;
+    let round = div()
+        .size(px(52.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(c.bg_overlay)
+        .text_color(c.text_normal);
+    let button = if opening {
+        round
+            .debug_selector(move || format!("video-link-opening-{row}-{ix}"))
+            .child(icon(IconName::Loader).size(px(24.)))
+            .into_any_element()
+    } else {
+        let tip = if YouTube::plays_here(cx) {
+            Key::YouTubePlayHere
+        } else {
+            Key::YouTubePlay
+        };
+        round
+            .id(ElementId::NamedInteger(
+                format!("video-link-play-{ix}").into(),
+                row as u64,
+            ))
+            .debug_selector(move || format!("video-link-play-{row}-{ix}"))
+            .cursor_pointer()
+            .hover(|s| s.bg(c.bg_active))
+            .tooltip(owncord_ui::kit::tooltip(Text::new(tip).resolve()))
+            .on_click(move |_, window, cx| press.press(window, cx))
+            .child(icon(IconName::Play).size(px(24.)))
+            .into_any_element()
+    };
+    div()
+        .size_full()
+        .relative()
+        .child(picture)
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(button),
+        )
+        .into_any_element()
+}
+
+/// The line under a video: a link to the browser where the video plays in
+/// its card, else a note that playing opens the browser.
+fn video_foot((row, ix): (usize, usize), url: &Arc<str>, cx: &App) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let line = div()
+        .px(px(PAD))
+        .py(px(6.))
+        .text_size(t.text.xs)
+        .text_color(c.text_muted);
+    if !YouTube::plays_here(cx) {
+        return line
+            .child(Text::new(Key::YouTubeNote).resolve())
+            .into_any_element();
+    }
+    let url = Arc::clone(url);
+    line.id(ElementId::NamedInteger(
+        format!("video-link-browser-{ix}").into(),
+        row as u64,
+    ))
+    .debug_selector(move || format!("video-link-browser-{row}-{ix}"))
+    .self_start()
+    .flex()
+    .items_center()
+    .gap(px(6.))
+    .cursor_pointer()
+    .hover(|s| s.text_color(c.text_normal))
+    .on_click(move |_, _, cx| cx.open_url(&url))
+    .child(icon(IconName::ExternalLink).size(px(12.)))
+    .child(Text::new(Key::YouTubeOpenBrowser).resolve())
+    .into_any_element()
+}
+
 fn video(
     session: SessionId,
     (row, ix): (usize, usize),
-    open: &Arc<str>,
+    press: VideoPress,
     title: Option<Arc<str>>,
     still: Option<&Pic>,
     scale: f32,
@@ -540,17 +679,30 @@ fn video(
         None => UserText::new(Text::new(Key::YouTubeFallbackTitle).resolve()),
     };
     let w = MAX_WIDTH - BAR;
-    let picture = match still {
-        Some(p) => thumbnail(
-            session,
-            p,
-            cover_box(p.size, w, w * 9. / 16., scale),
-            id("still"),
-            cx,
-        ),
-        None => div().size_full().bg(c.bg_tertiary).into_any_element(),
+    let url = Arc::clone(&press.video.url);
+    let view = YouTube::view(&press.video, cx);
+    let screen = match view {
+        VideoView::Player(player) => div()
+            .debug_selector(move || format!("video-link-player-{row}-{ix}"))
+            .size_full()
+            .child(player)
+            .into_any_element(),
+        VideoView::FullScreen => div().size_full().bg(gpui::black()).into_any_element(),
+        view => {
+            let picture = match still {
+                Some(p) => thumbnail(
+                    session,
+                    p,
+                    cover_box(p.size, w, w * 9. / 16., scale),
+                    id("still"),
+                    cx,
+                ),
+                None => div().size_full().bg(c.bg_tertiary).into_any_element(),
+            };
+            let opening = matches!(view, VideoView::Opening);
+            video_still((row, ix), picture, opening, press, cx)
+        }
     };
-    let url = Arc::clone(open);
     shell(cx)
         .debug_selector(move || format!("video-link-{row}-{ix}"))
         .child(
@@ -567,52 +719,18 @@ fn video(
                         .text_color(c.text_faint)
                         .child("YouTube"),
                 )
-                .child(title_link(open, title, id("title"), cx)),
+                .child(title_link(&url, title, id("title"), cx)),
         )
         .child(
             div()
                 .relative()
                 .w_full()
                 .aspect_ratio(16. / 9.)
-                .child(picture)
-                .child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .top_0()
-                        .left_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .id(id("play"))
-                                .debug_selector(move || format!("video-link-play-{row}-{ix}"))
-                                .size(px(52.))
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(c.bg_overlay)
-                                .text_color(c.text_normal)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c.bg_active))
-                                .tooltip(owncord_ui::kit::tooltip(
-                                    Text::new(Key::YouTubePlay).resolve(),
-                                ))
-                                .on_click(move |_, _, cx| cx.open_url(&url))
-                                .child(icon(IconName::Play).size(px(24.))),
-                        ),
-                ),
+                // The smallest player YouTube allows.
+                .when(YouTube::plays_here(cx), |d| d.min_h(px(200.)))
+                .child(screen),
         )
-        .child(
-            div()
-                .px(px(PAD))
-                .py(px(6.))
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .child(Text::new(Key::YouTubeNote).resolve()),
-        )
+        .child(video_foot((row, ix), &url, cx))
         .into_any_element()
 }
 

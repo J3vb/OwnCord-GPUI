@@ -329,7 +329,7 @@ time, so the current client is also the reference for any state not drawn.
   link, description, and an 80 px thumbnail on the right, or a large image
   under the text when the site offers a wide one.
 - YouTube: title and a 16:9 thumbnail with a play button; playing opens the
-  browser.
+  browser, and on Windows plays the video in the card (UI-81).
 - A direct link to an image shows as an image (UI-18 rules).
 
 ## UI-21 External content

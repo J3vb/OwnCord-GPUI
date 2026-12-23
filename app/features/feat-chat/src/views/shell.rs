@@ -169,6 +169,7 @@ pub struct ServerShell {
     pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
     /// The image viewer, while it is open (UI-22).
     pub(crate) viewer: Option<gpui::WeakEntity<super::viewer::ImageViewer>>,
+    pub(super) full_video: Option<super::video_full_screen::FullVideo>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -364,6 +365,9 @@ impl ServerShell {
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
         cx.on_release(Self::stash_edit).detach();
+        let handle = window.window_handle();
+        cx.on_release(move |this, cx| this.end_video(handle, cx))
+            .detach();
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);
@@ -504,6 +508,9 @@ impl ServerShell {
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
+        subs.push(
+            cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
+        );
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
             // The viewer's own timeout.
@@ -580,6 +587,7 @@ impl ServerShell {
             confirm: None,
             consent: None,
             viewer: None,
+            full_video: None,
             confirm_about: None,
             typing,
             offline,

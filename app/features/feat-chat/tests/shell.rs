@@ -1147,3 +1147,5 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/youtube.rs"]
+mod youtube;

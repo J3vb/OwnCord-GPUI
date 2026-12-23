@@ -29,6 +29,7 @@ pub mod keychain;
 mod media_foundation;
 pub mod notify;
 pub mod perms;
+pub mod player;
 pub mod process;
 pub mod region;
 pub mod scheme;

@@ -50,7 +50,8 @@ is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
 - macOS (no target, no CI). Code stays portable where it costs nothing.
 - The admin panel: it stays server-rendered and opens in the browser, as today.
   Inline moderation and management features are in scope.
-- Embedded web content of any kind (no web view).
+- Embedded web content, but for one thing: YouTube's own player, on Windows
+  (D-455, D-456).
 
 ### Quality bar
 
@@ -190,7 +191,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-voice-api` | `trait VoiceEngine`, `VoiceDirective`, `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and stats value types; a `FakeVoiceEngine` behind a `test-support` feature | Any implementation |
 | `owncord-transport` | `ServerAddr`; rustls `CryptoProvider` install; TOFU `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory (`Transport`): REST client with byte caps, split WS reader/writer, file download/upload streams, image fetch with origin checks, the process-global LiveKit WS/HTTP clients; the external-content broker client; the update-manifest client | Domain logic, UI, disk writes (pin persistence goes through an injected sink) |
 | `owncord-persist` | Data/cache/log directories (`directories`), atomic writes (`tempfile` + fsync + rename + dir fsync), versioned JSON documents with migrations, a sealed outbox/drafts file, a writer task with its own stop message, size-capped blob cache | Knowing what the data means, network |
-| `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain stores and sealed-file fallback key storage, owner-only file ACLs, single-instance lock and IPC (`interprocess`), deep-link registration, tray (`tray-icon`), global shortcut and input backends, idle sources, process and media-session enumeration, autostart entries, taskbar badge and attention, URL and file opening, Mark-of-the-Web, process hardening, native crash records, realtime thread limits | Policy or domain logic; each adapter is a small trait implementation per OS |
+| `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain stores and sealed-file fallback key storage, owner-only file ACLs, single-instance lock and IPC (`interprocess`), deep-link registration, tray (`tray-icon`), global shortcut and input backends, idle sources, process and media-session enumeration, autostart entries, taskbar badge and attention, URL and file opening, Mark-of-the-Web, process hardening, native crash records, realtime thread limits, YouTube's player in a web view (D-456) | Policy or domain logic; each adapter is a small trait implementation per OS |
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
 | `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
@@ -244,7 +245,7 @@ listed workspace crates may name them):
 | `livekit`, `libwebrtc`, `cpal`, `nnnoiseless`, `rtrb` | `owncord-voice` |
 | `tempfile`, `directories` | `owncord-persist` |
 | `rusty-leveldb`, `rusqlite` | `owncord-persist` (reading the current client's webview storage for the import, D-183) |
-| `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `libc`, `nix` | `owncord-platform` |
+| `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `webview2-com` (YouTube's player, D-456), `libc`, `nix` | `owncord-platform` |
 | `image` and format decoder crates, `quick_cache` | `owncord-client` |
 | `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
 
@@ -258,7 +259,9 @@ Enforcement:
 2. `cargo xtask check-egress` fails if `reqwest::Client`, `ClientBuilder`,
    `connect_async`, `TcpStream::connect`, `UdpSocket::bind`,
    `rustls::ClientConfig` or `Room::connect` appears outside
-   `owncord-transport` and the voice room module (TLS-1); and if an `img()`
+   `owncord-transport` and the voice room module (TLS-1); if a web view is used
+   outside `owncord-platform::player`, or that is opened outside the app's
+   `youtube.rs` (D-456); and if an `img()`
    call receives anything other than an `ImageStore` handle or a bundled asset
    (IMG-7).
 3. `cargo xtask check-unsafe`: `unsafe` only in `owncord-platform`, which uses
@@ -1014,7 +1017,9 @@ Requirements with stable IDs; PRs and tests cite them.
 
 - **TLS-1** One connection factory: every connection (REST, WS, downloads,
   uploads, images, LiveKit signalling and its HTTP, update metadata, external
-  content) is built by `owncord-transport`. Enforced by `check-egress`.
+  content) is built by `owncord-transport`. The one other way out is YouTube's
+  player, which fetches its video itself (D-456); it never talks to an OwnCord
+  server. Enforced by `check-egress`.
 - **TLS-2** First-use and changed certificates fail inside the handshake; no
   application byte reaches an unconfirmed server.
 - **TLS-3** Pin = SHA-256 of the leaf DER, lowercase colon-hex; key from the
@@ -1124,7 +1129,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
-- **REN-7** No embedded web content.
+- **REN-7** No embedded web content but YouTube's player, in a web view that
+  loads nothing else, keeps nothing and can ask the app for nothing (D-456).
 - **REN-8** Notification text is plain; Linux escapes body markup when the
   server advertises it; Windows toasts are built through the API.
 - **IMG-1** Decoders: PNG, JPEG, GIF, WebP only, each called through its
@@ -2068,7 +2074,7 @@ was chosen in every case and is now binding.
 | O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
 | O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
 | O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
-| O-06 | YouTube embeds | Thumbnail card that opens the browser | No web view vs no in-app playback |
+| O-06 | YouTube embeds | Thumbnail card that opens the browser (revised 2026-12-23: on Windows the video plays in its message, D-455) | No web view vs no in-app playback |
 | O-07 | Spell check in the composer | After parity, not a release blocker | Earlier release vs parity gap |
 | O-08 | Local message cache: keep SQLite and cached message bodies in v1, or cut them? | Cut for v1 (no SQLite, no cached bodies): structure-only snapshot (channel tree, read state, last navigation) in one versioned file; outbox and drafts in a small sealed file; SQLite returns when local search or an offline cache is scoped | Less code, no C dependency, no keychain read on the start path, no stale-content risk vs no cached messages at start |
 | O-09 | Colour emoji | System fonts if the spike shows correct rendering on both OS; otherwise a bundled set after a licence check | Smaller binary vs consistent look |
