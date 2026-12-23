@@ -16,7 +16,7 @@ use owncord_viewmodel::ViewModels;
 
 use super::shell::ServerShell;
 use super::upload_strip::files_failure;
-use crate::uploads::UploadDesk;
+use owncord_services::uploads::UploadDesk;
 
 /// Why the message was not sent, in the reader's words.
 fn why(reason: FailReason) -> Key {

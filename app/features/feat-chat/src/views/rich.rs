@@ -122,7 +122,7 @@ impl NameIndex {
         cx: &App,
     ) -> Option<EmojiPicture> {
         let id = *self.emoji.get(shortcode.to_lowercase().as_str())?;
-        match crate::Pictures::emoji(self.session?, id, side, cx) {
+        match owncord_services::Pictures::emoji(self.session?, id, side, cx) {
             ImageState::Loading => Some(EmojiPicture::Loading),
             ImageState::Ready(image) => Some(EmojiPicture::Ready(image)),
             ImageState::Failed(_) => None,

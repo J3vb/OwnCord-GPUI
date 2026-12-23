@@ -15,15 +15,15 @@ use gpui::{
     MouseDownEvent, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
     Styled as _, canvas, div, px, relative,
 };
-use owncord_client::downloads::{SaveError, clean_file_name};
+use owncord_client::downloads::clean_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
 use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
-use crate::clips::{ClipView, Clips};
-use crate::downloads::{Download, Downloads};
+use owncord_services::clips::{ClipView, Clips};
+use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
 pub(crate) fn cards(
@@ -48,19 +48,6 @@ pub(crate) fn cards(
         });
     }
     Some(out.into_any_element())
-}
-
-/// Why a download did not finish.
-pub(crate) fn failure_text(why: SaveError) -> Text {
-    match why {
-        SaveError::Network(Some(status)) => {
-            Text::new(Key::DownloadFailedStatus).arg("status", status.to_string())
-        }
-        SaveError::Network(None) | SaveError::NoSession => Text::new(Key::DownloadNoConnection),
-        SaveError::TooLarge => Text::new(Key::DownloadTooLarge),
-        SaveError::Disk => Text::new(Key::DownloadNotWritten),
-        SaveError::NotAFile => Text::new(Key::DownloadFailed),
-    }
 }
 
 fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut App) -> AnyElement {

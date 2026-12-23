@@ -14,13 +14,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use feat_chat::Downloads;
-use feat_chat::downloads::Download;
 use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::downloads::{FileSaver, SaveError};
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
+use owncord_services::Downloads;
+use owncord_services::downloads::Download;
 
 /// A saver whose downloads wait until the test lets them end.
 #[derive(Default)]
@@ -78,7 +78,7 @@ fn start(cx: &mut TestAppContext) -> Arc<Saver> {
     let shared = Arc::new(Shared(Arc::clone(&saver)));
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_downloads(shared, cx);
+        owncord_services::init_downloads(shared, cx);
     });
     saver
 }
@@ -203,7 +203,7 @@ fn a_video_opens_from_the_cache_or_downloads_once(cx: &mut TestAppContext) {
     let opening = Arc::new(Opening(Arc::clone(&saver), dir.clone()));
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_downloads(opening, cx);
+        owncord_services::init_downloads(opening, cx);
     });
     let open = |cx: &mut TestAppContext, size| {
         cx.update(|cx| Downloads::open(session(), &video(size), cx))

@@ -19,7 +19,9 @@ fn with_image_links(
         .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
         .unwrap();
     let p = Arc::clone(&profiles);
-    vcx.update(|_, cx| feat_chat::init_external_content(owncord_client::Consent::over(p), cx));
+    vcx.update(|_, cx| {
+        owncord_services::init_external_content(owncord_client::Consent::over(p), cx)
+    });
     let mut texts = vec!["hello"; 12];
     texts.push("look https://i.example.net/cat.png");
     texts.push("and https://i.example.net/dog.png");
@@ -137,7 +139,7 @@ fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContex
 /// as text only, and turned on again they wait for consent.
 #[gpui::test]
 fn taking_the_consent_back_conceals_everything_again(cx: &mut TestAppContext) {
-    use feat_chat::{ExternalContent, set_shown_embeds};
+    use owncord_services::{ExternalContent, set_shown_embeds};
     use owncord_viewmodel::embeds::EmbedKinds;
 
     let (_, mut vcx, profiles) = with_image_links(cx);
@@ -258,7 +260,7 @@ fn with_site_links(
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(fetch, cx);
+        owncord_services::init_pictures(fetch, cx);
     });
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let profiles = Arc::new(owncord_client::ProfileStore::new(None));
@@ -266,7 +268,9 @@ fn with_site_links(
         .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
         .unwrap();
     let p = Arc::clone(&profiles);
-    vcx.update(|_, cx| feat_chat::init_external_content(owncord_client::Consent::over(p), cx));
+    vcx.update(|_, cx| {
+        owncord_services::init_external_content(owncord_client::Consent::over(p), cx)
+    });
     let mut all = vec!["hello"; 12];
     all.extend_from_slice(texts);
     let rows = fixtures::messages_with(fixtures::GENERAL, &all);

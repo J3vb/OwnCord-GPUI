@@ -25,6 +25,7 @@ owncord-voice.workspace = true
 owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
+owncord-services.workspace = true
 feat-connect.workspace = true
 feat-chat.workspace = true
 feat-settings.workspace = true

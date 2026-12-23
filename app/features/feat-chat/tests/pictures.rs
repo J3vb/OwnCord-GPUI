@@ -13,13 +13,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use feat_chat::Pictures;
 use gpui::{App, AppContext as _, TestAppContext};
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::images::{
     BoxFuture, ExternalFailure, ImageFailure, ImageState, MediaFetch, MediaReply, TransportError,
 };
 use owncord_client::types::SessionId;
+use owncord_services::Pictures;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 /// A 1 x 1 PNG.
@@ -80,7 +80,7 @@ fn start(cx: &mut TestAppContext) -> Arc<Server> {
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(fetch, cx);
+        owncord_services::init_pictures(fetch, cx);
     });
     server
 }
@@ -114,7 +114,7 @@ fn a_reconnect_fetches_a_picture_that_did_not_arrive(cx: &mut TestAppContext) {
     let server = start(cx);
     let models = cx.update(|cx| {
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-        feat_chat::follow_reconnects(&m, cx);
+        owncord_services::follow_reconnects(&m, cx);
         m
     });
     server.down.store(true, Ordering::SeqCst);

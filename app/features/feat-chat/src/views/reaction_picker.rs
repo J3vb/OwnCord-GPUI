@@ -270,7 +270,7 @@ impl ReactionPicker {
                 }
             });
             let mut subs = vec![typing];
-            if let Some(tick) = crate::Pictures::tick(cx) {
+            if let Some(tick) = owncord_services::Pictures::tick(cx) {
                 subs.push(cx.observe(&tick, |_, _, cx| cx.notify()));
             }
             let mut p = Self {
