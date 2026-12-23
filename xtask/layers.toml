@@ -71,7 +71,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "webrtc-sys" = ["owncord-voice"]
 "cpal" = ["owncord-voice"]
 "nnnoiseless" = ["owncord-voice"]
-"rtrb" = ["owncord-voice"]
+"rtrb" = ["owncord-voice", "owncord-client"]
 # Files: owncord-persist only.
 "tempfile" = ["owncord-persist"]
 "directories" = ["owncord-persist"]
