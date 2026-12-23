@@ -540,11 +540,13 @@ fn row(
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
+    let link_cards = ctx.models.read(cx).link_cards(ctx.session);
+    let shown = super::links::text(&r.row, link_cards, &ctx.plans, cx);
     let body = {
         let index = Rc::clone(&ctx.names.borrow());
         let scale = window.scale_factor();
         let large = physical(JUMBO, scale);
-        let jumbo = is_jumbo(&r.row.rich, |code| {
+        let jumbo = is_jumbo(&shown, |code| {
             index.emoji_picture(code, large, cx).is_some()
         });
         let side = if jumbo {
@@ -561,7 +563,7 @@ fn row(
             soonest: Cell::default(),
         };
         let view =
-            RichTextView::new("message-body", &r.row.rich, &r.row.mentions, &resolve).jumbo(jumbo);
+            RichTextView::new("message-body", &shown, &r.row.mentions, &resolve).jumbo(jumbo);
         if let Some(wait) = resolve.soonest.get() {
             ctx.clock.redraw_in(wait, window.current_view(), cx);
         }
@@ -678,7 +680,6 @@ fn row(
         &|n, a| cover(VIDEO_SPOILER, n, a),
         cx,
     );
-    let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))

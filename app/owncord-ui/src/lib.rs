@@ -50,7 +50,7 @@ pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
     MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
 };
-pub use logo::OcLogo;
+pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
     Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };

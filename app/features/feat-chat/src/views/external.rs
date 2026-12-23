@@ -6,12 +6,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, FocusHandle, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Render, SharedString, Styled as _, WeakEntity,
     Window, div, px, relative,
 };
 use owncord_client::ExternalChoice;
+use owncord_client::gifs::is_gif_url;
 use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::SessionId;
 use owncord_ui::kit::IconName;
@@ -21,6 +23,7 @@ use owncord_viewmodel::embeds::{LoadPress, load_press};
 use owncord_viewmodel::media_layout::{self, MAX_HEIGHT, MAX_WIDTH};
 
 use super::gif::{Place, player};
+use super::gif_star;
 use super::pictures::{Press, picture_box};
 use super::shell::ServerShell;
 use super::viewer::{Opener, Target};
@@ -173,6 +176,11 @@ fn picture(
         }
         _ => None,
     };
+    // From KLIPY: its mark, and the star that saves the GIF (UI-124).
+    let klipy = shown.is_some() && is_gif_url(url);
+    let star = klipy
+        .then(|| gif_star::star(session, (row, ix), url, cx))
+        .flatten();
     let block = media_layout::layout(&[shown], MAX_WIDTH);
     let (bw, bh) = block.first().map_or((1.0, 1.0), |m| (m.width, m.height));
     let place = div().absolute().top_0().left_0().size_full();
@@ -180,6 +188,7 @@ fn picture(
     let url = Arc::clone(url);
     div()
         .debug_selector(move || format!("external-image-{row}-{ix}"))
+        .group(gif_star::group((row, ix)))
         .relative()
         .mt(px(4.))
         // Its own width, not the column's (G-454).
@@ -205,6 +214,8 @@ fn picture(
             },
             cx,
         ))
+        .when(klipy, |d| d.child(gif_star::mark((row, ix))))
+        .children(star)
         .into_any_element()
 }
 

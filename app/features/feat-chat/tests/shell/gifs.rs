@@ -19,6 +19,10 @@ struct Provider {
     fails: std::sync::Mutex<Option<GifError>>,
     /// Refuses to save.
     full: std::sync::atomic::AtomicBool,
+    /// Knows no saved GIFs.
+    old: std::sync::atomic::AtomicBool,
+    /// How often the saved GIFs were read.
+    reads: std::sync::atomic::AtomicUsize,
 }
 
 fn gif(query: &str, n: usize) -> Gif {
@@ -40,8 +44,14 @@ impl GifsApi for Provider {
         Box::pin(async move { answer })
     }
     fn favorites(&self) -> BoxFuture<'_, Result<Vec<Gif>, GifError>> {
-        let saved = self.saved.lock().unwrap().clone();
-        Box::pin(async move { Ok(saved) })
+        use std::sync::atomic::Ordering::Relaxed;
+        self.reads.fetch_add(1, Relaxed);
+        let answer = if self.old.load(Relaxed) {
+            Err(GifError::Unsupported)
+        } else {
+            Ok(self.saved.lock().unwrap().clone())
+        };
+        Box::pin(async move { answer })
     }
     fn save(&self, gif: Gif) -> BoxFuture<'_, Result<(), GifError>> {
         let full = self.full.load(std::sync::atomic::Ordering::Relaxed);
@@ -359,4 +369,58 @@ fn a_gif_picked_in_a_thread_stays_there(cx: &mut TestAppContext) {
     let sends = r.sent.sends.borrow();
     assert_eq!(sends.len(), 1);
     assert_eq!(sends[0].1, thread);
+}
+
+/// A message that is only a GIF shows the GIF without its address, with
+/// KLIPY's mark and the star. The star saves it, stays while it is saved,
+/// and goes back when the server refuses.
+#[gpui::test]
+fn a_gif_in_a_message_has_a_star(cx: &mut TestAppContext) {
+    let provider = Arc::new(Provider::default());
+    let source = Source(Arc::clone(&provider));
+    cx.update(|cx| owncord_services::init_gifs(Rc::new(source), cx));
+    let url = "https://static.klipy.com/cat/1.gif";
+    let (_, mut vcx, models, _, _) = with_pictures(cx, url, &[], 0);
+    vcx.update(|_, cx| owncord_services::gifs::follow_sessions(&models, cx));
+    assert!(drawn_soon(&mut vcx, "klipy-mark-12-0"));
+    let body = bounds(&mut vcx, "message-body-12").size.height;
+    let picture = bounds(&mut vcx, "external-image-12-0").size.height;
+    assert!(
+        body - picture < px(12.),
+        "no text above it: {body} {picture}"
+    );
+
+    click(&mut vcx, "message-gif-star-12-0-off");
+    assert!(vcx.debug_bounds("message-gif-star-12-0-on").is_some());
+    assert_eq!(&*provider.saved.lock().unwrap()[0].url, url);
+    click(&mut vcx, "message-gif-star-12-0-on");
+    assert!(vcx.debug_bounds("message-gif-star-12-0-off").is_some());
+    assert!(provider.saved.lock().unwrap().is_empty());
+
+    (provider.full).store(true, std::sync::atomic::Ordering::Relaxed);
+    click(&mut vcx, "message-gif-star-12-0-off");
+    assert!(vcx.debug_bounds("message-gif-star-12-0-off").is_some());
+}
+
+/// A picture from elsewhere has neither mark nor star, and a server that
+/// saves no GIFs is asked once and shows no star.
+#[gpui::test]
+fn a_star_shows_only_where_it_works(cx: &mut TestAppContext) {
+    let provider = Arc::new(Provider::default());
+    provider
+        .old
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let source = Source(Arc::clone(&provider));
+    cx.update(|cx| owncord_services::init_gifs(Rc::new(source), cx));
+    let text = "https://i.example.net/a.gif\nhttps://static.klipy.com/cat/1.gif";
+    let (_, mut vcx, models, _, _) = with_pictures(cx, text, &[], 0);
+    vcx.update(|_, cx| owncord_services::gifs::follow_sessions(&models, cx));
+    assert!(drawn_soon(&mut vcx, "klipy-mark-12-1"));
+    assert!(vcx.debug_bounds("external-image-12-0").is_some());
+    assert!(vcx.debug_bounds("klipy-mark-12-0").is_none());
+    vcx.update(|_, cx| models.update(cx, |m, cx| m.redraw_windows(cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("message-gif-star-12-1-off").is_none());
+    let reads = provider.reads.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(reads, 1);
 }
