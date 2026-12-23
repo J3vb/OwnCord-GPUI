@@ -293,6 +293,27 @@ fn copy_message_link_copies_a_link_the_chat_reads(cx: &mut TestAppContext) {
     );
 }
 
+/// Report asks the app for its window, about somebody else's message only.
+#[gpui::test]
+fn report_is_about_the_message_of_somebody_else(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Report");
+    let (id, on) = (row_id(3).get(), session().get());
+    assert_eq!(
+        *sent.server_calls.borrow(),
+        [format!("report {id} on {on}")]
+    );
+
+    let mut own = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    own.author = vcx
+        .read_entity(&models, |m, cx| m.servers.read(cx).user(session()))
+        .unwrap();
+    let weak = shell.downgrade();
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own.into(), cx));
+    assert!(!has(&menu, "Report"));
+}
+
 /// Create Thread is offered only where the server has threads; its dialog
 /// starts with the message's first line as the name, sends the create on
 /// Enter and opens the thread once it arrives, even when the answer comes
