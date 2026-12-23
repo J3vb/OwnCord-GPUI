@@ -149,6 +149,11 @@ pub(super) fn server_items(
         .icon(IconName::EyeOff)
         .checked(hidden),
     );
+    let source = shell.upgrade().map(|s| s.read(cx).menu_source(session));
+    if let Some(invite) = source.and_then(|s| s.invite_item(cx)) {
+        items.push(MenuItem::separator());
+        items.push(invite);
+    }
     let rights = models.read(cx).rights(session, cx);
     if rights.has(Right::MANAGE_CHANNELS)
         && let Some(shell) = shell.upgrade()

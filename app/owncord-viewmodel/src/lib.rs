@@ -32,6 +32,7 @@ pub mod forum_pages;
 pub mod forum_view;
 pub mod identity;
 pub mod image_view;
+pub mod invites;
 pub mod layout;
 pub mod main_content;
 pub mod media_layout;

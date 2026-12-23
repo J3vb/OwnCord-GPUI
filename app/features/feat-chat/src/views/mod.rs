@@ -39,6 +39,7 @@ pub(crate) mod gif;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod identity;
+mod invites;
 mod keys;
 pub(crate) mod kind_row;
 pub(crate) mod links;

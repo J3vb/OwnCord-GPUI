@@ -269,7 +269,8 @@ impl MenuSource {
         let pin = self.pin(channel, &CHANNEL_PIN, cx);
         let mut manage = self.channel_steps(channel, cx);
         manage.extend(self.edit_room_item(channel, cx));
-        if voice && !badge && pin.is_none() && manage.is_empty() {
+        let invite = self.invite_item(cx);
+        if voice && !badge && pin.is_none() && manage.is_empty() && invite.is_none() {
             return Vec::new();
         }
         let name = if voice {
@@ -293,6 +294,7 @@ impl MenuSource {
                 self.copy_link(channel, cx),
             ]);
         }
+        items.extend(invite);
         if !manage.is_empty() {
             items.push(MenuItem::separator());
             items.extend(manage);

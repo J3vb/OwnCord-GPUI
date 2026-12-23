@@ -460,6 +460,29 @@ impl ChatActions for ClientChat {
         cx.background_executor().spawn(async move { rx.await.ok() })
     }
 
+    fn invites(
+        &self,
+        session: SessionId,
+        call: owncord_client::invites::InviteCall,
+        cx: &mut App,
+    ) -> gpui::Task<
+        Result<Vec<owncord_client::invites::Invite>, owncord_client::moderation::ModerationError>,
+    > {
+        use owncord_client::moderation::ModerationError;
+        crate::idle::note_activity(&self.0, cx);
+        let Some(invites) = self.0.invites(session) else {
+            return gpui::Task::ready(Err(ModerationError::Failed));
+        };
+        let answer = spawn_tokio(cx, async move { invites.run(call).await });
+        cx.background_executor().spawn(async move {
+            let result = answer.await.unwrap_or(Err(ModerationError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "invites");
+            }
+            result
+        })
+    }
+
     fn set_sidebar_pin(
         &self,
         session: SessionId,

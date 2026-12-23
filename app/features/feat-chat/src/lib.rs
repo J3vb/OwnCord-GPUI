@@ -294,6 +294,19 @@ pub trait ChatActions: 'static {
         gpui::Task::ready(Err(owncord_client::ChannelError::Failed))
     }
 
+    /// Reads, makes or ends the server's invite links (UI-108).
+    fn invites(
+        &self,
+        _session: SessionId,
+        _call: owncord_client::invites::InviteCall,
+        _cx: &mut App,
+    ) -> gpui::Task<
+        Result<Vec<owncord_client::invites::Invite>, owncord_client::moderation::ModerationError>,
+    > {
+        let failed = owncord_client::moderation::ModerationError::Failed;
+        gpui::Task::ready(Err(failed))
+    }
+
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
     fn load_reaction_users(

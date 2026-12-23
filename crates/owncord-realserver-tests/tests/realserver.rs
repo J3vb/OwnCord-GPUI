@@ -27,6 +27,8 @@ mod forums;
 #[path = "scenarios/frames.rs"]
 mod frames;
 mod harness;
+#[path = "scenarios/invites.rs"]
+mod invites;
 
 use std::time::Duration;
 
