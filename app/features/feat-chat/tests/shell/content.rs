@@ -54,7 +54,7 @@ fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) {
     vcx.update(|w, cx| {
         let parts = ContentParts::default().with(
             MainContent::Forum,
-            Rc::new(|_, cx| AnyView::from(cx.new(|_| Posts))),
+            Rc::new(|_, _, cx| AnyView::from(cx.new(|_| Posts))),
         );
         shell.update(cx, |s, cx| s.set_content(parts, w, cx));
     });

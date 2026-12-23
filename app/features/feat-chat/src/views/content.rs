@@ -4,24 +4,28 @@
 //! no messages are read. The thread column beside it works as always.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use gpui::{AnyView, App, Context, Window};
+use gpui::{AnyView, App, Context, Entity, Window};
 use owncord_client::types::ChannelId;
+use owncord_ui::OverlayHost;
 use owncord_viewmodel::MainContent;
 
-use super::call::BuildView;
 use super::shell::ServerShell;
+
+/// Builds a view for the main pane. Its dialogs go on the shell's overlay.
+pub type BuildContent = Rc<dyn Fn(&Entity<OverlayHost>, &mut Window, &mut App) -> AnyView>;
 
 /// The views other features draw in place of the chat, one for each kind of
 /// content. Each is built when it first shows and then kept, so it follows
 /// the navigator for what to show.
 #[derive(Clone, Default)]
-pub struct ContentParts(HashMap<MainContent, BuildView>);
+pub struct ContentParts(HashMap<MainContent, BuildContent>);
 
 impl ContentParts {
     /// Shows `content` with `view`.
     #[must_use]
-    pub fn with(mut self, content: MainContent, view: BuildView) -> Self {
+    pub fn with(mut self, content: MainContent, view: BuildContent) -> Self {
         self.0.insert(content, view);
         self
     }
@@ -79,7 +83,7 @@ impl ServerShell {
             return Some(view.clone());
         }
         let build = self.contents.parts.0.get(&content)?.clone();
-        let view = build(window, cx);
+        let view = build(&self.overlay, window, cx);
         self.contents.views.insert(content, view.clone());
         Some(view)
     }
