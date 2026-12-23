@@ -229,6 +229,8 @@ pub struct ServerShell {
     pub(crate) focus: FocusHandle,
     /// The keyboard on the rows of the channel list.
     pub(crate) channel_rows: RowFocus,
+    /// The message picked with the keyboard (UI-143).
+    pub(crate) picked: Option<super::message_pick::Picked>,
     /// The same on the tabs of the servers.
     pub(crate) server_tabs: RowFocus,
     /// The same in the open pop-out.
@@ -335,6 +337,11 @@ impl ServerShell {
         let me = cx.entity().downgrade();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
+            let picks = me.update(cx, |s, cx| s.pick_key(k, window, cx));
+            if picks.unwrap_or(false) {
+                cx.stop_propagation();
+                return;
+            }
             if k.modifiers.modified() {
                 return;
             }
@@ -652,6 +659,7 @@ impl ServerShell {
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
             channel_rows: RowFocus::within(focus.clone()),
+            picked: None,
             server_tabs: RowFocus::across(),
             popout_rows: RowFocus::within(popout_focus),
             focus,
@@ -1418,6 +1426,7 @@ impl ServerShell {
 
 impl Render for ServerShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_pick(window, cx);
         let t = *Theme::of(cx);
         let fold = Self::fold(window);
         if fold == Fold::Wide && self.members_overlay {

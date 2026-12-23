@@ -43,7 +43,13 @@ fn the_channel_list_is_one_stop_for_tab(cx: &mut TestAppContext) {
     tab_to_rows(&shell, &mut vcx);
     press(&mut vcx, "down down tab");
     assert!(!on_row(&shell, &mut vcx));
-    press(&mut vcx, "shift-tab enter");
+    // From the message box, Shift+Tab picks a message first (UI-143).
+    press(&mut vcx, "shift-tab");
+    assert!(vcx.read_entity(&shell, |s, _| s.picked_message().is_some()));
+    press(&mut vcx, "shift-tab");
+    assert!(on_row(&shell, &mut vcx));
+    assert!(vcx.read_entity(&shell, |s, _| s.picked_message().is_none()));
+    press(&mut vcx, "enter");
     assert_eq!(opened(&shell, &mut vcx), 3);
     // Another channel opened with the mouse is where Tab stops next.
     click(&mut vcx, "channel-1");

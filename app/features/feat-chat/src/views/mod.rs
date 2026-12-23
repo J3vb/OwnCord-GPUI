@@ -57,6 +57,7 @@ pub(crate) mod member_rows;
 pub(crate) mod memo;
 pub mod message_actions;
 pub(crate) mod message_box;
+mod message_pick;
 pub mod messages;
 pub mod moderator_lines;
 pub(crate) mod new_message;

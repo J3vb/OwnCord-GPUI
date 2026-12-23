@@ -27,6 +27,7 @@ use super::chat_bar::ChatBar;
 use super::composer_ring::ComposerRing;
 use super::gif_thumb::thumb;
 use super::message_actions::Replying;
+use super::message_pick::PickKeys;
 use super::messages::Names;
 use super::upload_tray::{FileSend, UploadTray};
 use crate::actions::OpenGifs;
@@ -57,6 +58,21 @@ pub struct MessageBox {
     given_back: Option<(DraftKey, String)>,
     /// The text the box itself last put back.
     restored: Option<String>,
+    /// What the keys do while a message of the conversation is picked.
+    pick_keys: Option<PickKeys>,
+}
+
+impl MessageBox {
+    pub(super) fn pick_keys(&self) -> Option<PickKeys> {
+        self.pick_keys
+    }
+
+    pub(super) fn set_pick_keys(&mut self, keys: Option<PickKeys>, cx: &mut Context<Self>) {
+        if self.pick_keys != keys {
+            self.pick_keys = keys;
+            cx.notify();
+        }
+    }
 }
 
 impl MessageBox {
@@ -112,6 +128,7 @@ impl MessageBox {
             _window: None,
             given_back: None,
             restored: None,
+            pick_keys: None,
         }
     }
 

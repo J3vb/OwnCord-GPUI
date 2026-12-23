@@ -1279,6 +1279,11 @@ impl MenuItem {
         self
     }
 
+    /// Whether `k` is the key that runs the entry.
+    pub fn has_key(&self, k: &gpui::Keystroke) -> bool {
+        self.key.is_some_and(|key| key.matches(k))
+    }
+
     /// The entry's label ("" for a separator).
     pub fn label(&self) -> &str {
         &self.label
@@ -1647,6 +1652,12 @@ impl Button {
             })
             .on_open_change(move |open, w, cx| on_open(*open, w, cx))
     }
+}
+
+/// Opens the [`context_menu`] of what has the focus.
+pub fn open_menu(window: &mut Window, cx: &mut App) {
+    use gpui_kit::component::menu::ShowContextMenu;
+    window.dispatch_action(Box::new(ShowContextMenu), cx);
 }
 
 /// Opens the menu `items` builds on a right click (or Shift+F10) on `el`.

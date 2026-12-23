@@ -1249,6 +1249,7 @@ type BuildBar = Box<dyn FnOnce(&mut App) -> Option<HoverBar>>;
 pub(crate) struct HoverSlot {
     id: ElementId,
     build: Option<BuildBar>,
+    shown: bool,
 }
 
 impl HoverSlot {
@@ -1259,7 +1260,14 @@ impl HoverSlot {
         Self {
             id,
             build: Some(Box::new(build)),
+            shown: false,
         }
+    }
+
+    /// Shows the bar without the pointer.
+    pub(crate) fn shown(mut self, shown: bool) -> Self {
+        self.shown = shown;
+        self
     }
 }
 
@@ -1303,14 +1311,15 @@ impl Element for HoverSlot {
             let state = state.flatten().unwrap_or_default();
             (Rc::clone(&state), Some(state))
         });
-        if !menu_open.get() && !bounds.contains(&window.mouse_position()) {
+        if !self.shown && !menu_open.get() && !bounds.contains(&window.mouse_position()) {
             return None;
         }
         let mut bar = self.build.take().and_then(|build| build(cx))?;
         bar.menu_open = menu_open;
         let mut el = div()
-            .invisible()
-            .group_hover(ROW_GROUP, |s| s.visible())
+            .when(!self.shown, |d| {
+                d.invisible().group_hover(ROW_GROUP, |s| s.visible())
+            })
             .child(bar)
             .into_any_element();
         let size = el.layout_as_root(

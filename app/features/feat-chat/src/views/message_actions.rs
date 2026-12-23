@@ -249,7 +249,7 @@ impl ServerShell {
     }
 
     /// The message box the keyboard is in.
-    fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
+    pub(super) fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         self.boxes(cx)
             .into_iter()
             .find(|b| b.read(cx).composer.is_focused(window, cx))
@@ -429,6 +429,7 @@ impl ServerShell {
         else {
             return;
         };
+        self.end_pick(cx);
         let old = self.end_edit(cx).map(|e| e.row);
         self.forget_edit(session, id, cx);
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
