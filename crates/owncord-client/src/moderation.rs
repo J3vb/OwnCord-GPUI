@@ -284,7 +284,7 @@ impl std::fmt::Debug for Moderation {
     }
 }
 
-fn decode<T: DeserializeOwned>(what: &str, body: &[u8]) -> Option<T> {
+pub(crate) fn decode<T: DeserializeOwned>(what: &str, body: &[u8]) -> Option<T> {
     decode_json(what, std::str::from_utf8(body).ok()?).ok()
 }
 

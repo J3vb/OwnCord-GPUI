@@ -23,6 +23,14 @@ pub(super) fn row(
     let t = Theme::of(cx);
     let rights = shell.models.read(cx).rights(session, cx);
     let mut buttons = Vec::new();
+    if rights.has(Right::MANAGE_INVITES) {
+        let source = shell.menu_source(session);
+        let label = Text::new(Key::InviteTitle);
+        buttons.push(
+            Button::icon("server-invite", IconName::UserPlus, label)
+                .on_click(move |window, cx| source.open_invites(window, cx)),
+        );
+    }
     if rights.has(Right::VIEW_AUDIT_LOG) {
         let models = shell.models.clone();
         buttons.push(

@@ -30,6 +30,7 @@ pub mod gifs;
 pub mod graphics;
 pub mod images;
 pub mod import;
+pub mod invites;
 pub mod layout;
 pub mod logs;
 pub mod member_actions;
