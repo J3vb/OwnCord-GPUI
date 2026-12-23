@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{JoinHandle, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use tokio::sync::mpsc;
@@ -176,6 +176,9 @@ pub(crate) struct Sender {
 /// How long the sender sleeps when no frame woke it (a stalled device).
 const IDLE: Duration = Duration::from_millis(50);
 
+/// Samples the sender was too slow for are logged this often at most.
+const DROPPED_LOG_EVERY: Duration = Duration::from_secs(60);
+
 impl Sender {
     /// Starts a sender thread for a device running at `rate` Hz and returns
     /// it with the callback state that feeds it. The thread converts the
@@ -242,7 +245,19 @@ fn send_loop(
     // The unmute the sending began after; `None` while nothing is sent. A
     // mute shorter than the frames it stopped shows only there.
     let mut sending: Option<u64> = None;
+    let mut dropped_logged = shared.dropped.load(Ordering::Relaxed);
+    let mut logged_at: Option<Instant> = None;
     loop {
+        let dropped = shared.dropped.load(Ordering::Relaxed);
+        if dropped > dropped_logged && logged_at.is_none_or(|at| at.elapsed() >= DROPPED_LOG_EVERY)
+        {
+            tracing::warn!(
+                samples = dropped - dropped_logged,
+                "microphone samples lost: processing fell behind"
+            );
+            dropped_logged = dropped;
+            logged_at = Some(Instant::now());
+        }
         frames.drain(&mut ring, |frame| {
             work.copy_from_slice(frame);
             let sends = (!shared.muted() && shared.has_sink())

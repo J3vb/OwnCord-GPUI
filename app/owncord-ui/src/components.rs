@@ -261,6 +261,12 @@ pub type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
 pub enum ChannelGlyph {
     /// `#`.
     Text,
+    /// A megaphone: an announcement channel.
+    Announcement,
+    /// A speech bubble: a forum.
+    Forum,
+    /// A lock: a text channel not everyone sees.
+    Private,
     /// A speaker.
     Voice,
     /// A moon: the server moves idle people here.
@@ -362,6 +368,13 @@ impl RenderOnce for ChannelRowView {
         let c = t.colors;
         let glyph: AnyElement = match self.glyph {
             ChannelGlyph::Text => div().child("#").into_any_element(),
+            ChannelGlyph::Announcement => {
+                icon(IconName::Megaphone).size(px(16.)).into_any_element()
+            }
+            ChannelGlyph::Forum => icon(IconName::MessageSquare)
+                .size(px(16.))
+                .into_any_element(),
+            ChannelGlyph::Private => icon(IconName::Lock).size(px(16.)).into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
             ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
             ChannelGlyph::Thread => icon(IconName::MessagesSquare)

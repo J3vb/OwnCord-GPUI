@@ -244,6 +244,7 @@ impl MenuSource {
         let link = DeepLink::Channel { channel, host }.format_shared();
         MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastLinkCopied)).show(cx);
         })
         .icon(IconName::Link)
     }
@@ -316,7 +317,7 @@ impl MenuSource {
             })
             .icon(icon)
         };
-        let all = groups.iter().map(|g| g.key.clone()).collect();
+        let all: Vec<GroupKey> = groups.iter().map(|g| g.key.clone()).collect();
         vec![
             self.mark_read(Key::MenuMarkCategoryRead, unread),
             if folded {
@@ -334,7 +335,13 @@ impl MenuSource {
                     IconName::ChevronUp,
                 )
             },
-            fold(Key::MenuCollapseAll, all, true, IconName::ChevronsDownUp),
+            fold(
+                Key::MenuCollapseAll,
+                all.clone(),
+                true,
+                IconName::ChevronsDownUp,
+            ),
+            fold(Key::MenuExpandAll, all, false, IconName::ChevronsUpDown),
         ]
     }
 

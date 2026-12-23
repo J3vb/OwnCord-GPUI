@@ -212,6 +212,8 @@ impl SettingsWindow {
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let mut subs = vec![
+            // A closing window takes the fields along without leaving them.
+            cx.on_release(|this: &mut Self, cx| this.profile.keep_draft(cx)),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
             profile
@@ -421,7 +423,18 @@ impl SettingsWindow {
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
         self.sync_profile(window, cx);
-        // An import may have changed them since the sliders were made.
+        self.show_saved_values(window, cx);
+    }
+
+    /// Where the thumb of `key`'s slider stands.
+    #[must_use]
+    pub fn slider_value(&self, key: &str, cx: &App) -> Option<i64> {
+        self.sliders.get(key).map(|s| s.value(cx))
+    }
+
+    /// The sliders and the accent field hold their own copy of the value,
+    /// which an import changes under them.
+    pub(crate) fn show_saved_values(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (key, slider) in &self.sliders {
             slider.set_value(slider_place(&*self.actions, key), window, cx);
         }
@@ -743,6 +756,9 @@ impl SettingsWindow {
         }
         .normalized();
         let who = (session, user);
+        if self.profile.loaded_for != Some(who) {
+            self.profile.take_draft(who, window, cx);
+        }
         let fresh = self.profile.loaded_for != Some(who);
         if fresh || (!self.profile.dirty(cx) && self.profile.saved != values) {
             self.profile.load(who, values, window, cx);

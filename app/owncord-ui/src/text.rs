@@ -1211,6 +1211,18 @@ pub enum Key {
     AccountSecurityPasswordNeeded,
     /// "Too many attempts. Wait a while, then try again.".
     AccountSecurityTooMany,
+    /// A change got no answer.
+    AccountUnconfirmed,
+    /// The password change got no answer.
+    AccountPasswordUnconfirmed,
+    /// Turning two-factor on got no answer.
+    AccountTwoFactorOnUnconfirmed,
+    /// Turning two-factor off got no answer.
+    AccountTwoFactorOffUnconfirmed,
+    /// New recovery codes got no answer.
+    AccountCodesUnconfirmed,
+    /// A new recovery kit got no answer.
+    AccountKitUnconfirmed,
     /// "That did not work. Check your connection and try again.".
     AccountSecurityFailed,
     /// Settings > Account text.
@@ -2037,6 +2049,12 @@ pub enum Key {
     ToastCopied,
     /// "Link copied" (a web link's address).
     ToastLinkCopied,
+    /// A download was saved; `{name}`.
+    DownloadSaved,
+    /// Opens the saved file.
+    DownloadOpen,
+    /// Shows the saved file in the file manager.
+    DownloadShowInFolder,
     /// "Message link copied".
     ToastMessageLinkCopied,
     /// "Message pinned".
@@ -2135,6 +2153,8 @@ pub enum Key {
     NoticeStreamerTitle,
     /// "Image unavailable": a picture that did not load.
     ImageUnavailable,
+    /// A picture over the size the client draws.
+    ImageTooLarge,
     /// "Retry image": loads a failed picture again.
     RetryImage,
     /// "Download" (a file card's button and name, UI-19).
@@ -2878,6 +2898,8 @@ pub enum Key {
     MenuCollapseCategory,
     /// The category menu's entry that folds every category.
     MenuCollapseAll,
+    /// The category menu's entry that unfolds every category.
+    MenuExpandAll,
     /// The message menu's Pin Message.
     MenuPin,
     /// The message menu's Unpin Message.
@@ -4002,6 +4024,26 @@ fn english(key: Key) -> &'static str {
         Key::AccountSecurityWrongPassword => "That password is not right.",
         Key::AccountSecurityPasswordNeeded => "Password is required.",
         Key::AccountSecurityTooMany => "Too many attempts. Wait a while, then try again.",
+        Key::AccountUnconfirmed => "The server did not confirm. The change may have been made.",
+        Key::AccountPasswordUnconfirmed => {
+            "The server did not confirm. Your password may have changed: if the old one stops \
+             working, use the new one."
+        }
+        Key::AccountTwoFactorOnUnconfirmed => {
+            "The server did not confirm. Two-factor may be on now: keep your backup codes and \
+             check the status here."
+        }
+        Key::AccountTwoFactorOffUnconfirmed => {
+            "The server did not confirm. Check the status here before you try again."
+        }
+        Key::AccountCodesUnconfirmed => {
+            "The server did not confirm. Your old codes may have stopped working: make new ones \
+             again."
+        }
+        Key::AccountKitUnconfirmed => {
+            "The server did not confirm. Your old recovery kit may have stopped working: make a \
+             new one again."
+        }
         Key::AccountSecurityFailed => "That did not work. Check your connection and try again.",
         Key::AccountSecurityOthersStay => {
             "Changed, but your other devices or API tokens could not be signed out. Sign them out under Signed-in devices."
@@ -4509,6 +4551,9 @@ fn english(key: Key) -> &'static str {
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
         Key::ToastLinkCopied => "Link copied",
+        Key::DownloadSaved => "Saved {name}",
+        Key::DownloadOpen => "Open",
+        Key::DownloadShowInFolder => "Show in folder",
         Key::ToastMessageLinkCopied => "Message link copied",
         Key::ToastPinned => "Message pinned",
         Key::ToastUnpinned => "Message unpinned",
@@ -4561,6 +4606,7 @@ fn english(key: Key) -> &'static str {
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
         Key::ImageUnavailable => "Image unavailable",
+        Key::ImageTooLarge => "Too large to show here",
         Key::RetryImage => "Retry image",
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
@@ -4983,6 +5029,7 @@ fn english(key: Key) -> &'static str {
         Key::MenuExpandCategory => "Expand Category",
         Key::MenuCollapseCategory => "Collapse Category",
         Key::MenuCollapseAll => "Collapse All Categories",
+        Key::MenuExpandAll => "Expand All Categories",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",
         Key::MenuDelete => "Delete Message",

@@ -212,6 +212,49 @@ impl Transport {
             .await
     }
 
+    /// [`Self::post_json`] with its own time limit, for a change the server
+    /// takes long over.
+    ///
+    /// # Errors
+    /// As [`Self::post_json`].
+    pub async fn post_json_within<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.send_json_within(reqwest::Method::POST, path, body, bearer, timeout)
+            .await
+    }
+
+    /// [`Self::put_json`] with its own time limit.
+    ///
+    /// # Errors
+    /// As [`Self::put_json`].
+    pub async fn put_json_within<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.send_json_within(reqwest::Method::PUT, path, body, bearer, timeout)
+            .await
+    }
+
+    async fn send_json_within<B: Serialize + ?Sized>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        let request = self.json_request(method, path, body)?.timeout(timeout);
+        self.execute(request, bearer, None).await
+    }
+
     async fn send_json<B: Serialize + ?Sized>(
         &self,
         method: reqwest::Method,

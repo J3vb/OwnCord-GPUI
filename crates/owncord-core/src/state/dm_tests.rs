@@ -222,3 +222,93 @@ fn a_new_name_reaches_the_dm_row() {
     assert_eq!(&*s.dm_list()[0].peers[0].display_name, "Nick");
     assert!(s.apply_user_update(&update).is_empty());
 }
+
+/// Edge case: the newest message is deleted before the conversation is read.
+#[test]
+fn a_newest_message_deleted_unread_leaves_no_badge() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    s.apply_chat_deleted(&ChatDeleted {
+        message_id: MessageId::new(10).unwrap(),
+        channel_id: c(40),
+    });
+    s.open_window(WindowKey(c(40)), true);
+    let t = s.begin_fetch(WindowKey(c(40))).unwrap();
+    let page = MessagePage {
+        messages: vec![message(40, 9)].into(),
+        has_more: false,
+    };
+    s.finish_fetch(t, &[page], true, true, Rev(1));
+    s.set_read_panes(ReadPanes {
+        reading: [None, Some(c(40)), None],
+        live: [None, Some(c(40)), None],
+    });
+    assert_eq!(unread(&s, 40), Some(0));
+}
+
+#[test]
+fn a_replayed_mention_counts_but_not_a_replayed_here() {
+    let mut s = DomainState::new();
+    s.set_me(Me {
+        id: UserId::new(1).unwrap(),
+        name: "me".into(),
+    });
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    let mentions = |s: &DomainState| s.unread(c(40)).unwrap().mentions;
+
+    let mut here = message(40, 10);
+    here.mentions_everyone = true;
+    here.mentions_here = true;
+    s.apply_replayed_message(&here, Rev::default());
+    assert_eq!(mentions(&s), 0);
+
+    let mut named = message(40, 11);
+    named.mentions = vec![UserId::new(1).unwrap()];
+    s.apply_replayed_message(&named, Rev::default());
+    // The same frame again, and a live one: the server's total counts those.
+    s.apply_replayed_message(&named, Rev::default());
+    let mut live = message(40, 12);
+    live.mentions = vec![UserId::new(1).unwrap()];
+    s.apply_chat_message(&live, Rev::default());
+    assert_eq!(mentions(&s), 1);
+    assert_eq!(unread(&s, 40), Some(3));
+}
+
+#[test]
+fn a_replayed_mention_that_was_deleted_is_taken_back() {
+    let mut s = DomainState::new();
+    s.set_me(Me {
+        id: UserId::new(1).unwrap(),
+        name: "me".into(),
+    });
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    let mut named = message(40, 10);
+    named.mentions = vec![UserId::new(1).unwrap()];
+    s.apply_replayed_message(&named, Rev::default());
+    let deleted = ChatDeleted {
+        message_id: MessageId::new(10).unwrap(),
+        channel_id: c(40),
+    };
+    s.apply_chat_deleted(&deleted);
+    s.apply_chat_deleted(&deleted);
+    assert_eq!(s.unread(c(40)).unwrap().mentions, 0);
+}
+
+#[test]
+fn a_replayed_mention_the_server_already_counted_is_not_counted_twice() {
+    let mut s = DomainState::new();
+    s.set_me(Me {
+        id: UserId::new(1).unwrap(),
+        name: "me".into(),
+    });
+    ready(&mut s, Some(&[summary(40, 0, 9)]));
+    s.apply_mention_count(c(40), 1);
+    let mut named = message(40, 10);
+    named.mentions = vec![UserId::new(1).unwrap()];
+    s.apply_replayed_message(&named, Rev::default());
+    assert_eq!(s.unread(c(40)).unwrap().mentions, 1);
+    named.id = MessageId::new(11).unwrap();
+    s.apply_replayed_message(&named, Rev::default());
+    assert_eq!(s.unread(c(40)).unwrap().mentions, 2);
+}

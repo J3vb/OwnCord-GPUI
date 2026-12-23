@@ -399,6 +399,7 @@ impl Render for CertificateCard {
                         div()
                             .mt(t.space.s4)
                             .flex()
+                            .items_start()
                             .gap(t.space.s2)
                             .text_size(t.text.sm)
                             .child(
@@ -406,11 +407,11 @@ impl Render for CertificateCard {
                                     .text_color(t.colors.text_faint)
                                     .child(Text::new(Key::CertHost).resolve()),
                             )
+                            // All of it: the end says who owns the name.
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
                                     .text_color(t.colors.text_normal)
                                     .child(self.prompt.host.clone()),
                             )

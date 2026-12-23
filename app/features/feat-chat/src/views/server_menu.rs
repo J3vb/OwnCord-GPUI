@@ -18,7 +18,7 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, UserText,
+    Theme, Toast, ToastKind, UserText,
 };
 use owncord_viewmodel::{ComeBack, OnConnect, SettingsTab, ViewModels};
 
@@ -175,6 +175,7 @@ pub(super) fn tab_items(
                 .find(|s| *s.key == *entry.key)
                 .map_or_else(|| entry.key.to_string(), |s| s.address);
             cx.write_to_clipboard(ClipboardItem::new_string(address));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
         })
         .icon(IconName::Copy),
     );

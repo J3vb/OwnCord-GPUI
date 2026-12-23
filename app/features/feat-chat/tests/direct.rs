@@ -1233,3 +1233,74 @@ fn the_popup_says_that_a_request_waits(cx: &mut TestAppContext) {
     waiting(&mut r, &[]);
     assert!(!r.drawn("dm-waiting"));
 }
+
+#[gpui::test]
+fn a_menu_item_past_the_popup_runs_and_keeps_it(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageKey, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let me = r
+        .vcx
+        .read_entity(&r.models, |m, cx| m.servers.read(cx).user(session()))
+        .unwrap();
+    let mut mine = (*fixtures::messages(DM, 1)[0]).clone();
+    mine.key = MessageKey::Server(MessageId::new(901).unwrap());
+    mine.author = me;
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(2),
+        vec![DeltaKind::MessagesAppended {
+            window: WindowKey(ch(DM)),
+            rows: vec![Arc::new(mine)],
+        }],
+    ));
+    // By the popup's left edge, so the menu is not over the popup's tab.
+    let popup = r.bounds("dm-popup");
+    let at = gpui::point(popup.left() + px(8.), r.bounds("message-row-0").center().y);
+    assert!(popup.contains(&at), "the popup's row");
+    r.vcx
+        .simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    r.vcx
+        .simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    // The Delete entry's row, at its left end: below the popup, off the tab.
+    let delete = r.bounds("menu-key-Del");
+    let at = gpui::point(popup.left() + px(40.), delete.center().y);
+    let tab = r.bounds("dm-tab-0");
+    assert!(
+        !popup.contains(&at) && !tab.contains(&at),
+        "{popup:?} {delete:?} {tab:?}"
+    );
+    // A frame is drawn while the button is held, as in the app.
+    r.vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    r.vcx
+        .simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    r.vcx
+        .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    assert_eq!(r.open_dm(), Some(ch(DM)), "the press was on the menu");
+    assert!(r.drawn("dm-popup"));
+    assert!(r.drawn("delete-message-confirm"), "Delete ran");
+}
+
+/// Typing after a press in the popup is for the popup's conversation.
+#[gpui::test]
+fn typing_after_a_press_in_the_popup_goes_to_its_box(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.click("dm-popup-header");
+    r.vcx.simulate_input("hello");
+    r.vcx.run_until_parked();
+    let shell = r.shell.clone();
+    let (main, popup) = r.vcx.read_entity(&shell, |s, cx| {
+        (
+            s.composer().value(cx).to_string(),
+            s.dock().read(cx).composer().value(cx).to_string(),
+        )
+    });
+    assert_eq!((main.as_str(), popup.as_str()), ("", "hello"));
+}

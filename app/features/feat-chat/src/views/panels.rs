@@ -25,6 +25,9 @@ fn glyph(row: &ChannelRow) -> ChannelGlyph {
     match row.kind {
         ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
         ChannelKind::Voice => ChannelGlyph::Voice,
+        ChannelKind::Announcement => ChannelGlyph::Announcement,
+        ChannelKind::Forum => ChannelGlyph::Forum,
+        _ if row.private => ChannelGlyph::Private,
         _ => ChannelGlyph::Text,
     }
 }

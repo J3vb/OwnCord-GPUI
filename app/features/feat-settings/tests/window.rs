@@ -14,7 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press, reveal, session};
+use common::{
+    Actions, Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press, reveal, session,
+};
 use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
@@ -1014,7 +1016,7 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
     assert_eq!(card(&mut vcx), ImportCard::Offer);
     bounds(&mut vcx, "import-card");
     assert_eq!(fake.imports.get(), 0, "opening the card imports nothing");
-    vcx.update(|_, cx| view.update(cx, |v, cx| v.import_now(cx)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
     vcx.run_until_parked();
     assert_eq!(fake.imports.get(), 1);
     bounds(&mut vcx, "import-done");
@@ -1330,4 +1332,36 @@ fn a_graphics_card_is_picked_where_there_is_one(cx: &mut TestAppContext) {
     );
     let saved = fake.store.get(registry::GRAPHICS_CARD);
     assert_eq!(saved.as_ref().and_then(|v| v.as_text()), Some("b"));
+}
+
+#[gpui::test]
+fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    fake.store
+        .set(registry::FONT_SIZE, SettingValue::Int(18))
+        .unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
+    let shown = vcx.update(|_, cx| view.read(cx).slider_value(registry::FONT_SIZE, cx));
+    assert_eq!(shown, Some(18));
+}
+
+#[gpui::test]
+fn unsaved_profile_edits_come_back_after_the_window_closes(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| v.pick_banner(Some("#2f6f8f"), window, cx));
+    });
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    let actions = Actions(fake);
+    let (again, vcx) = cx.add_window_view(|window, cx| {
+        SettingsWindow::new(models.clone(), Rc::new(actions), window, cx)
+    });
+    vcx.run_until_parked();
+    let edited = vcx.update(|_, cx| again.read(cx).profile().current(cx));
+    assert_eq!(edited.banner_color.as_deref(), Some("#2f6f8f"));
+    assert!(vcx.update(|_, cx| again.read(cx).profile().dirty(cx)));
 }

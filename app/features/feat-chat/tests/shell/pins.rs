@@ -81,6 +81,13 @@ fn the_pinned_group_works_as_a_category(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     pin(&mut vcx, &models, 50, &[4, 3]);
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+
+    let first = vcx.read_entity(&shell, |s, cx| s.jump_results(cx).first().cloned());
+    let first = first.unwrap();
+    assert_eq!(
+        (first.label.as_ref(), first.detail.as_deref()),
+        ("photos", Some("Text Channels"))
+    );
     vcx.simulate_keystrokes("alt-up");
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(3)));
     vcx.simulate_keystrokes("alt-up");
@@ -99,13 +106,6 @@ fn the_pinned_group_works_as_a_category(cx: &mut TestAppContext) {
         open_channel(&shell, &mut vcx),
         Some(ch(1)),
         "general, games and round again"
-    );
-
-    let first = vcx.read_entity(&shell, |s, cx| s.jump_results(cx).first().cloned());
-    let first = first.unwrap();
-    assert_eq!(
-        (first.label.as_ref(), first.detail.as_deref()),
-        ("photos", Some("Text Channels"))
     );
 }
 

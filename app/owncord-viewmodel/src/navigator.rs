@@ -87,6 +87,9 @@ pub enum GonePlace {
     Group,
 }
 
+/// How many places [`Navigator::recent`] keeps.
+const RECENT: usize = 8;
+
 /// Navigation state. Not a route: the side panel and DM popups are fields
 /// of their own (section 10.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +115,8 @@ pub struct Navigator {
     visit: u64,
     /// The channel each session showed last, to come back to.
     last_main: HashMap<SessionId, ChannelId>,
+    /// The channels each session's main pane showed, the latest first.
+    recent: HashMap<SessionId, Vec<ChannelId>>,
     /// The main pane shows a call without its chat.
     chat_hidden: bool,
     /// The channel each session's main pane left last.
@@ -173,6 +178,7 @@ impl Default for Navigator {
             wish: None,
             visit: 0,
             last_main: HashMap::new(),
+            recent: HashMap::new(),
             chat_hidden: false,
             before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
@@ -254,6 +260,12 @@ impl Navigator {
         }
     }
 
+    /// Where the main pane of `session` has been, the latest first.
+    #[must_use]
+    pub fn recent(&self, session: SessionId) -> &[ChannelId] {
+        self.recent.get(&session).map_or(&[], Vec::as_slice)
+    }
+
     /// Shows the server of `session`: the channel it showed last, or none
     /// yet. Returns whether anything changed.
     pub fn open_server(&mut self, session: SessionId) -> bool {
@@ -284,6 +296,10 @@ impl Navigator {
             self.close_dm_surfaces();
         }
         self.last_main.insert(session, channel);
+        let recent = self.recent.entry(session).or_default();
+        recent.retain(|c| *c != channel);
+        recent.insert(0, channel);
+        recent.truncate(RECENT);
         // One conversation shows in one place: a DM moving to the main
         // pane leaves the popup.
         if self.open_dm == Some(channel) {
@@ -358,6 +374,9 @@ impl Navigator {
         what: GonePlace,
     ) -> bool {
         let own = self.end_closing(session, channel);
+        if let Some(recent) = self.recent.get_mut(&session) {
+            recent.retain(|c| *c != channel);
+        }
         if self.last_main.get(&session) == Some(&channel) {
             self.last_main.remove(&session);
         }
@@ -504,6 +523,7 @@ impl Navigator {
             wish.after = wish.after.filter(|s| *s != session);
         }
         self.last_main.remove(&session);
+        self.recent.remove(&session);
         self.before.remove(&session);
         self.closing.retain(|c| c.0 != session);
         let had = self

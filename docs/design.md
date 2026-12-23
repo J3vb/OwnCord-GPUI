@@ -41,8 +41,9 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 - Right: the OC gradient monogram (the current client's logo), OwnCord, the
   tagline, then server address, username, password, Remember password, Auto
   connect, Sign in (accent), the register and account-recovery links.
-- Picking a row fills the form. Removing a server confirms first and never
-  touches the account on the server.
+- Picking a row fills the form; a row with a remembered password signs in at
+  once. Removing a server confirms first and never touches the account on the
+  server.
 - A remembered account signs in with its running session, without its password
   or a two-factor code, until the server ends that session.
 - Add server opens a dialog for a name and an address, as the current client
@@ -145,6 +146,8 @@ shows the full date and time.
 - Ctrl+K focuses the field for jumping; Ctrl+F focuses it with message search
   selected. Both keep their current-client meaning. Message results open in
   the right panel (`side_panel`).
+- With nothing typed, the places shown before come first, then what is
+  unread, so Ctrl+K and Enter goes back.
 
 ## UI-10 Narrow windows
 

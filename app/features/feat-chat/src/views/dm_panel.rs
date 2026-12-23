@@ -142,7 +142,9 @@ impl DirectDock {
             .border_1()
             .border_color(c.border)
             .shadow_lg()
-            .on_mouse_down_out(cx.listener(|this, ev, _, cx| this.press_outside_panel(ev, cx)))
+            .on_mouse_down_out(cx.listener(|this, ev, window, cx| {
+                this.press_outside_panel(ev, window, cx);
+            }))
             .child(probe(Rc::clone(&self.panel_bounds)))
             .child(
                 div()

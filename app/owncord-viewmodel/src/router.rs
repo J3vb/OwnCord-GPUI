@@ -1255,6 +1255,18 @@ impl ViewModels {
         self.call_grid.update(cx, |_, cx| cx.notify());
     }
 
+    /// The call's window was closed: the call goes back to the main pane,
+    /// which opens it only while its server is the one on screen.
+    pub fn call_window_closed(&self, cx: &mut App) {
+        let here = self.voice.read(cx).place().map(|(s, _)| s);
+        if here == self.navigator.read(cx).session() {
+            self.pop_out_call(false, cx);
+        } else if self.call_grid.update(cx, |g, _| g.set_out(false)) {
+            self.refresh_chat_shown(cx);
+            self.call_grid.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// Opens the call in the main pane, or brings its own window to the
     /// front. Does nothing without one.
     pub fn open_call(&self, cx: &mut App) {

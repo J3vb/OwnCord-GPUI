@@ -857,6 +857,7 @@ fn code_block(
                 .line_height(relative(1.5))
                 .whitespace_nowrap()
                 .overflow_x_scroll()
+                .restrict_scroll_to_axis()
                 .child(code),
         )
         .when_some(language, |d, lang| {

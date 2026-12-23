@@ -231,7 +231,7 @@ impl PopOuts {
                     }
                 });
             }
-            Of::Call => models.update(cx, |m, cx| m.pop_out_call(false, cx)),
+            Of::Call => models.update(cx, |m, cx| m.call_window_closed(cx)),
         }
     }
 }
@@ -249,6 +249,37 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         window.update(cx, |_, w, _| w.remove_window()).ok();
     });
+}
+
+/// The voice shortcuts work in the call's own windows as in the main one.
+fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {
+    let (down, up, held) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
+    content
+        .capture_key_down(move |event, _, cx| {
+            if down.key_down(event, cx) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_key_up(move |event, _, cx| up.key_up(Some(&event.keystroke.key), cx))
+        .on_modifiers_changed(move |event, _, cx| {
+            if !event.modifiers.control {
+                held.key_up(None, cx);
+            }
+        })
+}
+
+/// Keys held when the window loses the focus go up unseen.
+fn let_keys_go<V: 'static>(
+    actions: &Rc<dyn CallActions>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Subscription {
+    let actions = Rc::clone(actions);
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            actions.key_up(None, cx);
+        }
+    })
 }
 
 /// One video in a window of its own: only the picture, and its buttons while
@@ -294,8 +325,10 @@ impl PopOut {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let above = actions.can_keep_above(window).then_some(false);
+        let keys = let_keys_go(&actions, window, cx);
         let mut this = Self {
             _subscriptions: vec![
+                keys,
                 cx.observe_in(&grid, window, |this, _, window, cx| {
                     this.name_window(window, cx);
                     cx.notify();
@@ -501,15 +534,21 @@ impl Render for PopOut {
                 )
             })
             .children(header);
-        window_frame().child(movable(picture, &self.actions, &self.press))
+        let content = div()
+            .size_full()
+            .child(movable(picture, &self.actions, &self.press));
+        window_frame().child(voice_keys(content, &self.actions))
     }
 }
 
 /// The whole call in a window of its own.
 struct CallWindow {
     view: Entity<CallView>,
+    actions: Rc<dyn CallActions>,
+    /// Keys reach this window before anything in it has been clicked.
+    focus: FocusHandle,
     title: gpui::SharedString,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl CallWindow {
@@ -523,10 +562,15 @@ impl CallWindow {
         request_client_decorations(window);
         let voice = models.read(cx).voice.clone();
         let at = PreviewPlace::CallWindow;
+        let named = cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
+            this.name_window(voice.read(cx).channel_name().as_deref(), window);
+        });
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let mut this = Self {
-            _subscription: cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
-                this.name_window(voice.read(cx).channel_name().as_deref(), window);
-            }),
+            focus,
+            _subscriptions: [named, let_keys_go(&actions, window, cx)],
+            actions: Rc::clone(&actions),
             view: cx.new(|cx| CallView::new(models, actions, preview, at, window, cx)),
             title: Default::default(),
         };
@@ -548,12 +592,12 @@ impl CallWindow {
 
 impl Render for CallWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window_frame().child(
-            div()
-                .debug_selector(|| "call-window".into())
-                .size_full()
-                .bg(Theme::of(cx).colors.bg_primary)
-                .child(self.view.clone()),
-        )
+        let content = div()
+            .debug_selector(|| "call-window".into())
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(Theme::of(cx).colors.bg_primary)
+            .child(self.view.clone());
+        window_frame().child(voice_keys(content, &self.actions))
     }
 }

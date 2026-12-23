@@ -87,7 +87,7 @@ impl MediaFetch for Fake {
         &self,
         _session: SessionId,
         path: String,
-        _cap: u64,
+        cap: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
         Box::pin(async move {
             self.serve(path).await;
@@ -96,6 +96,9 @@ impl MediaFetch for Fake {
                     status: 404,
                     api_code: None,
                 });
+            }
+            if self.body.lock().unwrap().len() as u64 > cap {
+                return Err(TransportError::BodyTooLarge { cap });
             }
             Ok(MediaReply {
                 bytes: self.body.lock().unwrap().clone(),
@@ -585,6 +588,16 @@ async fn large_pictures_are_cached_or_fail_once() {
         );
     }
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_over_the_byte_limit_says_it_is_too_large() {
+    let fake = Fake::new(vec![0; MAX_INPUT_BYTES + 1]);
+    let s = store(&fake, ImageStoreConfig::default());
+    assert_eq!(
+        settled(&s, &key(1, "huge")).await,
+        ImageState::Failed(ImageFailure::Decode(DecodeFailure::TooLarge))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -64,7 +64,7 @@ pub struct Toast {
     kind: ToastKind,
     message: SharedString,
     detail: Option<SharedString>,
-    action: Option<(SharedString, Run)>,
+    actions: Vec<(SharedString, Run)>,
     duration: Option<Duration>,
     closable: bool,
 }
@@ -77,7 +77,7 @@ impl Toast {
             kind,
             message: message.resolve(),
             detail: None,
-            action: None,
+            actions: Vec::new(),
             duration: (kind != ToastKind::Error).then_some(DEFAULT_DURATION),
             closable: false,
         }
@@ -90,9 +90,9 @@ impl Toast {
     }
 
     /// A button that does something about the message; it closes the toast,
-    /// then runs `run`.
+    /// then runs `run`. Buttons stand in the order they are added.
     pub fn action(mut self, label: Text, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.action = Some((label.resolve(), Rc::new(run)));
+        self.actions.push((label.resolve(), Rc::new(run)));
         self
     }
 
@@ -485,13 +485,19 @@ impl Toasts {
                 .text_center()
                 .child(e.count.to_string())
         });
-        let action = e.toast.action.clone().map(|(label, run)| {
+        let actions = e.toast.actions.iter().enumerate().map(|(n, (label, run))| {
+            let (label, run) = (label.clone(), Rc::clone(run));
             let me = cx.weak_entity();
+            let selector = if n == 0 {
+                "toast-action"
+            } else {
+                "toast-action-more"
+            };
             div()
-                .debug_selector(|| "toast-action".into())
+                .debug_selector(move || selector.into())
                 .flex_none()
                 .child(
-                    Button::resolved(("toast-action", id.0), ButtonKind::Secondary, label)
+                    Button::resolved((selector, id.0), ButtonKind::Secondary, label)
                         .small()
                         .on_click(move |window, cx| {
                             // Once: a second click finds it fading out.
@@ -504,6 +510,7 @@ impl Toasts {
                         }),
                 )
         });
+        let actions: Vec<_> = actions.collect();
         let close = (e.toast.is_sticky() || e.toast.closable).then(|| {
             let me = cx.weak_entity();
             div()
@@ -562,7 +569,7 @@ impl Toasts {
             )
             .child(text)
             .children(count)
-            .children(action)
+            .children(actions)
             .children(close)
             .with_animation(
                 (if leaving { "toast-out" } else { "toast-in" }, id.0),

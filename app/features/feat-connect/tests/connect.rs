@@ -1819,3 +1819,27 @@ fn an_unfinished_auto_connect_is_tried_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(fake.returned.get(), 1);
 }
+
+/// One click on a server with a remembered login signs in to it; one without
+/// only fills the form.
+#[gpui::test]
+fn a_click_on_a_remembered_server_signs_in(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers.borrow_mut().extend([
+        remembered("home", "Home", "alice", false),
+        saved("work", "Work", "bob"),
+    ]);
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    let click = |row: &'static str, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(row).expect(row).center();
+        vcx.simulate_click(at, gpui::Modifiers::default());
+        vcx.run_until_parked();
+    };
+    click("server-work", &mut vcx);
+    assert!(calls(&fake).is_empty());
+    let host = vcx.read_entity(&view, |v, cx| v.form_values(cx)).0;
+    assert_eq!(host.as_ref(), "work:8443");
+    click("server-home", &mut vcx);
+    assert_eq!(calls(&fake), ["come_back home 7"]);
+}
