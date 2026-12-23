@@ -94,6 +94,10 @@ struct Sent {
     /// takes, and what it is (done at once without one).
     age_asks: RefCell<Vec<(ChannelId, bool)>>,
     age_answers: RefCell<VecDeque<(Duration, Result<(), owncord_client::ChannelError>)>>,
+    /// Channel changes asked, in order, and the answers to come (done at once
+    /// without one).
+    managed: RefCell<Vec<owncord_client::types::ChannelOp>>,
+    manage_answers: RefCell<VecDeque<Result<(), owncord_client::ChannelError>>>,
     /// Conversations read as far as they were seen, in order.
     seen_reads: RefCell<Vec<(ChannelId, MessageId)>>,
     /// Threads read alone, in order, and how such a read ends.
@@ -216,6 +220,16 @@ impl ChatActions for Chat {
             timer.await;
             answer
         })
+    }
+    fn manage_channels(
+        &self,
+        _: SessionId,
+        op: owncord_client::types::ChannelOp,
+        _: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        self.0.managed.borrow_mut().push(op);
+        let answer = self.0.manage_answers.borrow_mut().pop_front();
+        gpui::Task::ready(answer.unwrap_or(Ok(())))
     }
     fn load_reaction_users(
         &self,
@@ -1159,6 +1173,8 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
 mod age_gate;
 #[path = "shell/avatars.rs"]
 mod avatars;
+#[path = "shell/categories.rs"]
+mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
 #[path = "shell/composer.rs"]

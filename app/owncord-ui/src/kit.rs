@@ -77,6 +77,7 @@ gpui_kit::assets::icon_assets!(
         Ellipsis,
         Copy,
         Pencil,
+        FolderPlus,
         Clock,
         FaceSlightlySmiling,
         FaceSlightlySmilingPlus,

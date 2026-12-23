@@ -7,7 +7,12 @@ use owncord_viewmodel::Right;
 use super::*;
 
 /// The signed-in user holds one role, with `rights`.
-fn hold(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, rights: &[Right]) {
+pub(super) fn hold(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    rights: &[Right],
+) {
     let role = RoleId::new(7).unwrap();
     let mut row = RoleRow::new(role, "Helper", 7);
     row.permissions = rights.iter().fold(0, |all, r| all | r.bits());

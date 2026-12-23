@@ -1,11 +1,11 @@
 //! The channel routes a session calls (api.md "PUT/DELETE
-//! /api/v1/channels/{id}/nsfw-acknowledgement"). The session asks a
-//! [`ChannelsSource`]; production calls the server over the pinned
+//! /api/v1/channels/{id}/nsfw-acknowledgement", "Categories"). The session
+//! asks a [`ChannelsSource`]; production calls the server over the pinned
 //! transport, tests use the fake server's store.
 
 use std::sync::Arc;
 
-use owncord_proto::ChannelId;
+use owncord_proto::{CategoryId, ChannelId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 use serde_json::json;
@@ -16,6 +16,40 @@ use crate::error::ApiError;
 /// Cap for every reply body.
 const CHANNELS_BODY_CAP: u64 = 1024 * 1024;
 
+/// A change of the server's channels by someone who manages them. The
+/// session keeps nothing of it: the server tells everybody, the viewer too,
+/// with the frames it sends before it answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChannelOp {
+    /// A new category, after the others.
+    CreateCategory {
+        /// Its name.
+        name: String,
+    },
+    /// Another name for a category.
+    RenameCategory {
+        /// The category.
+        category: CategoryId,
+        /// The new name.
+        name: String,
+    },
+    /// Removes a category; its channels stay, without one.
+    DeleteCategory {
+        /// The category.
+        category: CategoryId,
+    },
+    /// The order of the categories. The server refuses a list that is not
+    /// every category it has.
+    OrderCategories {
+        /// Every category, in the new order.
+        order: Vec<CategoryId>,
+    },
+}
+
+/// Where the management routes are.
+const MANAGE: &str = "/api/v1/moderation/channels";
+
 /// The channel routes.
 pub trait ChannelsSource: Send + Sync + 'static {
     /// The viewer agrees to view age-restricted `channel`, or takes that
@@ -25,6 +59,9 @@ pub trait ChannelsSource: Send + Sync + 'static {
         channel: ChannelId,
         agreed: bool,
     ) -> BoxFuture<'static, Result<(), ApiError>>;
+
+    /// Changes the server's channels.
+    fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>>;
 }
 
 /// A session without the channel routes: every call is
@@ -38,6 +75,10 @@ impl ChannelsSource for NoChannels {
         _channel: ChannelId,
         _agreed: bool,
     ) -> BoxFuture<'static, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn manage(&self, _op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
 }
@@ -81,6 +122,37 @@ impl ChannelsSource for RestChannels {
             } else {
                 this.transport.delete(&path, token, cap).await?;
             }
+            Ok(())
+        })
+    }
+
+    fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let (token, cap) = (Some(&this.token), Some(CHANNELS_BODY_CAP));
+            let t = &this.transport;
+            match op {
+                ChannelOp::CreateCategory { name } => {
+                    let path = format!("{MANAGE}/categories");
+                    t.post_json(&path, &json!({ "name": name }), token, cap)
+                        .await?
+                }
+                ChannelOp::RenameCategory { category, name } => {
+                    let path = format!("{MANAGE}/categories/{category}");
+                    t.patch_json(&path, &json!({ "name": name }), token, cap)
+                        .await?
+                }
+                ChannelOp::DeleteCategory { category } => {
+                    let path = format!("{MANAGE}/categories/{category}");
+                    t.delete(&path, token, cap).await?
+                }
+                ChannelOp::OrderCategories { order } => {
+                    let ids: Vec<i64> = order.iter().map(|c| c.get()).collect();
+                    let path = format!("{MANAGE}/categories/order");
+                    t.put_json(&path, &json!({ "ids": ids }), token, cap)
+                        .await?
+                }
+            };
             Ok(())
         })
     }
