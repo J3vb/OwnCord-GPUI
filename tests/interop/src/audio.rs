@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use owncord_proto::UserId;
-use owncord_voice::audio::{AudioIo, FRAME, FrameSink, MediaEvent, PeerFeed, PeerKey, SAMPLE_RATE};
+use owncord_voice::audio::{
+    AudioIo, FRAME, FrameSink, MediaEvent, PeerFeed, PeerKey, SAMPLE_RATE, Sound,
+};
 use owncord_voice_api::{DeviceInfo, DeviceSelection, PeerVolume};
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -183,7 +185,7 @@ impl AudioIo for SyntheticAudio {
 
     fn set_deafened(&self, _deafened: bool) {}
 
-    fn set_volume(&self, _user: UserId, _volume: PeerVolume) {}
+    fn set_volume(&self, _user: UserId, _sound: Sound, _volume: PeerVolume) {}
 
     fn captures(&self) -> bool {
         true
@@ -216,11 +218,11 @@ impl AudioIo for SyntheticAudio {
         }
     }
 
-    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
+    fn add_peer(&self, user: Option<UserId>, sound: Sound) -> Option<PeerFeed> {
         let mut st = lock(&self.state);
         st.next_key += 1;
         let key = st.next_key;
-        let (feed, mut tap) = PeerFeed::tap(key);
+        let (feed, mut tap) = PeerFeed::tap(key, sound);
         let recorder = Arc::clone(&self.recorder);
         let reader = self.handle.spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_millis(10));
@@ -248,7 +250,7 @@ impl AudioIo for SyntheticAudio {
     fn media_event(&self, event: MediaEvent) {
         let mut notes = lock(&self.notes);
         match event {
-            MediaEvent::TrackPlayed { user } => *notes.played.entry(user).or_default() += 1,
+            MediaEvent::TrackPlayed { user, .. } => *notes.played.entry(user).or_default() += 1,
             MediaEvent::TrackRefused { user } => *notes.refused.entry(user).or_default() += 1,
             MediaEvent::E2eeState { ok: true, .. } => notes.e2ee_ok += 1,
             MediaEvent::E2eeState { user, state, .. } => {
@@ -305,7 +307,7 @@ mod tests {
     async fn playout_records_what_the_engine_decoded_per_user() {
         let audio = SyntheticAudio::new(Handle::current(), 440);
         let u = UserId::new(7);
-        let mut feed = audio.add_peer(u).unwrap();
+        let mut feed = audio.add_peer(u, Sound::Voice).unwrap();
         let mut tone = ToneGen::new(660.0);
         for _ in 0..150 {
             assert_eq!(feed.push(&tone.next_frame()), 0);
@@ -330,7 +332,10 @@ mod tests {
     async fn media_events_are_counted_per_user() {
         let audio = SyntheticAudio::new(Handle::current(), 440);
         let u = UserId::new(7);
-        audio.media_event(MediaEvent::TrackPlayed { user: u });
+        audio.media_event(MediaEvent::TrackPlayed {
+            user: u,
+            sound: Sound::Voice,
+        });
         audio.media_event(MediaEvent::TrackRefused { user: u });
         audio.media_event(MediaEvent::E2eeState {
             user: u,

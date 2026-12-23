@@ -46,9 +46,9 @@ pub use types::{
     DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole, MicLevel,
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    PinWrite, Sensitivity, TalkGate, Traffic, VideoFormat, VideoSettings, VoiceDirective,
-    VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceStats, VoiceToken,
+    PinWrite, Sensitivity, SharedSound, SoundSource, TalkGate, Traffic, VideoFormat, VideoSettings,
+    VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };
 pub use video::{
     Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,

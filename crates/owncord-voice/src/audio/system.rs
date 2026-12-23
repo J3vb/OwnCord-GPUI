@@ -32,7 +32,7 @@ use super::backend::{
 use super::capture::{CaptureShared, FrameSink, Sender, StageFactory};
 use super::frames::{CHECK_EVERY, FOLLOW_EVERY};
 use super::host::CpalHost;
-use super::mixer::{MixerControl, PeerFeed, PeerKey, SharedMixer, mixer};
+use super::mixer::{MixerControl, PeerFeed, PeerKey, SharedMixer, Sound, mixer};
 use super::process::{Processing, Processor};
 use super::{AUDIO_EVENTS, AudioEvent, AudioIo};
 
@@ -395,10 +395,10 @@ impl AudioIo for SystemAudio {
         self.shared.control().set_deafened(deafened);
     }
 
-    fn set_volume(&self, user: UserId, volume: PeerVolume) {
+    fn set_volume(&self, user: UserId, sound: Sound, volume: PeerVolume) {
         self.shared
             .control()
-            .set_gain(user, f32::from(volume.percent()) / 100.0);
+            .set_gain(user, sound, f32::from(volume.percent()) / 100.0);
     }
 
     fn captures(&self) -> bool {
@@ -429,8 +429,8 @@ impl AudioIo for SystemAudio {
         self.update(|w| w.capture = capture);
     }
 
-    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
-        Some(self.shared.control().add(user))
+    fn add_peer(&self, user: Option<UserId>, sound: Sound) -> Option<PeerFeed> {
+        Some(self.shared.control().add(user, sound))
     }
 
     fn remove_peer(&self, key: PeerKey) {

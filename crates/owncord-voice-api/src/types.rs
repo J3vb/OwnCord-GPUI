@@ -207,6 +207,24 @@ impl PeerVolume {
     }
 }
 
+/// A sound somebody shares in the call beside their microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SharedSound {
+    /// The sound of their shared screen.
+    Stream,
+    /// The music of one of their apps.
+    Music,
+}
+
+/// One user's shared sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SoundSource {
+    /// Who shares it.
+    pub user: UserId,
+    /// Which one.
+    pub sound: SharedSound,
+}
+
 /// How loud the microphone must be before it is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sensitivity {
@@ -623,6 +641,15 @@ pub enum VoiceDirective {
         /// Each peer's volume.
         volumes: Arc<[(UserId, PeerVolume)]>,
     },
+    /// Plays exactly these shared sounds from now on, each at its volume (a
+    /// call starts with none). They need not be shared yet; one that is not
+    /// named, or at volume 0, is not received either.
+    Hear {
+        /// The call.
+        owner: VoiceOwner,
+        /// Each sound to play.
+        sounds: Arc<[(SoundSource, PeerVolume)]>,
+    },
     /// The user confirmed or removed one of `user`'s pinned keys: the engine
     /// re-reads the pins, re-checks the peer's announce, sends a new
     /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.
@@ -885,6 +912,9 @@ pub enum VoiceOutputKind {
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].
     Speaking(Arc<[UserId]>),
+    /// The sounds others share in the call now, in order, played or not;
+    /// sent when it changes. A call starts with none.
+    SharedSounds(Arc<[SoundSource]>),
     /// A device class failed, was replaced or works again.
     Device(DeviceReport),
     /// What this client's camera does now, sent when it changes. A call

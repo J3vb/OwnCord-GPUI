@@ -1,6 +1,7 @@
 //! The engine task: one call at a time, one room per join attempt.
 
 mod camera;
+mod sounds;
 #[cfg(test)]
 pub(super) use camera::OPEN_LIMIT;
 
@@ -25,17 +26,18 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use zeroize::Zeroizing;
 
 use self::camera::{CallCamera, LocalCamera, RoomCamera};
+use self::sounds::CallSounds;
 use super::SessionServers;
 use super::ring::RingAnnouncer;
 use super::speakers::Speakers;
 use super::video::{LiveVideo, Video};
-use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey};
+use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey, Sound};
 use crate::camera::Cameras;
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PcmStream, PublishFailed,
     RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter,
-    VideoSignal, VideoSpec, WantedVideo, signal_url,
+    VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
 };
 
 /// Joins of a call that may fail in a row before it ends, when no room was
@@ -228,6 +230,12 @@ impl LiveRoom {
             .map_or_else(Vec::new, |r| r.receive_video(wanted))
     }
 
+    fn receive_sounds(&self, wanted: WantedSounds) {
+        if let Some(r) = &self.0 {
+            r.receive_sounds(wanted);
+        }
+    }
+
     fn counters(&self) -> Option<BoxFuture<Option<RoomCounters>>> {
         self.0.as_ref().map(|r| r.counters())
     }
@@ -272,6 +280,7 @@ struct Call {
     /// It takes a camera.
     camera_allowed: bool,
     camera: CallCamera,
+    sounds: CallSounds,
     /// What the server wants the microphone sent with, in bit/s.
     mic_bitrate: Option<u32>,
     /// Self-muted; true from the call's start until a `SetMuted` for it.
@@ -564,14 +573,19 @@ impl EngineTask {
                 volume,
             } => {
                 if self.current(&owner) {
-                    self.audio.set_volume(user, volume);
+                    self.audio.set_volume(user, Sound::Voice, volume);
                 }
             }
             VoiceDirective::SetPeerVolumes { owner, volumes } => {
                 if self.current(&owner) {
                     for (user, volume) in volumes.iter() {
-                        self.audio.set_volume(*user, *volume);
+                        self.audio.set_volume(*user, Sound::Voice, *volume);
                     }
+                }
+            }
+            VoiceDirective::Hear { owner, sounds } => {
+                if self.current(&owner) {
+                    self.hear(&sounds);
                 }
             }
             VoiceDirective::SetCamera { owner, on } => {
@@ -654,6 +668,7 @@ impl EngineTask {
             listen_only: false,
             camera_allowed: true,
             camera: CallCamera::new(security.me, encoders),
+            sounds: CallSounds::default(),
             mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client
             // sends the user's state for this call (D-59).
@@ -973,6 +988,10 @@ impl EngineTask {
             stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
         };
+        // A new room receives none by itself.
+        if call.sounds.any() {
+            call.want_sounds();
+        }
         call.speakers.reset();
         call.was_live = true;
         let owner = call.owner;
@@ -1354,7 +1373,7 @@ impl EngineTask {
         }
     }
 
-    /// A remote microphone track of room `id` to play: its reader copies
+    /// A remote microphone or shared sound of room `id` to play: its reader copies
     /// the decoded audio into a playout ring of its own.
     fn remote_audio(&mut self, id: u64, track: RemoteAudio) {
         let Some(Call {
@@ -1373,12 +1392,14 @@ impl EngineTask {
             old.reader.abort();
             self.audio.remove_peer(old.key);
         }
-        let Some(feed) = self.audio.add_peer(track.user) else {
+        let Some(feed) = self.audio.add_peer(track.user, track.sound) else {
             return;
         };
         let key = feed.key();
-        self.audio
-            .media_event(MediaEvent::TrackPlayed { user: track.user });
+        self.audio.media_event(MediaEvent::TrackPlayed {
+            user: track.user,
+            sound: track.sound,
+        });
         let reader = self.readers.spawn(read_track(track.pcm, feed));
         audio.tracks.insert(track.sid, Track { key, reader });
     }
@@ -1398,7 +1419,7 @@ impl EngineTask {
         if !self.is_live_room(id) {
             return;
         }
-        tracing::warn!("a remote microphone track is not end-to-end encrypted: not played");
+        tracing::warn!("a remote sound is not end-to-end encrypted: not played");
         self.audio.media_event(MediaEvent::TrackRefused { user });
     }
 
@@ -1475,6 +1496,7 @@ impl EngineTask {
             Some(RoomSignal::RemoteAudioRefused { user }) => {
                 return self.remote_audio_refused(id, user);
             }
+            Some(RoomSignal::SharedSounds(shared)) => return self.sounds_shared(id, shared).await,
             Some(RoomSignal::Video(signal)) => return self.video_signal(id, signal),
             Some(RoomSignal::E2ee { user, ok, state }) => {
                 return self.e2ee_state(id, user, ok, state);
@@ -1531,6 +1553,7 @@ impl EngineTask {
                 | RoomSignal::RemoteAudio(_)
                 | RoomSignal::RemoteAudioEnded { .. }
                 | RoomSignal::RemoteAudioRefused { .. }
+                | RoomSignal::SharedSounds(_)
                 | RoomSignal::Video(_)
                 | RoomSignal::Speakers(_)
                 | RoomSignal::E2ee { .. },
@@ -1560,6 +1583,7 @@ impl EngineTask {
             self.video.release(*video);
             self.close_room(room);
         }
+        self.tell_sounds(Vec::new()).await;
         self.join_failed().await;
     }
 

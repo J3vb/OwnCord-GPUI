@@ -3,6 +3,7 @@
 
 mod livekit;
 mod publish;
+mod sound;
 mod stats;
 mod url;
 mod video;
@@ -15,15 +16,17 @@ use std::sync::Arc;
 use futures_util::Stream;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::{VideoSource, VoiceToken};
+use owncord_voice_api::{SoundSource, VideoSource, VoiceToken};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use crate::audio::Sound;
 use crate::video::Encoders;
 
 pub(crate) use self::livekit::LiveKitConnector;
 pub(crate) use self::publish::VideoSpec;
+pub(crate) use self::sound::WantedSounds;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::url::signal_url;
 pub(crate) use self::video::{FrameStream, VideoSignal, WantedVideo};
@@ -34,15 +37,17 @@ pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>
 /// Capacity of a room's event queue to the engine.
 pub(crate) const ROOM_EVENT_CAPACITY: usize = 32;
 
-/// Decoded audio of one remote track: 48 kHz mono, about 10 ms per item.
+/// Decoded audio of one remote track: 48 kHz in the channels of its
+/// [`Sound`], about 10 ms per item.
 pub(crate) type PcmStream = Pin<Box<dyn Stream<Item = Vec<i16>> + Send + 'static>>;
 
-/// A remote microphone track this client now receives.
+/// A remote microphone or shared sound this client now receives.
 pub(crate) struct RemoteAudio {
     /// The track's id in the room.
     pub(crate) sid: Arc<str>,
     /// Its participant's user, when the identity names one.
     pub(crate) user: Option<UserId>,
+    pub(crate) sound: Sound,
     /// Its decoded audio; ends when the track does.
     pub(crate) pcm: PcmStream,
 }
@@ -52,6 +57,7 @@ impl fmt::Debug for RemoteAudio {
         f.debug_struct("RemoteAudio")
             .field("sid", &self.sid)
             .field("user", &self.user)
+            .field("sound", &self.sound)
             .finish_non_exhaustive()
     }
 }
@@ -72,7 +78,7 @@ pub(crate) enum RoomSignal {
     /// A publication of this client was withdrawn by the room: the SDK
     /// published it again after a reconnect and it was not encrypted.
     Withdrawn,
-    /// A remote microphone track to play.
+    /// A remote microphone or shared sound to play.
     RemoteAudio(RemoteAudio),
     /// A remote microphone track whose publication is not frame-encrypted
     /// with the call's scheme: not played, and unsubscribed (E2E-5).
@@ -86,6 +92,8 @@ pub(crate) enum RoomSignal {
         /// The track's id.
         sid: Arc<str>,
     },
+    /// Every sound others share in the room now, in order.
+    SharedSounds(Vec<SoundSource>),
     /// Something about remote cameras and screens.
     Video(VideoSignal),
     /// Everyone the media server hears speak now (the whole set, this
@@ -244,6 +252,12 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// [`RoomSignal::Video`]. The answer lists those that are refused
     /// because they are not encrypted with the call's scheme.
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource>;
+
+    /// Receives exactly these shared sounds from now on, whether they are
+    /// published already or later; what arrives comes as
+    /// [`RoomSignal::RemoteAudio`] once and is paused while it is not
+    /// wanted.
+    fn receive_sounds(&self, wanted: WantedSounds);
 
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.

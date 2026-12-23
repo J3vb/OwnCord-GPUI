@@ -32,12 +32,13 @@ use tokio_util::sync::CancellationToken;
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedVideo, identity_user,
+    VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
     publish::LiveKitVideo,
+    sound::{self, SoundReceiver},
     stats,
     video::{self, VideoReceiver},
 };
-use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
+use crate::audio::{FRAME, FrameSink, SAMPLE_RATE, Sound};
 use crate::video::Encoders;
 
 /// The longest a join may take, signalling retries included.
@@ -171,6 +172,13 @@ fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
     }
 }
 
+/// What a room receives beside the microphones.
+#[derive(Default)]
+struct Receivers {
+    video: VideoReceiver,
+    sounds: SoundReceiver,
+}
+
 async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let RoomRequest {
         url,
@@ -215,7 +223,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let send = Arc::new(SendSlot::new(send));
     send.apply(None, |slot| use_slot(&room, &provider, slot));
     let checked = Checked::default();
-    let video = Arc::new(VideoReceiver::default());
+    let receivers = Arc::new(Receivers::default());
     // Read before the events: a change since then is one of them.
     let rights = room
         .local_participant()
@@ -231,7 +239,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         provider.clone(),
         send.clone(),
         checked.clone(),
-        video.clone(),
+        receivers.clone(),
     ));
     Ok(Joined {
         room: Box::new(LiveKitRoom {
@@ -239,7 +247,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             provider,
             send,
             checked,
-            video,
+            receivers,
             forward: Mutex::new(Some(forward)),
         }),
         events: rx,
@@ -288,13 +296,17 @@ fn rights(can_publish: bool, sources: &[i32]) -> Rights {
 }
 
 /// Asks for a published track when this client plays or shows it: a
-/// microphone, or a camera or screen it wants to see. Music is not received.
-/// One that is not encrypted is refused, with the signal that says so.
+/// microphone, or a camera, screen or shared sound it wants. One that is not
+/// encrypted is refused. The signal says so, or which sounds are shared now.
 fn subscribe(
     participant: &RemoteParticipant,
     publication: &RemoteTrackPublication,
-    video: &VideoReceiver,
+    receivers: &Receivers,
 ) -> Option<RoomSignal> {
+    let Receivers { video, sounds } = receivers;
+    if let Some(source) = sound::source(participant, publication) {
+        return Some(RoomSignal::SharedSounds(sounds.meet(source, publication)));
+    }
     if let Some(source) = video::source(participant, publication) {
         return video.meet(source, publication).map(RoomSignal::Video);
     }
@@ -356,8 +368,9 @@ async fn forward(
     provider: KeyProvider,
     send: Arc<SendSlot>,
     checked: Checked,
-    video: Arc<VideoReceiver>,
+    receivers: Arc<Receivers>,
 ) {
+    let Receivers { video, sounds } = &*receivers;
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -377,7 +390,7 @@ async fn forward(
                 for (participant, publications) in participants_with_tracks {
                     for signal in publications
                         .iter()
-                        .filter_map(|p| subscribe(&participant, p, &video))
+                        .filter_map(|p| subscribe(&participant, p, &receivers))
                     {
                         if tx.send(signal).await.is_err() {
                             return;
@@ -389,18 +402,25 @@ async fn forward(
             RoomEvent::TrackPublished {
                 publication,
                 participant,
-            } => match subscribe(&participant, &publication, &video) {
-                Some(refused) => refused,
+            } => match subscribe(&participant, &publication, &receivers) {
+                Some(signal) => signal,
                 None => continue,
             },
             RoomEvent::TrackUnpublished {
                 publication,
                 participant,
             } => {
-                let source = video::source(&participant, &publication);
-                match source.and_then(|s| video.gone(s, &publication)) {
-                    Some(gone) => RoomSignal::Video(gone),
-                    None => continue,
+                if let Some(source) = sound::source(&participant, &publication) {
+                    match sounds.gone(source, &publication) {
+                        Some(left) => RoomSignal::SharedSounds(left),
+                        None => continue,
+                    }
+                } else {
+                    let source = video::source(&participant, &publication);
+                    match source.and_then(|s| video.gone(s, &publication)) {
+                        Some(gone) => RoomSignal::Video(gone),
+                        None => continue,
+                    }
                 }
             }
             RoomEvent::TrackMuted {
@@ -433,7 +453,17 @@ async fn forward(
                 track: RemoteTrack::Audio(track),
                 publication,
                 participant,
-            } if publication.source() == TrackSource::Microphone => {
+            } => {
+                let shared = sound::source(&participant, &publication);
+                let sound = match shared {
+                    Some(source) => Sound::Shared(source.sound),
+                    None if publication.source() == TrackSource::Microphone => Sound::Voice,
+                    // Nothing here plays it.
+                    None => {
+                        publication.set_subscribed(false);
+                        continue;
+                    }
+                };
                 let cryptor = room
                     .e2ee_manager()
                     .frame_cryptors()
@@ -447,15 +477,18 @@ async fn forward(
                         user: identity_user(participant.identity().as_str()),
                     }
                 } else {
-                    let stream = NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(
-                        |frame| {
+                    if shared.is_some_and(|source| !sounds.arrived(source, &publication)) {
+                        continue;
+                    }
+                    let channels = if sound.channels() == 2 { 2 } else { 1 };
+                    let stream =
+                        NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, channels)
                             // An owned frame: no copy.
-                            frame.data.into_owned()
-                        },
-                    );
+                            .map(|frame| frame.data.into_owned());
                     RoomSignal::RemoteAudio(RemoteAudio {
                         sid: Arc::from(publication.sid().to_string()),
                         user: identity_user(participant.identity().as_str()),
+                        sound,
                         pcm: Box::pin(stream),
                     })
                 }
@@ -477,11 +510,6 @@ async fn forward(
                     Some(signal) => RoomSignal::Video(signal),
                     None => continue,
                 }
-            }
-            // Nothing here plays it.
-            RoomEvent::TrackSubscribed { publication, .. } => {
-                publication.set_subscribed(false);
-                continue;
             }
             // The event lists only the speakers of the update at hand, not
             // everyone still speaking (G-610): the participants know.
@@ -614,7 +642,7 @@ struct LiveKitRoom {
     provider: KeyProvider,
     send: Arc<SendSlot>,
     checked: Checked,
-    video: Arc<VideoReceiver>,
+    receivers: Arc<Receivers>,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -688,7 +716,11 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
-        self.video.want(wanted)
+        self.receivers.video.want(wanted)
+    }
+
+    fn receive_sounds(&self, wanted: WantedSounds) {
+        self.receivers.sounds.want(wanted);
     }
 
     fn counters(&self) -> BoxFuture<Option<RoomCounters>> {

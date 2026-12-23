@@ -1,6 +1,7 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
 mod camera;
+mod sounds;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,14 +29,14 @@ use super::task::{
     rejoin_delay,
 };
 use super::{LiveKitEngine, SessionServers};
-use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
+use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey, Sound};
 use crate::camera::PictureSink;
 use crate::camera::fake::FakeCameras;
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedVideo,
+    VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
 use crate::video::Encoders;
 
@@ -89,6 +90,11 @@ enum Log {
     Video {
         room: u64,
         wanted: WantedVideo,
+    },
+    /// The shared sounds the room was asked for.
+    Sounds {
+        room: u64,
+        wanted: WantedSounds,
     },
     /// The room was asked to publish the camera.
     PublishVideo {
@@ -358,6 +364,11 @@ impl MediaRoom for FakeRoom {
         self.script.refused_video.lock().unwrap().clone()
     }
 
+    fn receive_sounds(&self, wanted: WantedSounds) {
+        let room = self.room;
+        self.script.push(Log::Sounds { room, wanted });
+    }
+
     fn counters(&self) -> BoxFuture<Option<RoomCounters>> {
         let next = self.script.counters.lock().unwrap().pop_front();
         Box::pin(async move { next })
@@ -520,11 +531,11 @@ impl AudioIo for FakeAudio {
     fn set_deafened(&self, deafened: bool) {
         self.control.lock().unwrap().set_deafened(deafened);
     }
-    fn set_volume(&self, user: UserId, volume: owncord_voice_api::PeerVolume) {
+    fn set_volume(&self, user: UserId, sound: Sound, volume: owncord_voice_api::PeerVolume) {
         self.control
             .lock()
             .unwrap()
-            .set_gain(user, f32::from(volume.percent()) / 100.0);
+            .set_gain(user, sound, f32::from(volume.percent()) / 100.0);
     }
     fn captures(&self) -> bool {
         self.asked.fetch_add(1, Ordering::SeqCst);
@@ -545,8 +556,8 @@ impl AudioIo for FakeAudio {
             None => self.script.push(Log::Detach),
         }
     }
-    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
-        let feed = self.control.lock().unwrap().add(user);
+    fn add_peer(&self, user: Option<UserId>, sound: Sound) -> Option<PeerFeed> {
+        let feed = self.control.lock().unwrap().add(user, sound);
         self.script.push(Log::AddPeer {
             user: user.map(UserId::get),
             key: feed.key(),
@@ -567,6 +578,10 @@ impl AudioIo for FakeAudio {
 
 /// A remote track whose decoded audio the test sends.
 fn remote_track(sid: &str, user: i64) -> (RoomSignal, mpsc::Sender<Vec<i16>>) {
+    remote_sound(sid, user, Sound::Voice)
+}
+
+fn remote_sound(sid: &str, user: i64, sound: Sound) -> (RoomSignal, mpsc::Sender<Vec<i16>>) {
     let (tx, rx) = mpsc::channel::<Vec<i16>>(64);
     let pcm =
         futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|v| (v, rx)) });
@@ -574,6 +589,7 @@ fn remote_track(sid: &str, user: i64) -> (RoomSignal, mpsc::Sender<Vec<i16>>) {
         RoomSignal::RemoteAudio(RemoteAudio {
             sid: Arc::from(sid),
             user: UserId::new(user),
+            sound,
             pcm: Box::pin(pcm),
         }),
         tx,
@@ -1395,7 +1411,7 @@ mod flows {
             assert!(!self.0.load(Ordering::SeqCst), "audio device failure");
         }
         fn set_deafened(&self, _: bool) {}
-        fn set_volume(&self, _: UserId, _: owncord_voice_api::PeerVolume) {}
+        fn set_volume(&self, _: UserId, _: Sound, _: owncord_voice_api::PeerVolume) {}
     }
 
     #[tokio::test(start_paused = true)]
@@ -2145,7 +2161,8 @@ mod audio {
         h.settle().await;
         let log = h.script.log();
         assert!(log.contains(&Log::Media(MediaEvent::TrackPlayed {
-            user: UserId::new(7)
+            user: UserId::new(7),
+            sound: Sound::Voice,
         })));
         assert!(log.contains(&Log::Media(MediaEvent::E2eeState {
             user: UserId::new(7),
