@@ -93,6 +93,7 @@ pub struct ServerShell {
     /// The composer's box with its files (UI-23), its own view.
     pub(crate) tray: Entity<UploadTray>,
     pub(crate) posting: super::posting::PostingGate,
+    pub(super) age_gate: super::age_gate::AgeGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -153,7 +154,10 @@ pub struct ServerShell {
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// Where the press that last closed the picker was.
-    pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
+    pub(crate) picker_shut_at: Option<(
+        gpui::Point<gpui::Pixels>,
+        Option<super::expressions::PickerTab>,
+    )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
@@ -530,10 +534,9 @@ impl ServerShell {
         }));
 
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = cx.entity().downgrade();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Main, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
         };
         let sidebar_pane = CachedColumn::new(
             &models,
@@ -568,6 +571,7 @@ impl ServerShell {
             own_typing: OwnTyping::default(),
             waved: HashSet::new(),
             posting: super::posting::PostingGate::default(),
+            age_gate: super::age_gate::AgeGate::new(cx),
             open: None,
             today,
             today_cell,
@@ -766,7 +770,8 @@ impl ServerShell {
         if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
-        let target = (session.zip(channel)).filter(|_| self.content(cx).is_none());
+        let target = (self.sync_age_gate(session.zip(channel), window, cx))
+            .filter(|_| self.content(cx).is_none());
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
         } else if let Some(open) = &self.open {
@@ -814,8 +819,8 @@ impl ServerShell {
         }
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
+            self.tray.update(cx, |t, cx| t.show(None, window, cx));
             if self.content(cx).is_some() {
-                self.tray.update(cx, |t, cx| t.show(None, window, cx));
                 // The message box is gone: the shell has the keys.
                 window.focus(&self.focus, cx);
             }
@@ -1058,10 +1063,15 @@ impl ServerShell {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(open) = &self.open {
-                open.pane.clone().update(cx, Conversation::show_sent);
-            }
+            self.show_sent(cx);
             self.own_typing.put("");
+        }
+    }
+
+    /// Scrolls to the message the viewer just sent.
+    pub(super) fn show_sent(&self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.open {
+            open.pane.clone().update(cx, Conversation::show_sent);
         }
     }
 
@@ -1146,10 +1156,12 @@ impl ServerShell {
                 .is_some_and(|server| layout.folded(server, key))
         };
         let pins = m.sidebar_pins.read(cx);
-        if let Some(next) = m
-            .shown_tree()
-            .read(cx)
-            .step_text_channel(from, step, pins, folded)
+        if let Some(next) =
+            m.shown_tree()
+                .read(cx)
+                .step_text_channel(from, step, pins, folded, |c| {
+                    m.left_out(session, c, from == Some(c), cx)
+                })
         {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
@@ -1366,6 +1378,8 @@ impl ServerShell {
         {
             // Nothing left to close: back to the newest message.
             cx.stop_propagation();
+        } else if self.decline_age(cx) {
+            cx.stop_propagation();
         }
     }
 
@@ -1529,7 +1543,7 @@ impl Render for ServerShell {
                     .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, cx))
-            .children(self.reaction_picker().cloned())
+            .children(self.picker_view())
             .children(self.volume_menu.clone())
             .child(self.overlay.clone())
     }

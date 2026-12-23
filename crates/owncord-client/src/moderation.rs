@@ -295,7 +295,7 @@ impl Moderation {
         Self { transport, token }
     }
 
-    async fn read<T: DeserializeOwned>(
+    pub(crate) async fn read<T: DeserializeOwned>(
         &self,
         what: &str,
         path: &str,
@@ -308,7 +308,7 @@ impl Moderation {
     }
 
     /// A list; a row this build cannot read is left out.
-    async fn list<T: DeserializeOwned + Clone>(
+    pub(crate) async fn list<T: DeserializeOwned + Clone>(
         &self,
         what: &str,
         path: &str,
@@ -320,10 +320,45 @@ impl Moderation {
         Ok(rows.to_vec())
     }
 
-    async fn post<B: Serialize>(&self, path: &str, body: &B) -> Result<Vec<u8>, ModerationError> {
+    pub(crate) async fn post<B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<Vec<u8>, ModerationError> {
         (self.transport)
             .post_json(path, body, Some(&self.token), None)
             .await
+            .map_err(|e| refused(true, &e))
+    }
+
+    pub(crate) async fn put<B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<(), ModerationError> {
+        (self.transport)
+            .put_json(path, body, Some(&self.token), None)
+            .await
+            .map(drop)
+            .map_err(|e| refused(true, &e))
+    }
+
+    pub(crate) async fn patch<B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<Vec<u8>, ModerationError> {
+        (self.transport)
+            .patch_json(path, body, Some(&self.token), None)
+            .await
+            .map_err(|e| refused(true, &e))
+    }
+
+    pub(crate) async fn delete(&self, path: &str) -> Result<(), ModerationError> {
+        (self.transport)
+            .delete(path, Some(&self.token), None)
+            .await
+            .map(drop)
             .map_err(|e| refused(true, &e))
     }
 }
@@ -390,11 +425,7 @@ impl ModerationApi for Moderation {
     fn agree_to_channel(&self, channel: ChannelId) -> Answer<'_, ()> {
         Box::pin(async move {
             let path = format!("/api/v1/channels/{channel}/nsfw-acknowledgement");
-            (self.transport)
-                .put_json(&path, &json!({}), Some(&self.token), None)
-                .await
-                .map(drop)
-                .map_err(|e| refused(true, &e))
+            self.put(&path, &json!({})).await
         })
     }
 
@@ -427,7 +458,7 @@ impl ModerationApi for Moderation {
 }
 
 /// The timeout stands whatever the answer says; muted only when it says so.
-fn voice_half(answer: &[u8]) -> VoiceHalf {
+pub(crate) fn voice_half(answer: &[u8]) -> VoiceHalf {
     #[derive(serde::Deserialize)]
     struct Reply {
         #[serde(default)]

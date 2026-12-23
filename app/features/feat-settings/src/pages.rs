@@ -201,7 +201,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::MicProcessingHeading,
             Key::CameraHeading,
         ],
-        SettingsTab::TextImages => &[Key::ImagesMedia],
+        SettingsTab::TextImages => &[Key::ImagesMedia, Key::ImagesChatBar],
         SettingsTab::Keybinds => {
             return crate::keybinds::GROUPS
                 .iter()

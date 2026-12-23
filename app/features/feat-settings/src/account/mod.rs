@@ -47,6 +47,8 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::ProfileHeading),
     Setting::new("", Key::ProfileDisplayName),
     Setting::new("", Key::ProfileAbout),
+    Setting::new("", Key::UploadsAvatar),
+    Setting::new("", Key::PictureBanner),
     Setting::new("", Key::ProfileBannerColour),
     Setting::new("", Key::UsernameLabel),
     Setting::new("", Key::AccountTwoFactorTitle),

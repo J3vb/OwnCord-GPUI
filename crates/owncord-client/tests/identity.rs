@@ -62,6 +62,7 @@ fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
         search: server.search(),
         profile_source: server.profile(),
         privacy_source: server.privacy(),
+        channels_source: server.channel_routes(),
         uploads: server.uploads(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),

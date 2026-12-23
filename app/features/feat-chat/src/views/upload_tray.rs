@@ -1,4 +1,4 @@
-//! A message box with its files (UI-23, D-214): the attach button, the tray
+//! A message box with its files (UI-23, D-214): the "+" (UI-104), the tray
 //! of tiles above the box, the error bar above that, and the zone for files
 //! dragged over the conversation. The main pane, the DM popup and the
 //! thread panel each have one. Behaviour and wording follow the current
@@ -34,8 +34,9 @@ use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserTe
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
+use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
-use super::reaction_picker::emoji_button;
+use super::message_box::MessageBox;
 use super::shell::ServerShell;
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
@@ -43,11 +44,11 @@ use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 const TILE: f32 = 96.;
 const PICTURE: f32 = 64.;
 
-/// The room each button takes at the message box's right end, and the room
-/// beside them.
+/// The room a button takes at an end of the message box, and the room
+/// beside it.
 const BUTTON: f32 = 28.;
 const BUTTONS_MARGIN: f32 = 12.;
-/// The room of the ring before them, kept free so the text never moves
+/// The room of the ring before the last one, kept free so the text never moves
 /// when the ring comes.
 const RING_ROOM: f32 = 32.;
 
@@ -66,15 +67,6 @@ impl Pane {
             Self::Main => "composer",
             Self::Dm => "dm-composer",
             Self::Thread => "thread-composer",
-        }
-    }
-
-    /// The id of its emoji button.
-    fn emoji(self) -> &'static str {
-        match self {
-            Self::Main => "emoji-button",
-            Self::Dm => "dm-emoji-button",
-            Self::Thread => "thread-emoji-button",
         }
     }
 
@@ -263,14 +255,20 @@ fn error(
 /// A message box and its files.
 pub struct UploadTray {
     models: Entity<ViewModels>,
-    composer: ComposerEditor,
+    pub(super) composer: ComposerEditor,
+    /// The view a sticker from the popup goes to.
+    pub(super) message_box: WeakEntity<MessageBox>,
     /// Slow mode and the length limit (UI-52).
     ring: Entity<ComposerRing>,
-    /// Where the emoji picker opens.
-    shell: WeakEntity<ServerShell>,
+    /// Where the popup opens.
+    pub(super) shell: WeakEntity<ServerShell>,
     pane: Pane,
     /// The conversation shown.
-    at: Option<DraftKey>,
+    pub(super) at: Option<DraftKey>,
+    /// Where the buttons at the box's end are.
+    pub(super) buttons: Place,
+    /// Whether there was anything to send when it was last drawn.
+    pub(super) was_ready: bool,
     /// The box's own placeholder; with files it says what Enter does.
     placeholder: Text,
     had_files: bool,
@@ -283,12 +281,16 @@ pub struct UploadTray {
 impl UploadTray {
     pub(crate) fn new(
         models: Entity<ViewModels>,
-        (composer, ring): (ComposerEditor, Entity<ComposerRing>),
+        message_box: &Entity<MessageBox>,
         shell: WeakEntity<ServerShell>,
         pane: Pane,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (composer, ring) = {
+            let b = message_box.read(cx);
+            (b.composer.clone(), b.ring().clone())
+        };
         let m = models.read(cx);
         let (servers, tree, threads) =
             (m.servers.clone(), m.shown_tree().clone(), m.threads.clone());
@@ -302,12 +304,17 @@ impl UploadTray {
             cx.observe(&threads, |_, _, cx| cx.notify()),
             // An edit is the user acting on the refusal, so the line goes.
             composer.subscribe(window, cx, |this, ev, _, cx| {
-                if ev == ComposerEvent::Changed
-                    && let (Some(at), Some(desk)) = (this.at, UploadDesk::get(cx))
-                {
+                if ev != ComposerEvent::Changed {
+                    return;
+                }
+                this.follow_ready(cx);
+                if let (Some(at), Some(desk)) = (this.at, UploadDesk::get(cx)) {
                     desk.clear_notice(at, cx);
                 }
             }),
+            // The message went.
+            cx.observe(message_box, |this, _, cx| this.follow_ready(cx)),
+            cx.observe_global::<ChatBar>(|_, cx| cx.notify()),
         ];
         if let Some(desk) = UploadDesk::get(cx) {
             subs.push(cx.observe_in(&desk.board, window, |this, _, window, cx| {
@@ -319,10 +326,13 @@ impl UploadTray {
         Self {
             models,
             composer,
+            message_box: message_box.downgrade(),
             ring,
             shell,
             pane,
             at: None,
+            buttons: Place::default(),
+            was_ready: false,
             placeholder: Text::new(Key::ComposerPlaceholder),
             had_files: false,
             policy: None,
@@ -499,8 +509,8 @@ impl UploadTray {
         }
     }
 
-    /// The attach button: the system's file picker.
-    fn pick(&mut self, cx: &mut Context<Self>) {
+    /// Upload in the "+" menu: the system's file picker.
+    pub(super) fn pick(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.at else {
             return;
         };
@@ -634,7 +644,7 @@ impl UploadTray {
     }
 
     /// The id of one of this box's controls.
-    fn name(&self, part: &str) -> String {
+    pub(super) fn name(&self, part: &str) -> String {
         format!("{}{part}", self.pane.prefix())
     }
 
@@ -653,46 +663,6 @@ impl UploadTray {
             .channel(at.channel)
             .map(|c| c.name.clone());
         format!("#{}", name.unwrap_or_default()).into()
-    }
-
-    /// The paperclip; where files are refused it is off and its tooltip says
-    /// why.
-    fn attach_button(&self, gate: &Gate, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let name = self.name("attach");
-        let selector = name.clone();
-        let el = div()
-            .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .debug_selector(move || selector.clone());
-        if let Some(why) = gate.refused {
-            return el
-                .child(
-                    div()
-                        .id(SharedString::from(name))
-                        .size(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(c.interactive_muted)
-                        .tooltip(owncord_ui::kit::tooltip(Text::new(why).resolve()))
-                        .child(icon(IconName::Paperclip).size(px(16.))),
-                )
-                .into_any_element();
-        }
-        let me = cx.entity().downgrade();
-        el.child(
-            Button::icon(
-                SharedString::from(name),
-                IconName::Paperclip,
-                Text::new(Key::AttachFile),
-            )
-            .small()
-            .on_click(move |_, cx| {
-                drop(me.update(cx, |t, cx| t.pick(cx)));
-            }),
-        )
-        .into_any_element()
     }
 
     /// The line above the tray ([`error`]).
@@ -1002,7 +972,7 @@ impl Render for UploadTray {
         };
         let desk = UploadDesk::get(cx);
         let gate = gate(&self.models, at, cx);
-        let attach = desk.is_some().then(|| self.attach_button(&gate, cx));
+        let plus = self.plus_button(&gate, cx);
         // Where the viewer may not post, the reason is all the box says.
         let ring = (!self.composer.is_locked()).then(|| {
             div()
@@ -1012,17 +982,18 @@ impl Render for UploadTray {
                 .items_center()
                 .child(self.ring.clone())
         });
-        let emoji = (!self.composer.is_locked())
-            .then(|| emoji_button(&self.shell, &self.composer, at.session, self.pane.emoji()));
-        let buttons: Vec<_> = attach.into_iter().chain(emoji).collect();
-        let room = match buttons.len() {
+        self.was_ready = self.ready(cx);
+        let buttons = self.bar_buttons(cx);
+        let end = match buttons.len() {
             0 => 0.,
             n => BUTTON * n as f32 + BUTTONS_MARGIN,
         } + if ring.is_some() { RING_ROOM } else { 0. };
+        let start = if plus.is_some() { BUTTON } else { 0. };
+        let room = (px(start), px(end));
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let field = self
             .composer
-            .render_with(id, px(room), move |item, window, cx| {
+            .render_with(id, room, move |item, window, cx| {
                 me.update(cx, |t, cx| t.paste(item, window, cx))
                     .unwrap_or(false)
             });
@@ -1040,15 +1011,24 @@ impl Render for UploadTray {
                     .children(self.tray(at, &desk, &files, &gate, cx))
             }))
             .child(
-                div().relative().child(field).child(
-                    div()
-                        .absolute()
-                        .right(px(4.))
-                        .bottom(px(5.))
-                        .flex()
-                        .children(ring)
-                        .children(buttons),
-                ),
+                div()
+                    .relative()
+                    .child(field)
+                    .children(plus.map(|b| {
+                        let at = div().absolute().left(px(4.)).bottom(px(5.));
+                        at.h(px(BUTTON)).flex().items_center().child(b)
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(4.))
+                            .bottom(px(5.))
+                            .flex()
+                            .items_center()
+                            .child(note_place(&self.buttons))
+                            .children(ring)
+                            .children(buttons),
+                    ),
             )
     }
 }

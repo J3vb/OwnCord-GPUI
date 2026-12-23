@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use owncord_client::layout::{LayoutFile, LayoutSink, WindowPlace};
+use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, WindowPlace};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channel_tree::GroupKey;
@@ -101,6 +101,20 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Whether the sidebar leaves out the channels the user muted.
+    #[must_use]
+    pub fn hide_muted(&self) -> bool {
+        self.file.hide_muted
+    }
+
+    /// The user leaves muted channels out of the sidebar, or shows them.
+    /// Returns whether anything changed.
+    pub fn set_hide_muted(&mut self, hide: bool) -> bool {
+        let mut next = self.file.clone();
+        next.hide_muted = hide;
+        self.replace(next)
+    }
+
     /// The emoji picked last and the skin tone, as they were kept.
     #[must_use]
     pub fn recent_emoji(&self) -> RecentEmoji {
@@ -160,6 +174,28 @@ impl Layout {
         saved.dm_tabs = tabs.iter().map(|c| c.get()).collect();
         saved.dm_user = owner;
         next.servers.retain(|_, s| *s != Default::default());
+        self.replace(next)
+    }
+
+    /// The stickers `user` sent last on `server`, newest first.
+    #[must_use]
+    pub fn recent_stickers(&self, server: &str, user: UserId) -> &[i64] {
+        let saved = self.file.servers.get(server);
+        let saved = saved.filter(|s| s.sticker_user == Some(user.get()));
+        saved.map_or(&[], |s| &s.stickers)
+    }
+
+    /// `user` sent the sticker `id` on `server`. Returns whether anything
+    /// changed.
+    pub fn sticker_sent(&mut self, server: &str, user: UserId, id: i64) -> bool {
+        let mut ids = vec![id];
+        let before = self.recent_stickers(server, user).iter();
+        ids.extend(before.copied().filter(|other| *other != id));
+        ids.truncate(MAX_LAYOUT_STICKERS);
+        let mut next = self.file.clone();
+        let saved = next.servers.entry(server.to_owned()).or_default();
+        saved.stickers = ids;
+        saved.sticker_user = Some(user.get());
         self.replace(next)
     }
 
@@ -249,6 +285,22 @@ mod tests {
         assert!(again.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], false));
         assert!(again.file.servers.is_empty(), "nothing is left behind");
         assert_eq!(saved.0.lock().unwrap().len(), 1);
+    }
+
+    /// Another account on the same server starts over.
+    #[test]
+    fn the_last_eight_stickers_of_an_account_are_kept() {
+        let (me, other) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let mut l = Layout::new(LayoutFile::default(), None);
+        for id in 1..=9 {
+            assert!(l.sticker_sent(HOME, me, id));
+        }
+        assert!(l.sticker_sent(HOME, me, 5));
+        assert!(!l.sticker_sent(HOME, me, 5));
+        assert_eq!(l.recent_stickers(HOME, me), [5, 9, 8, 7, 6, 4, 3, 2]);
+        assert!(l.recent_stickers(HOME, other).is_empty());
+        assert!(l.sticker_sent(HOME, other, 1));
+        assert_eq!(l.recent_stickers(HOME, other), [1]);
     }
 
     /// Edge case: a skin tone this build does not know is none.

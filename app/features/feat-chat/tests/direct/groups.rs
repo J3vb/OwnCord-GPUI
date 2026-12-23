@@ -2,13 +2,16 @@
 //! panel, the DM menus, Rename, Leave, Add People, and the two races a group
 //! screen has to survive.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use feat_chat::DmAction;
 use gpui::{AppContext as _, TestAppContext, WeakEntity, px, size};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChatMessageKind, DeltaGroup, DeltaKind, DmRow, GroupEvent, MessageRow, Rev, UserId, WindowKey,
+    ChatMessageKind, DeltaGroup, DeltaKind, DmRow, GroupEvent, MessageRow, PicturePlace, Rev,
+    UserId, WindowKey,
 };
 use owncord_ui::MenuItem;
 use owncord_viewmodel::fixtures;
@@ -374,14 +377,51 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
 
 // ---- menus -------------------------------------------------------------
 
-/// A group's tab and Chats row offer Rename Group and Leave Group; a 1:1 DM
-/// Close DM, which closes at once.
+/// The group's icon is picked and removed from its menu; a server that names
+/// no owner has none.
+#[gpui::test]
+fn a_group_icon_is_changed_and_removed(cx: &mut TestAppContext) {
+    let mut with_icon = (*group(Some(1), "", &[2, 3])).clone();
+    with_icon.icon = Arc::from("/api/v1/files/icon");
+    let mut r = open_group(cx, size(px(1280.), px(720.)), Arc::new(with_icon));
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let to = Rc::clone(&sent);
+    r.vcx.update(|_, cx| {
+        let send = move |_, place, picture: Option<Arc<[u8]>>| {
+            to.borrow_mut().push((place, picture.is_some()));
+            Box::pin(std::future::ready(Ok(()))) as _
+        };
+        owncord_services::init_picture_upload(Rc::new(send), cx);
+    });
+    let menu = r.dm_menu(GROUP);
+    r.pick(&menu, "Remove Group Icon");
+    assert_eq!(*sent.borrow(), [(PicturePlace::GroupIcon(GROUP), false)]);
+    assert_eq!(r.toasts(), ["Group icon removed"]);
+    r.pick(&menu, "Change Group Icon");
+    assert!(r.vcx.did_prompt_for_paths());
+    r.vcx.simulate_path_prompt_response(|_| None);
+
+    set_dms(&mut r, vec![group(None, "", &[2, 3])]);
+    let menu = r.dm_menu(GROUP);
+    assert_eq!(
+        labels(&menu),
+        ["Mute Conversation", "Rename Group", "Leave Group"]
+    );
+}
+
+/// A group's tab and Chats row offer Rename Group, its icon and Leave Group;
+/// a 1:1 DM Close DM, which closes at once.
 #[gpui::test]
 fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
     assert_eq!(
         labels(&r.dm_menu(GROUP)),
-        ["Mute Conversation", "Rename Group", "Leave Group"]
+        [
+            "Mute Conversation",
+            "Rename Group",
+            "Change Group Icon",
+            "Leave Group"
+        ]
     );
     let one = r.dm_menu(DM);
     assert_eq!(labels(&one), ["Mute Conversation", "Close DM"]);

@@ -358,6 +358,7 @@ time, so the current client is also the reference for any state not drawn.
 
 ![UI-23](design/23A-uploads-tray.png)
 
+- Files are picked with the "+" at the left of the message box (UI-104).
 - A tray above the message box with 96 px tiles: thumbnail or file icon, name,
   a round remove button, a spoiler toggle on images, a progress bar while
   uploading.

@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, PendingCert,
-    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
-    TrustedKey, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, MessageSticker,
+    PendingCert, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
+    SessionId, TrustedKey, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
@@ -23,6 +23,7 @@ use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use views::call::CallParts;
 pub use views::call_card::CallCard;
+pub use views::chat_bar::ChatBar;
 pub use views::content::{BuildContent, ContentParts};
 pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
@@ -148,6 +149,23 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> Result<SendAnswer, SendRejected>;
 
+    /// Sends `sticker` to `channel`, as a reply to `to` when there is one;
+    /// as [`ChatActions::send_message`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRejected`] when the message was not queued.
+    fn send_sticker(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _sticker: MessageSticker,
+        _to: Option<ReplyTo>,
+        _cx: &mut App,
+    ) -> Result<SendAnswer, SendRejected> {
+        Err(SendRejected::Refused)
+    }
+
     /// Sends the message `id`, which failed, again: the same message, so a
     /// server that did get it answers without storing it twice.
     fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
@@ -239,6 +257,19 @@ pub trait ChatActions: 'static {
         pinned: bool,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// The viewer agrees to view age-restricted `channel`, or takes that
+    /// back (UI-112). The channel opens or closes through the deltas once
+    /// the server has the choice.
+    fn set_age_consent(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _agreed: bool,
+        _cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        gpui::Task::ready(Err(owncord_client::ChannelError::Failed))
+    }
 
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.

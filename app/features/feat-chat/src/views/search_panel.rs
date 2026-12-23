@@ -74,6 +74,14 @@ pub(crate) struct SearchPanel {
     task: Option<Task<()>>,
 }
 
+impl SearchPanel {
+    /// The channel of each hit; a thread's hit is of its parent.
+    pub(crate) fn hit_channels(&self) -> impl Iterator<Item = ChannelId> + '_ {
+        let hits = self.results.hits().iter();
+        hits.map(|h| h.thread_parent_id.unwrap_or(h.channel_id))
+    }
+}
+
 /// The index, among the list's children, of hit `hit`: the notice above the
 /// groups takes `lead` places, each group a header and its rows.
 fn child_index(groups: &[HitGroup], hit: usize, lead: usize) -> usize {
@@ -654,7 +662,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
     let hits = panel.results.hits();
 
     // Scope: the channel searched, or the one open now.
-    let open = shell.shown_channel(cx);
+    let open = shell.shown_channel(cx).filter(|_| !shell.asks_age());
     let scoped = panel.scope;
     let scope_target = scoped.or(open);
     let channel_name = scope_target
@@ -678,23 +686,22 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
             Text::new(Key::SearchScopeDm).arg("name", title.unwrap_or_default().to_string())
         }
     };
-    let scope = segmented(
-        vec![
-            (
-                "search-scope-server",
-                Text::new(Key::SearchScopeServer).resolve(),
-                scoped.is_none(),
-                listener(cx.listener(|this, _, _, cx| this.set_scope(None, cx))),
-            ),
-            (
-                "search-scope-channel",
-                scope_label.resolve(),
-                scoped.is_some(),
-                listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
-            ),
-        ],
-        &t,
-    );
+    let mut scopes = vec![(
+        "search-scope-server",
+        Text::new(Key::SearchScopeServer).resolve(),
+        scoped.is_none(),
+        listener(cx.listener(|this, _, _, cx| this.set_scope(None, cx))),
+    )];
+    // Without an open channel (UI-112) there is only the server to search.
+    if scope_target.is_some() {
+        scopes.push((
+            "search-scope-channel",
+            scope_label.resolve(),
+            scoped.is_some(),
+            listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
+        ));
+    }
+    let scope = segmented(scopes, &t);
     let sort = segmented(
         vec![
             (

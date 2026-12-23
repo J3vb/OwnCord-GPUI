@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, ChannelRow, MemberRow, RoleId, RoleRow, UserId};
 
+use crate::rights::{Right, Rights};
+
 /// Most mention rows; a bare `@` on a typical server lists every member.
 pub const MAX_MENTION_SUGGESTIONS: usize = 50;
 /// Most channel rows.
@@ -20,11 +22,6 @@ pub const MAX_EMOJI_SUGGESTIONS: usize = 10;
 /// The shortest `:` query that opens the list, so prose ("note: a") stays
 /// quiet.
 pub const MIN_EMOJI_QUERY: usize = 2;
-
-/// The role bit that lets a member ping `@everyone`, `@here` and any role.
-pub const MENTION_EVERYONE: u64 = 0x0020_0000;
-/// The role bit that holds every permission.
-pub const ADMINISTRATOR: u64 = 0x4000_0000;
 
 const EVERYONE: &str = "everyone";
 const HERE: &str = "here";
@@ -186,14 +183,9 @@ pub struct MentionSource<'a> {
 }
 
 impl MentionSource<'_> {
-    /// Whether the viewer holds `bit` through any of their roles.
-    pub fn may(&self, bit: u64) -> bool {
-        let perms = self
-            .roles
-            .iter()
-            .filter(|r| self.my_roles.contains(&r.id))
-            .fold(0, |acc, r| acc | r.permissions);
-        perms & ADMINISTRATOR != 0 || perms & bit == bit
+    /// Whether the viewer holds `right` through any of their roles.
+    pub fn may(&self, right: Right) -> bool {
+        Rights::of(self.roles, self.my_roles).has(right)
     }
 }
 
@@ -232,7 +224,7 @@ fn best<T>(v: &mut Vec<T>, n: usize, order: impl Fn(&T, &T) -> Ordering + Copy) 
 pub fn mention_matches(query: &str, src: &MentionSource<'_>) -> bool {
     let q = query.to_lowercase();
     let hit = |name: &str| name.to_lowercase().contains(&q);
-    let ping_any = src.may(MENTION_EVERYONE);
+    let ping_any = src.may(Right::MENTION_EVERYONE);
     src.members
         .iter()
         .any(|m| hit(&m.username) || m.display_name.as_deref().is_some_and(hit))
@@ -248,7 +240,7 @@ pub fn mention_matches(query: &str, src: &MentionSource<'_>) -> bool {
 /// most recent first, then by name), then roles (prefix before substring).
 pub fn mention_suggestions(query: &str, src: &MentionSource<'_>) -> Vec<MentionSuggestion> {
     let q = query.to_lowercase();
-    let ping_any = src.may(MENTION_EVERYONE);
+    let ping_any = src.may(Right::MENTION_EVERYONE);
     let mut out = Vec::new();
     if ping_any {
         for (s, t) in [

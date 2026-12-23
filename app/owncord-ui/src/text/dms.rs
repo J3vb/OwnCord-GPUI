@@ -172,6 +172,10 @@ keys! {
     GroupErrTimedOut = "You're timed out and can't change this group right now";
     /// Any other failed group change.
     GroupErrGeneric = "Something went wrong. Try again.";
+    /// The DM menu's entry for a group's picture.
+    DmChangeIcon = "Change Group Icon";
+    /// The DM menu's entry that takes a group's picture away.
+    DmRemoveIcon = "Remove Group Icon";
     /// The DM menu's "Rename Group" and the rename dialog's title.
     DmRenameGroup = "Rename Group";
     /// The rename dialog's line under its title.

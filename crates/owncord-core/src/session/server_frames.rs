@@ -3,8 +3,8 @@
 //! "Policies"), kept out of the main dispatch so lanes do not collide in it.
 
 use owncord_proto::payloads::{
-    ChannelCategories, EmojiUpdate, GameActivityPolicy, ModQueue, NotificationDefault, NsfwAck,
-    ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
+    ChannelCategories, EmojiUpdate, GameActivityPolicy, JoinAlarm, ModQueue, NotificationDefault,
+    NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
     UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat,
 };
 use owncord_proto::payloads::{WireEmoji, WireSticker};
@@ -58,6 +58,9 @@ pub(super) fn handles(kind: ServerMsgType) -> bool {
             | ServerMsgType::NotificationDefault
             | ServerMsgType::VoiceTextChat
             | ServerMsgType::ModQueue
+            | ServerMsgType::ModAction
+            | ServerMsgType::AppealStatus
+            | ServerMsgType::JoinAlarm
     )
 }
 
@@ -132,6 +135,14 @@ impl Task {
         env: &Envelope<'_>,
     ) -> Result<(), DecodeError> {
         let d = match kind {
+            // Only that something changed: the standing itself is read.
+            ServerMsgType::ModAction | ServerMsgType::AppealStatus => {
+                self.domain.moderation_mut().own_changed()
+            }
+            ServerMsgType::JoinAlarm => {
+                let alarm: JoinAlarm = decode(env)?;
+                self.domain.moderation_mut().alarmed(alarm)
+            }
             ServerMsgType::ModQueue => {
                 let q: ModQueue = decode(env)?;
                 self.domain.moderation_mut().apply(&q)
@@ -156,6 +167,9 @@ impl Task {
             }
             ServerMsgType::NsfwAck => {
                 let a: NsfwAck = decode(env)?;
+                if !a.acknowledged {
+                    *self.consents_withdrawn.entry(a.channel_id).or_default() += 1;
+                }
                 self.domain.apply_nsfw_ack(a.channel_id, a.acknowledged)
             }
             ServerMsgType::EmojiUpdate => {

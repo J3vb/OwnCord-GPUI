@@ -40,5 +40,5 @@ pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
 pub use tls::{
     PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };
-pub use upload::{UploadBody, UploadError, upload_name};
+pub use upload::{PicturePlace, UploadBody, UploadError, upload_name};
 pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};

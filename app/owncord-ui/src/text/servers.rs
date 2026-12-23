@@ -63,6 +63,12 @@ keys! {
     ServerNever = "Never";
     /// Server menu (UI-48): opens Settings on Notifications.
     ServerNotifications = "Notification settings";
+    /// Server menu: leaves muted channels out of the sidebar.
+    ServerHideMuted = "Hide Muted Channels";
+    /// Server menu: opens the admin panel in the browser.
+    ServerSettings = "Server Settings";
+    /// The button under the server's name that opens the audit log (UI-150).
+    ServerAuditLog = "Audit Log";
     /// Server tab menu (UI-49).
     ServerMarkRead = "Mark as read";
     /// Server tab menu.

@@ -32,10 +32,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::connection::BoxFuture;
 use owncord_core::{SessionHandle, UploadSource, WallClock};
 use owncord_proto::payloads::{UploadPolicy, UploadReply};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
-use owncord_transport::UploadError;
+use owncord_transport::{PicturePlace, UploadBody, UploadError};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -599,6 +600,34 @@ impl Uploads {
     /// [`UploadState::Uploading`], read its progress on a timer.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.inner.changed.subscribe()
+    }
+
+    /// Sends `picture` as the signed-in user's or a group's picture at
+    /// `place`, or removes the one there with `None`. The new address comes
+    /// with the server's own event. The session's end ends it.
+    pub fn set_picture(
+        &self,
+        session: SessionId,
+        place: PicturePlace,
+        picture: Option<Arc<[u8]>>,
+    ) -> BoxFuture<'static, Result<(), UploadError>> {
+        let call = self.inner.lock().get(&session).map(|live| {
+            let call = live
+                .source
+                .set_picture(place, picture.map(UploadBody::bytes));
+            (call, live.cancel.clone())
+        });
+        let Some((call, ended)) = call else {
+            return Box::pin(async { Err(UploadError::Network) });
+        };
+        let running = self.inner.runtime.spawn(async move {
+            // Cancel safety: nobody is left to hear the answer.
+            tokio::select! {
+                () = ended.cancelled() => Err(UploadError::Network),
+                r = call => r,
+            }
+        });
+        Box::pin(async move { running.await.unwrap_or(Err(UploadError::Network)) })
     }
 
     /// Takes `file` into the draft of `channel` (a channel, DM or thread)

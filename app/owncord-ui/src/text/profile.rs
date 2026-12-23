@@ -52,6 +52,47 @@ keys! {
     ProfileHandle = "@{username}";
     /// "Leaving with unsaved changes asks first".
     ProfileLeaveHint = "Leaving with unsaved changes asks first";
+    /// Picks another profile picture, banner or group icon.
+    PictureChange = "Change picture";
+    /// Takes the profile picture or banner away.
+    PictureRemove = "Remove";
+    /// The banner's row: picks a picture for it.
+    PictureChangeBanner = "Change banner";
+    /// The banner's label.
+    PictureBanner = "Banner";
+    /// The title of the window that cuts a picture.
+    PictureChoose = "Choose what shows";
+    /// How that window works.
+    CropHelp = "Drag the picture, zoom with the slider or the wheel";
+    /// That window's main button.
+    PictureUse = "Use picture";
+    /// The file could not be read.
+    PictureUnreadable = "That file could not be read.";
+    /// The file is no picture this client opens.
+    PictureNotImage = "Choose a PNG, JPEG, WebP or GIF picture.";
+    /// The picture is over what this client opens.
+    PictureTooLarge = "That picture is too large to open.";
+    /// A moving picture is not cut, so it has to fit.
+    PictureMovingTooLarge =
+        "A moving picture can be at most {width} x {height} pixels and {mb} MB.";
+    /// The server stores no pictures.
+    PictureOff = "Pictures are turned off on this server.";
+    /// Any other refusal of an upload.
+    PictureFailed = "Failed to upload the picture.";
+    /// Any other refusal of a removal.
+    PictureRemoveFailed = "Failed to remove the picture.";
+    /// The new profile picture is up.
+    AvatarUpdated = "Profile picture updated";
+    /// The profile picture is gone.
+    AvatarRemoved = "Profile picture removed";
+    /// The new banner is up.
+    BannerUpdated = "Banner updated";
+    /// The banner is gone.
+    BannerRemoved = "Banner removed";
+    /// The group's new icon is up.
+    GroupIconSet = "Group icon updated";
+    /// The group's icon is gone.
+    GroupIconGone = "Group icon removed";
     /// "Unsaved changes".
     UnsavedTitle = "Unsaved changes";
     /// "Your profile has changes that are not saved yet.".
