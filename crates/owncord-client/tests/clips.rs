@@ -180,6 +180,11 @@ fn a_seek_lands_on_the_next_fill_and_mute_silences() {
     f(&mut out, 1);
     assert!((out[0] - 5_000. / 32_768.).abs() < 1e-6);
 
+    head.set_volume(0.5);
+    f(&mut out, 1);
+    assert!((out[0] - 2_550. / 32_768.).abs() < 1e-6, "{out:?}");
+    head.set_volume(1.);
+
     head.set_muted(true);
     let mut out = vec![1.; 4];
     f(&mut out, 1);

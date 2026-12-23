@@ -496,8 +496,9 @@ impl ServerShell {
 
 fn segmented(
     segments: Vec<(&'static str, SharedString, bool, AnyListener)>,
-    t: &owncord_ui::theme::ThemeTokens,
+    cx: &App,
 ) -> AnyElement {
+    let t = Theme::of(cx);
     let c = t.colors;
     div()
         .flex()
@@ -507,8 +508,7 @@ fn segmented(
         .border_color(c.border_control)
         .overflow_hidden()
         .children(segments.into_iter().map(|(name, label, active, on_click)| {
-            div()
-                .id(name)
+            owncord_ui::pressable(div().id(name), cx)
                 .debug_selector(move || name.into())
                 .px(t.space.s3)
                 .py(t.space.s1)
@@ -701,7 +701,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
             listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
         ));
     }
-    let scope = segmented(scopes, &t);
+    let scope = segmented(scopes, cx);
     let sort = segmented(
         vec![
             (
@@ -717,7 +717,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
                 listener(cx.listener(|this, _, _, cx| this.set_sort(SearchSort::Relevance, cx))),
             ),
         ],
-        &t,
+        cx,
     );
 
     let chips: Vec<AnyElement> = panel
@@ -746,8 +746,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
                 .text_color(c.text_normal)
                 .child(UserText::new(label).0)
                 .child(
-                    div()
-                        .id(("search-chip-remove", i))
+                    owncord_ui::pressable(div().id(("search-chip-remove", i)), cx)
                         .debug_selector(move || format!("search-chip-remove-{i}"))
                         .cursor_pointer()
                         .rounded(t.radius.sm)
@@ -864,8 +863,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
                         .child(Text::new(Key::SearchResultsTitle).resolve()),
                 )
                 .child(
-                    div()
-                        .id("search-close")
+                    owncord_ui::pressable(div().id("search-close"), cx)
                         .debug_selector(|| "search-close".into())
                         .cursor_pointer()
                         .p(t.space.s1)

@@ -253,3 +253,15 @@ fn stored_tokens_read_as_names_and_turn_back() {
         assert_eq!(readable_mentions(text, name), (text.to_owned(), vec![]));
     }
 }
+
+#[test]
+fn a_command_is_all_the_box_holds() {
+    let query =
+        |text: &str, caret: usize| command_token(text, &text[..caret]).map(|t| (t.query, t.start));
+    assert_eq!(query("/", 1), Some((String::new(), 0)));
+    assert_eq!(query("/Sh", 3), Some(("Sh".into(), 0)));
+    assert_eq!(query("/sh", 2), None, "the caret is inside it");
+    for text in ["", "sh", " /sh", "/sh ", "/sh.", "/home/me", "//"] {
+        assert_eq!(query(text, text.len()), None, "{text}");
+    }
+}

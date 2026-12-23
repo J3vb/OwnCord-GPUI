@@ -243,8 +243,7 @@ impl DirectDock {
         let c = t.colors;
         let id = filter.id();
         let on = self.people_filter == filter;
-        div()
-            .id(id)
+        owncord_ui::pressable(div().id(id), cx)
             .debug_selector(move || id.into())
             .flex_none()
             .h(px(26.))
@@ -319,7 +318,7 @@ impl DirectDock {
             .and_then(|(s, a)| avatar_picture(s, a, Spot("dm-person", user.get())));
         // By person: the rows move while somebody comes or goes.
         let id = SharedString::from(format!("dm-person-{user}"));
-        play_on_hover(div().id(id), &picture)
+        play_on_hover(owncord_ui::pressable(div().id(id), cx), &picture)
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
             .min_h(px(52.))

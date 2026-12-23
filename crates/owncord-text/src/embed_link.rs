@@ -8,7 +8,7 @@
 //! OwnCord's `protocol/fixtures/link-url-normalisation.json`, copied into
 //! this crate's tests.
 
-use crate::{LinkForm, RichText};
+use crate::{BlockKind, LinkForm, RichText, RunKind, Style};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -59,6 +59,81 @@ pub fn is_direct_image_url(url: &str) -> bool {
     [".gif", ".png", ".jpg", ".jpeg", ".webp"]
         .iter()
         .any(|ext| path.ends_with(ext))
+}
+
+/// The address and the text before it, when `rich` is only a bare link to an
+/// image or ends with one on a line of its own: the picture can stand in for
+/// that line. `None` for any other text, also when the address is linked
+/// twice. The text before has no blocks when the link is all there is; its
+/// links and spoilers keep their numbers.
+///
+/// Rule of J3vb/OwnCord `Client/src/features/messaging/content/media.ts`
+/// (`isLoneImageEmbed`, `splitTrailingImageEmbed`).
+pub fn before_image_link(rich: &RichText) -> Option<(RichText, Arc<str>)> {
+    let last = rich.links().last()?;
+    let id = u32::try_from(rich.links().len().checked_sub(1)?).ok()?;
+    let once = (rich.links().iter())
+        .filter(|l| l.target == last.target)
+        .count()
+        == 1;
+    if last.form != LinkForm::Bare
+        || last.parent.is_some()
+        || !once
+        || !is_direct_image_url(&last.target)
+    {
+        return None;
+    }
+    let mut parts = rich.to_parts();
+    let block = parts.blocks.pop()?;
+    if block.kind != BlockKind::Paragraph || block.quote_depth != 0 {
+        return None;
+    }
+    let first = usize::try_from(block.first_run).ok()?;
+    let plain =
+        |r: &crate::Run| r.kind == RunKind::Text && r.style == Style::NONE && r.spoiler.is_none();
+    // Blank text after the link, then the link itself.
+    let mut linked = false;
+    while let Some(run) = parts.runs.get(first..).and_then(<[_]>::last) {
+        let blank = rich.run_text(run).trim().is_empty();
+        if run.link == Some(id) && plain(run) {
+            linked = true;
+        } else if linked || run.link.is_some() || !blank {
+            break;
+        }
+        parts.runs.pop();
+    }
+    if !linked {
+        return None;
+    }
+    // The line break before the link, with the blanks around it.
+    let mut broken = false;
+    while let Some(run) = parts.runs.get_mut(first..).and_then(<[_]>::last_mut) {
+        if run.link.is_some() || !plain(run) {
+            break;
+        }
+        let text = rich.run_text(run);
+        let kept = text.trim_end();
+        broken |= text.get(kept.len()..).is_some_and(|t| t.contains('\n'));
+        if !kept.is_empty() {
+            let len = u32::try_from(kept.len()).ok()?;
+            run.range.end = run.range.start.checked_add(len)?;
+            break;
+        }
+        parts.runs.pop();
+    }
+    if parts.runs.len() > first {
+        if !broken {
+            return None;
+        }
+        parts.blocks.push(crate::Block {
+            end_run: u32::try_from(parts.runs.len()).ok()?,
+            ..block
+        });
+    }
+    let end = parts.runs.last().map_or(0, |r| r.range.end);
+    parts.text.truncate(usize::try_from(end).ok()?);
+    let link = parts.links.pop()?;
+    Some((RichText::new(parts).ok()?, link.target))
 }
 
 /// Hosts whose URLs name a YouTube video.
@@ -265,6 +340,46 @@ mod tests {
         ] {
             assert_eq!(youtube_id(url).as_deref(), want, "{url}");
         }
+    }
+
+    #[test]
+    fn a_picture_stands_in_for_a_link_that_is_alone_on_the_last_line() {
+        const GIF: &str = "https://static.klipy.com/cat.gif";
+        for (before, after, want) in [
+            ("", "", Some("")),
+            ("  ", " \n", Some("")),
+            ("look\n", "", Some("look")),
+            ("look **here**\n\n", "", Some("look here")),
+            (
+                "see https://a.example/ and\n",
+                "",
+                Some("see https://a.example/ and"),
+            ),
+            ("- one\n- two\n", "", Some("onetwo")),
+            // On a line with other text, or not last.
+            ("look ", "", None),
+            ("", " wow", None),
+            ("", "\nwow", None),
+            // Marked up, hidden or quoted.
+            ("**", "**", None),
+            ("<", ">", None),
+            ("||", "||", None),
+            ("> ", "", None),
+            ("```\n", "\n```", None),
+            ("- ", "", None),
+        ] {
+            let text = format!("{before}{GIF}{after}");
+            let got = before_image_link(&crate::parse(&text));
+            let shown = got.as_ref().map(|(rich, link)| {
+                assert_eq!(&**link, GIF);
+                (rich.runs().iter().map(|r| rich.run_text(r))).collect::<String>()
+            });
+            assert_eq!(shown.as_deref(), want, "{text:?}");
+        }
+        let twice = format!("{GIF}\n{GIF}");
+        assert_eq!(before_image_link(&crate::parse(&twice)), None);
+        let page = "https://a.example/page";
+        assert_eq!(before_image_link(&crate::parse(page)), None);
     }
 
     #[test]

@@ -19,6 +19,8 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
     Size, TestAppContext, VisualTestContext, point, px, size,
 };
+use owncord_client::invites::{Invite, InviteCall};
+use owncord_client::moderation::ModerationError;
 use owncord_client::types::{
     CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, PresenceChange, ReplyTo,
     SEARCH_PAGE, SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus,
@@ -68,6 +70,11 @@ struct Sent {
     /// Thread actions, in order, and the answer to give (`None`: done).
     thread_actions: RefCell<Vec<owncord_client::types::ThreadAction>>,
     thread_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Invite calls, in order, the answers to give (none: an empty one), and
+    /// how long each takes.
+    invites: RefCell<Vec<InviteCall>>,
+    invite_answers: RefCell<VecDeque<Result<Vec<Invite>, ModerationError>>>,
+    invite_wait: Cell<Duration>,
     /// Typing signals asked for, in order.
     typing: RefCell<Vec<ChannelId>>,
     /// Searches asked, in order.
@@ -245,6 +252,20 @@ impl ChatActions for Chat {
         self.0.managed.borrow_mut().push(op);
         let answer = self.0.manage_answers.borrow_mut().pop_front();
         gpui::Task::ready(answer.unwrap_or(Ok(())))
+    }
+    fn invites(
+        &self,
+        _: SessionId,
+        call: InviteCall,
+        cx: &mut App,
+    ) -> gpui::Task<Result<Vec<Invite>, ModerationError>> {
+        self.0.invites.borrow_mut().push(call);
+        let answer = self.0.invite_answers.borrow_mut().pop_front();
+        let timer = cx.background_executor().timer(self.0.invite_wait.get());
+        cx.background_executor().spawn(async move {
+            timer.await;
+            answer.unwrap_or_else(|| Ok(Vec::new()))
+        })
     }
     fn load_reaction_users(
         &self,
@@ -1212,6 +1233,8 @@ mod keys;
 #[path = "shell/select.rs"]
 mod select;
 
+#[path = "shell/row_keys.rs"]
+mod row_keys;
 #[path = "shell/server_buttons.rs"]
 mod server_buttons;
 
@@ -1229,12 +1252,16 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
 mod age_gate;
 #[path = "shell/avatars.rs"]
 mod avatars;
+#[path = "shell/blocked.rs"]
+mod blocked;
 #[path = "shell/categories.rs"]
 mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
 #[path = "shell/channel_moves.rs"]
 mod channel_moves;
+#[path = "shell/clips.rs"]
+mod clips;
 #[path = "shell/composer.rs"]
 mod composer;
 #[path = "shell/content.rs"]
@@ -1253,6 +1280,8 @@ mod files;
 mod gifs;
 #[path = "shell/input.rs"]
 mod input;
+#[path = "shell/invites.rs"]
+mod invites;
 #[path = "shell/jumps.rs"]
 mod jumps;
 #[path = "shell/layout.rs"]
@@ -1285,6 +1314,8 @@ mod reopen;
 mod search;
 #[path = "shell/shortcuts.rs"]
 mod shortcuts;
+#[path = "shell/slash.rs"]
+mod slash;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]

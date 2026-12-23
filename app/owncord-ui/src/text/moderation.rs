@@ -1,10 +1,17 @@
-//! Moderation: what a report can be about and why, and what a moderator does
-//! to a member.
+//! The Moderation Center: reports, appeals and acting on a member.
 //!
 //! Ported from J3vb/OwnCord `Client/src/i18n/moderation.ts` and `reports.ts`
 //! (AGPL-3.0).
 
 keys! {
+    /// What a report is about: a message.
+    ModTargetMessage = "Message";
+    /// A person.
+    ModTargetUser = "Person";
+    /// A file.
+    ModTargetFile = "File";
+    /// Something newer.
+    ModTargetUnknown = "Something else";
     /// Why: spam.
     ModReasonSpam = "Spam";
     /// Why: harassment.
@@ -74,4 +81,18 @@ keys! {
     ModRoleLast = "This is their only role: a member keeps at least one.";
     /// Refused: rank or right.
     ModRoleRefused = "The server refused this: the role or the member isn't below your own role, or it has rights you don't have.";
+    /// A report's title: what and why.
+    ModReportTitle = "{target} · {reason}";
+    /// An action: a warning.
+    ModKindWarning = "Warning";
+    /// A timeout.
+    ModKindTimeout = "Timeout";
+    /// A removed message.
+    ModKindRemoval = "Message removed";
+    /// Signed out.
+    ModKindKick = "Logged out everywhere";
+    /// A ban.
+    ModKindBan = "Ban";
+    /// A newer action.
+    ModKindOther = "Moderator action";
 }

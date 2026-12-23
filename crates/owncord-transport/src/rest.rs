@@ -67,6 +67,7 @@ pub struct Transport {
     addr: ServerAddr,
     http: reqwest::Client,
     ws_tls: Arc<ClientConfig>,
+    pins: Arc<PinStore>,
     options: TransportOptions,
     /// Set once extension media paths proved not to reach the server
     /// (`media.rs`); shared by clones.
@@ -115,6 +116,7 @@ impl Transport {
             addr,
             http,
             ws_tls: Arc::new(ws_tls),
+            pins,
             options,
             media_suffix_stopped: Arc::new(AtomicBool::new(false)),
         })
@@ -124,6 +126,12 @@ impl Transport {
     #[must_use]
     pub fn addr(&self) -> &ServerAddr {
         &self.addr
+    }
+
+    /// The fingerprint of the certificate trusted for this server now.
+    #[must_use]
+    pub fn trusted_cert(&self) -> Option<String> {
+        self.pins.pin(self.addr.key())
     }
 
     /// The timeouts and caps in use.

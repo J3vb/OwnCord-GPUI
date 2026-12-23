@@ -26,7 +26,7 @@ use super::{
 use crate::client::{ClientHandle, TeardownKind};
 use crate::error::ClientError;
 use crate::platform::deep_link::InviteInput;
-use crate::platform::{LinkCert, LinkHost, server_key_for};
+use crate::platform::server_key_for;
 use crate::profiles::{ProfileStore, SavedServer};
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 use crate::types::{FailureKind, RegistrationMode};
@@ -825,12 +825,6 @@ impl SignIns {
             tracing::info!("an invite link names its server's certificate");
             self.pins.vouch(&key, cert.as_str());
         }
-    }
-
-    /// The certificate trusted at `host`, for an invite link to it.
-    #[must_use]
-    pub fn cert_of(&self, host: &LinkHost) -> Option<LinkCert> {
-        LinkCert::new(&self.pins.pin(&server_key_for(host)?)?)
     }
 
     /// Pins a certificate of [`Self::certificate_of`] the user accepted.

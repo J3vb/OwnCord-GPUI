@@ -1,0 +1,312 @@
+//! The forum view: which forum it shows, how far its list was read, and the
+//! pieces under each other.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
+};
+use owncord_client::types::{ChannelId, ChannelRow, ForumBoard, ForumSort, SessionId, TagId};
+use owncord_ui::{OverlayHost, Theme, VirtualRows};
+use owncord_viewmodel::{
+    ForumFoot, ForumLayout, ForumPages, ForumPosts, Lost, MainContent, ViewModels,
+};
+
+use crate::ForumActions;
+use crate::names::Names;
+use crate::new_post::NewPostDialog;
+use crate::rows::{self, RowKey, Shape};
+
+/// How often "4 minutes ago" is written again.
+const TICK: Duration = Duration::from_secs(30);
+
+/// The forum in the main pane.
+pub struct ForumView {
+    pub(crate) models: Entity<ViewModels>,
+    pub(crate) actions: Rc<dyn ForumActions>,
+    overlay: WeakEntity<OverlayHost>,
+    new_post: Option<WeakEntity<NewPostDialog>>,
+    /// The forum shown; `None` while the main pane shows something else.
+    pub(crate) place: Option<(SessionId, ChannelId)>,
+    pub(crate) pages: ForumPages,
+    /// The page on its way. Dropping it drops the page.
+    read: Task<()>,
+    offline: bool,
+    pub(crate) names: Rc<Names>,
+    rows: Rc<VirtualRows<RowKey>>,
+    width: Rc<Cell<Pixels>>,
+    _tick: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl std::fmt::Debug for ForumView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForumView")
+            .field("place", &self.place)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ForumView {
+    /// The view over `models`; it reads through `actions` and shows New Post
+    /// on `overlay`.
+    pub fn new(
+        models: Entity<ViewModels>,
+        actions: Rc<dyn ForumActions>,
+        overlay: WeakEntity<OverlayHost>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let m = models.read(cx);
+        let (navigator, tree) = (m.navigator.clone(), m.shown_tree().clone());
+        let (servers, members) = (m.servers.clone(), m.shown_members().clone());
+        let (threads, activity) = (m.threads.clone(), m.activity.clone());
+        let choices = m.forum_choices.clone();
+        let subscriptions = vec![
+            cx.observe(&navigator, |v, _, cx| v.sync(cx)),
+            cx.observe(&tree, |v, _, cx| v.sync(cx)),
+            cx.observe(&servers, |v, _, cx| v.sync(cx)),
+            cx.observe(&members, |v, _, cx| v.sync_names(cx)),
+            cx.observe(&threads, |v, _, cx| v.redraw(cx)),
+            cx.observe(&activity, |v, _, cx| v.redraw(cx)),
+            cx.observe(&choices, |v, _, cx| v.redraw(cx)),
+        ];
+        let tick = cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, |v, cx| v.redraw(cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut view = Self {
+            names: Rc::new(Names::of(models.read(cx), cx)),
+            models,
+            actions,
+            overlay,
+            new_post: None,
+            place: None,
+            pages: ForumPages::new(),
+            read: Task::ready(()),
+            offline: false,
+            rows: Rc::new(VirtualRows::new()),
+            width: Rc::new(Cell::new(px(0.))),
+            _tick: tick,
+            _subscriptions: subscriptions,
+        };
+        view.sync(cx);
+        view
+    }
+
+    fn redraw(&self, cx: &mut Context<Self>) {
+        if self.place.is_some() {
+            cx.notify();
+        }
+    }
+
+    fn sync_names(&mut self, cx: &mut Context<Self>) {
+        self.names = Rc::new(Names::of(self.models.read(cx), cx));
+        self.redraw(cx);
+    }
+
+    /// Follows the navigator, the forum's tags and the connection.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let nav = m.navigator.read(cx);
+        let place = (nav.session().zip(nav.main_channel()))
+            .filter(|_| m.main_content(cx) == Some(MainContent::Forum));
+        let offline = place.is_some_and(|(session, _)| {
+            let servers = m.servers.read(cx).entries();
+            let entry = servers.iter().find(|e| e.session == Some(session));
+            entry.and_then(|e| e.lost).is_some_and(Lost::is_offline)
+        });
+        let back = std::mem::replace(&mut self.offline, offline) && !offline;
+        if place != self.place {
+            if let Some(d) = self.new_post() {
+                d.update(cx, |d, cx| d.close(cx));
+            }
+            self.place = place;
+            self.pages = ForumPages::new();
+            self.rows = Rc::new(VirtualRows::new());
+            self.read = Task::ready(());
+            self.load(cx);
+            cx.notify();
+            return;
+        }
+        if place.is_none() {
+            return;
+        }
+        let board = self.board(cx);
+        let kept = |tag| board.as_ref().is_some_and(|b| b.tag(tag).is_some());
+        if self.pages.retain_tags(kept) {
+            self.load(cx);
+        } else if back {
+            // Changes were missed.
+            self.pages.refresh();
+            self.load(cx);
+        }
+        cx.notify();
+    }
+
+    /// The forum's channel.
+    pub(crate) fn channel(&self, cx: &App) -> Option<Arc<ChannelRow>> {
+        let (_, forum) = self.place?;
+        let tree = self.models.read(cx).shown_tree().read(cx);
+        tree.channel(forum).cloned()
+    }
+
+    pub(crate) fn board(&self, cx: &App) -> Option<Arc<ForumBoard>> {
+        self.channel(cx)?.forum.clone()
+    }
+
+    /// Reads the next page, unless one is on its way or the last one failed.
+    pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
+        let query = self.pages.start();
+        self.ask(query, cx);
+    }
+
+    /// Reads the page that failed again.
+    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+        let query = self.pages.retry();
+        self.ask(query, cx);
+    }
+
+    fn ask(&mut self, query: Option<owncord_client::types::ThreadQuery>, cx: &mut Context<Self>) {
+        let Some(((session, forum), query)) = self.place.zip(query) else {
+            return;
+        };
+        let page = self.actions.load_posts(session, forum, query, cx);
+        // The view owns the read, so a page never lands in another list.
+        self.read = cx.spawn(async move |this, cx| {
+            let page = page.await;
+            this.update(cx, |v, cx| {
+                if v.pages.land(page.as_ref()) {
+                    v.load(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn set_sort(&mut self, sort: ForumSort, cx: &mut Context<Self>) {
+        if self.pages.set_sort(sort) {
+            self.start_over(cx);
+        }
+    }
+
+    pub(crate) fn toggle_tag(&mut self, tag: TagId, cx: &mut Context<Self>) {
+        if self.pages.toggle_tag(tag) {
+            self.start_over(cx);
+        }
+    }
+
+    pub(crate) fn clear_tags(&mut self, cx: &mut Context<Self>) {
+        if self.pages.retain_tags(|_| false) {
+            self.start_over(cx);
+        }
+    }
+
+    fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.rows = Rc::new(VirtualRows::new());
+        self.load(cx);
+        cx.notify();
+    }
+
+    /// Opens `post` in the shell's thread column.
+    pub(crate) fn open_post(&self, post: ChannelId, cx: &mut App) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.open_thread(post) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Whether the user may write a post here; the server decides in the end.
+    pub(crate) fn may_post(&self, cx: &App) -> bool {
+        self.channel(cx).is_some_and(|c| c.can_send != Some(false))
+    }
+
+    /// The New Post window, while it is open.
+    pub fn new_post(&self) -> Option<Entity<NewPostDialog>> {
+        self.new_post.as_ref()?.upgrade()
+    }
+
+    /// Opens New Post over the shell.
+    pub(crate) fn write_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(place), Some(host)) = (self.place, self.overlay.upgrade()) else {
+            return;
+        };
+        if self.new_post().is_none() {
+            let me = cx.entity().downgrade();
+            let dialog = NewPostDialog::open(self, me, place, &host, window, cx);
+            self.new_post = Some(dialog.downgrade());
+        }
+    }
+
+    fn posts(&self, cx: &App) -> ForumPosts {
+        let Some((session, forum)) = self.place else {
+            return ForumPosts::default();
+        };
+        let threads = self.models.read(cx).threads.read(cx);
+        self.pages.posts(forum, threads.all(session))
+    }
+}
+
+impl Render for ForumView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let choices = *self.models.read(cx).forum_choices.read(cx);
+        let width = self.width.get();
+        let shape = Shape::of(choices.layout, width);
+        let posts = Rc::new(self.posts(cx));
+        let foot = self.pages.foot();
+        let keys = rows::keys(&posts, shape, foot);
+        let columns =
+            shape == Shape::Table && !(posts.open.is_empty() && posts.archived.is_empty());
+        let empty = foot == ForumFoot::End && posts.open.is_empty() && posts.archived.is_empty();
+        self.rows.sync(keys.clone());
+        let (seen, me) = (Rc::clone(&self.width), cx.entity().downgrade());
+        div()
+            .id("forum")
+            .debug_selector(|| "forum".into())
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                // Tells the width, which decides what a row holds.
+                canvas(
+                    move |bounds, _, cx| {
+                        let width = bounds.size.width;
+                        if seen.replace(width) != width {
+                            let me = me.clone();
+                            cx.defer(move |cx| drop(me.update(cx, |_, cx| cx.notify())));
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .w_full()
+                .h(px(0.)),
+            )
+            .child(self.bar(choices, width, cx))
+            .children(self.guidelines(choices, cx))
+            .when(columns, |d| d.child(rows::columns(cx)))
+            .child(if empty {
+                rows::empty(!self.pages.tags().is_empty(), self.may_post(cx), cx)
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .when(choices.layout != ForumLayout::Reader, |d| d.px(t.space.s3))
+                    .child(self.list(self.rows.list(), Rc::new(keys), posts, shape, cx))
+                    .into_any_element()
+            })
+    }
+}

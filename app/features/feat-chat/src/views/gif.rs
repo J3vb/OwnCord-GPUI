@@ -327,7 +327,7 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
                 .debug_selector(move || mark)
                 .absolute()
                 .top(px(8.))
-                .right(px(8.))
+                .left(px(8.))
                 .px(px(5.))
                 .py(px(1.))
                 .rounded(t.radius.sm)

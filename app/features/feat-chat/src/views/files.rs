@@ -1,11 +1,11 @@
 //! A message's files (UI-19): a 420 px card per file with its type icon,
 //! the name (a click saves it), the size and a download button. An audio
-//! clip's card adds a player row: play or pause, the time, a seek bar and
-//! a mute toggle. A video shows as a 16:9 poster with a round play button
-//! that opens it in the system's player (O-05, D-157) and a name and size
-//! label; there is no decoder for a real frame before phase 4. A video
-//! marked as a spoiler stays under a cover until the reader clicks it; the
-//! card of any other marked file says so (D-492).
+//! clip's card adds a player row: play or pause, the time, a seek bar, a
+//! mute toggle and a volume bar. A video shows as a 16:9 poster with a round
+//! play button that opens it in the system's player (O-05, D-157) and a name
+//! and size label; there is no decoder for a real frame before phase 4. A
+//! video marked as a spoiler stays under a cover until the reader clicks it;
+//! the card of any other marked file says so (D-492).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, SharedString,
     StatefulInteractiveElement as _, Styled as _, canvas, div, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
@@ -334,12 +334,11 @@ fn player(
             Button::icon(id("mute"), mute_icon, Text::new(mute_label))
                 .on_click(move |_, cx| Clips::toggle_mute(cx)),
         )
+        .child(volume_bar((row, ix), cx))
         .into_any_element()
 }
 
-/// The seek bar: a click jumps there while the clip is loaded. Its bounds
-/// come from a canvas painted with it, since a click gives only the window
-/// position.
+/// The seek bar: a click jumps there while the clip is loaded.
 fn seek_bar(
     session: SessionId,
     id: &str,
@@ -348,30 +347,69 @@ fn seek_bar(
     (row, ix): (usize, usize),
     cx: &App,
 ) -> AnyElement {
+    let clip: Arc<str> = Arc::from(id);
+    let seek = move |f: f32, cx: &mut App| Clips::seek(session, &clip, f, cx);
+    track("seek", fraction, (row, ix), active.then_some(seek), cx)
+        .flex_1()
+        .min_w(px(40.))
+        .into_any_element()
+}
+
+/// How loud clips play: a click or a drag sets it.
+fn volume_bar(at: (usize, usize), cx: &App) -> AnyElement {
+    let set = |f: f32, cx: &mut App| {
+        // The last pixels are silence: the very edge is hard to hit.
+        Clips::set_volume(if f < 0.04 { 0. } else { f }, cx);
+    };
+    track("volume", Clips::volume(cx), at, Some(set), cx)
+        .flex_none()
+        .w(px(56.))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .into_any_element()
+}
+
+/// A thin bar filled up to `fraction`. A press on it, or a drag along it,
+/// calls `set` with the place, 0 to 1. Its bounds come from a canvas painted
+/// with it, since a press gives only the window position.
+fn track(
+    name: &'static str,
+    fraction: f32,
+    (row, ix): (usize, usize),
+    set: Option<impl Fn(f32, &mut App) + 'static>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let painted = Rc::clone(&bounds);
-    let clip: Arc<str> = Arc::from(id);
+    let set = set.map(|set| {
+        Rc::new(move |at: Point<Pixels>, cx: &mut App| {
+            let b = bounds.get();
+            if b.size.width > px(0.) {
+                set(((at.x - b.origin.x) / b.size.width).clamp(0., 1.), cx);
+            }
+        })
+    });
     div()
         .id(ElementId::NamedInteger(
-            format!("clip-seek-{ix}").into(),
+            format!("clip-{name}-{ix}").into(),
             row as u64,
         ))
-        .debug_selector(move || format!("clip-seek-{row}-{ix}"))
-        .flex_1()
-        .min_w(px(40.))
+        .debug_selector(move || format!("clip-{name}-{row}-{ix}"))
         .h(px(16.))
         .flex()
         .items_center()
-        .when(active, |d| d.cursor_pointer())
-        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-            let b = bounds.get();
-            if !active || b.size.width <= px(0.) {
-                return;
-            }
-            let f = (e.position.x - b.origin.x) / b.size.width;
-            Clips::seek(session, &clip, f, cx);
+        .when_some(set, |d, set| {
+            let drag = Rc::clone(&set);
+            d.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                    set(e.position, cx);
+                })
+                .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
+                    if e.dragging() {
+                        drag(e.position, cx);
+                    }
+                })
         })
         .child(
             div()
@@ -396,5 +434,4 @@ fn seek_bar(
                         .bg(c.accent),
                 ),
         )
-        .into_any_element()
 }

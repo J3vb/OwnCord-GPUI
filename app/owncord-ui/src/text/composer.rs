@@ -13,6 +13,10 @@ keys! {
     PostAnnouncementOnly = "Only moderators can post in announcement channels";
     /// "You don't have permission to send messages here".
     PostNotAllowed = "You don't have permission to send messages here";
+    /// A 1:1 DM with someone the viewer blocked.
+    PostBlockedByMe = "You've blocked this user. Unblock to write.";
+    /// A 1:1 DM the server refuses, without saying why.
+    PostDmRefused = "You can't message this user right now.";
     /// Not sent: slow mode.
     SendFailSlowMode = "Slow mode: wait before sending again";
     /// Not sent: too many at once.
@@ -43,12 +47,22 @@ keys! {
     ComposerTooLong = "{count} characters too long.";
     /// The same, by one character.
     ComposerTooLongOne = "1 character too long.";
+    /// Beside it: moves the text into a file called {name}.
+    ComposerTooLongAsFile = "Send as {name}";
     /// The message box ring's tooltip near the length limit.
     ComposerRoom = "{count} characters left";
     /// The message box ring's tooltip while slow mode counts down.
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
     /// The Send button.
     ComposerSend = "Send";
+    /// Under the message box, after the Enter key.
+    ComposerKeysSend = "send";
+    /// Under the message box, after the Shift+Enter keys.
+    ComposerKeysNewLine = "new line";
+    /// The key that sends.
+    ComposerKeyEnter = "Enter";
+    /// The keys that start a new line.
+    ComposerKeyShiftEnter = "Shift+Enter";
     /// The GIF button, and the tag on a GIF.
     ComposerGif = "GIF";
     /// The sticker button.
@@ -136,6 +150,20 @@ keys! {
     AcRoleMembers = "{n} members";
     /// The autocomplete footer.
     AcHint = "Tab or Enter to pick \u{b7} Up / Down to move \u{b7} Esc to close";
+    /// Autocomplete heading over the built-in commands.
+    AcCommands = "Commands";
+    /// What /shrug does.
+    SlashShrug = "Appends \u{af}\\_(\u{30c4})_/\u{af} to your message";
+    /// What /tableflip does.
+    SlashTableflip = "Appends (╯°□°)╯︵ ┻━┻ to your message";
+    /// What /unflip does.
+    SlashUnflip = "Appends ┬─┬ノ( º _ ºノ) to your message";
+    /// What /spoiler does.
+    SlashSpoiler = "Marks your message as a spoiler";
+    /// What /me does.
+    SlashMe = "Shows your message in italics";
+    /// A command that needs text was sent without any.
+    SlashNeedsText = "/{name} needs some text";
     /// The edit hint: "enter to" before the save link.
     EditEnterTo = "enter to";
     /// The emoji picker's skin tone button.

@@ -103,12 +103,16 @@ gpui_kit::assets::icon_assets!(
         ServerCog,
         Plus,
         Link,
+        UserPlus,
         CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
         ZoomOut,
         LayoutGrid,
+        List,
+        Columns2,
+        GalleryVertical,
         Tag,
         Maximize,
         Minimize,
@@ -709,6 +713,11 @@ impl ComposerEditor {
         });
     }
 
+    /// The bytes of the text that are selected, which typing replaces.
+    pub fn selected(&self, cx: &App) -> std::ops::Range<usize> {
+        self.state.read(cx).selected_range()
+    }
+
     /// Asks to send, as Enter does (the Send button).
     pub fn submit(&self, cx: &mut App) {
         self.state.update(cx, |_, cx| {
@@ -808,6 +817,18 @@ impl ComposerEditor {
             .id(id)
             .w_full()
             .child(self.field().appearance(false))
+    }
+
+    /// As [`Self::render_area`]; `on_paste` as for [`Self::render_with`].
+    pub fn render_area_with(
+        &self,
+        id: ElementId,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        gpui::div()
+            .id(id)
+            .w_full()
+            .child(self.field().on_paste(on_paste))
     }
 }
 
@@ -1082,6 +1103,13 @@ impl Button {
     #[must_use]
     pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
         self.inner = self.inner.track_focus(handle);
+        self
+    }
+
+    /// Writes the label in `color` (a quiet button that ends something).
+    #[must_use]
+    pub fn label_color(mut self, color: gpui::Hsla) -> Self {
+        self.inner = self.inner.text_color(color);
         self
     }
 

@@ -121,9 +121,13 @@ impl ModeratorLines {
         let away = self.away(cx).is_some();
         let faint = t.colors.text_faint;
         let list = id == "moderator-move";
-        div()
-            .id(id)
-            .debug_selector(move || id.into())
+        let line = div().id(id);
+        let line = if away {
+            line
+        } else {
+            owncord_ui::pressable(line, cx)
+        };
+        line.debug_selector(move || id.into())
             .px(t.space.s2)
             .py(px(6.))
             .flex()
@@ -167,8 +171,7 @@ impl ModeratorLines {
                 let id = *id;
                 let afk = tree.channel(id).is_some_and(|c| c.voice.afk);
                 let name: SharedString = name.to_string().into();
-                div()
-                    .id(("moderator-to", id.get().unsigned_abs()))
+                owncord_ui::pressable(div().id(("moderator-to", id.get().unsigned_abs())), cx)
                     .debug_selector(move || format!("moderator-to-{}", id.get()))
                     .px(t.space.s2)
                     .py(px(6.))

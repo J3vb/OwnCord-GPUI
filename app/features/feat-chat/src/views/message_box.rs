@@ -8,16 +8,18 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::gifs::Gif;
 use owncord_client::types::{
     Byline, ChannelId, MessageRow, MessageSticker, ReplyTo, SessionId, StickerRow, WindowKey,
 };
+use owncord_client::uploads::LONG_TEXT_FILE;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
+use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
 use super::autocomplete::{Autocomplete, autocomplete_list};
@@ -44,6 +46,8 @@ pub struct MessageBox {
     gif: Option<Gif>,
     /// The ring at the box's end (UI-52), and why a text did not go.
     ring: Entity<ComposerRing>,
+    /// The box's files, once it is drawn with them.
+    tray: Option<(WeakEntity<UploadTray>, Subscription)>,
     /// The most height the list's rows take.
     list_rows: Pixels,
     _composer: Subscription,
@@ -100,6 +104,7 @@ impl MessageBox {
             at: None,
             autocomplete: Autocomplete::default(),
             replying: None,
+            tray: None,
             gif: None,
             list_rows,
             _composer: typed,
@@ -116,23 +121,29 @@ impl MessageBox {
     }
 
     /// The composer's text as it goes out: typed shortcodes as their emoji,
-    /// picked mentions as id tokens, and the GIF's address on a line of its
-    /// own.
-    fn outgoing(&self, session: SessionId, cx: &App) -> String {
+    /// picked mentions as id tokens, rewritten by the built-in command it
+    /// starts with (UI-103), and the GIF's address on a line of its own; the
+    /// command that lacks its text otherwise.
+    fn outgoing(&self, session: SessionId, cx: &App) -> Result<String, SlashCommand> {
         let typed = self.composer.value(cx);
         let typed = self.models.read(cx).with_emoji(session, &typed, cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
-        match &self.gif {
+        let text = match slash::apply(&text) {
+            None => text,
+            Some(Slashed::Text(text)) => text,
+            Some(Slashed::NeedsText(command)) => return Err(command),
+        };
+        Ok(match &self.gif {
             None => text,
             Some(gif) if text.trim().is_empty() => gif.url.to_string(),
             Some(gif) => format!("{}\n{}", text.trim_end(), gif.url),
-        }
+        })
     }
 
     /// Tells the ring what the box holds.
     fn measure(&mut self, cx: &mut Context<Self>) {
         let text = match self.at {
-            Some((session, _)) => self.outgoing(session, cx),
+            Some((session, _)) => self.outgoing(session, cx).unwrap_or_default(),
             None => String::new(),
         };
         if self.ring.update(cx, |r, cx| r.typed(&text, cx)) {
@@ -364,7 +375,14 @@ impl MessageBox {
         let Some((session, channel)) = self.at else {
             return false;
         };
-        let text = self.outgoing(session, cx);
+        let text = match self.outgoing(session, cx) {
+            Ok(text) => text,
+            Err(command) => {
+                self.ring.update(cx, |r, cx| r.needs_text(command, cx));
+                cx.notify();
+                return false;
+            }
+        };
         let nothing = text.trim().is_empty();
         if nothing && !tray.read(cx).has_files(cx) {
             return false;
@@ -409,6 +427,71 @@ impl MessageBox {
         self.keep_draft(cx);
         cx.notify();
         true
+    }
+
+    /// `tray` holds this box's files. What it takes may change while the line
+    /// of a long text stands.
+    pub(super) fn hold_tray(&mut self, tray: &Entity<UploadTray>, cx: &mut Context<Self>) {
+        let follow = cx.observe(tray, |b, _, cx| {
+            if b.ring.read(cx).is_too_long() {
+                cx.notify();
+            }
+        });
+        self.tray = Some((tray.downgrade(), follow));
+    }
+
+    /// "Send as message.txt" on the line of a text that is too long; `None`
+    /// where the file would not be taken.
+    fn as_file_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.ring.read(cx).is_too_long() {
+            return None;
+        }
+        let tray = self.tray.as_ref()?.0.upgrade()?;
+        let bytes = self.composer.value(cx).trim().len();
+        if !tray.read(cx).takes_long_text(bytes, cx) {
+            return None;
+        }
+        let me = cx.entity().downgrade();
+        let name = tray.read(cx).name("composer-as-file");
+        let id = SharedString::from(name.clone());
+        Some(
+            div()
+                .debug_selector(move || name)
+                .flex_none()
+                .child(
+                    Button::new(
+                        id,
+                        ButtonKind::Secondary,
+                        Text::new(Key::ComposerTooLongAsFile).arg("name", LONG_TEXT_FILE),
+                    )
+                    .small()
+                    .on_click(move |window, cx| {
+                        me.update(cx, |b, cx| b.text_to_file(window, cx)).ok();
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Moves the text of the box into a file that waits with the others: it
+    /// goes with the next Enter, and more can be typed beside it.
+    fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tray) = self.tray.as_ref().and_then(|t| t.0.upgrade()) else {
+            return;
+        };
+        self.composer.end_composition(window, cx);
+        // As typed: a file knows no mentions.
+        let text = self.composer.value(cx).trim().to_owned();
+        if !tray.update(cx, |t, cx| t.attach_text(text, cx)) {
+            return;
+        }
+        self.composer.set_value("", window, cx);
+        self.ring.update(cx, ComposerRing::cleared);
+        self.autocomplete.picks.clear();
+        self.autocomplete_reset();
+        self.composer.focus(window, cx);
+        self.keep_draft(cx);
+        cx.notify();
     }
 
     /// The client did not take a message: the ring says why.
@@ -625,12 +708,16 @@ impl MessageBox {
 
 impl Render for MessageBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let as_file = self.as_file_button(cx);
+        let reply = reply_bar(self, cx);
+        let gif = gif_chip(self, window, cx);
+        let ring = self.ring.read(cx);
         div()
             .flex_none()
             .relative()
-            .children(reply_bar(self, cx))
-            .children(gif_chip(self, window, cx))
-            .children(self.ring.read(cx).bar(&self.ring, cx))
+            .children(reply)
+            .children(gif)
+            .children(ring.bar(&self.ring, as_file, cx))
             .children(autocomplete_list(
                 self,
                 self.list_rows,
@@ -739,9 +826,8 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
     };
     let toggle = r.mentionable.then(|| {
         let me = me.clone();
-        div()
+        owncord_ui::pressable(div().id("reply-ping"), cx)
             .debug_selector(|| "reply-ping".into())
-            .id("reply-ping")
             .px(t.space.s2)
             .rounded(t.radius.sm)
             .cursor_pointer()

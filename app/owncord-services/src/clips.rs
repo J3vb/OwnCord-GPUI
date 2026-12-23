@@ -65,6 +65,8 @@ pub struct ClipPlayer {
     failed: HashSet<ClipKey>,
     generation: u64,
     muted: bool,
+    /// How loud they play while they are not muted, above 0 to 1.
+    volume: f32,
     ticker: Option<Task<()>>,
 }
 
@@ -183,6 +185,24 @@ impl ClipPlayer {
         }));
     }
 
+    /// Plays `head` as loud as the user set clips.
+    fn sound(&self, head: &Playhead) {
+        head.set_muted(self.muted);
+        head.set_volume(self.volume);
+    }
+
+    /// The user changed how loud clips play.
+    fn sound_changed(&self, cx: &mut Context<Self>) {
+        if let Some(Current {
+            now: Now::Active { head, .. },
+            ..
+        }) = &self.current
+        {
+            self.sound(head);
+        }
+        cx.notify();
+    }
+
     fn end_session(&mut self, session: SessionId) {
         if self.current.as_ref().is_some_and(|c| c.key.0 == session) {
             self.stop();
@@ -204,7 +224,10 @@ impl Global for Clips {}
 /// Starts the clip player; without it (or a tokio runtime) the play buttons
 /// do nothing.
 pub fn init_clips(fetch: Arc<dyn ClipFetch>, out: Arc<dyn AudioOut>, cx: &mut App) {
-    let player = cx.new(|_| ClipPlayer::default());
+    let player = cx.new(|_| ClipPlayer {
+        volume: 1.,
+        ..ClipPlayer::default()
+    });
     cx.set_global(Clips { fetch, out, player });
 }
 
@@ -311,7 +334,7 @@ impl Clips {
                 match loaded {
                     Some(sound) => {
                         let head = Arc::new(sound.playhead());
-                        head.set_muted(p.muted);
+                        p.sound(&head);
                         p.current = Some(Current {
                             key,
                             generation,
@@ -351,14 +374,31 @@ impl Clips {
         };
         player.update(cx, |p, cx| {
             p.muted = !p.muted;
-            if let Some(Current {
-                now: Now::Active { head, .. },
-                ..
-            }) = &p.current
-            {
-                head.set_muted(p.muted);
+            p.sound_changed(cx);
+        });
+    }
+
+    /// How loud clips play, 0 to 1; 0 while they are muted.
+    pub fn volume(cx: &App) -> f32 {
+        cx.try_global::<Self>().map_or(1., |c| {
+            let p = c.player.read(cx);
+            if p.muted { 0. } else { p.volume }
+        })
+    }
+
+    /// Plays clips at `volume`, 0 to 1, the playing one and the next ones,
+    /// until the app quits. Zero mutes, and the sound comes back as loud as
+    /// it was; anything else ends a mute.
+    pub fn set_volume(volume: f32, cx: &mut App) {
+        let Some(player) = Self::player(cx) else {
+            return;
+        };
+        player.update(cx, |p, cx| {
+            p.muted = volume <= 0.;
+            if !p.muted {
+                p.volume = volume.min(1.);
             }
-            cx.notify();
+            p.sound_changed(cx);
         });
     }
 }

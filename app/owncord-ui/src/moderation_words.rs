@@ -1,9 +1,25 @@
 //! The words for what the server sends about moderation, shared by every
 //! screen that shows it.
 
-use owncord_client::moderation::ReportReason;
+use gpui::SharedString;
+use owncord_client::moderation::{ActionKind, ModerationError, ReportReason, ReportTarget};
 
-use crate::text::Key;
+use crate::text::{Key, Text};
+
+/// What a report is about and why: "Message · Harassment".
+#[must_use]
+pub fn report_title(target: ReportTarget, reason: ReportReason) -> SharedString {
+    let target = match target {
+        ReportTarget::Message => Key::ModTargetMessage,
+        ReportTarget::User => Key::ModTargetUser,
+        ReportTarget::Attachment => Key::ModTargetFile,
+        ReportTarget::Unknown => Key::ModTargetUnknown,
+    };
+    Text::new(Key::ModReportTitle)
+        .arg("target", Text::new(target).resolve())
+        .arg("reason", Text::new(reason_key(reason)).resolve())
+        .resolve()
+}
 
 /// Why something was reported.
 #[must_use]
@@ -14,6 +30,33 @@ pub fn reason_key(reason: ReportReason) -> Key {
         ReportReason::NsfwUnlabelled => Key::ModReasonAdult,
         ReportReason::Illegal => Key::ModReasonIllegal,
         ReportReason::Other | ReportReason::Unknown => Key::ModReasonOther,
+    }
+}
+
+/// A moderator action.
+#[must_use]
+pub fn kind_key(kind: ActionKind) -> Key {
+    match kind {
+        ActionKind::Warning => Key::ModKindWarning,
+        ActionKind::Timeout => Key::ModKindTimeout,
+        ActionKind::Removal => Key::ModKindRemoval,
+        ActionKind::Kick => Key::ModKindKick,
+        ActionKind::Ban => Key::ModKindBan,
+        ActionKind::Unknown => Key::ModKindOther,
+    }
+}
+
+/// Why an appeal was not sent.
+#[must_use]
+pub fn appeal_refused(e: ModerationError) -> Key {
+    use ModerationError as E;
+    match e {
+        E::Changed => Key::StandAppealTwice,
+        E::RateLimited => Key::StandAppealLimit,
+        E::Gone | E::Forbidden => Key::StandAppealGone,
+        E::Invalid => Key::StandAppealTooLong,
+        E::Unconfirmed => Key::StandAppealUnconfirmed,
+        _ => Key::StandAppealFailed,
     }
 }
 

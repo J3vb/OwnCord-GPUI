@@ -254,3 +254,18 @@ fn the_x_closes_a_chat_and_asks_for_a_group(cx: &mut TestAppContext) {
     );
     assert_eq!(r.asked().len(), 2);
 }
+
+/// From the search field Tab goes to the first conversation; Down and Enter
+/// open the next one.
+#[gpui::test]
+fn a_chat_opens_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut r = open_panel(cx);
+    r.click("direct-search");
+    for key in ["tab", "down", "enter"] {
+        r.vcx.simulate_keystrokes(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        r.vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        r.vcx.run_until_parked();
+    }
+    assert_eq!(r.open_dm(), Some(ch(GROUP)));
+}

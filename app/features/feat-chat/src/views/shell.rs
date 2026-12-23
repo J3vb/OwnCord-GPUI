@@ -24,7 +24,7 @@ const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    Text, TextField, Theme, Toast, ToastKind,
+    RowFocus, Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::{Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow};
 
@@ -227,6 +227,12 @@ pub struct ServerShell {
     /// shell, never a typing change.
     unread_rev: u64,
     pub(crate) focus: FocusHandle,
+    /// The keyboard on the rows of the channel list.
+    pub(crate) channel_rows: RowFocus,
+    /// The same on the tabs of the servers.
+    pub(crate) server_tabs: RowFocus,
+    /// The same in the open pop-out.
+    pub(crate) popout_rows: RowFocus,
     /// The page of a session that ended, and the certificate question of a
     /// waiting one (UI-46, UI-03).
     pub(crate) halted: super::ended::Halted,
@@ -519,7 +525,10 @@ impl ServerShell {
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
-        subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
+        subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
+            this.update_placeholder(window, cx);
+            cx.notify();
+        }));
         subs.push(
             cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
         );
@@ -550,6 +559,7 @@ impl ServerShell {
             cx,
         );
         let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
+        let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         let mut shell = Self {
             sidebar_pane,
             member_pane,
@@ -568,7 +578,7 @@ impl ServerShell {
             pins_ticket: 0,
             threads: None,
             media: None,
-            popout_focus: cx.focus_handle(),
+            popout_focus: popout_focus.clone(),
             popout_buttons: Rc::default(),
             reaction_picker: None,
             picker_shut_at: None,
@@ -625,7 +635,10 @@ impl ServerShell {
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
-            focus: cx.focus_handle(),
+            channel_rows: RowFocus::within(focus.clone()),
+            server_tabs: RowFocus::across(),
+            popout_rows: RowFocus::within(popout_focus),
+            focus,
             halted: super::ended::Halted::new(cx),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -875,7 +888,14 @@ impl ServerShell {
         // A picture that finished loading, a download's progress or a
         // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
-        let mut media = Vec::new();
+        // The server refused a DM, or took one again.
+        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
+            let target = this.open.as_ref().map(|o| (o.session, o.channel));
+            if this.posting.moved(&this.models, target, cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        })];
         if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {

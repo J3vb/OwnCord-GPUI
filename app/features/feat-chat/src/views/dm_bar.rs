@@ -232,8 +232,7 @@ impl DirectDock {
         let c = t.colors;
         let any_unread = hidden.iter().any(|l| l.count > 0);
         let bounds = Rc::clone(&self.more_bounds);
-        div()
-            .id("dm-tabs-more")
+        owncord_ui::pressable(div().id("dm-tabs-more"), cx)
             .debug_selector(|| "dm-tabs-more".into())
             .relative()
             .flex_none()
@@ -302,60 +301,62 @@ impl DirectDock {
             let id = line.id;
             let group = SharedString::from(format!("dm-more-row-{i}"));
             let pictures = DmPictures::of(line, ["dm-more", "dm-more-2"]);
-            play_on_hover(div().id(("dm-more-row", i)), pictures.all())
-                .group(group.clone())
-                .debug_selector(move || format!("dm-more-row-{i}"))
-                .flex_none()
-                .h(px(48.))
-                .px(t.space.s2)
-                .flex()
-                .items_center()
-                .gap(t.space.s2)
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)))
-                .child(dm_face(line, pictures, px(28.), c.bg_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(t.text.sm)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(title_color(line, cx))
-                                .child(line.title.clone()),
-                        )
-                        .child(sub_line(line, cx)),
-                )
-                .when(line.count > 0, |d| {
-                    d.child(count_pill(line.count, line.pill(), cx))
-                })
-                .child(
-                    div()
-                        .id(("dm-more-close", i))
-                        .debug_selector(move || format!("dm-more-close-{i}"))
-                        .flex_none()
-                        .size(px(20.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(c.text_muted)
-                        .hover(move |s| s.bg(c.bg_active).text_color(c.text_normal))
-                        .tooltip(owncord_ui::kit::tooltip(
-                            Text::new(Key::DmCloseTab).resolve(),
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(id, cx);
-                        }))
-                        .child(icon(IconName::X).size(px(12.))),
-                )
+            play_on_hover(
+                owncord_ui::pressable(div().id(("dm-more-row", i)), cx),
+                pictures.all(),
+            )
+            .group(group.clone())
+            .debug_selector(move || format!("dm-more-row-{i}"))
+            .flex_none()
+            .h(px(48.))
+            .px(t.space.s2)
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .rounded(t.radius.sm)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)))
+            .child(dm_face(line, pictures, px(28.), c.bg_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.sm)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(title_color(line, cx))
+                            .child(line.title.clone()),
+                    )
+                    .child(sub_line(line, cx)),
+            )
+            .when(line.count > 0, |d| {
+                d.child(count_pill(line.count, line.pill(), cx))
+            })
+            .child(
+                owncord_ui::pressable(div().id(("dm-more-close", i)), cx)
+                    .debug_selector(move || format!("dm-more-close-{i}"))
+                    .flex_none()
+                    .size(px(20.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(c.text_muted)
+                    .hover(move |s| s.bg(c.bg_active).text_color(c.text_normal))
+                    .tooltip(owncord_ui::kit::tooltip(
+                        Text::new(Key::DmCloseTab).resolve(),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(id, cx);
+                    }))
+                    .child(icon(IconName::X).size(px(12.))),
+            )
         });
         div()
             .id("dm-more-menu")
@@ -386,8 +387,7 @@ impl DirectDock {
             )
             .child(div().h(px(1.)).my(t.space.s1).bg(c.border))
             .child(
-                div()
-                    .id("dm-more-close-all")
+                owncord_ui::pressable(div().id("dm-more-close-all"), cx)
                     .debug_selector(|| "dm-more-close-all".into())
                     .h(px(32.))
                     .px(t.space.s2)
@@ -425,8 +425,7 @@ impl DirectDock {
         } else {
             Pill::Unread
         };
-        div()
-            .id("direct-button")
+        owncord_ui::pressable(div().id("direct-button"), cx)
             .debug_selector(|| "direct-button".into())
             .relative()
             .flex_none()

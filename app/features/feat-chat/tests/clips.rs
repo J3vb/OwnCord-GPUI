@@ -338,6 +338,33 @@ fn a_still_clip_closes_its_output_and_play_reopens_it(cx: &mut TestAppContext) {
     stop(cx);
 }
 
+/// The volume holds for the clip that plays and for the next one. At zero
+/// clips are muted, and the sound comes back as loud as it was.
+#[gpui::test]
+fn the_volume_holds_for_every_clip(cx: &mut TestAppContext) {
+    let (_files, _out) = start(cx);
+    let set = |cx: &mut TestAppContext, v| cx.update(|cx| Clips::set_volume(v, cx));
+    let plays_at = |cx: &mut TestAppContext, id: &str| {
+        let ClipView::Active { head, .. } = settled(cx, id) else {
+            panic!("{id} plays");
+        };
+        assert_eq!(head.volume(), cx.update(|cx| Clips::volume(cx)));
+        head.volume()
+    };
+    toggle(cx, "a");
+    assert_eq!(plays_at(cx, "a"), 1.);
+    set(cx, 0.25);
+    assert_eq!(plays_at(cx, "a"), 0.25);
+    toggle(cx, "b");
+    assert_eq!(plays_at(cx, "b"), 0.25);
+    set(cx, 0.);
+    assert!(cx.update(|cx| Clips::muted(cx)));
+    assert_eq!(plays_at(cx, "b"), 0.);
+    cx.update(Clips::toggle_mute);
+    assert_eq!(plays_at(cx, "b"), 0.25);
+    stop(cx);
+}
+
 /// A session that ends stops its clip and cancels its load.
 #[gpui::test]
 fn the_end_of_a_session_stops_its_clip(cx: &mut TestAppContext) {

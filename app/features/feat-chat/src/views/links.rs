@@ -25,7 +25,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::embeds::{
     CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
-    site_video_title, youtube_id,
+    site_video_title, text_over, youtube_id,
 };
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
@@ -52,33 +52,47 @@ pub(crate) struct Planned {
     server_builds: bool,
     kinds: EmbedKinds,
     embeds: Rc<[Embed]>,
+    /// The text over the embeds, when a picture stands in for its end.
+    text: Option<Arc<RichText>>,
 }
 
 /// Plans by the address of the parsed text they hold, so that the address
 /// cannot be another text's while it is kept.
 pub(crate) type Plans = Memo<usize, Planned>;
 
-fn planned(
-    plans: &Plans,
-    message: &MessageRow,
-    server_builds: bool,
-    kinds: EmbedKinds,
-) -> Rc<[Embed]> {
+fn planned(plans: &Plans, message: &MessageRow, server_builds: bool, kinds: EmbedKinds) -> Planned {
     let (rich, cards) = (&message.rich, &message.link_cards.cards);
     let good = |p: &Planned| {
         Arc::ptr_eq(&p.cards, cards) && (p.server_builds, p.kinds) == (server_builds, kinds)
     };
-    let make = || Planned {
-        rich: Arc::clone(rich),
-        cards: Arc::clone(cards),
-        server_builds,
-        kinds,
-        embeds: plan(rich, cards, server_builds, kinds).into(),
+    let make = || {
+        let embeds = plan(rich, cards, server_builds, kinds);
+        Planned {
+            rich: Arc::clone(rich),
+            cards: Arc::clone(cards),
+            server_builds,
+            kinds,
+            text: text_over(rich, &embeds).map(Arc::new),
+            embeds: embeds.into(),
+        }
     };
     let key = Arc::as_ptr(rich).addr();
     let kept = plans.get(&key, good, make);
     debug_assert!(Arc::ptr_eq(&kept.rich, rich));
-    kept.embeds
+    kept
+}
+
+/// The text a row draws: without the link its last picture stands in for.
+pub(crate) fn text(
+    message: &MessageRow,
+    server_builds: bool,
+    plans: &Plans,
+    cx: &App,
+) -> Arc<RichText> {
+    let kinds = owncord_services::shown_embeds(cx);
+    planned(plans, message, server_builds, kinds)
+        .text
+        .unwrap_or_else(|| Arc::clone(&message.rich))
 }
 
 /// The embeds under a row, or `None` when it has none. `server_builds` is
@@ -100,7 +114,7 @@ pub(crate) fn embeds(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let kinds = owncord_services::shown_embeds(cx);
-    let list = planned(plans, message, server_builds, kinds);
+    let list = planned(plans, message, server_builds, kinds).embeds;
     if list.is_empty() {
         return None;
     }

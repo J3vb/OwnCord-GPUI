@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui::{App, SharedString};
-use owncord_client::types::{ChannelId, SessionId, UserStatus};
+use owncord_client::types::{ChannelId, DmRow, SessionId, UserStatus, WindowKey};
 use owncord_ui::{Key, Text, one_line};
 use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
 
@@ -228,6 +228,23 @@ pub(super) fn peer_status(
         .unwrap_or(UserStatus::Offline)
 }
 
+/// Whether a DM's newest message is a blocked person's. The list names no
+/// author, so when the loaded messages do not either, it is one when
+/// everybody else in the DM is blocked.
+fn blocked_preview(m: &ViewModels, session: SessionId, row: &DmRow, cx: &App) -> bool {
+    let blocks = m.blocks.read(cx);
+    if blocks.users(session).is_empty() || row.preview.text().is_empty() {
+        return false;
+    }
+    let loaded = m.open_window(WindowKey(row.id)).map(|w| w.read(cx));
+    let author = (loaded.filter(|w| w.session() == Some(session)))
+        .and_then(|w| Some(w.row_by_id(row.last_message?)?.row.author));
+    match author {
+        Some(author) => blocks.is_blocked(session, author),
+        None => !row.peers.is_empty() && row.peers.iter().all(|p| blocks.is_blocked(session, p.id)),
+    }
+}
+
 /// `entry` as a line.
 pub(super) fn chat_line(
     m: &ViewModels,
@@ -246,6 +263,8 @@ pub(super) fn chat_line(
     let (unread, mentions) = m.activity.read(cx).unread(session, entry.id());
     let preview = if entry.row.last_at.is_empty() && entry.row.preview.text().is_empty() {
         Text::new(Key::DmNoMessages).resolve()
+    } else if blocked_preview(m, session, &entry.row, cx) {
+        Text::new(Key::BlockedMessage).resolve()
     } else {
         let resolve = ChatResolve {
             index: names,

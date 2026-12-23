@@ -22,10 +22,10 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
     WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::types::{ReplyTo, UploadPolicy};
+use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
-    MAX_ATTACHMENTS, SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState,
-    are_files, is_spoiler_name, plain_name,
+    LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
+    UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
@@ -260,6 +260,8 @@ impl UploadTray {
             }));
         }
         let me = cx.entity().downgrade();
+        let this = cx.entity();
+        message_box.update(cx, |b, cx| b.hold_tray(&this, cx));
         Self {
             models,
             composer,
@@ -501,7 +503,10 @@ impl UploadTray {
             return false;
         };
         match pasted(item) {
-            None => return false,
+            None => {
+                let text = item.text().filter(|t| !t.trim().is_empty());
+                return text.is_some_and(|t| self.paste_long_text(t, cx));
+            }
             Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
             Some(Pasted::Addresses(paths, text)) => {
                 self.paste_addresses(at, paths, text, window, cx);
@@ -509,6 +514,46 @@ impl UploadTray {
             Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
         }
         true
+    }
+
+    /// Whether a text of `bytes` may go up as a file here and now.
+    pub(super) fn takes_long_text(&self, bytes: usize, cx: &App) -> bool {
+        let Some((at, desk)) = self.at.zip(UploadDesk::get(cx)) else {
+            return false;
+        };
+        let gate = gate(&self.models, at, cx);
+        gate.refused.is_none()
+            && takes_long_text(bytes, &gate.policy)
+            && desk.actions.draft(at).len() < MAX_ATTACHMENTS
+    }
+
+    /// Attaches `text` as a file; `false`, and nothing changes, where it
+    /// would not be taken.
+    pub(super) fn attach_text(&mut self, text: String, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.at.filter(|_| self.takes_long_text(text.len(), cx)) else {
+            return false;
+        };
+        let file = UploadFile {
+            name: LONG_TEXT_FILE.to_owned(),
+            data: UploadData::Bytes(Arc::from(text.into_bytes())),
+        };
+        take(&self.models, at, vec![file], cx);
+        true
+    }
+
+    /// A paste that makes the message too long becomes a file instead of a
+    /// text that can never go. Where no file is taken it stays text.
+    fn paste_long_text(&mut self, text: String, cx: &mut Context<Self>) -> bool {
+        let typed = self.composer.value(cx);
+        let selected = self.composer.selected(cx);
+        let left = [typed.get(..selected.start), typed.get(selected.end..)];
+        let after: usize = left
+            .into_iter()
+            .flatten()
+            .chain([text.as_str()])
+            .map(|t| t.chars().count())
+            .sum();
+        after > MAX_MESSAGE_CHARS && self.attach_text(text, cx)
     }
 
     /// Attaches what `text` names if all of it are files here, else pastes
@@ -595,15 +640,17 @@ impl UploadTray {
         };
         let remove = file.map(|id| {
             let desk = desk.clone();
-            div()
-                .id(SharedString::from(self.name("upload-error-remove")))
-                .debug_selector(selector("upload-error-remove"))
-                .flex_none()
-                .text_color(c.text_link)
-                .underline()
-                .cursor_pointer()
-                .on_click(move |_, _, _| desk.actions.remove(at.session, id))
-                .child(Text::new(Key::AttachRemoveFile).resolve())
+            owncord_ui::pressable(
+                div().id(SharedString::from(self.name("upload-error-remove"))),
+                cx,
+            )
+            .debug_selector(selector("upload-error-remove"))
+            .flex_none()
+            .text_color(c.text_link)
+            .underline()
+            .cursor_pointer()
+            .on_click(move |_, _, _| desk.actions.remove(at.session, id))
+            .child(Text::new(Key::AttachRemoveFile).resolve())
         });
         let dismiss = (!stands).then(|| {
             let desk = desk.clone();
@@ -751,8 +798,7 @@ impl UploadTray {
                     .filter(|why| why.can_retry() && gate.refused.is_none())
                     .map(|_| {
                         let (actions, file) = (Arc::clone(&desk.actions), file.id);
-                        div()
-                            .id(id("retry"))
+                        owncord_ui::pressable(div().id(id("retry")), cx)
                             .debug_selector(selector("retry"))
                             .absolute()
                             .size_full()
@@ -770,8 +816,7 @@ impl UploadTray {
             );
         let toggle = matches!(kind, FileKind::Image | FileKind::Video).then(|| {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            div()
-                .id(id("spoiler"))
+            owncord_ui::pressable(div().id(id("spoiler")), cx)
                 .debug_selector(selector("spoiler"))
                 .absolute()
                 .top(px(4.))
@@ -794,8 +839,7 @@ impl UploadTray {
         });
         let remove = {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            div()
-                .id(id("remove"))
+            owncord_ui::pressable(div().id(id("remove")), cx)
                 .debug_selector(selector("remove"))
                 .absolute()
                 .top(px(-8.))

@@ -71,6 +71,9 @@ impl ChatBar {
     }
 }
 
+/// The height a window needs for the keys under the message box, in pixels.
+const HINTS_FROM: f32 = 560.;
+
 /// Where the buttons were drawn, for the popup.
 pub(super) type Place = Rc<Cell<Bounds<Pixels>>>;
 
@@ -194,6 +197,49 @@ impl UploadTray {
             cx.notify();
         }
     }
+}
+
+/// The keys that send and start a new line, in the room under the main
+/// chat's message box. Low windows go without, as in the current client.
+pub(super) fn key_hints(window: &Window, cx: &App) -> Option<AnyElement> {
+    if window.viewport_size().height <= px(HINTS_FROM) {
+        return None;
+    }
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let hint = |keys: Key, does: Key| {
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space.s1)
+            .child(
+                div()
+                    .px(px(5.))
+                    .rounded(t.radius.sm)
+                    .border_1()
+                    .border_color(c.border_control)
+                    .child(Text::new(keys).resolve()),
+            )
+            .child(Text::new(does).resolve())
+    };
+    Some(
+        div()
+            .debug_selector(|| "composer-keys".into())
+            .absolute()
+            .bottom_0()
+            .right(t.space.s4)
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .whitespace_nowrap()
+            .text_size(t.text.xxs)
+            .line_height(px(13.))
+            .text_color(c.text_muted)
+            .child(hint(Key::ComposerKeyEnter, Key::ComposerKeysSend))
+            .child(hint(Key::ComposerKeyShiftEnter, Key::ComposerKeysNewLine))
+            .into_any_element(),
+    )
 }
 
 /// Notes where the buttons are.

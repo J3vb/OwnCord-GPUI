@@ -413,11 +413,13 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    feat_chat::register(
+    let content = crate::forums::content(models, client, chat.clone(), cx);
+    feat_chat::register_with_content(
         &mut registry,
         models.clone(),
         Rc::new(chat.clone()),
         Some(crate::call::parts(models, client, chat, cx)),
+        content,
         cx,
     );
     feat_settings::register(&mut registry, models.clone(), settings, cx);

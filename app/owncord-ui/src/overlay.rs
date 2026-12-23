@@ -38,6 +38,8 @@ struct Overlay {
     on_dismiss: Option<OnDismiss>,
     /// What had the focus when it was shown.
     back: Option<FocusHandle>,
+    /// A click on the scrim leaves it open.
+    keep_on_scrim: bool,
 }
 
 /// The overlay stack of one window.
@@ -85,9 +87,18 @@ impl OverlayHost {
             view,
             on_dismiss,
             back,
+            keep_on_scrim: false,
         });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// A click on the scrim leaves the top overlay open: it holds what the
+    /// user typed. Escape still closes it.
+    pub fn keep_on_scrim(&mut self) {
+        if let Some(top) = self.stack.last_mut() {
+            top.keep_on_scrim = true;
+        }
     }
 
     /// While held, Escape and a scrim click leave the overlays open: a step
@@ -192,7 +203,11 @@ impl Render for OverlayHost {
                     .bg(scrim)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                        cx.listener(|this, _, window, cx| {
+                            if !this.stack.last().is_some_and(|o| o.keep_on_scrim) {
+                                this.dismiss(window, cx);
+                            }
+                        }),
                     ),
             )
             .child(div().id("overlay-top").occlude().child(top.view.clone()))
