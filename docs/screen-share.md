@@ -69,23 +69,27 @@ packet loss, a change of size within one track, H.265.
 pub fn sources() -> Result<Vec<Source>, ScreenProblem>;   // screens and windows, without our own
 pub struct Share { /* owns the thread */ }
 
-pub struct Shape { pub max: Size, pub fps: u32, pub bitrate: u64 }
-pub enum Output { H264, Pictures }
+pub struct Shape { pub max: Size, pub fps: u32, pub bitrate: u32 }
+pub struct Request { pub source: SourceId, pub shape: Shape, pub cursor: bool, /* .. */ }
 
 pub enum Event {
-    Encoded { bytes: Vec<u8>, key: bool, size: Size, at: Timestamp },
-    Picture { nv12: Nv12, at: Timestamp },
+    Started(Started),    // the card, the encoder and the sizes; again after a restart
+    Encoded(Encoded),    // H.264 of one picture, with its times
     Ended(ScreenProblem),
 }
 
 impl Share {
-    pub fn start(source: Source, output: Output, shape: Shape, cursor: bool, sink: impl Sink) -> Self;
+    pub fn start(request: Request, sink: impl FnMut(Event)) -> Result<Self, ScreenProblem>;
     pub fn set_shape(&self, shape: Shape);
     pub fn keyframe(&self);
-    pub fn pause(&self, on: bool);
-    pub fn preview(&self, size: Option<Size>, sink: impl PreviewSink);
+    pub fn rest(&self, rest: bool);          // nobody watches
+    pub fn silent_for(&self) -> Duration;    // for the watch on a thread that hangs
+    pub fn stop(self, most: Duration) -> bool;
 }
 ```
+
+This much is built for Windows. Pictures for the general lane and the preview
+come with step 3 and step 5.
 
 Commands overwrite each other (one slot per kind). Dropping `Share` ends the
 capture; a thread that hangs in a driver is left behind, not waited for, as
@@ -198,7 +202,9 @@ out as 3840x1080.
   keyframe that comes out later than asked, an encoder that stops answering.
 - Windows code against test pictures in CI. Its machines have no hardware
   encoder, so there Media Foundation's software encoder stands in. That one
-  answers at once, so CI does not prove the hardware path; step 2 does.
+  answers at once, so CI does not prove the hardware path; step 2 does. Both ways
+  to capture are tried there on Windows' stand-in for a graphics card, which has
+  no video part: scaling is left to step 2 as well.
 - By hand, on a real PC: section 9, step 2. Aims: about 60 new pictures a second
   with a game running, at most 10% CPU, under 50 ms from screen to finished
   video.
@@ -209,7 +215,9 @@ Each is one PR or a short stack.
 
 1. **Windows capture, scaling and encoder** in `owncord-platform::screen`, with a
    small test program that writes a `.h264` file and its timings. Starts from the
-   capture code of J3vb/OwnCord and its experiment (#3241).
+   capture code of J3vb/OwnCord and its experiment (#3241). Built: the program is
+   `crates/owncord-platform/examples/share_test.rs`, and the "Test build" workflow
+   uploads it as `share-test-Windows`.
 2. **Gate: the hand test.** Step 1 on a real PC: without a game, with a game
    uncapped and capped, borderless and full screen, on every graphics card at
    hand. The files are then played through `probes/share-encoded` with encryption,

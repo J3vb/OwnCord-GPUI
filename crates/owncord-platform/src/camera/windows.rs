@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_DEVICE_NOT_CONNECTED};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFAttributes, IMFMediaBuffer, IMFMediaEvent, IMFMediaSource, IMFMediaType,
-    IMFSample, IMFSourceReader, IMFSourceReaderCallback, IMFSourceReaderCallback_Impl,
-    IMFSourceReaderEx, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    IMFActivate, IMFAttributes, IMFMediaEvent, IMFMediaSource, IMFMediaType, IMFSample,
+    IMFSourceReader, IMFSourceReaderCallback, IMFSourceReaderCallback_Impl, IMFSourceReaderEx,
+    MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_HW_MFT_FAILED_START_STREAMING,
     MF_E_VIDEO_DEVICE_LOCKED, MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED,
@@ -19,16 +19,12 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ALL_STREAMS,
     MF_SOURCE_READER_ASYNC_CALLBACK, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFMediaType_Video,
-    MFSTARTUP_LITE, MFVideoFormat_H264, MFVideoFormat_MJPG, MFVideoFormat_NV12,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MFMediaType_Video, MFVideoFormat_H264,
+    MFVideoFormat_MJPG, MFVideoFormat_NV12,
 };
-use windows::Win32::System::Com::{
-    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-};
-use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-};
-use windows::core::{Error, GUID, HRESULT, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement, s, w};
+use windows::core::{Error, GUID, HRESULT, Interface, Ref, implement, s, w};
+
+use crate::media_foundation::{self, Address, NotStarted, Started, address, bytes, taken, text};
 
 use super::{CameraDevice, CameraError, CameraFrame, CameraRequest, Chroma, Mode, pick_mode};
 
@@ -67,60 +63,28 @@ fn reason(error: Error) -> CameraError {
     }
 }
 
-/// The functions of Media Foundation, looked up when the first camera is.
-/// The N editions of Windows come without it, and a program that names it in
-/// its import table does not start there (G-649).
+/// The functions of Media Foundation only cameras need, looked up when the
+/// first one is (G-649).
 struct Functions {
-    startup: Startup,
-    shutdown: Shutdown,
-    create_attributes: CreateAttributes,
-    create_media_type: CreateMediaType,
     enum_device_sources: EnumDeviceSources,
     create_source_reader: CreateSourceReader,
 }
 
-type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
-type Shutdown = unsafe extern "system" fn() -> HRESULT;
-type CreateAttributes = unsafe extern "system" fn(*mut Option<IMFAttributes>, u32) -> HRESULT;
-type CreateMediaType = unsafe extern "system" fn(*mut Option<IMFMediaType>) -> HRESULT;
 type EnumDeviceSources =
     unsafe extern "system" fn(*mut c_void, *mut *mut Option<IMFActivate>, *mut u32) -> HRESULT;
 type CreateSourceReader =
     unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Option<IMFSourceReader>) -> HRESULT;
-type Address = unsafe extern "system" fn() -> isize;
-
-fn address(library: PCWSTR, name: PCSTR) -> windows::core::Result<Address> {
-    // SAFETY: the name is a literal; a library of the system folder, which
-    // stays loaded.
-    let library = unsafe { LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }?;
-    // SAFETY: a live library and a literal.
-    unsafe { GetProcAddress(library, name) }.ok_or_else(Error::from_thread)
-}
 
 impl Functions {
     fn load() -> windows::core::Result<Self> {
-        let (plat, mf, read) = (w!("mfplat.dll"), w!("mf.dll"), w!("mfreadwrite.dll"));
-        let startup = address(plat, s!("MFStartup"))?;
-        let shutdown = address(plat, s!("MFShutdown"))?;
-        let create_attributes = address(plat, s!("MFCreateAttributes"))?;
-        let create_media_type = address(plat, s!("MFCreateMediaType"))?;
-        let enum_device_sources = address(mf, s!("MFEnumDeviceSources"))?;
-        let create_source_reader = address(read, s!("MFCreateSourceReaderFromMediaSource"))?;
+        let enum_device_sources = address(w!("mf.dll"), s!("MFEnumDeviceSources"))?;
+        let create_source_reader = address(
+            w!("mfreadwrite.dll"),
+            s!("MFCreateSourceReaderFromMediaSource"),
+        )?;
         Ok(Self {
             // SAFETY: the documented signature of the function; an owned
             // interface that comes back is an `Option` of it.
-            startup: unsafe { std::mem::transmute::<Address, Startup>(startup) },
-            // SAFETY: as above.
-            shutdown: unsafe { std::mem::transmute::<Address, Shutdown>(shutdown) },
-            // SAFETY: as above.
-            create_attributes: unsafe {
-                std::mem::transmute::<Address, CreateAttributes>(create_attributes)
-            },
-            // SAFETY: as above.
-            create_media_type: unsafe {
-                std::mem::transmute::<Address, CreateMediaType>(create_media_type)
-            },
-            // SAFETY: as above.
             enum_device_sources: unsafe {
                 std::mem::transmute::<Address, EnumDeviceSources>(enum_device_sources)
             },
@@ -144,50 +108,20 @@ impl Functions {
     }
 }
 
-/// Media Foundation, started on this thread for as long as this lives.
-struct Started {
-    /// COM and Media Foundation are per thread and per process: this value
-    /// stays on its thread.
-    _thread: std::marker::PhantomData<*const ()>,
-}
-
-impl Started {
-    fn new() -> Result<Self, CameraError> {
-        let functions = Functions::get()?;
-        // SAFETY: a plain call; undone in `Drop` when it succeeded.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-            .ok()
-            .map_err(reason)?;
-        // SAFETY: a plain call, after COM started; undone in `Drop`.
-        if let Err(e) = unsafe { (functions.startup)(MF_VERSION, MFSTARTUP_LITE) }.ok() {
-            tracing::info!(target: "owncord_platform", error = %e, "no Media Foundation");
-            // SAFETY: matches the successful `CoInitializeEx` above.
-            unsafe { CoUninitialize() };
-            return Err(CameraError::Unsupported);
-        }
-        Ok(Self {
-            _thread: std::marker::PhantomData,
-        })
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        if let Ok(functions) = Functions::get() {
-            // SAFETY: matches the start in `new`.
-            let _ = unsafe { (functions.shutdown)() };
-        }
-        // SAFETY: matches the `CoInitializeEx` in `new`, on the same thread.
-        unsafe { CoUninitialize() };
-    }
+fn started() -> Result<Started, CameraError> {
+    Started::new().map_err(|e| match e {
+        NotStarted::Missing => CameraError::Unsupported,
+        NotStarted::Com(e) => reason(e),
+    })
 }
 
 fn attributes() -> Result<IMFAttributes, CameraError> {
+    let create = media_foundation::Functions::get()
+        .ok_or(CameraError::Unsupported)?
+        .create_attributes;
     let mut made = None;
     // SAFETY: `made` is valid for the call, which stores an owned interface.
-    unsafe { (Functions::get()?.create_attributes)(&raw mut made, 2) }
-        .ok()
-        .map_err(reason)?;
+    unsafe { (create)(&raw mut made, 2) }.ok().map_err(reason)?;
     made.ok_or(CameraError::Failed)
 }
 
@@ -208,36 +142,8 @@ fn listed() -> Result<Vec<IMFActivate>, CameraError> {
     unsafe { enumerate(want.as_raw(), &raw mut found, &raw mut count) }
         .ok()
         .map_err(reason)?;
-    if found.is_null() {
-        return Ok(Vec::new());
-    }
-    let count = usize::try_from(count).unwrap_or(0);
-    // SAFETY: the array holds `count` initialised entries and nothing else
-    // refers to it until it is freed.
-    let entries = unsafe { std::slice::from_raw_parts_mut(found, count) };
-    let devices = entries.iter_mut().filter_map(Option::take).collect();
-    // SAFETY: allocated by the call above for the caller to free; every
-    // interface was moved out.
-    unsafe { CoTaskMemFree(Some(found.cast())) };
-    Ok(devices)
-}
-
-/// A text attribute of a device.
-fn text(device: &IMFActivate, key: GUID) -> Option<String> {
-    let mut value = PWSTR::null();
-    let mut length = 0;
-    // SAFETY: the pointers are valid for the call, which stores a string the
-    // caller frees.
-    unsafe { device.GetAllocatedString(&raw const key, &raw mut value, &raw mut length) }.ok()?;
-    if value.is_null() {
-        return None;
-    }
-    // SAFETY: a valid null-terminated string on success.
-    let units = unsafe { value.as_wide() };
-    let text = String::from_utf16_lossy(units);
-    // SAFETY: allocated by the call above; `text` is a copy.
-    unsafe { CoTaskMemFree(Some(value.0.cast_const().cast())) };
-    (!text.is_empty()).then_some(text)
+    // SAFETY: made by the successful call above, for the caller to free.
+    Ok(unsafe { taken(found, count) })
 }
 
 fn id(device: &IMFActivate) -> Option<String> {
@@ -248,7 +154,7 @@ fn id(device: &IMFActivate) -> Option<String> {
 }
 
 pub(super) fn cameras() -> Result<Vec<CameraDevice>, CameraError> {
-    let _started = Started::new()?;
+    let _started = started()?;
     let devices = listed()?;
     Ok(devices
         .iter()
@@ -328,35 +234,6 @@ impl IMFSourceReaderCallback_Impl for Reads_Impl {
     fn OnEvent(&self, _stream: u32, _event: Ref<'_, IMFMediaEvent>) -> windows::core::Result<()> {
         Ok(())
     }
-}
-
-/// Unlocks a locked buffer.
-struct Locked<'a>(&'a IMFMediaBuffer);
-
-impl Drop for Locked<'_> {
-    fn drop(&mut self) {
-        // SAFETY: made right after a successful `Lock` of this buffer.
-        let _ = unsafe { self.0.Unlock() };
-    }
-}
-
-/// A copy of a sample's bytes.
-fn bytes(sample: &IMFSample) -> windows::core::Result<Vec<u8>> {
-    // SAFETY: a plain call on a live sample.
-    let buffer = unsafe { sample.ConvertToContiguousBuffer() }?;
-    let mut start = std::ptr::null_mut();
-    let mut length = 0;
-    // SAFETY: both pointers are valid for the call; unlocked by `Locked`.
-    unsafe { buffer.Lock(&raw mut start, None, Some(&raw mut length)) }?;
-    let _locked = Locked(&buffer);
-    if start.is_null() {
-        return Ok(Vec::new());
-    }
-    let length = usize::try_from(length).unwrap_or(0);
-    // SAFETY: the locked buffer holds `length` valid bytes until `_locked`
-    // drops, after the copy.
-    let data = unsafe { std::slice::from_raw_parts(start, length) };
-    Ok(data.to_vec())
 }
 
 /// The layout of the pictures that come.
@@ -465,7 +342,7 @@ impl Drop for Reader {
 
 impl Reader {
     pub(super) fn open(id_wanted: &str, request: &CameraRequest) -> Result<Self, CameraError> {
-        let started = Started::new()?;
+        let started = started()?;
         // `started` ends last, also when something here fails: the source
         // must be shut down while Media Foundation still runs.
         let device = listed()?
@@ -583,12 +460,7 @@ fn set_mode(reader: &IMFSourceReader, request: &CameraRequest) -> Option<(u32, u
 
 /// Asks the reader for NV12, in `size` when the camera has one.
 fn set_nv12(reader: &IMFSourceReader, size: Option<(u32, u32)>) -> Result<(), CameraError> {
-    let mut media = None;
-    // SAFETY: `media` is valid for the call, which stores an owned interface.
-    unsafe { (Functions::get()?.create_media_type)(&raw mut media) }
-        .ok()
-        .map_err(reason)?;
-    let media = media.ok_or(CameraError::Failed)?;
+    let media = media_foundation::media_type().map_err(reason)?;
     let (major, video) = (MF_MT_MAJOR_TYPE, MFMediaType_Video);
     // SAFETY: both ids live through the call.
     unsafe { media.SetGUID(&raw const major, &raw const video) }.map_err(reason)?;
@@ -710,7 +582,7 @@ mod tests {
     /// a build machine has no camera.
     #[test]
     fn pictures_come_out_whole_until_the_source_ends() {
-        let started = Started::new().unwrap();
+        let started = started().unwrap();
         let path = std::env::temp_dir().join(format!("owncord-camera-{}.avi", std::process::id()));
         std::fs::write(&path, avi((322, 242), 3)).unwrap();
         let request = CameraRequest {
