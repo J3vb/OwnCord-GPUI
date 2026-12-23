@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use owncord_transport::{
     AddrPolicy, PicturePlace, PinStore, ServerAddr, Transport, TransportOptions, UploadBody,
-    UploadError,
+    UploadError, VoiceNote,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -165,6 +165,23 @@ async fn a_file_goes_out_as_one_part_named_by_its_base_name() {
     assert!(part_head.contains(r#"name="file"; filename="a.png""#));
     assert!(!part_head.contains("home"));
     assert_eq!(&seen[part..part + bytes.len()], &bytes[..]);
+}
+
+#[tokio::test]
+async fn a_voice_message_says_its_length_and_loudness() {
+    let (t, seen) = serve(Then::Answer("201 Created", REPLY)).await;
+    let body = UploadBody::bytes(Arc::from(vec![1; 3])).with_voice(VoiceNote {
+        duration_ms: 1_500,
+        waveform: "_-A".into(),
+    });
+    t.upload("voice-message.ogg", body, &tok(), Arc::default())
+        .await
+        .unwrap();
+    drop(t);
+    let seen = seen.await.unwrap();
+    let line = String::from_utf8_lossy(&seen[..head_end(&seen).unwrap()]).to_string();
+    let want = "POST /api/v1/uploads?voice_duration_ms=1500&voice_waveform=_-A ";
+    assert!(line.starts_with(want), "{line}");
 }
 
 #[tokio::test]

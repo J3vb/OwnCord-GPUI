@@ -1540,7 +1540,9 @@ H.264 where the graphics card makes it. The screen pipeline: `docs/screen-share.
 
 ### 9.8 Other media
 
-- Inline audio attachments and voice messages: `symphonia` + `cpal`.
+- Inline audio attachments and voice messages: `symphonia` + `cpal`. Recording
+  a voice message: the capture path of 9.5 on a stream of its own, encoded with
+  `opus-pure` while it records (D-471).
 - Inline video attachments: poster frame with "open externally" until O-05 is
   decided.
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per

@@ -47,7 +47,7 @@ pub fn voice_clip(a: &Attachment) -> Option<VoiceClip> {
 
 /// The loudest value in each of `bars` equal slices of `values`; a short
 /// input is stretched, so that every bar has a value.
-pub(super) fn loudest(values: &[f32], bars: usize) -> Vec<f32> {
+pub(crate) fn loudest(values: &[f32], bars: usize) -> Vec<f32> {
     let n = values.len();
     (0..bars)
         .map(|i| {

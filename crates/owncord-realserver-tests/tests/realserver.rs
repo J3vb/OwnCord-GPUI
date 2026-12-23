@@ -33,6 +33,8 @@ mod harness;
 mod invites;
 #[path = "scenarios/polls.rs"]
 mod polls;
+#[path = "scenarios/voice_messages.rs"]
+mod voice_messages;
 
 use std::time::Duration;
 
