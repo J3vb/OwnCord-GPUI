@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{KeptSecret, SettingsActions, SignInNotice};
+use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice};
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
@@ -258,6 +258,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let notices: Rc<[gpui::AnyView]> = Rc::new([
             call_card.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
+            Shortcuts::start(&models, Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),
         ]);
         let quitting = connect.clone();
