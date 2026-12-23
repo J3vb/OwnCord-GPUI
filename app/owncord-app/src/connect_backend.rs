@@ -156,11 +156,14 @@ impl ClientConnect {
             .spawn(async move { client.clear_image_cache(paths.as_ref()) })
     }
 
-    /// Logs out of `session` (UI-17); see [`SignIns::log_out`].
-    pub fn log_out(&self, session: SessionId, cx: &mut App) {
-        if let Some((name, end)) = self.sign_ins.log_out(session) {
-            show_notes(name, end, cx);
-        }
+    /// Logs out of `session` (UI-17); see [`SignIns::log_out`]. Returns
+    /// whether the session ends now; `false` when it does already.
+    pub fn log_out(&self, session: SessionId, cx: &mut App) -> bool {
+        let Some((name, end)) = self.sign_ins.log_out(session) else {
+            return false;
+        };
+        show_notes(name, end, cx);
+        true
     }
 
     /// Ends the sign-ins that are not to outlive this run (at quit).
@@ -183,21 +186,25 @@ impl ClientConnect {
 
     /// Closes `session` and leaves everything saved as it is, its sign-in
     /// included: the server stays in the list and can be opened again.
-    pub fn close_server(&self, session: SessionId, cx: &mut App) {
-        if let Some(close) = self.sign_ins.close(session) {
-            spawn_tokio(cx, close).detach();
-        }
+    /// Returns as [`Self::log_out`].
+    pub fn close_server(&self, session: SessionId, cx: &mut App) -> bool {
+        let Some(close) = self.sign_ins.close(session) else {
+            return false;
+        };
+        spawn_tokio(cx, close).detach();
+        true
     }
 
     /// Removes the server of `session` from the saved list with all it kept
-    /// here, and ends the session.
-    pub fn remove_server(&self, session: SessionId, cx: &mut App) {
+    /// here, and ends the session. Returns as [`Self::log_out`].
+    pub fn remove_server(&self, session: SessionId, cx: &mut App) -> bool {
         let Some(key) = self.sign_ins.server_of(session) else {
-            return;
+            return false;
         };
         self.forget_server(&key, cx);
         // A server that is not in the list any more only closes.
         self.close_server(session, cx);
+        true
     }
 
     /// Pins the certificate the user accepted while `session` waited for the

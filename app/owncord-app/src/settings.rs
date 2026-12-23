@@ -83,7 +83,9 @@ impl SettingsActions for ClientSettings {
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
-        self.1.log_out(session, cx);
+        if self.1.log_out(session, cx) {
+            crate::chat::leave(&self.2, session, cx);
+        }
     }
 
     fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {

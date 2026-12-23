@@ -1077,24 +1077,7 @@ impl ViewModels {
                 self.windows.clear();
             }
             self.drafts.update(cx, |d, _| d.session_ended(session));
-            self.servers.update(cx, |s, cx| {
-                if s.session_ended(session) {
-                    cx.notify();
-                }
-            });
-            let next = self.servers.read(cx).active().and_then(|e| e.session);
-            self.navigator.update(cx, |n, cx| {
-                let was_shown = n.session() == Some(session);
-                let mut changed = n.session_ended(session);
-                // Another server is still open: on with that one, unless the
-                // user is on the way back to this one.
-                if let Some(next) = next.filter(|_| was_shown && !n.is_wanted_on_connect()) {
-                    changed |= n.open_server(next);
-                }
-                if changed {
-                    cx.notify();
-                }
-            });
+            self.close_tab(session, cx);
             (self.on_ended)(session);
         }
         out
@@ -1102,6 +1085,37 @@ impl ViewModels {
 }
 
 impl ViewModels {
+    /// The user leaves `session`: its tab goes now. Ending it takes seconds
+    /// when the server does not answer, and what is left goes with its
+    /// barrier. A session the user is to come back from keeps its page until
+    /// then.
+    pub fn leave_server(&self, session: SessionId, cx: &mut App) {
+        if !self.navigator.read(cx).comes_back_after(session) {
+            self.close_tab(session, cx);
+        }
+    }
+
+    fn close_tab(&self, session: SessionId, cx: &mut App) {
+        self.servers.update(cx, |s, cx| {
+            if s.session_ended(session) {
+                cx.notify();
+            }
+        });
+        let next = self.servers.read(cx).active().and_then(|e| e.session);
+        self.navigator.update(cx, |n, cx| {
+            let was_shown = n.session() == Some(session);
+            let mut changed = n.session_ended(session);
+            // Another server is still open: on with that one, unless the
+            // user is on the way back to this one.
+            if let Some(next) = next.filter(|_| was_shown && !n.is_wanted_on_connect()) {
+                changed |= n.open_server(next);
+            }
+            if changed {
+                cx.notify();
+            }
+        });
+    }
+
     /// Checks `session`'s DM list against its tabs: a DM whose unread or
     /// mentions rose gets its tab back, a DM that left loses it.
     fn observe_dms(&mut self, session: SessionId, cx: &mut App) {
