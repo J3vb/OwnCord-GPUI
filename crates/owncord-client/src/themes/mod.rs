@@ -297,6 +297,76 @@ impl ThemeStore {
         })?;
         Ok(name)
     }
+
+    /// Adds the themes of `from` that are not here yet, as many as fit;
+    /// returns how many. With `switch_on` the one in use there is on here
+    /// too, unless one of the user's own is on already.
+    pub fn take(&self, from: &ThemesFile, switch_on: bool) -> usize {
+        self.change(|f| {
+            let mut taken = 0;
+            for theme in &from.themes {
+                if f.themes.len() < MAX_THEMES && !f.themes.iter().any(|t| t.id == theme.id) {
+                    f.themes.push(theme.clone());
+                    taken += 1;
+                    if switch_on && f.active.is_none() && from.active.as_ref() == Some(&theme.id) {
+                        f.active.clone_from(&from.active);
+                    }
+                }
+            }
+            taken
+        })
+    }
+}
+
+/// The current client's list of themes, a JSON list, and the id of the one
+/// in use, over the built-in theme `base`. A theme that sets no colour this
+/// app draws with is left out, and pictures stay behind.
+#[must_use]
+pub(crate) fn from_current_client(
+    list: Option<&str>,
+    active: Option<&str>,
+    base: &str,
+) -> ThemesFile {
+    let entries: Vec<serde_json::Value> = list
+        .and_then(|list| serde_json::from_str(list).ok())
+        .unwrap_or_default();
+    let mut themes: Vec<SavedTheme> = Vec::new();
+    for entry in &entries {
+        let part = |name: &str| entry.get(name).and_then(serde_json::Value::as_str);
+        let (Some(id), Some(name), Some(css)) = (part("id"), part("name"), part("css")) else {
+            continue;
+        };
+        let name = clean_name(name);
+        if !owncord_persist::valid_theme_id(id)
+            || themes.iter().any(|t| t.id == id)
+            || name.is_empty()
+            || css.chars().count() > MAX_THEME_FILE_CHARS
+        {
+            continue;
+        }
+        let colors = css::read(css);
+        if colors.is_empty() {
+            continue;
+        }
+        themes.push(SavedTheme {
+            id: id.to_owned(),
+            name,
+            base: base.to_owned(),
+            colors,
+            ..SavedTheme::default()
+        });
+        if themes.len() == MAX_THEMES {
+            break;
+        }
+    }
+    let active = active
+        .filter(|id| themes.iter().any(|t| t.id == *id))
+        .map(str::to_owned);
+    ThemesFile {
+        themes,
+        active,
+        trial: None,
+    }
 }
 
 /// The text of the theme file at `path`. Blocks on the disk.
