@@ -1,9 +1,8 @@
 name: CI
 
 # PR gate (docs/architecture.md sections 12 and 13). Branch protection needs
-# only `ci-ok`. Trimmed per O-14 until the go/stop decision: no mutation
-# testing, coverage or duplication ratchets, golden screenshots, MSRV,
-# reproducibility or drift jobs; they return at phase 2 entry.
+# only `ci-ok`. No mutation testing, coverage or duplication ratchets, golden
+# screenshots, MSRV or reproducibility jobs until the first release (D-461).
 
 on:
   push:

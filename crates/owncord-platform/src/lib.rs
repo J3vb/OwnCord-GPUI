@@ -1,21 +1,21 @@
 //! `owncord-platform` (L1).
 //!
-//! Owns: Thin OS adapters: keychain stores and sealed-file key storage,
-//! owner-only file ACLs, single-instance lock and IPC, deep-link registration,
-//! tray, global shortcut and input backends, idle sources, process and
-//! media-session enumeration, autostart, taskbar badge, URL and file opening,
-//! Mark-of-the-Web, process hardening, crash records, realtime thread limits.
+//! Owns: Thin OS adapters: the keychain, owner-only file permissions, the
+//! single instance, deep-link registration, autostart entries, the tray,
+//! global keys, idle time, cameras, screen and app sound capture, the
+//! graphics card list, notifications, the taskbar, window requests, the
+//! region format, the mark on downloaded files, YouTube's player in a web
+//! view, facts about this process and where the app is installed.
 //! The only crate allowed `unsafe` and OS API crates; every `unsafe` block
 //! carries a `// SAFETY:` comment.
+//!
+//! Not here yet: sealed-file key storage, process hardening, native crash
+//! records, media-session enumeration and realtime thread limits.
 //!
 //! Never: No policy or domain logic; each adapter is a small trait
 //! implementation per OS.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
-//!
-//! Adapters so far: the OS keychain ([`keychain`], KEY-1, KEY-2, KEY-8),
-//! owner-only file permissions ([`perms`]) and the single instance
-//! ([`instance`], DL-3, DL-4).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
