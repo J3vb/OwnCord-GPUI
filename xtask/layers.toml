@@ -85,6 +85,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "zbus*" = ["owncord-platform"]
 "interprocess" = ["owncord-platform"]
 "windows*" = ["owncord-platform"]
+"webview2*" = ["owncord-platform"]
 "gstreamer*" = ["owncord-platform"]
 "libc" = ["owncord-platform"]
 "nix" = ["owncord-platform"]
