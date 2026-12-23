@@ -7355,3 +7355,25 @@ fn a_link_in_the_thread_starter_opens(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(vcx.opened_url().as_deref(), Some(url));
 }
+
+#[gpui::test]
+fn half_typed_text_in_a_thread_outlives_a_closed_window(cx: &mut TestAppContext) {
+    let size = size(px(1280.), px(720.));
+    let (shell, _, mut vcx, models) = open_with_models(cx, size);
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    click(&mut vcx, "thread-title");
+    vcx.simulate_input("half a reply");
+    vcx.run_until_parked();
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+
+    let (shell, mut vcx) = reopen(cx, &models, size);
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    let typed = vcx.read_entity(&shell, |s, cx| {
+        let panel = s.thread_panel().read(cx);
+        panel.composer().value(cx).to_string()
+    });
+    assert_eq!(typed, "half a reply");
+}

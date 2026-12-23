@@ -105,8 +105,9 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
     messages_with(channel, &texts)
 }
 
-/// One message per text in `channel`, oldest first, one a minute up to now,
-/// from the sample's five members in turns of two.
+/// One message per text in `channel`, oldest first, one a minute up to now
+/// but none before today (UTC) began, so that just after midnight no day
+/// divider falls among them (G-773), from the sample's five members in turns of two.
 pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<MessageRow>]> {
     let now = Timestamp::now().as_second();
     let chan = id(channel, ChannelId::new);
@@ -118,7 +119,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
             let text = text.as_ref();
             let n = i64::try_from(i).unwrap_or(i64::MAX);
             let author = (n / 2) % 5 + 1;
-            let at = now - 60 * (count - n);
+            let at = (now - 60 * (count - n)).max(now - now.rem_euclid(86_400));
             let ts = Timestamp::from_second(at).unwrap_or(Timestamp::UNIX_EPOCH);
             Arc::new(MessageRow {
                 key: MessageKey::Server(id(n + 1, MessageId::new)),

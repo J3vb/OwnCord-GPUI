@@ -170,6 +170,9 @@ impl ThreadPanel {
             let shell = shell.clone();
             cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
         };
+        // A new window can open with a thread already shown (back from the
+        // tray): no change would tell the panel.
+        cx.defer_in(window, Self::sync);
         Self {
             models,
             tray,
@@ -695,15 +698,13 @@ fn replies(n: u32) -> SharedString {
 
 /// The starter message above the replies, then their count.
 fn starter_view(
-    models: &Entity<ViewModels>,
-    names: &Names,
+    panel: &ThreadPanel,
     thread: Option<&ThreadRow>,
-    read: &Starter,
     open: &StarterOpen,
-    shell: &WeakEntity<ServerShell>,
     scale: f32,
     cx: &App,
 ) -> AnyElement {
+    let (models, names, read) = (&panel.models, &panel.names, &panel.starter);
     let t = *Theme::of(cx);
     let c = t.colors;
     let Some(thread) = thread else {
@@ -771,7 +772,7 @@ fn starter_view(
             .revealed(Rc::clone(&open.borrow()));
             let (open, shell, models, rich) = (
                 Rc::clone(open),
-                shell.clone(),
+                panel.shell.clone(),
                 models.clone(),
                 Arc::clone(&row.rich),
             );
@@ -957,12 +958,9 @@ impl Render for ThreadPanel {
                     .child(close),
             )
             .child(starter_view(
-                &self.models,
-                &self.names,
+                self,
                 row.as_deref(),
-                &self.starter,
                 &open.starter_open,
-                &self.shell,
                 window.scale_factor(),
                 cx,
             ))
