@@ -1,0 +1,88 @@
+//! The page of a server that wants a newer app leads to it (UI-130).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use gpui::{App, Task};
+use owncord_client::types::{ConnectionState, TerminalReason};
+use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
+use owncord_services::updates::{Ready, UpdateHost, Updates, init_updates};
+
+use super::*;
+
+#[derive(Default)]
+struct Host {
+    next: RefCell<Option<Verdict>>,
+    checks: Cell<u32>,
+    downloads: Cell<u32>,
+}
+
+impl UpdateHost for Host {
+    fn check(&self, _: bool, _: &mut App) -> Task<Result<Verdict, UpdateError>> {
+        self.checks.set(self.checks.get() + 1);
+        Task::ready(self.next.take().ok_or(UpdateError::Network))
+    }
+
+    fn download(
+        &self,
+        _: Offer,
+        _: Arc<AtomicU64>,
+        _: &mut App,
+    ) -> Task<Result<Box<dyn Ready>, UpdateError>> {
+        self.downloads.set(self.downloads.get() + 1);
+        Task::ready(Err(UpdateError::Network))
+    }
+
+    fn may_quit(&self, _: &mut App) -> bool {
+        true
+    }
+
+    fn restart(&self, _: &mut App) {}
+}
+
+/// Edge case: another saved server does not take the newer version yet. It
+/// is not offered by itself, but here the user is stuck without it.
+#[gpui::test]
+fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let host = Rc::new(Host::default());
+    let updates = vcx.update(|_, cx| {
+        let updates = init_updates(host.clone(), cx);
+        updates.update(cx, |u, cx| u.set_background(true, cx));
+        updates
+    });
+    *host.next.borrow_mut() = Some(Verdict::WaitsForServers {
+        offer: Offer {
+            version: Version::new(2, 0, 0),
+            notes_url: String::new(),
+            required: false,
+            package: Some(Package {
+                url: String::new(),
+                size: 1,
+                sha256: String::new(),
+            }),
+            until: 0,
+        },
+        servers: vec!["Club".into()],
+    });
+    let reason = TerminalReason::EpochUnsupported {
+        client: 2,
+        server: 3,
+        min: 3,
+    };
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.set_state(session(), &ConnectionState::Terminal(reason));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(host.checks.get(), 1, "asked as the page opened");
+    assert!(vcx.update(|_, cx| updates.read(cx).in_bar().is_none()));
+    click(&mut vcx, "ended-update");
+    assert_eq!(host.downloads.get(), 1);
+    assert!(vcx.update(|_, cx| Updates::global(cx).unwrap().read(cx).offer().is_some()));
+}

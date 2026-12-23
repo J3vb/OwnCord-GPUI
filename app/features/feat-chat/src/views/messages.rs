@@ -1221,7 +1221,7 @@ pub fn main_pane(
     shell: &mut ServerShell,
     window: &mut Window,
     cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let call = shell.call_view(window, cx);
     let content = shell.content_view(window, cx);
     let shell = &*shell;

@@ -1,5 +1,5 @@
-//! The window that reports a message or a file in it to the server's
-//! moderators. What was filled in stays when the server refuses it.
+//! The window that reports a message, a file in it or a person to the
+//! server's moderators. What was filled in stays when the server refuses it.
 
 use std::rc::Rc;
 
@@ -68,6 +68,21 @@ impl ReportDialog {
             (Reported::File(id), name.resolve())
         }));
         let title = Text::new(Key::ReportMessageTitle);
+        Self::open(host, actions, session, title, subjects, window, cx);
+    }
+
+    /// Opens the window on `host` to report the member `user`.
+    pub fn person(
+        host: &Entity<OverlayHost>,
+        actions: Rc<dyn StandingActions>,
+        session: SessionId,
+        (user, name): (owncord_client::types::UserId, &str),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let name = UserText::new(name.to_owned()).0;
+        let title = Text::new(Key::ReportPersonTitle).arg("name", name.clone());
+        let subjects = vec![(Reported::User(user), name)];
         Self::open(host, actions, session, title, subjects, window, cx);
     }
 

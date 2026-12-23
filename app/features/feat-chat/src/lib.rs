@@ -14,8 +14,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, MessageSticker,
-    PendingCert, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
-    SessionId, TrustedKey, UserId, UserStatus, WindowKey,
+    PendingCert, PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest,
+    SecretString, SessionId, TrustedKey, UserId, WindowKey,
 };
 use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
@@ -324,16 +324,9 @@ pub trait ChatActions: 'static {
     /// it is read that far.
     fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one in
-    /// force) and, when `Some`, the custom status line (`""` clears it).
-    /// The viewer's member row shows the status at once (UI-14).
-    fn set_presence(
-        &self,
-        session: SessionId,
-        status: Option<UserStatus>,
-        custom_status: Option<String>,
-        cx: &mut App,
-    );
+    /// Makes `change` to the viewer's own status and custom status line in
+    /// `session`. The viewer's member row shows the status at once (UI-14).
+    fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App);
 
     /// Retry now (the offline banner): a session waiting to reconnect dials
     /// at once.

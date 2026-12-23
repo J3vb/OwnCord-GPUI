@@ -394,14 +394,6 @@ keys! {
     SettingsDeviceDefault = "System default";
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing = "{name} (not connected)";
-    /// About section.
-    SettingsAboutApp = "OwnCord desktop";
-    /// "Version".
-    SettingsAboutVersion = "Version";
-    /// "Licence".
-    SettingsAboutLicence = "Licence";
-    /// The app's licence.
-    SettingsAboutLicenceValue = "AGPL-3.0";
     /// Advanced section.
     AdvancedGeneral = "General";
     /// Row label.

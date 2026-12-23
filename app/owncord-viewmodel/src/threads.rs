@@ -26,6 +26,11 @@ impl ThreadList {
         self.by_session.insert(session, threads);
     }
 
+    /// Every thread known of `session`.
+    pub fn all(&self, session: SessionId) -> &[Arc<ThreadRow>] {
+        self.by_session.get(&session).map_or(&[], |l| l)
+    }
+
     /// Thread `id` of `session`.
     pub fn get(&self, session: SessionId, id: ChannelId) -> Option<&Arc<ThreadRow>> {
         self.by_session.get(&session)?.iter().find(|t| t.id == id)

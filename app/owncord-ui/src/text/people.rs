@@ -51,6 +51,8 @@ keys! {
     PersonBlock = "Block";
     /// "Unblock".
     PersonUnblock = "Unblock";
+    /// The entry of a person's menu that changes their roles.
+    PersonRoles = "Roles";
     /// "Copy User ID".
     PersonCopyId = "Copy User ID";
     /// Why Message and Call are grey without a connection.

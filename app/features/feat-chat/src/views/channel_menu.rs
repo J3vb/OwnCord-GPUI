@@ -93,7 +93,7 @@ fn length_label(minutes: u64) -> Text {
 }
 
 /// "Until 15:30", with the date when that is not today.
-fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
+pub(super) fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
     let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
         None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
@@ -267,8 +267,9 @@ impl MenuSource {
         let badge = has_badge(m, self.session, channel, cx);
         let voice = row.kind == ChannelKind::Voice;
         let pin = self.pin(channel, &CHANNEL_PIN, cx);
-        let steps = self.channel_steps(channel, cx);
-        if voice && !badge && pin.is_none() && steps.is_empty() {
+        let mut manage = self.channel_steps(channel, cx);
+        manage.extend(self.edit_room_item(channel, cx));
+        if voice && !badge && pin.is_none() && manage.is_empty() {
             return Vec::new();
         }
         let name = if voice {
@@ -292,9 +293,9 @@ impl MenuSource {
                 self.copy_link(channel, cx),
             ]);
         }
-        if !steps.is_empty() {
+        if !manage.is_empty() {
             items.push(MenuItem::separator());
-            items.extend(steps);
+            items.extend(manage);
         }
         items
     }

@@ -532,7 +532,10 @@ impl Task {
                 .min();
             let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let calls_at = self.calls_due();
-            let presence_at = self.presence.due_at(Instant::now());
+            let now = Instant::now();
+            let presence_at = (self.presence.due_at(now).into_iter())
+                .chain(self.presence.timer_at(now, self.wall_ms()))
+                .min();
             let focus_at = self.thread_focus_at;
             let late_at = self.late_reads.iter().map(|(_, at)| *at).min();
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);

@@ -125,6 +125,12 @@ pub struct SelfUser {
     /// The user's own true status (`invisible` included).
     #[serde(default)]
     pub status: Option<String>,
+    /// The custom status line; `null` when unset.
+    #[serde(default)]
+    pub custom_status: Option<String>,
+    /// When the server clears it (RFC 3339); `null` for never.
+    #[serde(default)]
+    pub custom_status_expires_at: Option<String>,
 }
 
 /// `auth_ok.upload_policy` and the `upload_policy` frame.

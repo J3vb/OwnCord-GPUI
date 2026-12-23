@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use owncord_client::types::{
-    ActionOutcome, MessageAction, MessageSticker, PicturePlace, ReplyTo, SearchRequest,
-    ThreadAction, ThreadQuery,
+    ActionOutcome, MessageAction, MessageSticker, PicturePlace, PresenceChange, ReplyTo,
+    SearchRequest, ThreadAction, ThreadQuery,
 };
 use owncord_client::uploads::{UploadData, UploadFile, UploadState};
 use owncord_client::{DmPrivacy, ProfileChanges};
@@ -30,7 +30,7 @@ impl World {
         Self::on(Server::start().await).await
     }
 
-    async fn on(server: Server) -> Self {
+    pub(super) async fn on(server: Server) -> Self {
         let seeded = server.seed().await;
         Self { server, seeded }
     }
@@ -273,8 +273,14 @@ async fn profile_privacy_and_presence() {
     })
     .await;
 
-    h.set_presence(sid, Some(UserStatus::Dnd), Some("busy".into()))
-        .unwrap();
+    let in_an_hour = jiff::Timestamp::now().as_millisecond() + 3_600_000;
+    let busy = PresenceChange {
+        status: Some(UserStatus::Dnd),
+        custom_status: Some("busy".into()),
+        clear_at_ms: Some(in_an_hour),
+        ..PresenceChange::default()
+    };
+    h.set_presence(sid, busy).unwrap();
     seen(&mut bob, "the status", |d| {
         d.view.presence.get(&alice_id).is_some_and(|p| {
             p.status == UserStatus::Dnd && p.custom_status.as_deref() == Some("busy")

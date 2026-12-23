@@ -18,12 +18,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
+use owncord_core::presence::StatusTimer;
 use owncord_core::{
     ConnectionState, Connector, DeltaView, ServerSession, SessionConfig, SessionHandle,
     SessionParams, SharedAccumulator, Socket, VisiblePanes, WARM_SAVE_EVERY, Warm, WarmSink,
     WarmStart,
 };
 use owncord_persist::{SnapshotChannel, SnapshotFile, SnapshotUnread};
+use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_transport::TransportError;
@@ -85,6 +87,7 @@ fn seed() -> WarmStart {
         ],
         last_channel: Some(99),
         idle_chosen: false,
+        status_timer: None,
     })
 }
 
@@ -232,6 +235,29 @@ async fn the_seed_shows_first_and_ready_replaces_it() {
     assert_eq!(h.view.unread.get(&ch(1)).map(|u| u.unread), Some(0));
     assert!(!h.view.unread.contains_key(&ch(99)));
     h.finish().await;
+}
+
+/// UI-84: a status whose time ran out while the app was closed ends at the
+/// next start; when the account has another status by then, that one stays.
+#[tokio::test(start_paused = true)]
+async fn a_status_that_ran_out_while_closed_ends_at_the_next_start() {
+    let past = StatusTimer::new(UserStatus::Dnd, 1_799_999_000_000);
+    for (account, sent) in [("dnd", 1), ("idle", 0)] {
+        let server = FakeServer::new();
+        server.add_account(TOKEN, 7, "me");
+        server.choose_status(7, account);
+        let mut warm = seed();
+        warm.status_timer = past;
+        let connector = Arc::new(MemConnector::new(server.clone()));
+        let mut h = Harness::over(server.clone(), Some(warm), connector);
+        h.connected().await;
+        tokio::time::sleep(Duration::from_secs(90)).await;
+        let frames = server.client_frames("presence_update");
+        assert_eq!(frames.len(), sent, "{account}");
+        assert!(frames.iter().all(|f| f["payload"]["status"] == "online"));
+        assert_eq!(h.saves.all().last().and_then(|w| w.status_timer), None);
+        h.finish().await;
+    }
 }
 
 /// Edge case 2: saves race the connection. Nothing is saved before the

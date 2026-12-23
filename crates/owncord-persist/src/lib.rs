@@ -25,6 +25,7 @@ pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
 pub mod logs;
+mod notices;
 pub mod notify_choices;
 pub mod part_file;
 pub mod paths;
@@ -58,6 +59,7 @@ pub use layout::{
     MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
 };
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
+pub use notices::third_party_notices;
 pub use notify_choices::{
     MAX_NOTIFY_CHANNELS, MAX_NOTIFY_FIELD_BYTES, MAX_NOTIFY_SERVERS, NotifyChoicesFile,
     NotifyServerEntry,
@@ -76,7 +78,8 @@ pub use profiles::{
 };
 pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use snapshot::{
-    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
+    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
+    SnapshotUnread,
 };
 pub use unsent::{UnsentDraft, UnsentFile, UnsentMention, UnsentReply, UnsentSend};
 pub use web_storage::{

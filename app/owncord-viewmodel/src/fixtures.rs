@@ -810,6 +810,7 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
         can_move: Some(true),
         max_users,
         afk,
+        ..VoiceRules::default()
     };
     let mut tree: Vec<Arc<ChannelRow>> = channels().to_vec();
     let voice = (2, "Voice Channels", 1);

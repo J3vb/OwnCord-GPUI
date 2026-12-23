@@ -109,6 +109,7 @@ gpui_kit::assets::icon_assets!(
         ZoomIn,
         ZoomOut,
         LayoutGrid,
+        Tag,
         Maximize,
         Minimize,
         EyeOff,
@@ -347,6 +348,13 @@ impl TextField {
     #[cfg(feature = "test-support")]
     pub fn is_masked(&self, cx: &App) -> bool {
         self.state.read(cx).presentation().is_masked()
+    }
+
+    /// Puts `value` at the caret, over the selection.
+    pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx);
+        });
     }
 
     /// Replaces the placeholder.

@@ -1,5 +1,6 @@
 //! `SettingsActions` over `ClientHandle`.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +23,7 @@ use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
+use owncord_client::types::{DeviceInfo, PresenceChange, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
     SettingsStore, platform,
@@ -86,7 +87,11 @@ impl SettingsActions for ClientSettings {
     }
 
     fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
-        if let Err(e) = self.0.set_presence(session, Some(status), None) {
+        let change = PresenceChange {
+            status: Some(status),
+            ..PresenceChange::default()
+        };
+        if let Err(e) = self.0.set_presence(session, change) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }
@@ -292,6 +297,10 @@ impl SettingsActions for ClientSettings {
 
     fn version(&self) -> SharedString {
         SharedString::new_static(env!("CARGO_PKG_VERSION"))
+    }
+
+    fn third_party_notices(&self) -> Option<PathBuf> {
+        owncord_client::updater::third_party_notices()
     }
 }
 

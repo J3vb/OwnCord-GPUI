@@ -33,6 +33,7 @@ use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
+use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
 use super::search_panel::SearchMode;
@@ -120,8 +121,8 @@ pub struct ServerShell {
     pub(crate) all_threads: std::collections::HashSet<ChannelId>,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
-    /// The status menu's custom status field.
-    pub(crate) custom_status: TextField,
+    /// What the open status menu holds.
+    pub(crate) own_status: OwnStatus,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
     /// The group DM screens' state: the dialog that is open (D-133).
@@ -245,8 +246,7 @@ impl ServerShell {
             cx,
         );
         let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
-        let custom_status =
-            TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
+        let own_status = OwnStatus::new(window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
@@ -261,6 +261,7 @@ impl ServerShell {
         let threads = m.threads.clone();
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let sidebar_pins = m.sidebar_pins.clone();
+        let forum_choices = m.forum_choices.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let overlay = cx.new(OverlayHost::new);
@@ -282,9 +283,11 @@ impl ServerShell {
                     cx.notify();
                 }
             }),
-            custom_status.subscribe(window, cx, |this, ev, _, cx| {
+            own_status.field.subscribe(window, cx, |this, ev, _, cx| {
                 if ev == FieldEvent::Submit {
                     this.commit_custom_status(cx);
+                } else {
+                    cx.notify();
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -300,6 +303,7 @@ impl ServerShell {
             // The sidebar's pins, its folds, and its muted channels.
             cx.observe(&sidebar_pins, |_, _, cx| cx.notify()),
             cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
@@ -588,7 +592,7 @@ impl ServerShell {
             sidebar_overlay: false,
             all_threads: std::collections::HashSet::new(),
             status_menu: false,
-            custom_status,
+            own_status,
             overlay,
             confirm: None,
             consent: None,
@@ -1392,11 +1396,22 @@ impl Render for ServerShell {
         let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
         // The search results take the place of the thread and the members.
+        // The open post of a forum's reader gets the room.
+        let reading = fold != Fold::Narrow
+            && self.thread_panel.read(cx).thread().is_some()
+            && !searching
+            && self.models.read(cx).reads_beside(cx);
         let thread = (!searching && self.thread_panel.read(cx).thread().is_some()).then(|| {
             div()
                 .relative()
                 .h_full()
-                .flex_none()
+                .map(|d| {
+                    if reading {
+                        d.flex_1().min_w_0()
+                    } else {
+                        d.flex_none()
+                    }
+                })
                 .child(self.thread_panel.clone())
                 .children(super::pins::thread_pins(self, scale, cx))
         });
@@ -1459,7 +1474,18 @@ impl Render for ServerShell {
                             t.layout.sidebar_width,
                         ))
                     })
-                    .child(super::messages::main_pane(self, window, cx))
+                    .child(
+                        super::messages::main_pane(self, window, cx).when(reading, |d| {
+                            let beside = if members_in_layout {
+                                t.layout.member_list_width
+                            } else {
+                                px(0.)
+                            };
+                            let room =
+                                window.viewport_size().width - t.layout.sidebar_width - beside;
+                            d.flex_none().w((room * 0.36).clamp(px(300.), px(440.)))
+                        }),
+                    )
                     .children(thread_docked)
                     .when(members_in_layout, |d| {
                         d.child(CachedColumn::column(
@@ -1510,7 +1536,7 @@ impl Render for ServerShell {
                     })
                     .children(popout),
             )
-            .child(super::chrome::bottom_bar(self, fold, cx))
+            .child(super::chrome::bottom_bar(self, fold, window, cx))
             .children(self.picker_view())
             .children(self.volume_menu.clone())
             .child(self.overlay.clone())
@@ -1650,8 +1676,7 @@ mod tests {
         fn set_presence(
             &self,
             _: SessionId,
-            _: Option<owncord_client::types::UserStatus>,
-            _: Option<String>,
+            _: owncord_client::types::PresenceChange,
             _: &mut gpui::App,
         ) {
         }

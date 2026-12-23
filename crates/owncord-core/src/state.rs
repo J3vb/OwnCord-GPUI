@@ -845,6 +845,7 @@ impl DomainState {
             unread,
             last_channel,
             idle_chosen: false,
+            status_timer: None,
         }
     }
 
