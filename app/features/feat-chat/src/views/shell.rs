@@ -137,7 +137,6 @@ pub struct ServerShell {
     pub(crate) sent_edit: Option<(u64, ChannelId)>,
     /// How many edits were sent.
     pub(crate) edits_sent: u64,
-    pub(crate) unsaved_edits: HashMap<(SessionId, MessageId), super::message_actions::UnsavedEdit>,
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
@@ -360,6 +359,7 @@ impl ServerShell {
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
+        cx.on_release(Self::stash_edit).detach();
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);
@@ -539,7 +539,6 @@ impl ServerShell {
             editing: None,
             sent_edit: None,
             edits_sent: 0,
-            unsaved_edits: HashMap::new(),
             escape_ends_composition: false,
             pins: None,
             thread_pins_of: None,
