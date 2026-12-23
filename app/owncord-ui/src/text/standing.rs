@@ -5,6 +5,8 @@
 keys! {
     /// The window that reports a message.
     ReportMessageTitle = "Report message";
+    /// The window that reports a member.
+    ReportPersonTitle = "Report {name}";
     /// Who reads it.
     ReportPrivacy = "Your report goes only to this server's moderators. The person you report is not told who reported them.";
     /// The choice between a message and its files.

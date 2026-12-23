@@ -9,4 +9,5 @@
     reason = "each test file uses its own part; G-071: helpers are not #[test] fns"
 )]
 
+pub mod members;
 pub mod standing;
