@@ -148,6 +148,10 @@ jobs:
       - name: Clippy
         if: matrix.part != 'tests'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Behind a feature the app never has (D-366).
+      - name: Clippy (release tool)
+        if: matrix.part == 'all'
+        run: cargo clippy --locked -p owncord-client --features release-tool --example release -- -D warnings
       - name: Tests
         if: matrix.part != 'clippy'
         run: cargo nextest run --locked --workspace --profile ci

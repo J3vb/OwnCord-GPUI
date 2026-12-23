@@ -10,6 +10,8 @@
 
 mod keys;
 mod manifest;
+#[cfg(feature = "release-tool")]
+pub mod release;
 mod verdict;
 
 use std::path::PathBuf;
@@ -38,6 +40,9 @@ pub use verdict::{Offer, ServerEpoch, Verdict};
 
 /// The channel this app follows.
 const CHANNEL: &str = "stable";
+/// What this app can replace itself with, as a manifest names it.
+const WINDOWS: &str = "windows-x86_64-nsis";
+const APPIMAGE: &str = "linux-x86_64-appimage";
 /// Where that channel's newest manifest is; its signature is beside it.
 const MANIFEST_URL: &str =
     "https://github.com/J3vb/OwnCord-GPUI/releases/download/updates-stable/update-manifest.json";
@@ -211,8 +216,8 @@ impl Updater {
     /// The target this install can replace itself with.
     fn target(&self) -> Option<&'static str> {
         match self.setup.install {
-            InstallKind::WindowsInstaller => Some("windows-x86_64-nsis"),
-            InstallKind::AppImage(_) => Some("linux-x86_64-appimage"),
+            InstallKind::WindowsInstaller => Some(WINDOWS),
+            InstallKind::AppImage(_) => Some(APPIMAGE),
             InstallKind::SystemPackage | InstallKind::Other => None,
         }
         .filter(|_| cfg!(target_arch = "x86_64"))

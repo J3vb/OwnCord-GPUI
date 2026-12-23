@@ -1,8 +1,8 @@
 # Installs the app as a user would, starts it, updates it while it runs and
 # removes it. For a machine that is thrown away: it deletes the app's data.
 #
-#   try.ps1 <folder with the installer>
-param([Parameter(Mandatory)][string]$Folder)
+#   try.ps1 <folder with the installer> <practice folder (D-366)> <release tool>
+param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Practice, [Parameter(Mandatory)][string]$Tool)
 $ErrorActionPreference = 'Stop'
 
 $setup = (Get-ChildItem $Folder -Filter '*-setup.exe').FullName
@@ -55,6 +55,24 @@ Check 'the new version starts' (Wait-Until { (Has-Window) -and (App).Id -ne $fir
 
 # Someone installs over a running app without a window: nothing changes.
 Check 'it does not replace a running app' ((Run-It $setup @('/S')) -eq 2)
+Stop-Process -Name owncord-native
+Start-Sleep 2
+
+# The same with the updater itself: an old version finds the signed offer,
+# downloads it and hands over. Then the way back.
+function Installed { (Get-ItemProperty $entry).DisplayVersion }
+$old = (Get-ChildItem "$Practice\old" -Filter '*-setup.exe').FullName
+Check 'an older installer runs over a newer app' ((Run-It $old @('/S')) -eq 0 -and (Installed) -eq '0.0.1')
+Start-Process $exe
+Check 'the older app opens' (Wait-Until { Has-Window } 60)
+$first = (App).Id
+& $Tool rehearse "$Practice\channel" --key (Get-Content "$Practice\key.txt") --from 0.0.1
+Check 'the updater takes the offer' ($LASTEXITCODE -eq 0)
+Start-Sleep 3
+Check 'nothing changes while the app runs' ((Installed) -eq '0.0.1')
+Stop-Process -Id $first
+Check 'the update is there' (Wait-Until { (Installed) -eq $version } 60)
+Check 'and started' (Wait-Until { (Has-Window) -and (App).Id -ne $first } 60)
 Stop-Process -Name owncord-native
 Start-Sleep 2
 

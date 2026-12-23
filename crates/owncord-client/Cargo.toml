@@ -10,6 +10,13 @@ repository.workspace = true
 # Test helpers for the crates above (SlowAccount, FakeSignIn); dev crates
 # and dev-dependencies only.
 test-support = ["owncord-voice-api/test-support"]
+# Writing and checking releases (D-366), for `examples/release.rs`; never in
+# the app.
+release-tool = []
+
+[[example]]
+name = "release"
+required-features = ["release-tool"]
 
 [dependencies]
 owncord-proto.workspace = true

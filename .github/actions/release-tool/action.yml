@@ -1,0 +1,17 @@
+name: Release tool
+description: Builds the program that writes and checks releases with the app's own code (D-366).
+runs:
+  using: composite
+  steps:
+    - name: System packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev \
+          libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+    - name: Install the pinned toolchain
+      shell: bash
+      run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+    - name: Build
+      shell: bash
+      run: cargo build --locked --release -p owncord-client --features release-tool --example release

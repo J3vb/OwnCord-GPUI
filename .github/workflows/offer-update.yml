@@ -1,0 +1,175 @@
+name: Offer an update
+
+# Tells the installed apps of a published release: writes the signed
+# update-manifest.json (docs/releasing.md, D-366). Run it again with a higher
+# percentage to go on, with 0 to stop, and before the days are over to renew.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published release, such as 1.2.0
+        required: true
+        type: string
+      percent:
+        description: How many of the installs hear of it by themselves (0 to 100)
+        required: true
+        default: "10"
+        type: string
+      days:
+        description: How many days this holds
+        required: true
+        default: "180"
+        type: string
+      min_supported:
+        description: Versions older than this must update (leave empty for none)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: offer-update
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  write:
+    name: Write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Is it a version?
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      # The release's own code: its protocol epoch goes into the manifest.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/v${{ inputs.version }}
+      - name: The published packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .draft)" = false ]
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir out
+      - uses: ./.github/actions/release-tool
+      - name: The app takes these packages
+        run: target/release/examples/release check-packages out --version "$VERSION"
+      - name: Write the manifest
+        env:
+          PERCENT: ${{ inputs.percent }}
+          DAYS: ${{ inputs.days }}
+          MIN_SUPPORTED: ${{ inputs.min_supported }}
+        run: |
+          target/release/examples/release announce out --version "$VERSION" \
+            --percent "$PERCENT" --days "$DAYS" ${MIN_SUPPORTED:+--min-supported "$MIN_SUPPORTED"}
+          # Read this before you approve the signing.
+          { echo '```json'; cat out/update-manifest.json; echo; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: channel
+          path: out/update-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign
+    needs: write
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: channel
+          path: channel
+      - name: minisign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends minisign
+      - name: Sign
+        env:
+          OWNCORD_SIGNING_KEY: ${{ secrets.OWNCORD_SIGNING_KEY }}
+          OWNCORD_SIGNING_PASSWORD: ${{ secrets.OWNCORD_SIGNING_PASSWORD }}
+        run: packaging/release/sign.sh manifest "$VERSION" channel
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: channel-signed
+          path: channel/update-manifest.json*
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Check
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/v${{ inputs.version }}
+      - name: The published packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: channel-signed
+          path: out
+      - uses: ./.github/actions/release-tool
+      - name: The app takes it, up to the installation
+        run: target/release/examples/release check-channel out
+      - name: Its addresses exist
+        run: |
+          jq -r '.notes_url, .platforms[].url' out/update-manifest.json > addresses
+          while read -r address; do
+            echo "$address"
+            curl -sSfIL --retry 3 -o /dev/null "$address"
+          done < addresses
+
+  # May write to the repository, so it builds nothing.
+  offer:
+    name: Offer
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: channel-signed
+          path: new
+      # A job of an older run can be started again.
+      - name: It is newer than what is there
+        run: |
+          gh release view updates-stable --json assets --jq '.assets[].name' > there
+          if grep -qx update-manifest.json there; then
+            gh release download updates-stable --pattern update-manifest.json --dir old
+            old=$(jq -e .sequence old/update-manifest.json)
+            new=$(jq -e .sequence new/update-manifest.json)
+            echo "there: $old, new: $new"
+            [ "$new" -ge "$old" ] || { echo "::error::A newer offer is there already."; exit 1; }
+          fi
+      # One after the other: until the signature is there the app sees a pair
+      # that does not match, and asks again later (D-362).
+      - name: Offer it
+        run: |
+          gh release upload updates-stable new/update-manifest.json --clobber
+          gh release upload updates-stable new/update-manifest.json.minisig --clobber
