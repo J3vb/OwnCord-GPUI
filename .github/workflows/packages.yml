@@ -48,6 +48,9 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      # The pinned libwebrtc, checked against its digest (G-024).
+      - name: libwebrtc
+        run: bash scripts/webrtc-toolchain.sh
       # No cache: a package holds only what this run compiled.
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:

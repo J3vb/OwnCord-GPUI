@@ -28,8 +28,9 @@ opens() { # <program>: whether it shows a window and keeps running
         cat "$home/log" >&2
         return 1
     fi
-    pkill -f 'bin/owncord-native$' || true
-    wait "$app" || true
+    # By its name: the AppImage's own process ends with the app it started.
+    pkill -x owncord-native || true
+    timeout 20 tail --pid="$app" -f /dev/null
 }
 
 apt-get update -qq
