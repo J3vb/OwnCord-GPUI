@@ -262,6 +262,17 @@ pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `voice.camera_quality`.
 pub const CAMERA_QUALITY: &str = "voice.camera_quality";
+/// `voice.share_mode`: what matters most in a shared screen, `detail` or
+/// `motion`; the picker starts with it, as with the next three.
+pub const SHARE_MODE: &str = "voice.share_mode";
+/// `voice.share_quality`.
+pub const SHARE_QUALITY: &str = "voice.share_quality";
+/// `voice.share_fps`: pictures a second.
+pub const SHARE_FPS: &str = "voice.share_fps";
+/// `voice.share_cursor`: the mouse pointer is in the picture.
+pub const SHARE_CURSOR: &str = "voice.share_cursor";
+/// `voice.share_copy`: a smaller copy goes out beside a shared screen.
+pub const SHARE_COPY: &str = "voice.share_copy";
 /// `voice.video_format`: the format video is sent in; `auto` leaves it to
 /// the engine.
 pub const VIDEO_FORMAT: &str = "voice.video_format";
@@ -310,6 +321,9 @@ pub const DEAFEN_KEY: &str = "voice.deafen_key";
 /// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
 /// no key.
 pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.streamer_key`: the key that turns streamer mode on and off with
+/// Ctrl+Shift; 0 is no key.
+pub const STREAMER_KEY: &str = "voice.streamer_key";
 /// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
 /// next start asks for them again. No page shows it.
 pub const KEYS_BOUND: &str = "voice.keys_bound";
@@ -391,6 +405,12 @@ pub const SEEN_VERSION: &str = "app.seen_version";
 pub const FEEDBACK: &str = "app.feedback";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
+/// `app.streamer_mode`: the user switched streamer mode on.
+pub const STREAMER_MODE: &str = "app.streamer_mode";
+/// `app.streamer_on_share`: it is on while this device shares its screen.
+pub const STREAMER_ON_SHARE: &str = "app.streamer_on_share";
+/// `app.streamer_on_obs`: it is on while a streaming program runs.
+pub const STREAMER_ON_OBS: &str = "app.streamer_on_obs";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -612,6 +632,41 @@ pub fn all() -> &'static [SettingDef] {
                 ],
             ),
             def(
+                SHARE_MODE,
+                Voice,
+                Choice(&["detail", "motion"]),
+                text("detail"),
+                &["screen", "share", "stream", "text", "game"],
+            ),
+            def(
+                SHARE_QUALITY,
+                Voice,
+                Choice(&["low", "medium", "high", "source"]),
+                text("high"),
+                &["screen", "share", "stream", "resolution", "720p", "1080p"],
+            ),
+            def(
+                SHARE_FPS,
+                Voice,
+                Choice(&["15", "30", "60"]),
+                text("30"),
+                &["screen", "share", "stream", "smooth", "motion"],
+            ),
+            def(
+                SHARE_CURSOR,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                &["screen", "share", "stream", "mouse", "pointer"],
+            ),
+            def(
+                SHARE_COPY,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                &["screen", "share", "stream", "simulcast", "slow"],
+            ),
+            def(
                 VIDEO_FORMAT,
                 Voice,
                 Choice(&["auto", "vp8", "h264", "vp9"]),
@@ -788,6 +843,13 @@ pub fn all() -> &'static [SettingDef] {
                 Int { min: 0, max: 255 },
                 SettingValue::Int(0),
                 &["shortcut", "hotkey", "hang up", "leave"],
+            ),
+            def(
+                STREAMER_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                &["shortcut", "hotkey", "stream", "hide"],
             ),
             def(KEYS_BOUND, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_MUTED, Voice, Bool, SettingValue::Bool(false), &[]),
@@ -967,6 +1029,27 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 &["copy id", "debug"],
+            ),
+            def(
+                STREAMER_MODE,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                &["stream", "hide", "privacy", "address"],
+            ),
+            def(
+                STREAMER_ON_SHARE,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["stream", "screen share", "automatic"],
+            ),
+            def(
+                STREAMER_ON_OBS,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["stream", "streamlabs", "xsplit", "record", "automatic"],
             ),
         ]
     })

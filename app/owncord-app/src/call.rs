@@ -5,16 +5,23 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use feat_chat::{CallParts, ChatActions as _};
-use feat_voice_ui::CallActions;
+use feat_voice_ui::{CallActions, EachPreview};
 use gpui::KeyDownEvent;
-use gpui::{App, Entity, Task, Window};
+use gpui::{App, Entity, RenderImage, Task, Window};
 use owncord_client::platform::native_window;
-use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, VideoViews};
+use owncord_client::types::{
+    DeviceInfo, DeviceKind, PeerVolume, PictureSize, ScreenShare, ScreenShareProblem, ScreenSource,
+    SessionId, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
+    SoundTarget, UserId, VideoViews,
+};
 use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::chat::ClientChat;
 use crate::platform::native;
+
+/// Whether this client can share a screen of the system it runs on.
+pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(windows);
 
 /// The production call actions; what the shell does too goes through its
 /// own actions.
@@ -36,6 +43,80 @@ impl CallActions for ClientCall {
             all.retain(|d| d.kind == DeviceKind::Camera);
             all
         })
+    }
+
+    fn can_share_screens(&self) -> bool {
+        CAN_SHARE_SCREENS
+    }
+
+    fn shareable_screens(
+        &self,
+        cx: &mut App,
+    ) -> Task<Result<Vec<ShareableScreen>, ScreenShareProblem>> {
+        let client = self.0.clone();
+        (cx.background_executor()).spawn(async move { client.shareable_screens() })
+    }
+
+    fn screen_previews(
+        &self,
+        sources: Vec<ScreenSource>,
+        at_least: PictureSize,
+        each: EachPreview,
+        cx: &mut App,
+    ) -> Task<()> {
+        let client = self.0.clone();
+        let (send, mut taken) = tokio::sync::mpsc::channel(4);
+        cx.background_executor()
+            .spawn(async move {
+                let mut each = |at: usize, frame| {
+                    sources.get(at).is_none_or(|s| {
+                        let image = Arc::new(RenderImage::new(vec![frame]));
+                        // Off the UI thread, and it ends when nobody takes them.
+                        send.blocking_send((*s, image)).is_ok()
+                    })
+                };
+                let wanted = || !send.is_closed();
+                let read = client.screen_previews(&sources, at_least, &mut each, &wanted);
+                if let Err(problem) = read {
+                    tracing::warn!(?problem, "no pictures of the screens and windows");
+                }
+            })
+            .detach();
+        cx.spawn(async move |cx| {
+            while let Some((source, image)) = taken.recv().await {
+                cx.update(|cx| each(source, image, cx));
+            }
+        })
+    }
+
+    fn previews_show(&self) -> bool {
+        self.0.screen_previews_show()
+    }
+
+    fn share_screen(&self, share: Option<ScreenShare>, sound: bool, _: &mut App) {
+        self.0.share_screen(share, sound);
+    }
+
+    fn sound_apps(&self, cx: &mut App) -> Task<Result<Vec<SoundApp>, SoundShareProblem>> {
+        let client = self.0.clone();
+        (cx.background_executor()).spawn(async move { client.sound_apps() })
+    }
+
+    fn share_music(&self, app: Option<SoundAppId>, _: &mut App) {
+        (self.0).share_sound(SharedSound::Music, app.map(SoundTarget::App));
+    }
+
+    fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
+        self.0.listen_to_music(user);
+    }
+
+    fn sound_volume(&self, session: SessionId, of: SoundSource, _: &App) -> u16 {
+        self.0.shared_sound(session, of).heard().percent()
+    }
+
+    fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+        let volume = PeerVolume::new(percent);
+        (self.0).set_shared_sound(session, of, volume.into());
     }
 
     fn set_camera(&self, on: bool, _: &mut App) {
@@ -109,6 +190,12 @@ pub fn parts(
         preview: ui.preview,
         camera: ui.camera,
         camera_arrow: ui.camera_arrow,
+        screen: ui.screen,
+        music: ui.music,
+        listening: ui.listening,
+        picker: ui.picker,
+        mini: ui.mini,
+        volumes: ui.volumes,
         keep_width: ui.keep_width,
     }
 }

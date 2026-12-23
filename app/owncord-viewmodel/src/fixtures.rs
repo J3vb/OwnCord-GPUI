@@ -12,9 +12,9 @@ use owncord_client::types::{
     DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt, MemberRow,
     MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity, PeerTrust,
     PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RoleId, RoleRow,
-    RowState, SearchHit, SearchPage, SearchUser, SessionId, Timestamp as WireTimestamp, Traffic,
-    UnreadRow, UserId, UserStatus, VoiceOwner, VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow,
-    WindowKey,
+    RowState, SearchHit, SearchPage, SearchUser, SessionId, SharedSound, SoundShareState,
+    SoundSource, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner,
+    VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, VoiceWatching, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -340,6 +340,31 @@ pub fn measure(models: &Entity<ViewModels>, pings: &[u32], cx: &mut App) {
     }
 }
 
+/// The music of the held call: whether the user shares some, who else does,
+/// and what the others watch and hear.
+pub fn music(
+    models: &Entity<ViewModels>,
+    own: SoundShareState,
+    sharers: &[i64],
+    others: &[VoiceWatching],
+    cx: &mut App,
+) {
+    let mut status = models.read(cx).voice.read(cx).status().clone();
+    let CallStatus::Held { media, .. } = &mut status else {
+        return;
+    };
+    media.music = own;
+    let sound = |n: &i64| SoundSource {
+        user: user(*n),
+        sound: SharedSound::Music,
+    };
+    media.shared_sounds = sharers.iter().map(sound).collect();
+    media.watching = others.into();
+    models.update(cx, |m, cx| {
+        m.set_call_status(status, std::time::Instant::now(), cx);
+    });
+}
+
 /// What the call knows about the others' keys: who, how far they are
 /// trusted, and the safety number, which stands for the key too. The user
 /// has the number `OWN1 OWN2`.
@@ -411,6 +436,7 @@ fn held(
                 session,
                 channel: owner.channel,
                 moved: false,
+                resumes: Default::default(),
             },
             started,
             cx,

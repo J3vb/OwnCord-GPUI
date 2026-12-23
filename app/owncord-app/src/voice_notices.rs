@@ -3,12 +3,14 @@
 //! are the current client's (J3vb/OwnCord `Client/src/i18n/connect.ts` and
 //! `Client/src/i18n/voice.ts`, AGPL-3.0).
 
+use feat_voice_ui::music::problem_text as music_problem;
 use feat_voice_ui::preview::problem_text;
+use feat_voice_ui::share::problem_text as share_problem;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
-    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
-    WsErrorCode,
+    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound, UserId, VoiceError,
+    VoiceNotice, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
@@ -126,6 +128,19 @@ fn message(
                 Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
                 Some(WsErrorCode::Forbidden) => Key::CameraNotAllowed,
                 _ => Key::CameraRefused,
+            };
+            (Error, Text::new(key))
+        }
+        VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
+        VoiceNotice::SoundShare(SharedSound::Stream, _) => {
+            (Warning, Text::new(Key::ShareSoundFailed))
+        }
+        VoiceNotice::SoundShare(SharedSound::Music, problem) => (Error, music_problem(*problem)),
+        VoiceNotice::ScreenShareRefused { code, .. } => {
+            let key = match code {
+                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
+                Some(WsErrorCode::Forbidden) => Key::ShareNotAllowed,
+                _ => Key::ShareRefused,
             };
             (Error, Text::new(key))
         }

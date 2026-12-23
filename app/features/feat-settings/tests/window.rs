@@ -39,18 +39,16 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     let (_, _, mut vcx, models) = open(cx);
     assert!(vcx.debug_bounds("settings-window").is_none(), "closed");
 
-    // The user bar opens the nav's first tab, Account; a tab that is not
-    // built yet shows the first built page and is not in the nav.
+    // The user bar opens the nav's first tab, Account; every tab has a page
+    // and is in the nav.
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
     bounds(&mut vcx, "settings-profile-name");
+    assert_eq!(feat_settings::pages::BUILT, SettingsTab::ALL);
     open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
-    bounds(&mut vcx, "settings-profile-name");
-    assert!(
-        vcx.debug_bounds("settings-tab-streamermode").is_none(),
-        "no dead tab"
-    );
+    assert!(vcx.debug_bounds("settings-profile-name").is_none());
+    bounds(&mut vcx, "settings-tab-streamer-mode");
 
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
@@ -1311,6 +1309,31 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
         let label = view.read(cx).device_label(DeviceKind::Camera, cx);
         assert_eq!(label, "Webcam");
     });
+}
+
+/// UI-161: what the share picker starts with.
+#[gpui::test]
+fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (key, button, word) in [
+        (registry::SHARE_MODE, "settings-share_mode-motion", "motion"),
+        (
+            registry::SHARE_QUALITY,
+            "settings-share_quality-source",
+            "source",
+        ),
+        (registry::SHARE_FPS, "settings-share_fps-60", "60"),
+    ] {
+        click(&mut vcx, button);
+        let value = fake.store.get(key).unwrap();
+        assert_eq!(value.as_text(), Some(word));
+    }
+    let on = |key| fake.store.get(key).and_then(|v| v.as_bool());
+    click(&mut vcx, "settings-share_cursor-off");
+    click(&mut vcx, "settings-share_copy-on");
+    assert_eq!(on(registry::SHARE_CURSOR), Some(false));
+    assert_eq!(on(registry::SHARE_COPY), Some(true));
 }
 
 /// UI-73: the graphics card shows only where there is a choice (Windows);

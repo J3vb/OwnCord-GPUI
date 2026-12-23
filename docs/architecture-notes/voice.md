@@ -666,10 +666,8 @@ the engine's, as it needs state.
   is the call's channel name, from that session's channels whichever
   server is open, the Secured chip once the engine reports the call
   secured, and the ping when the engine reports a round-trip time. Row 3
-  is camera, screen share, music and leave; the first three are drawn
-  dimmed with "Not available yet" until each feature lands (owner
-  decision, `docs/design.md` UI-11), behind one constant
-  (`UNBUILT_BUTTONS`). The panel redraws only when what it shows changes;
+  is camera, screen share (where a screen can be shared), music and leave;
+  above it a bar while the user listens to somebody's music. The panel redraws only when what it shows changes;
   the timer ticks it once a second.
 - Narrow layout (UI-10): below 900 px the panel's place is a strip in the
   bottom bar: a dot in the phase's colour, the channel, the lock, the timer

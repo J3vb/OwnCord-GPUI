@@ -368,6 +368,8 @@ pub enum CallStatus {
         channel: ChannelId,
         /// The server moved the user there; they did not pick it.
         moved: bool,
+        /// What a lost call goes on with once it is joined again.
+        resumes: Resumes,
     },
     /// This client holds the call.
     Held {
@@ -378,6 +380,16 @@ pub enum CallStatus {
         /// The server moved the user there; they did not pick it.
         moved: bool,
     },
+}
+
+/// What the user shared in a call that was lost with the connection, and
+/// shares again once it is back, unless they stop it before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resumes {
+    /// A screen or window.
+    pub screen: bool,
+    /// Music.
+    pub music: bool,
 }
 
 /// The server's row for this user in the held call: what it shows the
@@ -974,7 +986,15 @@ impl VoiceOrchestrator {
             let media = if st.media_owner == Some(owner) {
                 st.media.clone()
             } else {
-                CallMedia::default()
+                // The engine has said nothing of it yet.
+                let mut media = CallMedia::default();
+                if st.videos.shares() {
+                    media.screen = ScreenShareState::Starting;
+                }
+                if st.sounds.shares_music() {
+                    media.music = SoundShareState::Starting;
+                }
+                media
             };
             return CallStatus::Held {
                 owner,
@@ -991,6 +1011,10 @@ impl VoiceOrchestrator {
                         session: *id,
                         channel: o.channel,
                         moved: o.moved,
+                        resumes: Resumes {
+                            screen: st.videos.back && st.videos.shares(),
+                            music: st.sounds.resumes_music(),
+                        },
                     })
             })
             .unwrap_or_default()

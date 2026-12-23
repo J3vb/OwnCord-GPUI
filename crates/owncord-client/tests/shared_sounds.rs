@@ -273,8 +273,14 @@ async fn what_the_user_does_while_a_call_is_lost_counts() {
     settle().await;
     assert_eq!(heard(&engine, call).len(), 1);
 
+    let resumes = || match &*h.call_status().borrow() {
+        CallStatus::Joining { resumes, .. } => resumes.music,
+        other => panic!("{other:?}"),
+    };
     let again = restart_with(&server, &h, sid, || {
+        assert!(resumes(), "the user can stop it");
         h.share_sound(Music, None);
+        assert!(!resumes());
         h.share_sound(Stream, Some(SoundTarget::Everything));
         h.listen_to_music(None);
     })

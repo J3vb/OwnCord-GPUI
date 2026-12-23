@@ -270,11 +270,16 @@ impl SignInNotice {
 
 /// What the notice says about the unreviewed sign-ins, newest first:
 /// "Chrome on Windows · 203.0.113.7 · Today at 09:09"; `None` when there
-/// are none.
-fn detail(new: &[SignedInDevice], times: &TimeFormats, tz: &TimeZone) -> Option<SharedString> {
+/// are none. While streaming the address is left out.
+fn detail(
+    new: &[SignedInDevice],
+    streaming: bool,
+    times: &TimeFormats,
+    tz: &TimeZone,
+) -> Option<SharedString> {
     let (newest, more) = new.split_first()?;
     let mut parts = vec![device_text(device_label(&newest.device))];
-    if !newest.ip.is_empty() {
+    if !newest.ip.is_empty() && !streaming {
         parts.push(UserText::new(newest.ip.clone()).0);
     }
     parts.extend(server_time_label(&newest.created_at, times, tz).map(time_text));
@@ -296,7 +301,12 @@ impl Render for SignInNotice {
             .and_then(|session| self.new.get(&session))
             .and_then(|new| {
                 let m = self.models.read(cx);
-                detail(&new.devices, m.times.read(cx), m.tz())
+                detail(
+                    &new.devices,
+                    owncord_ui::streamer::on(cx),
+                    m.times.read(cx),
+                    m.tz(),
+                )
             });
         let Some(detail) = detail else {
             return div();

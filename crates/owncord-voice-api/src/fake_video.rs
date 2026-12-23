@@ -3,7 +3,7 @@
 
 use owncord_proto::SessionId;
 
-use crate::video::{Picture, PictureSize, VideoFeed, VideoSource, VideoStage, VideoViews};
+use crate::video::{Arrived, Picture, PictureSize, VideoFeed, VideoSource, VideoStage, VideoViews};
 
 /// Test pictures for the views of a channel.
 #[derive(Debug)]
@@ -54,6 +54,10 @@ impl FakePictures {
         let mut count = 0;
         self.mirrored = 0;
         for (feed, sent, hue) in &self.feeds {
+            feed.arrived(Arrived {
+                number: self.number,
+                size: *sent,
+            });
             for draw in feed.ready(self.number) {
                 self.mirrored += usize::from(draw.mirrored);
                 feed.deliver(

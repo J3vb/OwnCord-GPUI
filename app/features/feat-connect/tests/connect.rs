@@ -2412,3 +2412,30 @@ fn a_server_the_launch_opened_first_is_shown(cx: &mut TestAppContext) {
     wait(&mut vcx, 2);
     assert_eq!(main_session(&models, &mut vcx), Some(1));
 }
+
+/// While streaming the address of a saved server is under a bar and the field
+/// shows dots; what goes to the server is the address itself.
+#[gpui::test]
+fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(saved("chat.example", "Friends", "alice"));
+    let (_, _, mut vcx) = open(cx, Rc::clone(&fake));
+    assert!(vcx.debug_bounds("streamer-cover").is_none());
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("streamer-cover").is_some());
+
+    vcx.simulate_input("new.example");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("bob");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().first().map(String::as_str),
+        Some("sign_in new.example bob p")
+    );
+}

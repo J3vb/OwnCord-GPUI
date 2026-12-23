@@ -8,13 +8,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Corners, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Pixels, Render, RenderImage, Styled as _, Subscription, Task, Window,
-    canvas, div, point, px, size,
+    App, AppContext as _, Bounds, Context, Corners, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
+    RenderImage, Styled as _, Subscription, Task, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::images::picture_frame;
-use owncord_client::types::{PictureSize, VideoState, VideoView};
+use owncord_client::types::{Arrived, PictureSize, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
+
+use crate::zoom::{Zoom, Zooming};
 
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;
@@ -25,12 +28,31 @@ const MAX_SCALE: f32 = 2.0;
 /// picture nobody sees.
 const UNSEEN: Duration = Duration::from_secs(1);
 
+/// How often the pictures that arrive are counted.
+const COUNT_EVERY: Duration = Duration::from_secs(1);
+
 /// A bar up to this share of the surface is filled with the picture.
 const SLIVER: f32 = 0.04;
 
 /// The pictures of a surface have another shape: width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shape(pub u32, pub u32);
+
+impl Shape {
+    #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
+    pub(crate) fn ratio(self) -> f32 {
+        self.0.max(1) as f32 / self.1.max(1) as f32
+    }
+}
+
+/// What arrives of a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quality {
+    /// The size it is sent in.
+    pub size: PictureSize,
+    /// Pictures a second; `None` before they were counted.
+    pub rate: Option<u32>,
+}
 
 /// The surface is no longer on the screen, although nobody hid it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,14 +61,18 @@ pub struct Unseen;
 /// The surface.
 pub struct Surface {
     view: Rc<VideoView>,
-    image: Option<Arc<RenderImage>>,
-    shape: Option<Shape>,
+    pub(crate) image: Option<Arc<RenderImage>>,
+    pub(crate) shape: Option<Shape>,
     state: VideoState,
     /// Not on the screen, whatever is drawn.
     hidden: bool,
     /// Since when it has a picture that was not drawn.
     undrawn: Cell<Option<Instant>>,
     corners: Pixels,
+    /// How it is zoomed; `None` where that is not possible.
+    pub(crate) zooming: Option<Zooming>,
+    quality: Option<Quality>,
+    _counting: Option<Task<()>>,
     _pictures: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -93,6 +119,9 @@ impl Surface {
             hidden: false,
             undrawn: Cell::new(None),
             corners: px(0.),
+            zooming: None,
+            quality: None,
+            _counting: None,
             _pictures: pictures,
             _subscriptions: subs,
         }
@@ -122,6 +151,42 @@ impl Surface {
     /// The radius of its corners.
     pub fn set_corners(&mut self, corners: Pixels) {
         self.corners = corners;
+    }
+
+    /// Lets the user zoom into it, with a `map` or without; `keys` has the
+    /// focus when the map goes.
+    pub fn allow_zoom(&mut self, map: bool, keys: FocusHandle, cx: &App) {
+        self.zooming = Some(Zooming::new(map, keys, cx));
+    }
+
+    /// Counts what arrives, for [`Self::quality`].
+    pub fn count(&mut self, cx: &mut Context<Self>) {
+        self._counting = Some(cx.spawn(async move |this, cx| {
+            let mut last: Option<(Instant, Arrived)> = None;
+            loop {
+                cx.background_executor().timer(COUNT_EVERY).await;
+                let counted = this.update(cx, |this, cx| {
+                    let now = cx.background_executor().now();
+                    let newest = this.view.arrived();
+                    let quality = newest.map(|n| Quality {
+                        size: n.size,
+                        rate: last.and_then(|(at, l)| rate(n.number, l.number, now - at)),
+                    });
+                    last = newest.map(|n| (now, n));
+                    if std::mem::replace(&mut this.quality, quality) != quality {
+                        cx.notify();
+                    }
+                });
+                if counted.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// What arrives now, while it is counted.
+    pub fn quality(&self) -> Option<Quality> {
+        self.quality
     }
 
     /// Shows the user's own camera as in a mirror while the settings say so.
@@ -154,6 +219,7 @@ impl Surface {
         } else if state != VideoState::Showing && self.image.is_some() {
             // The source stopped: no old picture stays.
             self.put(None, window);
+            self.reset_zoom(window, cx);
             changed = true;
         }
         if changed {
@@ -174,7 +240,11 @@ impl Surface {
         if self.hidden {
             return;
         }
-        let scale = scale.min(MAX_SCALE);
+        let zoom = self.zooming.as_ref().map(|z| {
+            z.bounds.set(bounds);
+            z.zoom().scale()
+        });
+        let scale = scale.min(MAX_SCALE) * zoom.unwrap_or(1.);
         self.view.show(Some(PictureSize {
             width: pixels(bounds.size.width, scale),
             height: pixels(bounds.size.height, scale),
@@ -191,8 +261,20 @@ fn pixels(length: Pixels, scale: f32) -> u32 {
     (f32::from(length).max(0.) * scale).round() as u32
 }
 
+/// The pictures a second from number `before` to `now`, `time` later.
+fn rate(now: u64, before: u64, time: Duration) -> Option<u32> {
+    let new = u32::try_from(now.checked_sub(before)?).ok()?;
+    let time = time.as_secs_f64();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a rate: positive and small"
+    )]
+    (time > 0.).then(|| (f64::from(new) / time).round() as u32)
+}
+
 /// Where a picture of `shape` goes in `bounds`: whole, in the middle.
-fn fitted(bounds: Bounds<Pixels>, shape: Shape) -> Bounds<Pixels> {
+pub(crate) fn fitted(bounds: Bounds<Pixels>, shape: Shape) -> Bounds<Pixels> {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
     let (pw, ph) = (shape.0.max(1) as f32, shape.1.max(1) as f32);
@@ -211,26 +293,39 @@ fn fitted(bounds: Bounds<Pixels>, shape: Shape) -> Bounds<Pixels> {
 }
 
 impl Render for Surface {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity();
         let image = self.image.clone().zip(self.shape);
         let corners = self.corners;
-        div().size_full().child(
-            canvas(
-                move |bounds, window, cx| me.read(cx).drawn(bounds, window.scale_factor()),
-                move |bounds, (), window, _| {
-                    let Some((image, shape)) = image else {
-                        return;
-                    };
-                    let at = fitted(bounds, shape);
-                    let radius = if at == bounds { corners } else { px(0.) };
-                    window
-                        .paint_image(at, at, Corners::all(radius), image, 0, false)
-                        .ok();
-                },
+        let zoom = self.zooming.as_ref().map_or(Zoom::default(), Zooming::zoom);
+        let map = self.zoom_map(window, cx);
+        let painted = me.clone();
+        let picture = canvas(
+            move |bounds, window, cx| me.read(cx).drawn(bounds, window.scale_factor()),
+            move |bounds, (), window, cx| {
+                painted.update(cx, |s, cx| s.follow_drag(window, cx));
+                let Some((image, shape)) = image else {
+                    return;
+                };
+                let at = fitted(zoom.place(bounds), shape);
+                let radius = if at == bounds { corners } else { px(0.) };
+                window
+                    .paint_image(at, at, Corners::all(radius), image, 0, false)
+                    .ok();
+            },
+        );
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .when_some(self.cursor(), gpui::Styled::cursor)
+            .on_scroll(cx.listener(Self::wheel))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev, _, cx| this.press(ev, cx)),
             )
-            .size_full(),
-        )
+            .child(picture.size_full())
+            .children(map)
     }
 }
 
@@ -261,6 +356,15 @@ mod tests {
             origin: point(px(10.), px(20.)),
             size: size(px(w), px(h)),
         }
+    }
+
+    #[test]
+    fn a_rate_is_of_the_time_that_passed() {
+        let half = Duration::from_millis(500);
+        assert_eq!(rate(90, 60, half), Some(60));
+        assert_eq!(rate(60, 60, half), Some(0));
+        assert_eq!(rate(3, 60, half), None, "another feed");
+        assert_eq!(rate(90, 60, Duration::ZERO), None);
     }
 
     #[test]

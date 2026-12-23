@@ -73,6 +73,7 @@ pub struct Avatar {
     picture: Option<AvatarPicture>,
     ring: Option<Hsla>,
     status: Option<(UserStatus, Hsla)>,
+    phone: bool,
 }
 
 impl Avatar {
@@ -84,6 +85,7 @@ impl Avatar {
             picture: None,
             ring: None,
             status: None,
+            phone: false,
         }
     }
 
@@ -98,6 +100,13 @@ impl Avatar {
     #[must_use]
     pub fn status(mut self, status: UserStatus, surface: Hsla) -> Self {
         self.status = Some((status, surface));
+        self
+    }
+
+    /// They are on the phone app: the dot of who is around is a phone.
+    #[must_use]
+    pub fn phone(mut self, phone: bool) -> Self {
+        self.phone = phone;
         self
     }
 
@@ -165,6 +174,39 @@ impl RenderOnce for Banner {
     }
 }
 
+/// The status mark of somebody on the phone app, for a dot `side` wide: a
+/// phone in the status colour, its screen and button in `surface`.
+/// Proportions as J3vb/OwnCord (AGPL-3.0)
+/// `Client/src/styles/app/member-list.css` (`.status-mobile`).
+fn phone_mark(side: Pixels, fill: Hsla, surface: Hsla) -> gpui::Div {
+    let (w, h) = (side * 1.2, side * 1.6);
+    let (inner_w, inner_h) = (w - px(4.), h - px(4.));
+    div()
+        .debug_selector(|| "phone-mark".into())
+        .absolute()
+        .right(px(-3.))
+        .bottom(px(-3.))
+        .w(w)
+        .h(h)
+        .rounded(side * 0.3)
+        .border_2()
+        .border_color(surface)
+        .bg(fill)
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(inner_h * 0.12)
+        .gap(inner_h * 0.1)
+        .child(
+            div()
+                .w(inner_w * 0.6)
+                .h(inner_h * 0.52)
+                .rounded(px(1.))
+                .bg(surface),
+        )
+        .child(div().size(inner_w * 0.22).rounded_full().bg(surface))
+}
+
 impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let side = physical(self.size, window);
@@ -208,6 +250,10 @@ impl RenderOnce for Avatar {
             })
             .when_some(self.status, |d, (status, surface)| {
                 let dot = (self.size * 0.3).max(px(10.));
+                let fill = status_color(status, &t.colors);
+                if self.phone && status.is_present() {
+                    return d.child(phone_mark(dot, fill, surface));
+                }
                 d.child(
                     div()
                         .absolute()
@@ -217,7 +263,7 @@ impl RenderOnce for Avatar {
                         .rounded_full()
                         .border_2()
                         .border_color(surface)
-                        .bg(status_color(status, &t.colors)),
+                        .bg(fill),
                 )
             })
     }

@@ -79,6 +79,10 @@ impl SettingsActions for ClientSettings {
         crate::graphics::choices(cx)
     }
 
+    fn can_share_screens(&self) -> bool {
+        crate::call::CAN_SHARE_SCREENS
+    }
+
     fn reset_external_content(&self, cx: &mut App) {
         crate::text_images::reset_external_content(&self.2, cx);
     }

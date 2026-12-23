@@ -16,6 +16,7 @@ icu_calendar.workspace = true
 icu_datetime.workspace = true
 icu_locale_core.workspace = true
 emojis.workspace = true
+unicode-normalization.workspace = true
 
 [features]
 # A sample session for tests, screenshots and measurements.

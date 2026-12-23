@@ -42,6 +42,8 @@ enum Toggle {
     Deafen,
     /// Leaves the call.
     Disconnect,
+    /// Streamer mode, in a call or not.
+    Streamer,
 }
 
 /// The keys the user picked, as the store has them.
@@ -54,6 +56,7 @@ struct Picked {
     mute: Option<KeyCode>,
     deafen: Option<KeyCode>,
     disconnect: Option<KeyCode>,
+    streamer: Option<KeyCode>,
 }
 
 /// Where the user's own mute and deafen go; the client outside tests.
@@ -171,14 +174,17 @@ impl VoiceKeys {
         let key = |name| code(name).and_then(KeyCode::shortcut);
         let mute = key(registry::MUTE_KEY);
         let deafen = key(registry::DEAFEN_KEY).filter(|k| Some(*k) != mute);
+        let disconnect =
+            key(registry::DISCONNECT_KEY).filter(|k| Some(*k) != mute && Some(*k) != deafen);
         let talk_key = code(registry::PUSH_TO_TALK_KEY).and_then(KeyCode::push_to_talk);
         Picked {
             talk: talk_key.filter(|_| self.talks_by_key()),
             talk_key,
             mute,
             deafen,
-            disconnect: key(registry::DISCONNECT_KEY)
-                .filter(|k| Some(*k) != mute && Some(*k) != deafen),
+            disconnect,
+            streamer: key(registry::STREAMER_KEY)
+                .filter(|k| ![mute, deafen, disconnect].contains(&Some(*k))),
         }
     }
 
@@ -343,6 +349,12 @@ fn toggle(what: Toggle, cx: &mut App) {
     let Some(keys) = cx.try_global::<VoiceKeys>() else {
         return;
     };
+    if what == Toggle::Streamer {
+        if !keys.picking {
+            crate::streamer::toggle(cx);
+        }
+        return;
+    }
     // On the keys page a press outside a call is a test of the key.
     if keys.picking || (keys.testing && !in_call(&keys.models, cx)) {
         return;
@@ -358,7 +370,7 @@ fn act(what: Toggle, cx: &mut App) {
     let controls = models.update(cx, |m, cx| match what {
         Toggle::Mute => m.toggle_mute(now, cx),
         Toggle::Deafen => m.toggle_deafen(now, cx),
-        Toggle::Disconnect => Vec::new(),
+        Toggle::Disconnect | Toggle::Streamer => Vec::new(),
     });
     let session = match models.read(cx).voice.read(cx).status() {
         CallStatus::Idle => None,
@@ -669,6 +681,8 @@ pub fn key_down(event: &KeyDownEvent, cx: &mut App) -> bool {
             (Toggle::Deafen, keys.seen_twice())
         } else if key == picked.disconnect {
             (Toggle::Disconnect, false)
+        } else if key == picked.streamer {
+            (Toggle::Streamer, false)
         } else {
             return false;
         }
@@ -736,6 +750,7 @@ mod tests {
             session: SessionId::new(1).unwrap(),
             channel: ChannelId::new(2).unwrap(),
             moved: false,
+            resumes: Default::default(),
         }
     }
 
@@ -1098,6 +1113,7 @@ mod tests {
                 session: SessionId::new(1).unwrap(),
                 channel: ChannelId::new(2).unwrap(),
                 moved: false,
+                resumes: Default::default(),
             },
             cx,
         );

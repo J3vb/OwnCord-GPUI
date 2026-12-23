@@ -141,7 +141,8 @@ impl RegisterDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let fields = [
-            TextField::new(Text::new(Key::HostPlaceholder), false, window, cx),
+            TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
+                .sensitive(window, cx),
             TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
             TextField::new(Text::new(Key::PasswordLabel), true, window, cx),
             TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx),

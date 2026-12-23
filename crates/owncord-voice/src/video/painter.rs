@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
-use owncord_voice_api::{VideoFeed, VideoStage};
+use owncord_voice_api::{Arrived, VideoFeed, VideoStage};
 
 use super::{Frame, convert};
 
@@ -75,9 +75,13 @@ impl TrackFrames {
             return;
         }
         newest.number += 1;
+        let arrived = Arrived {
+            number: newest.number,
+            size: convert::sent(&frame),
+        };
         newest.frame = Some(frame);
         drop(newest);
-        self.0.feed.wake_painter();
+        self.0.feed.arrived(arrived);
     }
 }
 

@@ -26,6 +26,8 @@
 //!   `none` all of them. The camera preview shows pictures
 //!   too.
 //!   With the `bench` feature it prints `VIDEO frames=.. draw p50=.. p99=..`.
+//! - `MEASURE_MUSIC=1`: with `MEASURE_VIDEO`, somebody shares music that two
+//!   others hear; `own` has the user share too.
 //! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
 //!   tab (the names of `SettingsTab`; screenshots).
 //! - `MEASURE_KEYS=1`: global keys as in a real run (X11 and Windows only).
@@ -41,18 +43,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, px, size};
+use gpui::{App, AsyncApp, Entity, px, size};
 use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
 use owncord_client::test_support::FakePictures;
 use owncord_client::types::{
     AnsweredCall, CallsView, CameraState, ChannelId, OutgoingCall, PeerTrust, PictureSize,
-    RingPhase, SecretString, SessionId, UserId, VideoKind, VideoSource,
+    RingPhase, SecretString, SessionId, SoundShareState, UserId, VideoKind, VideoSource,
+    VoiceWatching,
 };
 use owncord_client::{ClientHandle, ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
-use owncord_viewmodel::{ConnectionBadge, SettingsTab, fixtures};
+use owncord_viewmodel::{ConnectionBadge, SettingsTab, ViewModels, fixtures};
 
 const TOKEN: &str = "measure-token";
 
@@ -345,8 +348,26 @@ async fn join(
     }
 }
 
+/// The music `MEASURE_MUSIC` asks for.
+fn music(models: &Entity<ViewModels>, own: bool, cx: &mut App) {
+    let own = if own {
+        SoundShareState::On
+    } else {
+        SoundShareState::Off
+    };
+    let hears = |who: i64, whose: i64| {
+        Some(VoiceWatching {
+            user_id: UserId::new(who)?,
+            user_ids: Vec::new(),
+            music_id: UserId::new(whose),
+        })
+    };
+    let others: Vec<_> = [hears(2, 5), hears(4, 5)].into_iter().flatten().collect();
+    fixtures::music(models, own, &[5], &others, cx);
+}
+
 /// The DM call `MEASURE_RING` asks for.
-fn ring(models: &gpui::Entity<owncord_viewmodel::ViewModels>, cx: &mut gpui::App) {
+fn ring(models: &Entity<ViewModels>, cx: &mut App) {
     let Some(session) = owncord_client::types::SessionId::new(1) else {
         return;
     };
@@ -514,6 +535,9 @@ fn main() {
                             ];
                             fixtures::identities(&started.models, &peers, cx);
                         }
+                    }
+                    if let Ok(own) = std::env::var("MEASURE_MUSIC") {
+                        music(&started.models, own == "own", cx);
                     }
                     if std::env::var("MEASURE_RING").is_ok() {
                         ring(&started.models, cx);

@@ -1383,6 +1383,7 @@ impl SettingsWindow {
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
+            SettingsTab::StreamerMode => crate::streamer::page(self, window, cx),
             SettingsTab::Keybinds => {
                 let mut page = (self.voice_keys.as_ref())
                     .map(|k| k.update(cx, |k, cx| k.sections(cx)))
@@ -1432,13 +1433,13 @@ impl SettingsWindow {
                 .into_iter()
                 .chain(self.microphone.clone().map(IntoElement::into_any_element))
                 .chain(std::iter::once(self.camera_section(window, cx)))
+                .chain((self.actions.can_share_screens()).then(|| self.share_section(window, cx)))
                 .collect()
             }
             SettingsTab::About => (self.about.clone())
                 .map(IntoElement::into_any_element)
                 .into_iter()
                 .collect(),
-            _ => Vec::new(),
         }
     }
 }

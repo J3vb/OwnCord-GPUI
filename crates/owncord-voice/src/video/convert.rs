@@ -31,15 +31,29 @@ fn mirror(picture: &mut Picture) {
     }
 }
 
-fn upright(frame: &Frame, within: PictureSize) -> Option<Picture> {
-    let sent = PictureSize {
+/// The size of `frame` as it was sent, before it is turned upright.
+fn lying(frame: &Frame) -> PictureSize {
+    PictureSize {
         width: frame.buffer.width(),
         height: frame.buffer.height(),
-    };
-    let turned = matches!(
+    }
+}
+
+fn turned(frame: &Frame) -> bool {
+    matches!(
         frame.rotation,
         VideoRotation::VideoRotation90 | VideoRotation::VideoRotation270
-    );
+    )
+}
+
+/// The size of `frame` upright.
+pub(super) fn sent(frame: &Frame) -> PictureSize {
+    let size = lying(frame);
+    if turned(frame) { flip(size) } else { size }
+}
+
+fn upright(frame: &Frame, within: PictureSize) -> Option<Picture> {
+    let (sent, turned) = (lying(frame), turned(frame));
     // Scaled lying as it was sent, turned after that.
     let size = fit(sent, if turned { flip(within) } else { within });
     let mut i420 = frame.buffer.to_i420();

@@ -383,6 +383,7 @@ mod tests {
             session: sid(session),
             channel: ch(channel),
             moved: false,
+            resumes: Default::default(),
         }
     }
 

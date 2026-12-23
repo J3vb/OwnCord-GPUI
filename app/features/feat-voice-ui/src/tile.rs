@@ -2,9 +2,9 @@
 //! buttons while the pointer is on it.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, black, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    Window, black, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{UserId, VideoKind, VideoSource, VideoState};
@@ -28,6 +28,7 @@ fn tile_id(key: TileKey) -> SharedString {
     let (what, user) = match key {
         TileKey::Video(v) if v.kind == VideoKind::Screen => ("screen", v.user),
         TileKey::Video(v) => ("camera", v.user),
+        TileKey::Music(user) => ("music", user),
         TileKey::Person(user) => ("person", user),
     };
     format!("{what}-{}", user.get()).into()
@@ -45,17 +46,26 @@ pub(crate) fn shown_name(person: Option<&CallPerson>) -> SharedString {
 /// The name in a tile's corner, with LIVE on a shared screen and the
 /// crossed-out microphone on a person.
 fn name_plate(person: Option<&CallPerson>, screen: bool, cx: &App) -> impl IntoElement + use<> {
-    let t = Theme::of(cx);
     let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
     let glyph = match (screen, deafened, muted) {
         (true, ..) | (_, false, false) => None,
         (_, true, _) => Some(IconName::HeadphoneOff),
         (_, _, true) => Some(IconName::MicOff),
     };
-    div()
-        .absolute()
+    plate(shown_name(person), cx)
         .left(px(6.))
         .bottom(px(6.))
+        .when(screen, |d| d.child(live_badge(cx)))
+        .when_some(glyph, |d, glyph| {
+            d.child(div().flex_none().child(icon(glyph).size(px(13.))))
+        })
+}
+
+/// A name on a dark square over a picture.
+fn plate(name: SharedString, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .absolute()
         .max_w(gpui::relative(0.9))
         .h(px(22.))
         .px(px(7.))
@@ -67,11 +77,12 @@ fn name_plate(person: Option<&CallPerson>, screen: bool, cx: &App) -> impl IntoE
         .text_size(t.text.sm)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(gpui::white())
-        .child(div().min_w_0().truncate().child(shown_name(person)))
-        .when(screen, |d| d.child(live_badge(cx)))
-        .when_some(glyph, |d, glyph| {
-            d.child(div().flex_none().child(icon(glyph).size(px(13.))))
-        })
+        .child(div().min_w_0().truncate().child(name))
+}
+
+/// The same for who shares a screen.
+pub(crate) fn screen_plate(name: SharedString, cx: &App) -> gpui::Div {
+    plate(name, cx).child(live_badge(cx))
 }
 
 /// The words over a tile without a picture.
@@ -97,6 +108,7 @@ impl CallView {
         let c = t.colors;
         let source = match key {
             TileKey::Video(source) => source,
+            TileKey::Music(user) => return self.music_tile(user, low, cx),
             TileKey::Person(user) => {
                 return self
                     .person_card(user, 36., cx)
@@ -117,7 +129,14 @@ impl CallView {
                 let line = match s.state() {
                     VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
                     _ if s.has_picture() => None,
-                    _ if grid.own(source) => Some(Text::new(Key::CallCameraStarting).resolve()),
+                    _ if grid.own(source) => {
+                        let key = if screen {
+                            Key::ShareStarting
+                        } else {
+                            Key::CallCameraStarting
+                        };
+                        Some(Text::new(key).resolve())
+                    }
                     _ => Some(SharedString::default()),
                 };
                 div()
@@ -135,9 +154,26 @@ impl CallView {
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
-        let controls = self
-            .controls_shown(key)
-            .then(|| self.tile_buttons(source, cx));
+        let shown = self.controls_shown(key);
+        let controls = shown.then(|| {
+            div()
+                .absolute()
+                .top(px(6.))
+                .left(px(6.))
+                .right(px(6.))
+                .flex()
+                .items_start()
+                // In a narrow tile the first ones are cut off.
+                .justify_end()
+                .gap(px(4.))
+                .child(if low {
+                    div().flex_1()
+                } else {
+                    self.chips(source, cx)
+                })
+                .child(self.tile_buttons(source, cx))
+        });
+        let volume = (shown && !low).then(|| self.stream_volume(source, cx));
         let me = cx.entity().downgrade();
         let tile = div()
             .id(id)
@@ -161,6 +197,9 @@ impl CallView {
                 }
             }))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if this.surface(source).is_some_and(|s| s.read(cx).dragged()) {
+                    return;
+                }
                 this.click_tile(source, ev.click_count(), window, cx);
             }))
             .child(content)
@@ -168,7 +207,8 @@ impl CallView {
             .when(!full || self.controls_shown(key), |d| {
                 d.child(name_plate(person.as_ref(), screen, cx))
             })
-            .children(controls);
+            .children(controls)
+            .children(volume.flatten());
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
     }
 
@@ -343,9 +383,8 @@ impl CallView {
             .id("tile-buttons")
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.pointer_moved(key, cx)))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top(px(6.))
-            .right(px(6.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .flex_none()
             .flex()
             .gap(px(4.))
             .children(buttons)
@@ -557,7 +596,7 @@ impl CallView {
 }
 
 /// The dark square under a tile's button: it reads on any picture.
-fn dark(cx: &App) -> gpui::Div {
+pub(crate) fn dark(cx: &App) -> gpui::Div {
     div()
         .flex_none()
         .rounded(Theme::of(cx).radius.sm)

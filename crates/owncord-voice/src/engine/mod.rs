@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, MicLevel, ScreenShareProblem, ShareableScreen, SoundApp,
-    SoundShareProblem, TalkGate, VOICE_QUEUE_CAPACITY, VideoViews, VoiceDirective, VoiceEngine,
-    VoiceOutputReceiver, output_channel, video_channel,
+    DeviceInfo, EngineBusy, MicLevel, PictureSize, ScreenPreview, ScreenShareProblem, ScreenSource,
+    ShareableScreen, SoundApp, SoundShareProblem, TalkGate, VOICE_QUEUE_CAPACITY, VideoViews,
+    VoiceDirective, VoiceEngine, VoiceOutputReceiver, output_channel, video_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -154,6 +154,22 @@ impl VoiceEngine for LiveKitEngine {
 
     fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
         self.devices.screens.list().map_err(screen::problem)
+    }
+
+    fn screen_previews(
+        &self,
+        sources: &[ScreenSource],
+        at_least: PictureSize,
+        each: &mut dyn FnMut(usize, ScreenPreview) -> bool,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<(), ScreenShareProblem> {
+        let screens = &self.devices.screens;
+        let previews = screens.previews(sources, at_least, each, wanted);
+        previews.map_err(screen::problem)
+    }
+
+    fn screen_previews_show(&self) -> bool {
+        self.devices.screens.previews_show()
     }
 
     fn video(&self) -> VideoViews {

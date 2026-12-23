@@ -6,7 +6,7 @@ use super::*;
 
 impl Call {
     /// The window that is not the main one.
-    fn out(&mut self) -> Option<VisualTestContext> {
+    pub(super) fn out(&mut self) -> Option<VisualTestContext> {
         self.vcx.run_until_parked();
         let main = self.vcx.update(|w, _| w.window_handle().window_id());
         let mut others: Vec<_> = (self.vcx.windows().into_iter())

@@ -1,9 +1,12 @@
 //! COM and a few Win32 basics that several adapters need.
 
 use std::ffi::c_void;
+use std::sync::Once;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize,
+};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 /// COM on this thread, for as long as this lives.
@@ -15,6 +18,15 @@ pub(crate) struct Com {
 impl Com {
     /// `None` when the thread runs COM in another mode, where it works too.
     pub(crate) fn start() -> Option<Self> {
+        static STAYS: Once = Once::new();
+        STAYS.call_once(|| {
+            // Without it COM ends with the last of these, and frees libraries
+            // that the `windows` crate still has pointers into (G-657).
+            // SAFETY: a plain call. Never undone: COM stays until the app ends.
+            if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+                tracing::warn!(target: "owncord_platform", %error, "COM does not stay");
+            }
+        });
         // SAFETY: a plain call; undone in `Drop` when it succeeded.
         let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         started.is_ok().then_some(Self {

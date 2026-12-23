@@ -52,6 +52,9 @@ gpui_kit::assets::icon_assets!(
         Video,
         Monitor,
         Music,
+        AudioLines,
+        Activity,
+        Eye,
         Phone,
         PhoneOff,
         PhoneIncoming,
@@ -326,6 +329,19 @@ impl TextField {
                 .masked(masked)
         });
         Self { state }
+    }
+
+    /// The field shows dots while streamer mode is on.
+    #[must_use]
+    pub fn sensitive(self, window: &mut Window, cx: &mut App) -> Self {
+        self.state.update(cx, |s, cx| {
+            s.set_masked(crate::streamer::on(cx), window, cx);
+            cx.observe_global_in::<crate::streamer::Streaming>(window, |s, window, cx| {
+                s.set_masked(crate::streamer::on(cx), window, cx);
+            })
+            .detach();
+        });
+        self
     }
 
     /// The current text.

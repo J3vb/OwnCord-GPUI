@@ -5,7 +5,7 @@
 pub use crate::calls::DmCallOutcome;
 pub use crate::flow::FailureKind;
 pub use crate::unsent::SavedDraft;
-pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
+pub use crate::voice::{CallMedia, CallStatus, Resumes, VoiceNotice};
 pub use crate::voice_trust::{KeyChange, TrustedKey};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{
@@ -53,11 +53,12 @@ pub use owncord_transport::{
     AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, Unreached, UploadError,
 };
 pub use owncord_voice_api::{
-    CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
-    DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,
-    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, ScreenShare,
-    ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode, ShareQuality, ShareableScreen,
-    TalkGate, Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError,
-    VoiceOwner,
+    AppIcon, Arrived, CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId,
+    DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
+    E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture,
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode,
+    ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem,
+    SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoKind, VideoSource,
+    VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

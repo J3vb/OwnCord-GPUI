@@ -444,7 +444,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn streamer_mode(&self) -> bool {
-        false
+        owncord_ui::streamer::on(self.cx)
     }
 
     fn server_key(&self) -> Arc<str> {

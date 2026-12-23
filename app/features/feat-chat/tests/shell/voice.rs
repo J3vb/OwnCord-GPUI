@@ -22,6 +22,7 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
                     session: session(),
                     channel: lounge,
                     moved: false,
+                    resumes: Default::default(),
                 },
                 std::time::Instant::now(),
                 cx,
@@ -99,13 +100,10 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
         vcx.debug_bounds("voice-ping").is_none(),
         "no stats, no ping"
     );
-    assert!(
-        vcx.debug_bounds("voice-camera").is_none(),
-        "no camera button without calls with video"
-    );
-    click(&mut vcx, "voice-screen");
-    click(&mut vcx, "voice-music");
-    assert!(sent.voice.borrow().is_empty(), "{:?}", sent.voice.borrow());
+    for name in ["voice-camera", "voice-screen", "voice-music"] {
+        let button = vcx.debug_bounds(name);
+        assert!(button.is_none(), "no {name} without calls with video");
+    }
     click(&mut vcx, "voice-leave");
     assert_eq!(sent.voice.borrow().as_slice(), [VoiceAsk::Leave(session())]);
 }

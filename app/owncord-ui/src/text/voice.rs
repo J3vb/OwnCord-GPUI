@@ -231,14 +231,8 @@ keys! {
     VoicePing = "{ms} ms";
     /// "Camera".
     VoiceCamera = "Camera";
-    /// "Screenshare".
-    VoiceScreenShare = "Screenshare";
-    /// "Share music".
-    VoiceMusic = "Share music";
     /// "Disconnect" (the panel's leave button).
     VoiceLeave = "Disconnect";
-    /// "Not available yet" (buttons of features not built yet).
-    VoiceNotAvailable = "Not available yet";
     /// "Unknown member": a voice participant the member list lacks.
     VoiceUnknownMember = "Unknown member";
     /// A voice room is close to the server's limit: `{name}`, `{users}`,
