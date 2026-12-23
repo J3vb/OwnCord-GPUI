@@ -1020,6 +1020,30 @@ proptest! {
     }
 }
 
+/// A retried send is placed after a message that is deleted before the
+/// deltas are drained: merging must not take that message away first.
+#[test]
+fn a_removal_is_not_merged_across_the_echo_it_places() {
+    let mut h = Harness::new();
+    let events = [
+        Ev::Send { channel: 2 },
+        Ev::Send { channel: 2 },
+        Ev::Message {
+            id: 35,
+            channel: 2,
+            author: 1,
+            text: 0,
+        },
+        Ev::SendOk { entry: 0, id: 40 },
+        Ev::Delete { id: 35, channel: 2 },
+    ];
+    for e in &events {
+        h.run(e);
+    }
+    h.finish();
+    assert_eq!(h.merged, h.unmerged);
+}
+
 #[test]
 fn a_closed_gate_admits_only_the_barrier() {
     let s = SessionId::new(9).unwrap();

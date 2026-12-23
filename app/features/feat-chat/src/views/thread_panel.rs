@@ -4,7 +4,8 @@
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: "<name> · N replies · last 5m ago".
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -23,13 +24,13 @@ use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichTextView, Text, Theme, UserText,
+    RichAction, RichTextView, Text, Theme, UserText,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, row_renderer};
+use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::{ChatResolve, physical, relative_text};
@@ -46,9 +47,13 @@ struct OpenThread {
     session: SessionId,
     thread: ChannelId,
     list: Entity<MessageList>,
+    /// The starter message's revealed spoilers.
+    starter_open: StarterOpen,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
+
+type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
 
 /// The right panel's thread view.
 pub struct ThreadPanel {
@@ -165,6 +170,9 @@ impl ThreadPanel {
             let shell = shell.clone();
             cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
         };
+        // A new window can open with a thread already shown (back from the
+        // tray): no change would tell the panel.
+        cx.defer_in(window, Self::sync);
         Self {
             models,
             tray,
@@ -420,6 +428,7 @@ impl ThreadPanel {
             session,
             thread,
             list,
+            starter_open: StarterOpen::default(),
             _events: events,
             _media: media,
         });
@@ -689,13 +698,13 @@ fn replies(n: u32) -> SharedString {
 
 /// The starter message above the replies, then their count.
 fn starter_view(
-    models: &Entity<ViewModels>,
-    names: &Names,
+    panel: &ThreadPanel,
     thread: Option<&ThreadRow>,
-    read: &Starter,
+    open: &StarterOpen,
     scale: f32,
     cx: &App,
 ) -> AnyElement {
+    let (models, names, read) = (&panel.models, &panel.names, &panel.starter);
     let t = *Theme::of(cx);
     let c = t.colors;
     let Some(thread) = thread else {
@@ -759,7 +768,21 @@ fn starter_view(
                 &row.rich,
                 &row.mentions,
                 &resolve,
+            )
+            .revealed(Rc::clone(&open.borrow()));
+            let (open, shell, models, rich) = (
+                Rc::clone(open),
+                panel.shell.clone(),
+                models.clone(),
+                Arc::clone(&row.rich),
             );
+            let text = text.on_action(move |action, window, cx| match action {
+                RichAction::Spoiler(id) => {
+                    Rc::make_mut(&mut open.borrow_mut()).insert(id);
+                    window.refresh();
+                }
+                other => follow(&shell, &models, &rich, other, cx),
+            });
             let files = row.attachments.iter().map(|a| {
                 div()
                     .truncate()
@@ -935,10 +958,9 @@ impl Render for ThreadPanel {
                     .child(close),
             )
             .child(starter_view(
-                &self.models,
-                &self.names,
+                self,
                 row.as_deref(),
-                &self.starter,
+                &open.starter_open,
                 window.scale_factor(),
                 cx,
             ))

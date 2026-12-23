@@ -407,7 +407,13 @@ impl DeltaAccumulator {
                         }
                     }
                     DeltaKind::EchoReconciled { local, row, .. } => {
-                        if row.key == key || MessageKey::Local(*local) == key {
+                        // Where the confirmed row goes depends on the rows
+                        // with lower ids being there (G-775).
+                        let placed_by = matches!(
+                            (key, row.server_id()),
+                            (MessageKey::Server(k), Some(id)) if k < id
+                        );
+                        if placed_by || row.key == key || MessageKey::Local(*local) == key {
                             return None;
                         }
                     }
