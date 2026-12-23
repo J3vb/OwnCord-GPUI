@@ -24,7 +24,8 @@ use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, MenuItem, Text, TextField, Theme, UserText, file_icon,
+    Button, ButtonKind, FieldEvent, Key, MenuItem, Text, TextField, Theme, UserText, VirtualRows,
+    file_icon,
 };
 use owncord_viewmodel::media_layout::{self, Tile};
 use owncord_viewmodel::media_pages::{COLUMNS, MediaFoot, MediaPages, MediaRow, month_label};
@@ -33,7 +34,6 @@ use owncord_viewmodel::{Popout, SettingsTab, ViewModels, files, server_date};
 use super::pictures::decode_box;
 use super::popout::{Frame, card};
 use super::shell::ServerShell;
-use super::virtual_rows::VirtualRows;
 use crate::ChatActions;
 
 /// Quiet time after the last typed letter before the names are searched.
