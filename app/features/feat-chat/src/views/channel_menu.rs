@@ -18,6 +18,7 @@ use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{Key, OverlayHost, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{GroupKey, NotifyLevels, ViewModels};
 
+use super::content::BuildForumSettings;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -29,6 +30,7 @@ pub(super) struct MenuSource {
     /// Where its dialogs open.
     pub overlay: Entity<OverlayHost>,
     pub session: SessionId,
+    pub forum_settings: Option<BuildForumSettings>,
 }
 
 /// What a pin entry and its refusals say.
@@ -283,6 +285,7 @@ impl MenuSource {
         let pin = self.pin(channel, &CHANNEL_PIN, cx);
         let mut manage = self.channel_steps(channel, cx);
         manage.extend(self.edit_room_item(channel, cx));
+        manage.extend(self.edit_channel_item(channel, cx));
         manage.extend(self.delete_channel_item(channel, cx));
         let invite = self.invite_item(cx);
         if voice && !badge && pin.is_none() && manage.is_empty() && invite.is_none() {
@@ -402,6 +405,7 @@ impl ServerShell {
             chat: Rc::clone(&self.chat),
             overlay: self.overlay.clone(),
             session,
+            forum_settings: self.contents.parts.forum_settings.clone(),
         }
     }
 

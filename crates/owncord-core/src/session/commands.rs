@@ -337,6 +337,14 @@ impl Task {
             SessionCommand::AloneIn { channel, reply } => {
                 let _ = reply.send(self.alone_in(channel));
             }
+            SessionCommand::PollAct {
+                request,
+                action,
+                reply,
+            } => self.poll_act(live, request, action, reply),
+            SessionCommand::NewMessageId { reply } => {
+                let _ = reply.send(self.new_message_id());
+            }
             SessionCommand::ThreadAct {
                 request,
                 action,

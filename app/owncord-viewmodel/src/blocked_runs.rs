@@ -226,6 +226,7 @@ mod tests {
 
     fn msg(id: i64, author: i64) -> Arc<MessageRow> {
         Arc::new(MessageRow {
+            poll: None,
             key: key(id),
             channel: W.0,
             author: UserId::new(author).unwrap(),

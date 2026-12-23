@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::App;
+use gpui::{App, Window};
 use owncord_client::types::{ChannelId, ChannelKind, ChannelOp};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{ConfirmDialog, Key, Text};
@@ -18,28 +18,36 @@ impl MenuSource {
         if !m.rights(self.session, cx).has(Right::MANAGE_CHANNELS) {
             return None;
         }
-        let row = m.channel(self.session, channel)?;
+        m.channel(self.session, channel)?;
+        let source = self.clone();
+        let item = MenuItem::new(Text::new(Key::ChannelDelete), move |window, cx| {
+            source.ask_delete_channel(channel, window, cx);
+        });
+        Some(item.icon(IconName::Trash).danger())
+    }
+
+    /// Asks before `channel` goes.
+    pub(super) fn ask_delete_channel(&self, channel: ChannelId, window: &mut Window, cx: &mut App) {
+        let Some(row) = self.models.read(cx).channel(self.session, channel) else {
+            return;
+        };
         let name = match row.kind {
             ChannelKind::Voice => row.name.to_string(),
             _ => format!("#{}", row.name),
         };
-        let (host, chat, session) = (self.overlay.clone(), Rc::clone(&self.chat), self.session);
-        let item = MenuItem::new(Text::new(Key::ChannelDelete), move |window, cx| {
-            let chat = Rc::clone(&chat);
-            ConfirmDialog::ask(
-                &host,
-                "delete-channel",
-                Text::new(Key::ChannelDelete),
-                vec![Text::new(Key::ChannelDeleteWarning).arg("channel", name.clone())],
-                Text::new(Key::ChannelDelete),
-                ButtonKind::Danger,
-                move |_, cx| {
-                    ask_server(&chat, session, ChannelOp::DeleteChannel { channel }, cx);
-                },
-                window,
-                cx,
-            );
-        });
-        Some(item.icon(IconName::Trash).danger())
+        let (chat, session) = (Rc::clone(&self.chat), self.session);
+        ConfirmDialog::ask(
+            &self.overlay,
+            "delete-channel",
+            Text::new(Key::ChannelDelete),
+            vec![Text::new(Key::ChannelDeleteWarning).arg("channel", name)],
+            Text::new(Key::ChannelDelete),
+            ButtonKind::Danger,
+            move |_, cx| {
+                ask_server(&chat, session, ChannelOp::DeleteChannel { channel }, cx);
+            },
+            window,
+            cx,
+        );
     }
 }

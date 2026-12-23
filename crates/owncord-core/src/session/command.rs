@@ -301,6 +301,20 @@ pub enum SessionCommand {
         /// The answer.
         reply: oneshot::Sender<bool>,
     },
+    /// Posts, votes on or ends a poll.
+    PollAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::polls::PollAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// An id for a message the caller sends and retries itself.
+    NewMessageId {
+        /// The id; `None` when this device's clock is unusable.
+        reply: oneshot::Sender<Option<owncord_proto::ClientMessageId>>,
+    },
     /// Creates, changes, deletes or follows a thread.
     ThreadAct {
         /// The envelope id of the frame.
@@ -426,6 +440,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::CallAct { .. } => "CallAct",
             Self::AloneIn { .. } => "AloneIn",
+            Self::PollAct { .. } => "PollAct",
+            Self::NewMessageId { .. } => "NewMessageId",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::CreatePost { .. } => "CreatePost",
             Self::SetSidebarPin { .. } => "SetSidebarPin",

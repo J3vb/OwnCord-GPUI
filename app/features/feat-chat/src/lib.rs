@@ -26,7 +26,7 @@ use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 pub use views::call::CallParts;
 pub use views::call_card::CallCard;
 pub use views::chat_bar::ChatBar;
-pub use views::content::{BuildContent, ContentParts};
+pub use views::content::{BuildContent, BuildForumSettings, ContentParts, ForumSettings, Unsaved};
 pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;

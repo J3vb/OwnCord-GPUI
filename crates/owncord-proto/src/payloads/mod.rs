@@ -93,7 +93,11 @@ pub use moderation_queue::{
 };
 pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
 pub use own_moderation::{MyAppeal, MyReport, OwnAction, OwnAppealRef};
-pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
+pub use polls::{
+    MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS, MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS,
+    MessagePoll, NewPollAnswer, POLL_HOURS, PollAnswer, PollCount, PollCreate, PollCreateOk,
+    PollEnd, PollEndOk, PollResults, PollUpdate, PollVote, PollVoteOk,
+};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
     UserStatus, WireActivity, WireListening,

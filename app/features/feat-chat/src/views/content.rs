@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Context, Entity, Window};
-use owncord_client::types::ChannelId;
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::MainContent;
 
@@ -16,20 +16,37 @@ use super::shell::ServerShell;
 /// Builds a view for the main pane. Its dialogs go on the shell's overlay.
 pub type BuildContent = Rc<dyn Fn(&Entity<OverlayHost>, &mut Window, &mut App) -> AnyView>;
 
+/// Tells whether something holds changes that were not saved: `None` with
+/// everything saved, else a number that is another one after every change.
+pub type Unsaved = Rc<dyn Fn(&App) -> Option<u64>>;
+
+/// A forum's own part of Edit Channel (UI-110). It saves on its own.
+pub struct ForumSettings {
+    /// What the part shows.
+    pub view: AnyView,
+    /// Whether it holds changes that were not saved.
+    pub unsaved: Unsaved,
+}
+
+/// Builds [`ForumSettings`] for a forum channel; `None` shows no such part.
+pub type BuildForumSettings =
+    Rc<dyn Fn(SessionId, ChannelId, &mut Window, &mut App) -> Option<ForumSettings>>;
+
 /// The views other features draw in place of the chat, one for each kind of
 /// content. Each is built when it first shows and then kept, so it follows
 /// the navigator for what to show.
 #[derive(Clone, Default)]
 pub struct ContentParts {
-    main: HashMap<MainContent, BuildContent>,
+    views: HashMap<MainContent, BuildContent>,
     under_members: Option<BuildContent>,
+    pub(super) forum_settings: Option<BuildForumSettings>,
 }
 
 impl ContentParts {
     /// Shows `content` with `view`.
     #[must_use]
     pub fn with(mut self, content: MainContent, view: BuildContent) -> Self {
-        self.main.insert(content, view);
+        self.views.insert(content, view);
         self
     }
 
@@ -39,12 +56,19 @@ impl ContentParts {
         self.under_members = Some(view);
         self
     }
+
+    /// Adds `settings` to Edit Channel on a forum.
+    #[must_use]
+    pub fn with_forum_settings(mut self, settings: BuildForumSettings) -> Self {
+        self.forum_settings = Some(settings);
+        self
+    }
 }
 
 /// The parts of one shell and the views built from them.
 #[derive(Default)]
 pub(crate) struct ContentSlots {
-    parts: ContentParts,
+    pub(super) parts: ContentParts,
     views: HashMap<MainContent, AnyView>,
     under_members: Option<AnyView>,
 }
@@ -93,7 +117,7 @@ impl ServerShell {
             return None;
         }
         let content = self.models.read(cx).main_content(cx)?;
-        (self.contents.parts.main.contains_key(&content)).then_some(content)
+        (self.contents.parts.views.contains_key(&content)).then_some(content)
     }
 
     /// The view of [`Self::content`].
@@ -106,7 +130,7 @@ impl ServerShell {
         if let Some(view) = self.contents.views.get(&content) {
             return Some(view.clone());
         }
-        let build = self.contents.parts.main.get(&content)?.clone();
+        let build = self.contents.parts.views.get(&content)?.clone();
         let view = build(&self.overlay, window, cx);
         self.contents.views.insert(content, view.clone());
         Some(view)
