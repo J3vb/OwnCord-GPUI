@@ -16,6 +16,17 @@ use super::identity_user;
 /// LiveKit source; the name tells them apart, in every client.
 pub(super) const MUSIC_TRACK: &str = "music";
 
+/// The name of a track with the sound of a screen.
+const SCREEN_TRACK: &str = "screen_share_audio";
+
+/// The name others know a shared sound's track by.
+pub(super) fn track_name(sound: SharedSound) -> &'static str {
+    match sound {
+        SharedSound::Stream => SCREEN_TRACK,
+        SharedSound::Music => MUSIC_TRACK,
+    }
+}
+
 /// The sounds to receive.
 pub(crate) type WantedSounds = HashSet<SoundSource>;
 

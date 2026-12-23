@@ -1,6 +1,7 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
 mod camera;
+mod share_sound;
 mod sounds;
 
 use std::collections::{HashMap, VecDeque};
@@ -15,26 +16,28 @@ use owncord_transport::{AddrPolicy, ServerAddr};
 use owncord_voice_api::{
     DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, EngineBusy,
     EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    PictureSize, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource, VideoState, VoiceDirective,
-    VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputReceiver, VoiceOwner,
-    VoiceParticipant, VoiceToken, test_security,
+    PictureSize, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource, VideoState,
+    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use self::share_sound::FakeApps;
 use super::speakers::SPEAKER_HOLD;
 use super::task::{
     MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, STATS_EVERY,
     rejoin_delay,
 };
 use super::{LiveKitEngine, SessionServers};
+use crate::app_sound::{Block, SoundSink};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey, Sound};
 use crate::camera::PictureSink;
 use crate::camera::fake::FakeCameras;
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
-    BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
+    BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
     VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
@@ -95,6 +98,16 @@ enum Log {
     Sounds {
         room: u64,
         wanted: WantedSounds,
+    },
+    /// The room was asked to publish a shared sound.
+    PublishSound {
+        room: u64,
+        sound: SharedSound,
+    },
+    /// The publication of a shared sound was ended.
+    WithdrawSound {
+        room: u64,
+        sound: SharedSound,
     },
     /// The room was asked to publish the camera.
     PublishVideo {
@@ -158,6 +171,14 @@ struct Script {
     video_publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
     /// The published camera's publication is gone from its room.
     video_gone: AtomicBool,
+    /// The rooms the user joins take no shared sound from them.
+    sounds_refused: AtomicBool,
+    /// How the next publishes of a shared sound end, after the test's word.
+    sound_publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
+    /// The publications of shared sounds are gone from their room.
+    sounds_gone: AtomicBool,
+    /// The left samples each room's shared sounds got.
+    heard: Mutex<Vec<(u64, SharedSound, i16)>>,
     /// The pictures each room's camera track got.
     pictures: Mutex<HashMap<u64, usize>>,
     encoders: Mutex<Encoders>,
@@ -292,6 +313,7 @@ impl RoomConnector for FakeConnector {
                 rights: Rights {
                     microphone: !script.mic_refused.load(Ordering::SeqCst),
                     camera: !script.camera_refused.load(Ordering::SeqCst),
+                    shared_sound: !script.sounds_refused.load(Ordering::SeqCst),
                 },
                 room: Box::new(FakeRoom { room, script }),
                 events,
@@ -355,6 +377,27 @@ impl MediaRoom for FakeRoom {
                 return Err(PublishFailed);
             }
             Ok(Box::new(FakeVideo { room, script }) as Box<dyn LocalVideo>)
+        })
+    }
+
+    fn publish_sound(
+        &self,
+        sound: SharedSound,
+    ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>> {
+        let (script, room) = (self.script.clone(), self.room);
+        script.push(Log::PublishSound { room, sound });
+        let gate = script.sound_publishes.lock().unwrap().pop_front();
+        Box::pin(async move {
+            if let Some(gate) = gate
+                && !gate.await.unwrap_or(false)
+            {
+                return Err(PublishFailed);
+            }
+            Ok(Box::new(FakeSound {
+                room,
+                sound,
+                script,
+            }) as Box<dyn LocalSound>)
         })
     }
 
@@ -454,10 +497,42 @@ impl PictureSink for FakeVideo {
     }
 }
 
+#[derive(Clone)]
+struct FakeSound {
+    room: u64,
+    sound: SharedSound,
+    script: Arc<Script>,
+}
+
+impl LocalSound for FakeSound {
+    fn sink(&self) -> Arc<dyn SoundSink> {
+        Arc::new(self.clone())
+    }
+
+    fn is_published(&self) -> bool {
+        !self.script.sounds_gone.load(Ordering::SeqCst)
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            let (room, sound) = (self.room, self.sound);
+            self.script.push(Log::WithdrawSound { room, sound });
+            self.script.sounds_gone.store(false, Ordering::SeqCst);
+        })
+    }
+}
+
+impl SoundSink for FakeSound {
+    fn sound(&self, block: &Block) {
+        let mut heard = self.script.heard.lock().unwrap();
+        heard.push((self.room, self.sound, block[0]));
+    }
+}
+
 fn mic_right(allowed: bool) -> RoomSignal {
     RoomSignal::Rights(Rights {
         microphone: allowed,
-        camera: true,
+        ..Rights::ALL
     })
 }
 
@@ -660,6 +735,7 @@ struct Harness {
     kept: VecDeque<VoiceOutput>,
     script: Arc<Script>,
     cameras: FakeCameras,
+    apps: FakeApps,
 }
 
 impl Harness {
@@ -672,13 +748,14 @@ impl Harness {
     }
 
     fn with_script(script: Arc<Script>, audio: Arc<dyn AudioIo>) -> Self {
-        let cameras = FakeCameras::default();
+        let (cameras, apps) = (FakeCameras::default(), FakeApps::default());
         let (engine, out) = LiveKitEngine::with_connector(
             &tokio::runtime::Handle::current(),
             Arc::new(FakeConnector(script.clone())),
             Arc::new(OneServer),
             audio,
             Arc::new(cameras.clone()),
+            Arc::new(apps.clone()),
         );
         Self {
             engine,
@@ -686,6 +763,7 @@ impl Harness {
             kept: VecDeque::new(),
             script,
             cameras,
+            apps,
         }
     }
 

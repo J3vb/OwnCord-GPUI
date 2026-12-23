@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
+use owncord_voice::app_sound::SystemSounds;
 use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
 use owncord_voice::camera::SystemCameras;
 use owncord_voice::{LiveKitEngine, SessionServers};
@@ -53,6 +54,7 @@ pub fn start_client(
         Arc::new(EngineServers(Arc::clone(&servers))),
         SystemAudio::new(),
         Arc::new(SystemCameras::default()),
+        Arc::new(SystemSounds),
     );
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
 }

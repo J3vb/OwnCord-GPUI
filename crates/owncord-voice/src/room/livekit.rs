@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures_util::{FutureExt, StreamExt};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::options::audio::MUSIC_HIGH_QUALITY_STEREO;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
     LocalAudioTrack, LocalTrack, Participant, RemoteParticipant, RemoteTrack,
@@ -23,21 +24,22 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::VideoSource;
+use owncord_voice_api::{SharedSound, VideoSource};
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
+    BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
     VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
     publish::LiveKitVideo,
     sound::{self, SoundReceiver},
-    stats,
+    stats, stereo,
     video::{self, VideoReceiver},
 };
+use crate::app_sound::{Block, SoundSink};
 use crate::audio::{FRAME, FrameSink, SAMPLE_RATE, Sound};
 use crate::video::Encoders;
 
@@ -280,10 +282,11 @@ impl Checked {
     }
 }
 
-/// `CAMERA` and `MICROPHONE` of LiveKit's `TrackSource`
+/// `CAMERA`, `MICROPHONE` and `SCREEN_SHARE_AUDIO` of LiveKit's `TrackSource`
 /// (`livekit_models.proto`).
 const CAMERA_SOURCE: i32 = 1;
 const MICROPHONE_SOURCE: i32 = 2;
+const SCREEN_SOUND_SOURCE: i32 = 4;
 
 /// What a participant with this permission may publish: an empty source list
 /// means every source (LiveKit's rule).
@@ -292,6 +295,7 @@ fn rights(can_publish: bool, sources: &[i32]) -> Rights {
     Rights {
         microphone: allowed(MICROPHONE_SOURCE),
         camera: allowed(CAMERA_SOURCE),
+        shared_sound: allowed(SCREEN_SOUND_SOURCE),
     }
 }
 
@@ -715,6 +719,33 @@ impl MediaRoom for LiveKitRoom {
         })
     }
 
+    fn publish_sound(
+        &self,
+        sound: SharedSound,
+    ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>> {
+        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
+        let checked = self.checked.clone();
+        Box::pin(async move {
+            // Unbuffered, as the microphone: the capture paces it.
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 2, 0);
+            let track = LocalAudioTrack::create_audio_track(
+                sound::track_name(sound),
+                RtcAudioSource::Native(source.clone()),
+            );
+            let audio = LocalTrack::Audio(track.clone());
+            publish(&room, &provider, &send, &checked, audio, sound_options()).await?;
+            stereo::watch(room.local_participant(), track.sid());
+            Ok(Box::new(LiveKitSound {
+                room,
+                sink: Arc::new(SourceSink {
+                    track,
+                    source,
+                    checked,
+                }),
+            }) as Box<dyn LocalSound>)
+        })
+    }
+
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
         self.receivers.video.want(wanted)
     }
@@ -785,8 +816,46 @@ impl LocalMic for LiveKitMic {
     }
 }
 
-/// Feeds the microphone track's source while its publication is a checked
-/// one.
+/// How music and a screen's sound are sent, as the current client does.
+fn sound_options() -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::ScreenshareAudio,
+        dtx: false,
+        red: false,
+        audio_encoding: Some(MUSIC_HIGH_QUALITY_STEREO.encoding),
+        stereo: true,
+        ..TrackPublishOptions::default()
+    }
+}
+
+/// A published shared sound.
+struct LiveKitSound {
+    room: Arc<Room>,
+    sink: Arc<SourceSink>,
+}
+
+impl LocalSound for LiveKitSound {
+    fn sink(&self) -> Arc<dyn SoundSink> {
+        self.sink.clone()
+    }
+
+    fn is_published(&self) -> bool {
+        self.room
+            .local_participant()
+            .track_publications()
+            .contains_key(&self.sink.track.sid())
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            let sid = self.sink.track.sid();
+            self.sink.checked.remove(&sid);
+            unpublish(&self.room, &sid).await;
+        })
+    }
+}
+
+/// Feeds an audio track's source while its publication is a checked one.
 struct SourceSink {
     track: LocalAudioTrack,
     source: NativeAudioSource,
@@ -795,13 +864,26 @@ struct SourceSink {
 
 impl FrameSink for SourceSink {
     fn capture(&self, frame: &[i16; FRAME]) {
+        self.feed(frame, 1);
+    }
+}
+
+impl SoundSink for SourceSink {
+    fn sound(&self, block: &Block) {
+        self.feed(block, 2);
+    }
+}
+
+impl SourceSink {
+    /// Sends 10 ms with `channels` samples a frame.
+    fn feed(&self, samples: &[i16], channels: u32) {
         if !self.checked.contains(&self.track.sid()) {
             return;
         }
         let frame = AudioFrame {
-            data: frame.as_slice().into(),
+            data: samples.into(),
             sample_rate: SAMPLE_RATE,
-            num_channels: 1,
+            num_channels: channels,
             samples_per_channel: SAMPLES_PER_FRAME,
         };
         // Unbuffered source: the future is ready on its first poll.
@@ -952,15 +1034,26 @@ mod policy_tests {
 
     #[test]
     fn a_source_needs_the_right_to_publish_it() {
-        for (publish, sources, microphone, camera) in [
-            (true, &[][..], true, true),
-            (true, &[MICROPHONE_SOURCE][..], true, false),
-            (true, &[CAMERA_SOURCE, 3][..], false, true),
-            (true, &[3][..], false, false),
-            (false, &[][..], false, false),
-            (false, &[MICROPHONE_SOURCE, CAMERA_SOURCE][..], false, false),
+        for (publish, sources, microphone, camera, shared_sound) in [
+            (true, &[][..], true, true, true),
+            (true, &[MICROPHONE_SOURCE][..], true, false, false),
+            (true, &[CAMERA_SOURCE, 3][..], false, true, false),
+            (true, &[3][..], false, false, false),
+            (true, &[3, SCREEN_SOUND_SOURCE][..], false, false, true),
+            (false, &[][..], false, false, false),
+            (
+                false,
+                &[MICROPHONE_SOURCE, SCREEN_SOUND_SOURCE][..],
+                false,
+                false,
+                false,
+            ),
         ] {
-            let want = Rights { microphone, camera };
+            let want = Rights {
+                microphone,
+                camera,
+                shared_sound,
+            };
             assert_eq!(rights(publish, sources), want, "{publish} {sources:?}");
         }
     }

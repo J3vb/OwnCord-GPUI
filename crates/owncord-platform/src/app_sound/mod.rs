@@ -41,6 +41,24 @@ pub struct AppId {
     program: String,
 }
 
+impl AppId {
+    /// The id made of what [`Self::parts`] gave.
+    #[must_use]
+    pub fn new(process: u32, program: impl Into<String>) -> Self {
+        Self {
+            process,
+            program: program.into(),
+        }
+    }
+
+    /// What it is made of, to carry it over a boundary. The numbers and the
+    /// text mean nothing elsewhere.
+    #[must_use]
+    pub fn parts(&self) -> (u32, &str) {
+        (self.process, &self.program)
+    }
+}
+
 /// A small picture, 4 bytes a pixel: red, green, blue, alpha.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Icon {

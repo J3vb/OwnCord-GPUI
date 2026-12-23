@@ -5,7 +5,7 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use owncord_voice_api::{SharedSound, SoundSource};
+use owncord_voice_api::SoundSource;
 
 use super::*;
 

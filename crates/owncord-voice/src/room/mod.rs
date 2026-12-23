@@ -5,6 +5,7 @@ mod livekit;
 mod publish;
 mod sound;
 mod stats;
+mod stereo;
 mod url;
 mod video;
 
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use futures_util::Stream;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::{SoundSource, VideoSource, VoiceToken};
+use owncord_voice_api::{SharedSound, SoundSource, VideoSource, VoiceToken};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -147,17 +148,32 @@ pub(crate) trait LocalVideo: Send + Sync + 'static {
     fn withdraw(self: Box<Self>) -> BoxFuture<()>;
 }
 
+/// A sound this client shares, published.
+pub(crate) trait LocalSound: Send + Sync + 'static {
+    /// Where the sound goes: the track's source.
+    fn sink(&self) -> Arc<dyn crate::app_sound::SoundSink>;
+    /// Whether the room still holds its publication (see
+    /// [`LocalMic::is_published`]).
+    fn is_published(&self) -> bool;
+    /// Ends the publication, whether or not the media server did already.
+    /// Bounded in time.
+    fn withdraw(self: Box<Self>) -> BoxFuture<()>;
+}
+
 /// What the media server takes from this user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rights {
     pub(crate) microphone: bool,
     pub(crate) camera: bool,
+    /// The sound of a screen, and music.
+    pub(crate) shared_sound: bool,
 }
 
 impl Rights {
     pub(crate) const ALL: Self = Self {
         microphone: true,
         camera: true,
+        shared_sound: true,
     };
 }
 
@@ -246,6 +262,13 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
         &self,
         spec: VideoSpec,
     ) -> BoxFuture<Result<Box<dyn LocalVideo>, PublishFailed>>;
+
+    /// Publishes a shared sound in stereo, in the way of
+    /// [`Self::publish_microphone`].
+    fn publish_sound(
+        &self,
+        sound: SharedSound,
+    ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>>;
 
     /// Receives exactly these cameras and screens from now on, whether they
     /// are published already or later; what arrives comes as

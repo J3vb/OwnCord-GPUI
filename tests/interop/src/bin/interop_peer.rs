@@ -50,6 +50,7 @@ use owncord_transport::{
     register_livekit_clients,
 };
 use owncord_voice::LiveKitEngine;
+use owncord_voice::app_sound::SystemSounds;
 use owncord_voice::camera::fake::FakeCameras;
 use owncord_voice_api::{CallOwnership, VideoViews};
 use secrecy::{ExposeSecret, SecretString};
@@ -323,6 +324,7 @@ async fn run() -> Result<(), String> {
         Arc::new(EngineServers(Arc::clone(&servers))),
         audio.clone(),
         Arc::new(FakeCameras::default()),
+        Arc::new(SystemSounds),
     );
     let views = engine.video();
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {

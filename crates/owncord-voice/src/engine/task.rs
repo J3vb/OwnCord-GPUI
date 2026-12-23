@@ -1,6 +1,7 @@
 //! The engine task: one call at a time, one room per join attempt.
 
 mod camera;
+mod share_sound;
 mod sounds;
 #[cfg(test)]
 pub(super) use camera::OPEN_LIMIT;
@@ -15,9 +16,9 @@ use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    E2eeFailure, EngineState, KeyRole, OutboundSignal, VideoSource, VideoStage, VoiceDirective,
-    VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner,
-    VoiceToken,
+    E2eeFailure, EngineState, KeyRole, OutboundSignal, SharedSound, VideoSource, VideoStage,
+    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
+    VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
@@ -26,18 +27,20 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use zeroize::Zeroizing;
 
 use self::camera::{CallCamera, LocalCamera, RoomCamera};
+use self::share_sound::{CallShares, RoomShares, Sounds};
 use self::sounds::CallSounds;
 use super::SessionServers;
 use super::ring::RingAnnouncer;
 use super::speakers::Speakers;
 use super::video::{LiveVideo, Video};
+use crate::app_sound::AppSounds;
 use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey, Sound};
 use crate::camera::Cameras;
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
-    BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PcmStream, PublishFailed,
-    RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
+    BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PcmStream,
+    PublishFailed, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
+    SlotKey, StatsMeter, VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
 };
 
 /// Joins of a call that may fail in a row before it ends, when no room was
@@ -94,7 +97,8 @@ enum Media {
         events: mpsc::Receiver<RoomSignal>,
         since: Instant,
         audio: LiveAudio,
-        camera: RoomCamera,
+        camera: Box<RoomCamera>,
+        shares: Box<RoomShares>,
         video: Box<LiveVideo>,
         stats: Box<LiveStats>,
         /// The SDK is restoring the connection, until this time at most.
@@ -224,6 +228,13 @@ impl LiveRoom {
         self.0.as_ref().map(|r| r.publish_video(spec))
     }
 
+    fn publish_sound(
+        &self,
+        sound: SharedSound,
+    ) -> Option<BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>>> {
+        self.0.as_ref().map(|r| r.publish_sound(sound))
+    }
+
     pub(super) fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
         self.0
             .as_ref()
@@ -281,6 +292,9 @@ struct Call {
     camera_allowed: bool,
     camera: CallCamera,
     sounds: CallSounds,
+    /// It takes shared sounds.
+    sounds_allowed: bool,
+    shares: CallShares,
     /// What the server wants the microphone sent with, in bit/s.
     mic_bitrate: Option<u32>,
     /// Self-muted; true from the call's start until a `SetMuted` for it.
@@ -377,12 +391,30 @@ enum Done {
     CameraWithdrawn {
         id: u64,
     },
+    /// The publish of a shared sound in room `id` ended.
+    SharePublished {
+        id: u64,
+        sound: SharedSound,
+        result: Result<Box<dyn LocalSound>, PublishFailed>,
+    },
+    /// The publication of a shared sound in room `id` ended.
+    ShareWithdrawn {
+        id: u64,
+        sound: SharedSound,
+    },
     /// A reading of room `id`'s counters ended.
     Counted {
         id: u64,
         counters: Option<RoomCounters>,
     },
     Closed,
+}
+
+/// What this computer gives a call.
+pub(super) struct Devices {
+    pub(super) audio: Arc<dyn AudioIo>,
+    pub(super) cameras: Arc<dyn Cameras>,
+    pub(super) sounds: Arc<dyn AppSounds>,
 }
 
 pub(super) struct EngineTask {
@@ -402,6 +434,7 @@ pub(super) struct EngineTask {
     next_room: u64,
     video: Video,
     camera: LocalCamera,
+    sounds: Sounds,
     /// Remote track readers (see [`read_track`]), video ones too; aborted when their track
     /// ends or their room is left.
     readers: JoinSet<()>,
@@ -420,11 +453,15 @@ impl EngineTask {
         outputs: VoiceOutputSender,
         connector: Arc<dyn RoomConnector>,
         servers: Arc<dyn SessionServers>,
-        audio: Arc<dyn AudioIo>,
-        cameras: Arc<dyn Cameras>,
+        devices: Devices,
         stage: VideoStage,
         stop: CancellationToken,
     ) -> Self {
+        let Devices {
+            audio,
+            cameras,
+            sounds,
+        } = devices;
         let audio_events = audio.take_events();
         Self {
             outputs,
@@ -438,6 +475,7 @@ impl EngineTask {
             next_room: 0,
             video: Video::new(stage),
             camera: LocalCamera::new(cameras),
+            sounds: Sounds::new(sounds),
             readers: JoinSet::new(),
             audio_events,
             calls: 0,
@@ -463,6 +501,7 @@ impl EngineTask {
                 signal = room_signal(&mut self.call) => self.room_signal(signal).await,
                 () = self.video.changed() => self.want_video(),
                 () = self.camera.changed() => {}
+                () = self.sounds.changed() => {}
                 Some(event) = audio_event(&mut self.audio_events) => self.audio_event(event).await,
                 Some(read) = self.readers.join_next(), if !self.readers.is_empty() => {
                     if read.is_err_and(|e| e.is_panic()) {
@@ -472,6 +511,7 @@ impl EngineTask {
                 () = sleep_until(deadline) => self.tick().await,
             }
             self.camera().await;
+            self.share_sounds().await;
         }
         inbox.close();
         self.shutdown().await;
@@ -588,6 +628,15 @@ impl EngineTask {
                     self.hear(&sounds);
                 }
             }
+            VoiceDirective::ShareSound {
+                owner,
+                sound,
+                target,
+            } => {
+                if self.current(&owner) {
+                    self.share_sound(sound, target);
+                }
+            }
             VoiceDirective::SetCamera { owner, on } => {
                 if self.current(&owner) {
                     self.set_camera(on);
@@ -669,6 +718,8 @@ impl EngineTask {
             camera_allowed: true,
             camera: CallCamera::new(security.me, encoders),
             sounds: CallSounds::default(),
+            sounds_allowed: true,
+            shares: CallShares::default(),
             mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client
             // sends the user's state for this call (D-59).
@@ -937,6 +988,8 @@ impl EngineTask {
             Done::Withdrawn { id } => self.withdrawn(id),
             Done::CameraPublished { id, result } => self.camera_published(id, result),
             Done::CameraWithdrawn { id } => self.camera_withdrawn(id),
+            Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
+            Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
             Done::Joined { id, result } => {
                 let current = self
@@ -983,7 +1036,8 @@ impl EngineTask {
             events,
             since: Instant::now(),
             audio: LiveAudio::default(),
-            camera: RoomCamera::default(),
+            camera: Box::default(),
+            shares: Box::default(),
             video: Box::default(),
             stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
@@ -1159,12 +1213,13 @@ impl EngineTask {
     }
 
     /// What the media server takes from this user, at the join and when it
-    /// changes. The camera follows by itself.
+    /// changes. The camera and the shared sounds follow by themselves.
     async fn rights(&mut self, id: u64, rights: Rights) {
         if self.is_live_room(id)
             && let Some(call) = self.call.as_mut()
         {
             call.camera_allowed = rights.camera;
+            call.sounds_allowed = rights.shared_sound;
             self.mic_permission(id, rights.microphone).await;
         }
     }
@@ -1542,10 +1597,12 @@ impl EngineTask {
                 self.speaking().await;
                 self.check_microphone(id);
                 self.check_camera(id);
+                self.check_shares(id);
             }
             Some(RoomSignal::Withdrawn) => {
                 self.check_microphone(id);
                 self.check_camera(id);
+                self.check_shares(id);
             }
             Some(RoomSignal::Lost) | None => self.room_lost().await,
             Some(
@@ -1633,6 +1690,7 @@ impl EngineTask {
             .chain(call.ring.deadline())
             .chain(publish)
             .chain(call.camera_deadline())
+            .chain(call.share_deadline())
             .chain(live.into_iter().flatten())
             .min()
     }
