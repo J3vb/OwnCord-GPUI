@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_services::{Person, Spot, member_picture, opens_profile};
@@ -16,14 +16,15 @@ use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
-use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
+use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Right, Silence};
 
+use super::channel_moves;
 use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
 use super::voice_rooms;
 
-fn glyph(row: &ChannelRow) -> ChannelGlyph {
+pub(super) fn glyph(row: &ChannelRow) -> ChannelGlyph {
     match row.kind {
         ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
         ChannelKind::Voice => ChannelGlyph::Voice,
@@ -62,17 +63,16 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let mut rows = Vec::new();
     let pins = m.sidebar_pins.read(cx);
     let may_pin = session.is_some_and(|s| pins.supported(s));
+    let manages = session.is_some_and(|s| m.rights(s, cx).has(Right::MANAGE_CHANNELS));
     let groups = session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx));
     for group in &groups {
         let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
-        rows.push(category_row(shell, session, group, folded, cx));
         // Its channels may all be pinned: then it is not empty.
-        if !folded
+        let empty = !folded
             && tree.groups().iter().all(|g| g.key != group.key)
-            && group.key != GroupKey::Pinned
-        {
-            rows.push(empty_category(group, cx));
-        }
+            && group.key != GroupKey::Pinned;
+        let below = empty.then(|| empty_category(group, cx));
+        rows.push(category_row(shell, session, group, folded, below, &me, cx));
         for ch in &group.channels {
             let id = ch.id;
             let me = me.clone();
@@ -120,8 +120,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .id(("channel-menu", id.get().unsigned_abs()))
                 .debug_selector(move || format!("channel-{id}"))
                 .child(row);
-            // Without pins, a voice row that shows no mention offers nothing.
-            let offers = is_text || may_pin || mentions > 0;
+            // Without pins and that right, a voice row that shows no mention
+            // offers nothing.
+            let offers = is_text || may_pin || mentions > 0 || manages;
             let row = match session.filter(|_| offers) {
                 Some(s) => {
                     let menu = shell.menu_source(s);
@@ -129,11 +130,22 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 }
                 None => el.into_any_element(),
             };
+            let row =
+                channel_moves::drag_channel(shell, session, &group.key, ch, row, &shell_weak, cx);
+            let place = |all, cx: &App| {
+                channel_moves::drop_on_channel(shell, session, &group.key, id, all, &shell_weak, cx)
+            };
             if is_text {
-                rows.push(row);
-                if let Some(s) = session.filter(|_| !folded) {
-                    rows.extend(super::followed_threads::rows(shell, s, id, muted, cx));
-                }
+                let threads = session
+                    .filter(|_| !folded)
+                    .map(|s| super::followed_threads::rows(shell, s, id, muted, cx));
+                let all = match threads {
+                    Some(threads) if !threads.is_empty() => {
+                        div().child(row).children(threads).into_any_element()
+                    }
+                    _ => row,
+                };
+                rows.push(place(all, cx));
                 continue;
             }
             let mut parts = vec![row];
@@ -195,7 +207,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     shell, session, id, p.user, name, row, cx,
                 ));
             }
-            rows.push(voice_rooms::room(id, parts, me, cx));
+            rows.push(place(voice_rooms::room(id, parts, me, cx), cx));
         }
     }
 
@@ -350,6 +362,8 @@ fn category_row(
     session: Option<SessionId>,
     group: &ChannelGroup,
     folded: bool,
+    below: Option<AnyElement>,
+    me: &WeakEntity<ServerShell>,
     cx: &App,
 ) -> AnyElement {
     let header = match (&group.key, &group.name) {
@@ -374,7 +388,8 @@ fn category_row(
         .hover(move |s| s.text_color(hover))
         .child(header)
         .on_click(move |_, _, cx| click.set_folded(std::slice::from_ref(&on), !folded, cx));
-    context_menu(el, move |cx| menu.category(&key, cx)).into_any_element()
+    let el = context_menu(el, move |cx| menu.category(&key, cx)).into_any_element();
+    channel_moves::header(shell, session, group, el, below, me, cx)
 }
 
 /// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".

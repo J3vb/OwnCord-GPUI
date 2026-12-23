@@ -69,8 +69,8 @@ pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePla
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
-    ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
-    step_in,
+    ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant,
+    group_channels, step_in,
 };
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};

@@ -208,6 +208,22 @@ pub enum ChannelGlyph {
     Thread,
 }
 
+impl ChannelGlyph {
+    /// The icon, in the colour of the text around it.
+    pub fn mark(self) -> AnyElement {
+        let (name, size) = match self {
+            Self::Text => return div().child("#").into_any_element(),
+            Self::Announcement => (IconName::Megaphone, 16.),
+            Self::Forum => (IconName::MessageSquare, 16.),
+            Self::Private => (IconName::Lock, 16.),
+            Self::Voice => (IconName::Volume2, 16.),
+            Self::Afk => (IconName::Moon, 16.),
+            Self::Thread => (IconName::MessagesSquare, 14.),
+        };
+        icon(name).size(px(size)).into_any_element()
+    }
+}
+
 /// One channel in the tree.
 #[derive(IntoElement)]
 pub struct ChannelRowView {
@@ -298,21 +314,7 @@ impl RenderOnce for ChannelRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
         let c = t.colors;
-        let glyph: AnyElement = match self.glyph {
-            ChannelGlyph::Text => div().child("#").into_any_element(),
-            ChannelGlyph::Announcement => {
-                icon(IconName::Megaphone).size(px(16.)).into_any_element()
-            }
-            ChannelGlyph::Forum => icon(IconName::MessageSquare)
-                .size(px(16.))
-                .into_any_element(),
-            ChannelGlyph::Private => icon(IconName::Lock).size(px(16.)).into_any_element(),
-            ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
-            ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
-            ChannelGlyph::Thread => icon(IconName::MessagesSquare)
-                .size(px(14.))
-                .into_any_element(),
-        };
+        let glyph = self.glyph.mark();
         let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
         let lit = self.active || self.in_call;

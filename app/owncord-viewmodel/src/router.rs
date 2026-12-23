@@ -15,9 +15,9 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, CameraState, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
-    ServerPolicies, SessionId, SharedAccumulator, StickerRow, UserId, VoiceRoom, WindowKey,
-    voice_chat_on,
+    CallStatus, CameraState, ChannelId, ChannelKind, ChannelPlace, ChannelRow, DeltaGroup,
+    DeltaKind, EmojiRow, ServerPolicies, SessionId, SharedAccumulator, StickerRow, UserId,
+    VoiceRoom, WindowKey, voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
@@ -499,6 +499,39 @@ impl ViewModels {
             tree.managed_sidebar(pins)
         } else {
             tree.sidebar(pins).into_owned()
+        }
+    }
+
+    /// Shows a move of `session`'s channels at once
+    /// ([`ChannelTree::show_moved`]).
+    pub fn show_moved(
+        &mut self,
+        session: SessionId,
+        places: &[ChannelPlace],
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        if self.held == Some(session) {
+            self.shown_tree.update(cx, |t, cx| {
+                cx.notify();
+                t.show_moved(places)
+            })
+        } else {
+            let rest = self.rest.get_mut(&session);
+            rest.map_or(0, |r| r.tree.show_moved(places))
+        }
+    }
+
+    /// Ends move `by` of `session`'s tree ([`ChannelTree::end_moved`]), on
+    /// screen or not.
+    pub fn end_moved(&mut self, session: SessionId, by: u64, cx: &mut Context<Self>) {
+        if self.held == Some(session) {
+            self.shown_tree.update(cx, |t, cx| {
+                if t.end_moved(by) {
+                    cx.notify();
+                }
+            });
+        } else if let Some(rest) = self.rest.get_mut(&session) {
+            rest.tree.end_moved(by);
         }
     }
 
