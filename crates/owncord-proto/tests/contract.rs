@@ -1251,6 +1251,161 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("reconnect_spread_ms", false),
         ],
     ),
+    (
+        "call_declined",
+        "",
+        &[("channel_id", true), ("from_user", true)],
+    ),
+    (
+        "call_incoming",
+        "",
+        &[
+            ("channel_id", true),
+            ("from_user", true),
+            ("username", false),
+        ],
+    ),
+    (
+        "channel_create",
+        "",
+        &[
+            ("id", true),
+            ("name", true),
+            ("position", true),
+            ("type", true),
+            ("afk", false),
+            ("can_attach", false),
+            ("can_bypass_slow_mode", false),
+            ("can_delete_others", false),
+            ("can_moderate_voice", false),
+            ("can_move_voice", false),
+            ("can_pin", false),
+            ("can_react", false),
+            ("can_send", false),
+            ("category", false),
+            ("category_id", false),
+            ("category_position", false),
+            ("nsfw", false),
+            ("private", false),
+            ("slow_mode", false),
+            ("topic", false),
+            ("voice_max_users", false),
+        ],
+    ),
+    ("channel_delete", "", &[("id", true)]),
+    (
+        "channel_update",
+        "",
+        &[
+            ("id", true),
+            ("name", true),
+            ("position", true),
+            ("type", true),
+            ("afk", false),
+            ("category", false),
+            ("category_id", false),
+            ("category_position", false),
+            ("nsfw", false),
+            ("private", false),
+            ("slow_mode", false),
+            ("topic", false),
+            ("voice_max_users", false),
+        ],
+    ),
+    (
+        "chat_deleted",
+        "",
+        &[("channel_id", true), ("message_id", true)],
+    ),
+    (
+        "chat_edited",
+        "",
+        &[
+            ("channel_id", true),
+            ("content", true),
+            ("message_id", true),
+            ("edited_at", false),
+            ("mention_roles", false),
+            ("mentions", false),
+            ("mentions_everyone", false),
+            ("mentions_here", false),
+        ],
+    ),
+    (
+        "voice_channel_session",
+        "",
+        &[
+            ("channel_id", true),
+            ("rev", false),
+            ("started_at_ms", false),
+            ("status", false),
+            ("status_by", false),
+        ],
+    ),
+    (
+        "voice_config",
+        "",
+        &[("bitrate", true), ("channel_id", true), ("quality", false)],
+    ),
+    (
+        "voice_disconnected",
+        "",
+        &[("channel_id", false), ("reason", false)],
+    ),
+    (
+        "voice_e2ee_announce",
+        "",
+        &[("public_key", true), ("signature", true), ("user_id", true)],
+    ),
+    (
+        "voice_e2ee_offer",
+        "",
+        &[
+            ("encrypted_key", true),
+            ("from_user_id", true),
+            ("iv", true),
+        ],
+    ),
+    (
+        "voice_leave",
+        "",
+        &[("channel_id", true), ("user_id", true)],
+    ),
+    (
+        "voice_moved",
+        "",
+        &[("to_channel_id", true), ("by_user_id", false)],
+    ),
+    (
+        "voice_speaking",
+        "",
+        &[("user_id", true), ("speaking", false)],
+    ),
+    (
+        "voice_state",
+        "",
+        &[
+            ("channel_id", true),
+            ("user_id", true),
+            ("camera", false),
+            ("deafened", false),
+            ("muted", false),
+            ("screenshare", false),
+            ("server_deafened", false),
+            ("server_muted", false),
+        ],
+    ),
+    (
+        "voice_token",
+        "",
+        &[
+            ("channel_id", true),
+            ("token", true),
+            ("url", true),
+            ("direct_url", false),
+            ("is_key_holder", false),
+        ],
+    ),
 ];
 
 /// A value of a different JSON type that no field type accepts.
@@ -1262,13 +1417,82 @@ fn flipped(v: &Value) -> Value {
     }
 }
 
+/// Modelled types with nothing to flip.
+const NO_FIELDS: &[&str] = &["pong"];
+
+/// Modelled types for which the server records no frame at the pinned
+/// commit; their shapes are checked by the payloads' own tests.
+const NO_SAMPLE: &[&str] = &[
+    "channel_categories",
+    "command_reply",
+    "game_activity_policy",
+    "join_alarm",
+    "member_update_batch",
+    "message_link_previews",
+    "notification_default",
+    "plugin_broadcast",
+    "server_settings",
+    "sidebar_pin_ok",
+    "sidebar_pins_update",
+    "sticker_update",
+    "thread_changed",
+    "thread_create_ok",
+    "thread_deleted",
+    "thread_follow_ok",
+    "thread_follow_update",
+    "thread_update_ok",
+    "video_bitrate_cap",
+    "voice_room_warning",
+    "voice_roster",
+    "voice_text_chat",
+];
+
+#[test]
+fn every_modelled_type_has_its_fields_checked() {
+    let frames = fixtures();
+    for t in ServerMsgType::ALL {
+        let kind = t.as_str();
+        if decoder(kind).is_none() {
+            continue;
+        }
+        let listed = [
+            FIELDS.iter().any(|(k, ..)| *k == kind),
+            NO_FIELDS.contains(&kind),
+            NO_SAMPLE.contains(&kind),
+        ];
+        assert_eq!(
+            listed.iter().filter(|l| **l).count(),
+            1,
+            "{kind}: list its fields in FIELDS, or say why not"
+        );
+        if NO_SAMPLE.contains(&kind) {
+            assert!(
+                !frames.iter().any(|f| f.frame["type"] == kind),
+                "{kind} has a fixture now: list its fields"
+            );
+        }
+    }
+}
+
 fn object_at<'a>(payload: &'a mut Value, pointer: &str) -> Option<&'a mut Map<String, Value>> {
     payload.pointer_mut(pointer)?.as_object_mut()
 }
 
 #[test]
 fn type_flips_and_missing_required_fields_fail() {
-    let frames = fixtures();
+    let mut frames = fixtures();
+    // No recorded message carries a reaction: one that does.
+    let mut reacted = frames
+        .iter()
+        .find(|f| f.dir == "s2c" && f.frame["type"] == "chat_message")
+        .map(|f| f.frame.clone())
+        .unwrap();
+    reacted["payload"]["reactions"] = json!([{"emoji": "a", "count": 1, "me": false}]);
+    frames.push(Frame {
+        journey: "reacted".to_owned(),
+        dir: "s2c".to_owned(),
+        frame: reacted,
+    });
     let mut checked = 0_usize;
     for (kind, pointer, fields) in FIELDS {
         let decode = decoder(kind).unwrap();
@@ -1277,8 +1501,17 @@ fn type_flips_and_missing_required_fields_fail() {
             .filter(|f| f.dir == "s2c" && f.frame["type"] == *kind)
             .collect();
         assert!(!samples.is_empty(), "no fixture for {kind}");
+        assert!(
+            samples.iter().any(|f| f.frame["payload"]
+                .pointer(pointer)
+                .is_some_and(Value::is_object)),
+            "{kind}{pointer} is in no sample"
+        );
         for sample in samples {
-            if sample.frame["payload"].pointer(pointer).is_none() {
+            if !sample.frame["payload"]
+                .pointer(pointer)
+                .is_some_and(Value::is_object)
+            {
                 continue;
             }
             for (key, required) in *fields {
