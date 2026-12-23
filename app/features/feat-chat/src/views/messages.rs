@@ -843,6 +843,20 @@ fn on_action(
 ) {
     match action {
         RichAction::Spoiler(id) => reveal(ctx, key, id, window),
+        other => follow(&ctx.shell, &ctx.models, rich, other, cx),
+    }
+}
+
+/// What a click on anything in a body but a spoiler does.
+pub(super) fn follow(
+    shell: &WeakEntity<ServerShell>,
+    models: &Entity<ViewModels>,
+    rich: &RichText,
+    action: RichAction,
+    cx: &mut App,
+) {
+    match action {
+        RichAction::Spoiler(_) => {}
         RichAction::Link(ix) => match link_to_open(rich, ix) {
             LinkOpen::Open(url) => cx.open_url(&url),
             // The ask before leaving for an untrusted host is a later
@@ -850,19 +864,13 @@ fn on_action(
             LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
         },
         RichAction::Message { channel, message } => {
-            drop(
-                ctx.shell
-                    .update(cx, |shell, cx| shell.jump_to(channel, message, cx)),
-            );
+            drop(shell.update(cx, |shell, cx| shell.jump_to(channel, message, cx)));
         }
         RichAction::Channel(channel) => {
-            drop(
-                ctx.shell
-                    .update(cx, |shell, cx| shell.select_channel(channel, cx)),
-            );
+            drop(shell.update(cx, |shell, cx| shell.select_channel(channel, cx)));
         }
         RichAction::Invite(invite) => {
-            ViewModels::open_invite(&ctx.models, invite, cx);
+            ViewModels::open_invite(models, invite, cx);
         }
         // Profiles are a screen of a later lane.
         RichAction::User(_) => {}

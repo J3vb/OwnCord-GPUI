@@ -81,6 +81,7 @@ impl MessageBox {
             }
         });
         let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
+        cx.on_release(Self::stash).detach();
         Self {
             models,
             ring,
@@ -180,6 +181,19 @@ impl MessageBox {
         if let Some((session, channel)) = self.at {
             let draft = self.draft(cx).into();
             self.chat.keep_draft(session, channel, draft, cx);
+        }
+    }
+
+    /// The window is going (close to tray): what the box holds stays the
+    /// conversation's draft for the next one.
+    fn stash(&mut self, cx: &mut App) {
+        let Some((session, channel)) = self.at else {
+            return;
+        };
+        let draft = self.draft(cx);
+        if !draft.text.trim().is_empty() {
+            let drafts = self.models.read(cx).drafts.clone();
+            drafts.update(cx, |d, _| d.set(DraftKey { session, channel }, draft));
         }
     }
 

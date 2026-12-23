@@ -127,15 +127,6 @@ pub(crate) struct Editing {
     _row_gone: Subscription,
 }
 
-/// The changed text of an edit that was closed without saving or
-/// cancelling.
-pub(crate) struct UnsavedEdit {
-    /// The message's text when the edit began: a message changed since
-    /// then is edited from its new text.
-    base: String,
-    content: String,
-}
-
 impl Editing {
     /// The message edited.
     pub(crate) fn message(&self) -> Option<MessageId> {
@@ -351,13 +342,13 @@ impl ServerShell {
             e.field.focus(window, cx);
             return;
         }
+        let drafts = self.models.read(cx).drafts.read(cx);
         let kept = self
             .open
             .as_ref()
             .zip(row.server_id())
-            .and_then(|(o, id)| self.unsaved_edits.get(&(o.session, id)))
-            .filter(|u| u.base == *row.content)
-            .map(|u| u.content.clone());
+            .and_then(|(o, id)| drafts.edit(o.session, id, &row.content))
+            .map(str::to_owned);
         let content = kept.unwrap_or_else(|| row.content.to_string());
         self.open_edit(row, &content, window, cx);
     }
@@ -367,21 +358,33 @@ impl ServerShell {
     fn end_edit(&mut self, cx: &mut Context<Self>) -> Option<Editing> {
         let e = self.editing.take()?;
         e.list.update(cx, |l, cx| l.hold_row(None, cx));
+        self.keep_edit(&e, cx);
+        Some(e)
+    }
+
+    /// Keeps the changed text of `e` for the next edit of its message.
+    fn keep_edit(&self, e: &Editing, cx: &mut App) {
         let text = apply_picked_mentions(e.field.value(cx).trim(), &e.picks);
         if let Some(id) = e.row.server_id()
             && !text.is_empty()
             && text != *e.row.content
         {
             let base = e.row.content.to_string();
-            self.unsaved_edits.insert(
-                (e.session, id),
-                UnsavedEdit {
-                    base,
-                    content: text,
-                },
-            );
+            let drafts = self.models.read(cx).drafts.clone();
+            drafts.update(cx, |d, _| d.keep_edit(e.session, id, base, text));
         }
-        Some(e)
+    }
+
+    /// The window is going (close to tray): a half-typed edit is kept.
+    pub(crate) fn stash_edit(&mut self, cx: &mut App) {
+        if let Some(e) = self.editing.take() {
+            self.keep_edit(&e, cx);
+        }
+    }
+
+    fn forget_edit(&self, session: SessionId, message: MessageId, cx: &mut App) {
+        let drafts = self.models.read(cx).drafts.clone();
+        drafts.update(cx, |d, _| d.drop_edit(session, message));
     }
 
     /// The edited message left the list: deleted, or its row let go.
@@ -400,7 +403,7 @@ impl ServerShell {
             }
         }
         if deleted && let Some(id) = e.row.server_id() {
-            self.unsaved_edits.remove(&(e.session, id));
+            self.forget_edit(e.session, id, cx);
         }
         let key = if deleted {
             Key::ToastEditDeleted
@@ -426,7 +429,7 @@ impl ServerShell {
             return;
         };
         let old = self.end_edit(cx).map(|e| e.row);
-        self.unsaved_edits.remove(&(session, id));
+        self.forget_edit(session, id, cx);
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
         let (text, picks) = {
@@ -483,7 +486,7 @@ impl ServerShell {
         if let Some(e) = self.editing.take() {
             e.list.update(cx, |l, cx| l.hold_row(None, cx));
             if let Some(id) = e.row.server_id() {
-                self.unsaved_edits.remove(&(e.session, id));
+                self.forget_edit(e.session, id, cx);
             }
             self.remeasure_row(&e.row, cx);
             match self.shown(e.row.channel, cx) {
@@ -591,8 +594,8 @@ impl ServerShell {
                     // The reader moved on: the field stays closed.
                     if s.open.as_ref().is_some_and(|o| o.session == session) {
                         let base = row.content.to_string();
-                        s.unsaved_edits
-                            .insert((session, message), UnsavedEdit { base, content });
+                        let drafts = s.models.read(cx).drafts.clone();
+                        drafts.update(cx, |d, _| d.keep_edit(session, message, base, content));
                         let key = if unconfirmed {
                             Key::ToastEditUnconfirmed
                         } else {

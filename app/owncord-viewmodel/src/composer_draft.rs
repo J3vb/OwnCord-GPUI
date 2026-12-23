@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use owncord_client::types::{ChannelId, ReplyTo, SavedDraft, SessionId};
+use owncord_client::types::{ChannelId, MessageId, ReplyTo, SavedDraft, SessionId};
 
 use crate::autocomplete::PickedMention;
 
@@ -85,6 +85,9 @@ pub struct ComposerDrafts {
     ended: HashSet<SessionId>,
     /// Channels that were removed, for the same reason.
     removed: HashSet<DraftKey>,
+    /// Half-typed edits of sent messages: the text each was typed over and
+    /// what it was changed to.
+    edits: HashMap<(SessionId, MessageId), (String, String)>,
 }
 
 impl ComposerDrafts {
@@ -116,11 +119,38 @@ impl ComposerDrafts {
         self.drafts.remove(&key).unwrap_or_default()
     }
 
+    /// Keeps `content`, typed over `base`, for the next edit of `message`.
+    pub fn keep_edit(
+        &mut self,
+        session: SessionId,
+        message: MessageId,
+        base: String,
+        content: String,
+    ) {
+        if !self.ended.contains(&session) {
+            self.edits.insert((session, message), (base, content));
+        }
+    }
+
+    /// The kept edit of `message`, unless its text changed from `base` since.
+    pub fn edit(&self, session: SessionId, message: MessageId, base: &str) -> Option<&str> {
+        self.edits
+            .get(&(session, message))
+            .filter(|(over, _)| over == base)
+            .map(|(_, content)| content.as_str())
+    }
+
+    /// Forgets the kept edit of `message`.
+    pub fn drop_edit(&mut self, session: SessionId, message: MessageId) {
+        self.edits.remove(&(session, message));
+    }
+
     /// Drops every draft of `session` (its sign-in ended). Returns whether
     /// any was dropped.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
         self.ended.insert(session);
         self.removed.retain(|k| k.session != session);
+        self.edits.retain(|(s, _), _| *s != session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
         self.drafts.len() != before
@@ -175,7 +205,7 @@ mod tests {
             }],
             reply: Some(DraftReply {
                 to: ReplyTo {
-                    id: owncord_client::types::MessageId::new(9).unwrap(),
+                    id: MessageId::new(9).unwrap(),
                     ping: true,
                 },
                 name: "ann".into(),

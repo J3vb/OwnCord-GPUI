@@ -141,7 +141,15 @@ impl MessageBox {
                 }
             }
             None => {
-                ac.dismissed = None;
+                // A pick stays one while its text is there, also while
+                // what follows it matches nobody.
+                let picked = ac.dismissed.as_ref().is_some_and(|(start, text)| {
+                    let rest = before.as_deref().and_then(|b| b.get(*start..));
+                    !text.is_empty() && rest.is_some_and(|r| r.starts_with(text.as_str()))
+                });
+                if !picked {
+                    ac.dismissed = None;
+                }
                 ac.list = None;
             }
         }
