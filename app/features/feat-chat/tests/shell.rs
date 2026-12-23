@@ -936,6 +936,26 @@ fn only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it(cx: &mut TestAppConte
     assert!(!drawn(&mut vcx, "hover-bar"), "the menu closed");
 }
 
+/// The message list is drawn again only when it is told, so the pointer
+/// alone must do that on rows that start a group too (fixture rows come in
+/// turns of two: the even ones start one).
+#[gpui::test]
+fn the_bar_follows_the_pointer_over_rows_that_start_a_group(cx: &mut TestAppContext) {
+    let (_, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let drawn = |vcx: &mut VisualTestContext, name| vcx.debug_bounds(name).is_some();
+    hover(&mut vcx, "composer");
+    hover(&mut vcx, "message-row-8");
+    assert!(drawn(&mut vcx, "hover-reply-8"));
+    hover(&mut vcx, "message-row-6");
+    assert!(drawn(&mut vcx, "hover-reply-6"));
+    assert!(!drawn(&mut vcx, "hover-reply-8"), "the bar moved along");
+    hover(&mut vcx, "composer");
+    assert!(
+        !drawn(&mut vcx, "hover-bar"),
+        "the bar left with the pointer"
+    );
+}
+
 fn react(emoji: &str, action: owncord_client::types::ReactionAction) -> MessageAction {
     MessageAction::React {
         emoji: emoji.into(),
