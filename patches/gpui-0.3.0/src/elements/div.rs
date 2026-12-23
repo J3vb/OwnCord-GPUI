@@ -1,3 +1,5 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a `.hover()` style on an
+// element without an id redraws its view too.
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -2975,17 +2977,23 @@ impl Interactivity {
                     .cloned()
             });
             let current_view = window.current_view();
+            // An element without an id keeps no hover state: a move compares
+            // with what this frame drew.
+            let painted = (self.hover_style.is_some() && hover_state.is_none())
+                .then(|| hitbox.is_hovered(window));
 
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 let hovered = hitbox.is_hovered(window);
                 let was_hovered = hover_state
                     .as_ref()
-                    .is_some_and(|state| state.borrow().element);
-                if phase == DispatchPhase::Capture && hovered != was_hovered {
+                    .map(|state| state.borrow().element)
+                    .or(painted);
+                if phase == DispatchPhase::Capture && was_hovered.is_some_and(|was| was != hovered)
+                {
                     if let Some(hover_state) = &hover_state {
                         hover_state.borrow_mut().element = hovered;
-                        cx.notify(current_view);
                     }
+                    cx.notify(current_view);
                 }
             });
         }
