@@ -1385,9 +1385,8 @@ impl ClientHandle {
         )
     }
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one in
-    /// force) and, when `custom_status` is `Some`, its custom status line
-    /// (`""` clears it). Changes wait for the server's one-per-10-s budget;
+    /// Makes `change` to the viewer's own status and custom status line in
+    /// `session`. Changes wait for the server's one-per-10-s budget;
     /// the viewer's member row shows the new status at once, the line once
     /// the server's `presence` comes back (UI-14).
     /// [`UserStatus::Offline`] is not a choice and is ignored.
@@ -1398,19 +1397,15 @@ impl ClientHandle {
     pub fn set_presence(
         &self,
         session: SessionId,
-        status: Option<UserStatus>,
-        custom_status: Option<String>,
+        mut change: PresenceChange,
     ) -> Result<(), ClientError> {
-        let status = status.filter(|s| *s != UserStatus::Offline);
-        if status.is_none() && custom_status.is_none() {
+        change.status = change.status.filter(|s| *s != UserStatus::Offline);
+        if change.status.is_none() && change.custom_status.is_none() {
             return Ok(());
         }
         Ok(self
             .session_handle(session)?
-            .command(SessionCommand::SetPresence(PresenceChange {
-                status,
-                custom_status,
-            }))?)
+            .command(SessionCommand::SetPresence(change))?)
     }
 
     /// Reports whether the user is away (no input for the auto-idle delay)

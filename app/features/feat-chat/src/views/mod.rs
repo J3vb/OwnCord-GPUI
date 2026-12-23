@@ -48,6 +48,7 @@ pub mod messages;
 pub mod moderator_lines;
 pub(crate) mod new_message;
 pub mod offline;
+pub(crate) mod own_status;
 pub(crate) mod own_typing;
 pub mod panels;
 mod people;

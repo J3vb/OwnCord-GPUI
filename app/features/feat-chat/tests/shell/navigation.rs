@@ -352,7 +352,10 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
     );
     assert_eq!(
         sent.statuses.borrow().as_slice(),
-        &[(Some(UserStatus::Dnd), None)]
+        &[PresenceChange {
+            status: Some(UserStatus::Dnd),
+            ..PresenceChange::default()
+        }]
     );
     // The session puts the pick in the viewer's member row at once; the bar
     // reads it there.
@@ -383,7 +386,10 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(
         sent.statuses.borrow().last(),
-        Some(&(None, Some("heads down".to_owned()))),
+        Some(&PresenceChange {
+            custom_status: Some("heads down".to_owned()),
+            ..PresenceChange::default()
+        }),
         "a custom status keeps the chosen status"
     );
     assert!(vcx.debug_bounds("status-menu").is_none());

@@ -262,6 +262,7 @@ mod tests {
             unread: Vec::new(),
             last_channel: ChannelId::new(5),
             idle_chosen: false,
+            status_timer: None,
         }
     }
 

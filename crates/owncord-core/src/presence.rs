@@ -21,6 +21,12 @@
 //! Invisible and a chosen Idle are never touched, nor a status another
 //! device set meanwhile. An Idle the server reports at sign-in that was not
 //! chosen here is some device's automatic one, so it ends like ours.
+//!
+//! A status for a while ([`StatusTimer`], as `statusTimer.ts`): the server
+//! knows nothing of it. The device that set it goes back to Online when the
+//! time is up, also after a restart, unless another status came meanwhile,
+//! from here or from another device. The end of a custom status is the
+//! server's; this device only remembers it to show it.
 
 use std::time::Duration;
 
@@ -34,15 +40,52 @@ pub const PRESENCE_GAP: Duration = Duration::from_secs(11);
 /// How long a frame the writer could not take waits before the next try.
 pub const PRESENCE_RETRY: Duration = Duration::from_secs(1);
 
+/// How soon a running timer is looked at again: the clock of the wait stands
+/// still while the PC sleeps.
+const TIMER_LOOK: Duration = Duration::from_secs(60);
+
+/// What the server takes as `custom_status_expires_in`, in seconds.
+const CLEAR_IN: std::ops::RangeInclusive<i64> = 60..=604_800;
+
 /// One change the user made: a new status, a new custom status line
-/// (`""` clears it), or both.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// (`""` clears it), or both. Times are Unix ms.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresenceChange {
     /// The status chosen, `None` to keep the one in force.
     pub status: Option<UserStatus>,
+    /// When that status ends and Online comes back; `None` for no end. An
+    /// Online has none.
+    pub until_ms: Option<i64>,
     /// The custom status, `None` to leave it alone.
     pub custom_status: Option<String>,
+    /// When the server clears that custom status; `None` for never.
+    pub clear_at_ms: Option<i64>,
 }
+
+/// A status that ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusTimer {
+    /// The status: Idle, Do Not Disturb or Invisible.
+    pub status: UserStatus,
+    /// When Online comes back, Unix ms.
+    pub until_ms: i64,
+}
+
+impl StatusTimer {
+    /// The timer of `status` until `until_ms`; `None` for a status that
+    /// cannot end.
+    #[must_use]
+    pub fn new(status: UserStatus, until_ms: i64) -> Option<Self> {
+        let ends = matches!(
+            status,
+            UserStatus::Idle | UserStatus::Dnd | UserStatus::Invisible
+        );
+        ends.then_some(Self { status, until_ms })
+    }
+}
+
+/// A custom status and when the server clears it, Unix ms.
+type Clears = Option<(String, i64)>;
 
 /// A change on its way out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +109,8 @@ struct Sent {
     /// Another status the server reported meanwhile: an older frame still
     /// on its way, or another device's choice.
     other: Option<UserStatus>,
+    /// [`PresenceOut::clears`] before this frame.
+    cleared: Clears,
 }
 
 /// The viewer's own status and the changes waiting for the server's budget.
@@ -87,6 +132,13 @@ pub struct PresenceOut {
     idle_chosen: bool,
     /// What the app last said about the user being away.
     away: Option<bool>,
+    /// The end of the status in force.
+    timer: Option<StatusTimer>,
+    /// The timer of the status the server had before the one set here,
+    /// until the server has answered.
+    timer_before: Option<StatusTimer>,
+    /// The end of the custom status, as far as this device knows.
+    clears: Clears,
 }
 
 fn merge(older: Waiting, newer: Waiting) -> Waiting {
@@ -97,8 +149,15 @@ fn merge(older: Waiting, newer: Waiting) -> Waiting {
             older.auto
         },
         change: PresenceChange {
-            status: newer.change.status.or(older.change.status),
+            clear_at_ms: if newer.change.custom_status.is_some() {
+                newer.change.clear_at_ms
+            } else {
+                older.change.clear_at_ms
+            },
             custom_status: newer.change.custom_status.or(older.change.custom_status),
+            // Kept in `timer`, not in what is sent.
+            until_ms: None,
+            status: newer.change.status.or(older.change.status),
         },
     }
 }
@@ -109,12 +168,52 @@ fn is_auto(status: UserStatus) -> bool {
 }
 
 impl PresenceOut {
-    /// The sender of a session whose last run left `idle_chosen`.
+    /// The sender of a session whose last run left `idle_chosen` and a
+    /// status that ends with `timer`.
     #[must_use]
-    pub fn new(idle_chosen: bool) -> Self {
+    pub fn new(idle_chosen: bool, timer: Option<StatusTimer>) -> Self {
         Self {
             idle_chosen,
+            timer,
             ..Self::default()
+        }
+    }
+
+    /// The end of the status in force (kept over a restart).
+    #[must_use]
+    pub fn timer(&self) -> Option<StatusTimer> {
+        self.timer
+    }
+
+    /// When the custom status `text` clears, Unix ms.
+    #[must_use]
+    pub fn clears_at(&self, text: Option<&str>) -> Option<i64> {
+        let (known, at) = self.clears.as_ref()?;
+        (text == Some(known)).then_some(*at)
+    }
+
+    /// `auth_ok` said when the custom status `text` clears.
+    pub fn clears(&mut self, text: Option<String>, at_ms: Option<i64>) {
+        self.clears = text.zip(at_ms);
+    }
+
+    /// When to call [`Self::end_timer`]: now, or at the latest in
+    /// [`TIMER_LOOK`].
+    #[must_use]
+    pub fn timer_at(&self, now: Instant, now_ms: i64) -> Option<Instant> {
+        self.server?;
+        let left = self.timer?.until_ms.saturating_sub(now_ms).max(0);
+        let left = Duration::from_millis(left.unsigned_abs());
+        Some(now + left.min(TIMER_LOOK))
+    }
+
+    /// Goes back to Online when the time of the status in force is up.
+    pub fn end_timer(&mut self, now_ms: i64) {
+        if self.server.is_some() && self.timer.is_some_and(|t| t.until_ms <= now_ms) {
+            self.set(PresenceChange {
+                status: Some(UserStatus::Online),
+                ..PresenceChange::default()
+            });
         }
     }
 
@@ -137,6 +236,10 @@ impl PresenceOut {
         if let Some(s) = next.status {
             self.auto_idle = false;
             self.idle_chosen = s == UserStatus::Idle;
+            if self.mine.is_none() {
+                self.timer_before = self.timer;
+            }
+            self.timer = next.until_ms.and_then(|at| StatusTimer::new(s, at));
             self.mine = Some(s);
         }
         self.queue(Waiting {
@@ -164,7 +267,7 @@ impl PresenceOut {
         self.queue(Waiting {
             change: PresenceChange {
                 status: Some(status),
-                custom_status: None,
+                ..PresenceChange::default()
             },
             auto: true,
         });
@@ -189,6 +292,8 @@ impl PresenceOut {
     /// The server's `status` is the account's now.
     fn adopt(&mut self, status: UserStatus) {
         self.mine = None;
+        self.timer_before = None;
+        self.timer = self.timer.filter(|t| t.status == status);
         if status != UserStatus::Idle {
             self.idle_chosen = false;
         }
@@ -341,16 +446,23 @@ impl PresenceOut {
     }
 
     /// Takes the waiting change when it is due, as the frame to write.
-    pub fn take_due(&mut self, now: Instant) -> Option<(Waiting, PresenceUpdate)> {
+    pub fn take_due(&mut self, now: Instant, now_ms: i64) -> Option<(Waiting, PresenceUpdate)> {
         self.expire(now);
         if self.send_at(now)? > now {
             return None;
         }
         let own = self.own()?;
         let waiting = self.pending.take()?;
+        let change = &waiting.change;
+        let text = change.custom_status.as_deref().unwrap_or_default();
+        let clear_in = change.clear_at_ms.filter(|_| !text.is_empty()).map(|at| {
+            let seconds = at.saturating_sub(now_ms).saturating_add(999) / 1000;
+            seconds.clamp(*CLEAR_IN.start(), *CLEAR_IN.end())
+        });
         let frame = PresenceUpdate {
-            status: waiting.change.status.unwrap_or(own),
-            custom_status: waiting.change.custom_status.clone(),
+            status: change.status.unwrap_or(own),
+            custom_status: change.custom_status.clone(),
+            custom_status_expires_in: clear_in,
         };
         Some((waiting, frame))
     }
@@ -360,6 +472,10 @@ impl PresenceOut {
     pub fn sent(&mut self, id: RequestId, waiting: Waiting, status: UserStatus, now: Instant) {
         self.last_sent = Some(now);
         self.retry_at = None;
+        let cleared = self.clears.clone();
+        if let Some(text) = &waiting.change.custom_status {
+            self.clears(Some(text.clone()), waiting.change.clear_at_ms);
+        }
         self.sent = Some(Sent {
             id,
             waiting,
@@ -367,6 +483,7 @@ impl PresenceOut {
             at: now,
             answered: false,
             other: None,
+            cleared,
         });
     }
 
@@ -384,6 +501,7 @@ impl PresenceOut {
         let Some(sent) = self.sent.take_if(|s| s.id == id) else {
             return false;
         };
+        self.clears = sent.cleared;
         let status = sent.waiting.change.status;
         let newest = status.is_some() && self.pending_status().is_none();
         if code == Some(WsErrorCode::RateLimited) {
@@ -397,6 +515,7 @@ impl PresenceOut {
         } else if newest {
             self.mine = None;
             self.idle_chosen &= self.server == Some(UserStatus::Idle);
+            self.timer = (self.timer_before.take()).filter(|t| self.server == Some(t.status));
         }
         true
     }
@@ -423,6 +542,7 @@ mod tests {
         PresenceChange {
             status,
             custom_status: custom.map(str::to_owned),
+            ..PresenceChange::default()
         }
     }
 
@@ -430,6 +550,7 @@ mod tests {
         PresenceUpdate {
             status,
             custom_status: custom.map(str::to_owned),
+            custom_status_expires_in: None,
         }
     }
 
@@ -446,7 +567,7 @@ mod tests {
 
     /// Takes the due frame and records it as sent.
     fn send(p: &mut PresenceOut, n: u8, now: Instant) -> Option<PresenceUpdate> {
-        let (w, f) = p.take_due(now)?;
+        let (w, f) = p.take_due(now, 0)?;
         p.sent(id(n), w, f.status, now);
         Some(f)
     }
@@ -495,10 +616,10 @@ mod tests {
         let t0 = Instant::now();
         let mut p = signed_in(Online);
         p.set(change(Some(Dnd), None));
-        let (w, _) = p.take_due(t0).unwrap();
+        let (w, _) = p.take_due(t0, 0).unwrap();
         p.unsent(w, t0);
         assert_eq!(p.due_at(t0), Some(t0 + PRESENCE_RETRY), "no spin");
-        assert!(p.take_due(t0).is_none());
+        assert!(p.take_due(t0, 0).is_none());
         assert_eq!(send(&mut p, 1, t0 + PRESENCE_RETRY), Some(frame(Dnd, None)));
     }
 
@@ -647,7 +768,7 @@ mod tests {
         p.heard(Online, t1);
         assert_eq!(p.own(), Some(Idle));
         assert_eq!(p.due_at(t1), Some(t1 + PRESENCE_GAP));
-        assert!(p.take_due(t1 + PRESENCE_GAP).is_none());
+        assert!(p.take_due(t1 + PRESENCE_GAP, 0).is_none());
         assert_eq!(p.own(), Some(Online));
         assert_eq!(p.due_at(t1 + PRESENCE_GAP), None);
     }
@@ -657,13 +778,13 @@ mod tests {
     #[test]
     fn an_idle_left_from_an_earlier_run_ends_unless_it_was_chosen() {
         let t0 = Instant::now();
-        let mut p = PresenceOut::new(false);
+        let mut p = PresenceOut::new(false, None);
         p.signed_in(Some(Idle));
         assert_eq!(p.own(), Some(Idle));
         assert!(p.away(false));
         assert_eq!(send(&mut p, 1, t0), Some(frame(Online, None)));
 
-        let mut p = PresenceOut::new(true);
+        let mut p = PresenceOut::new(true, None);
         p.signed_in(Some(Idle));
         assert!(!p.away(false));
         assert!(p.idle_chosen());
@@ -674,8 +795,125 @@ mod tests {
         p.signed_in(Some(Idle));
         assert_eq!(p.own(), Some(Online));
         // A choice made elsewhere ends the remembered one.
-        let mut p = PresenceOut::new(true);
+        let mut p = PresenceOut::new(true, None);
         p.signed_in(Some(Online));
         assert!(!p.idle_chosen());
+    }
+
+    const HOUR: i64 = 3_600_000;
+
+    fn for_a_while(status: UserStatus, until_ms: i64) -> PresenceChange {
+        PresenceChange {
+            status: Some(status),
+            until_ms: Some(until_ms),
+            ..PresenceChange::default()
+        }
+    }
+
+    /// A status for an hour becomes Online after it, also when the app was
+    /// closed at that moment, and a sleeping PC is noticed within a minute.
+    #[test]
+    fn a_status_for_a_while_goes_back_to_online() {
+        let t0 = Instant::now();
+        let mut p = signed_in(Online);
+        p.set(for_a_while(Dnd, HOUR));
+        send(&mut p, 1, t0);
+        p.heard(Dnd, t0);
+        assert_eq!(p.timer(), StatusTimer::new(Dnd, HOUR));
+        assert_eq!(p.timer_at(t0, 0), Some(t0 + TIMER_LOOK));
+        assert_eq!(p.timer_at(t0, HOUR + 5), Some(t0));
+        p.end_timer(HOUR - 1);
+        assert_eq!(p.own(), Some(Dnd));
+        p.end_timer(HOUR);
+        assert_eq!((p.own(), p.timer()), (Some(Online), None));
+        assert_eq!(
+            send(&mut p, 2, t0 + PRESENCE_GAP),
+            Some(frame(Online, None))
+        );
+
+        let mut p = PresenceOut::new(false, StatusTimer::new(Invisible, HOUR));
+        assert_eq!(p.timer_at(t0, HOUR), None, "not before the server's word");
+        p.signed_in(Some(Invisible));
+        p.end_timer(HOUR);
+        assert_eq!(send(&mut p, 1, t0), Some(frame(Online, None)));
+    }
+
+    /// Whatever status comes in between, from here or from another device,
+    /// ends the timer.
+    #[test]
+    fn a_later_status_ends_the_timer() {
+        let t0 = Instant::now();
+        let timed = || {
+            let mut p = signed_in(Online);
+            p.set(for_a_while(Dnd, HOUR));
+            send(&mut p, 1, t0);
+            p.heard(Dnd, t0);
+            p
+        };
+        let mut p = timed();
+        p.set(change(Some(Dnd), None));
+        assert_eq!(p.timer(), None, "chosen again without an end");
+        let mut p = timed();
+        p.heard(Invisible, t0);
+        assert_eq!(p.timer(), None, "another device");
+        let mut p = timed();
+        p.connection_lost(t0);
+        p.signed_in(Some(Idle));
+        assert_eq!(p.timer(), None, "another device while away");
+        let mut p = timed();
+        p.set(change(None, Some("lunch")));
+        assert!(p.timer().is_some(), "a custom status leaves it");
+    }
+
+    /// The server refuses the new status: the old one is back, with its end.
+    #[test]
+    fn a_refused_status_gives_the_timer_back() {
+        let t0 = Instant::now();
+        let mut p = signed_in(Online);
+        p.set(for_a_while(Dnd, HOUR));
+        send(&mut p, 1, t0);
+        p.heard(Dnd, t0);
+        p.set(for_a_while(Invisible, 2 * HOUR));
+        send(&mut p, 2, t0 + PRESENCE_GAP);
+        p.refused(id(2), Some(WsErrorCode::BadRequest), t0);
+        assert_eq!(p.own(), Some(Dnd));
+        assert_eq!(p.timer(), StatusTimer::new(Dnd, HOUR));
+        // Over the budget is no refusal: it waits, and counts already.
+        p.set(for_a_while(Idle, 3 * HOUR));
+        send(&mut p, 3, t0 + PRESENCE_GAP * 2);
+        p.refused(id(3), Some(WsErrorCode::RateLimited), t0);
+        assert_eq!(p.timer(), StatusTimer::new(Idle, 3 * HOUR));
+    }
+
+    /// The end of a custom status goes out as the seconds left, inside what
+    /// the server takes, and is known for that text alone.
+    #[test]
+    fn a_custom_status_clears_at_its_time() {
+        let t0 = Instant::now();
+        let clears = |text: &str, at| PresenceChange {
+            custom_status: Some(text.to_owned()),
+            clear_at_ms: Some(at),
+            ..PresenceChange::default()
+        };
+        let seconds = |at: i64, now_ms: i64, text: &str| {
+            let mut p = signed_in(Online);
+            p.set(clears(text, at));
+            let (_, f) = p.take_due(t0, now_ms).unwrap();
+            f.custom_status_expires_in
+        };
+        assert_eq!(seconds(HOUR, 500, "lunch"), Some(3600));
+        assert_eq!(seconds(HOUR, HOUR, "lunch"), Some(60), "it waited long");
+        assert_eq!(seconds(HOUR * 1000, 0, "lunch"), Some(604_800));
+        assert_eq!(seconds(HOUR, 0, ""), None, "nothing to clear");
+
+        let mut p = signed_in(Online);
+        p.clears(Some("lunch".into()), Some(HOUR));
+        assert_eq!(p.clears_at(Some("lunch")), Some(HOUR));
+        assert_eq!(p.clears_at(Some("tea")), None);
+        p.set(clears("tea", 2 * HOUR));
+        send(&mut p, 1, t0);
+        assert_eq!(p.clears_at(Some("tea")), Some(2 * HOUR));
+        p.refused(id(1), Some(WsErrorCode::BadRequest), t0);
+        assert_eq!(p.clears_at(Some("lunch")), Some(HOUR), "still the old one");
     }
 }

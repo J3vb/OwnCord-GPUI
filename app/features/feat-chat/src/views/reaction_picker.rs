@@ -167,6 +167,8 @@ pub(crate) enum Target {
     Message(ChannelId, MessageId, Point<Pixels>),
     /// Text for a message box of a sign-in.
     Field(ComposerEditor, SessionId),
+    /// Text for the custom status line, which shows no server's own emoji.
+    Status(TextField, Point<Pixels>),
 }
 
 /// The open picker.
@@ -247,7 +249,7 @@ impl ReactionPicker {
     pub fn message(&self) -> Option<MessageId> {
         match self.target {
             Target::Message(_, m, _) => Some(m),
-            Target::Field(..) => None,
+            Target::Field(..) | Target::Status(..) => None,
         }
     }
 
@@ -262,6 +264,7 @@ impl ReactionPicker {
         match self.target {
             Target::Message(..) => true,
             Target::Field(_, session) => names.session() == Some(session),
+            Target::Status(..) => false,
         }
     }
 
@@ -487,6 +490,18 @@ impl ReactionPicker {
                 }
                 return;
             }
+            Target::Status(field, _) => {
+                field.insert(&emoji, window, cx);
+                if keep_open {
+                    self.rebuild(false, cx);
+                } else {
+                    drop(self.shell.update(cx, |s, cx| {
+                        s.close_reaction_picker(window, cx);
+                    }));
+                    field.focus(window, cx);
+                }
+                return;
+            }
         };
         let row = self.models.update(cx, |m, cx| {
             let w = m.window(WindowKey(channel), cx);
@@ -699,16 +714,16 @@ impl Render for ReactionPicker {
             .child(bar)
             .child(list)
             .child(footer);
-        match self.target {
-            Target::Message(_, _, at) => {
-                let corner = (Anchor::TopLeft, at);
-                picker_frame("emoji-picker", &self.shell, corner, 420., panel, cx)
-                    .into_any_element()
+        let corner = match self.target {
+            Target::Message(_, _, at) => (Anchor::TopLeft, at),
+            Target::Status(_, at) => (Anchor::BottomLeft, at),
+            Target::Field(..) => {
+                return panel
+                    .debug_selector(|| "emoji-picker".into())
+                    .into_any_element();
             }
-            Target::Field(..) => panel
-                .debug_selector(|| "emoji-picker".into())
-                .into_any_element(),
-        }
+        };
+        picker_frame("emoji-picker", &self.shell, corner, 420., panel, cx).into_any_element()
     }
 }
 
@@ -761,12 +776,31 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let at = window.mouse_position();
+        self.open_alone(Target::Message(channel, message, at), window, cx);
+    }
+
+    /// Opens the picker for the custom status line, above the button that was
+    /// pressed. A press on the button while it is open has closed it already,
+    /// and does not open it again.
+    pub(super) fn open_status_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.own_status.field.clone();
+        let mut at = window.mouse_position();
+        if self.picker_shut_at.take().is_some_and(|(p, _)| p == at) {
+            field.focus(window, cx);
+            return;
+        }
+        at.y -= px(20.);
+        self.open_alone(Target::Status(field, at), window, cx);
+    }
+
+    /// Opens the picker without the popup of a message box around it.
+    fn open_alone(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let back = window.focused(cx);
         let view = ReactionPicker::open(
             cx.entity().downgrade(),
             self.models.clone(),
             Rc::clone(&self.names),
-            Target::Message(channel, message, at),
+            target,
             window,
             cx,
         );

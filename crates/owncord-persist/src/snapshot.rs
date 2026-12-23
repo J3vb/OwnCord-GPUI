@@ -94,11 +94,29 @@ pub struct SnapshotFile {
     /// The user's Idle was chosen, not automatic.
     #[serde(default)]
     pub idle_chosen: bool,
+    /// The user's status ends by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_timer: Option<SnapshotTimer>,
+}
+
+/// A status the user chose for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotTimer {
+    /// The status, as the server spells it.
+    pub status: String,
+    /// When Online comes back, Unix ms.
+    pub until_ms: i64,
 }
 
 impl Document for SnapshotFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["channels", "unread", "last_channel", "idle_chosen"];
+    const KEYS: &'static [&'static str] = &[
+        "channels",
+        "unread",
+        "last_channel",
+        "idle_chosen",
+        "status_timer",
+    ];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -185,6 +203,10 @@ mod tests {
             }],
             last_channel: Some(5),
             idle_chosen: true,
+            status_timer: Some(SnapshotTimer {
+                status: "dnd".to_owned(),
+                until_ms: 1_800_000_000_000,
+            }),
         }
     }
 

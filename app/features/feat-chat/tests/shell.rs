@@ -20,8 +20,9 @@ use gpui::{
     Size, TestAppContext, VisualTestContext, point, px, size,
 };
 use owncord_client::types::{
-    CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE,
-    SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, PresenceChange, ReplyTo,
+    SEARCH_PAGE, SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus,
+    WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -37,7 +38,7 @@ struct Sent {
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     paging: RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
-    statuses: RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
+    statuses: RefCell<Vec<PresenceChange>>,
     /// Retry now presses, by session.
     retries: RefCell<Vec<SessionId>>,
     /// Voice asks, in order: joins, leaves and controls.
@@ -345,14 +346,8 @@ impl ChatActions for Chat {
     fn mark_seen(&self, _: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
         self.0.seen_reads.borrow_mut().push((channel, message));
     }
-    fn set_presence(
-        &self,
-        _: SessionId,
-        status: Option<UserStatus>,
-        custom: Option<String>,
-        _: &mut App,
-    ) {
-        self.0.statuses.borrow_mut().push((status, custom));
+    fn set_presence(&self, _: SessionId, change: PresenceChange, _: &mut App) {
+        self.0.statuses.borrow_mut().push(change);
     }
     fn retry_now(&self, session: SessionId, _: &mut App) {
         self.0.retries.borrow_mut().push(session);
@@ -1236,6 +1231,8 @@ mod menus;
 mod message_actions;
 #[path = "shell/navigation.rs"]
 mod navigation;
+#[path = "shell/own_status.rs"]
+mod own_status;
 #[path = "shell/panels.rs"]
 mod panels;
 #[path = "shell/people.rs"]

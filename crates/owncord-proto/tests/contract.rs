@@ -646,6 +646,7 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
                     .get("custom_status")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                custom_status_expires_in: p.get("custom_status_expires_in").and_then(Value::as_i64),
             };
             ClientFrame::new(id, &presence).to_json().unwrap()
         }

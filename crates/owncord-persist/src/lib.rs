@@ -76,7 +76,8 @@ pub use profiles::{
 };
 pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use snapshot::{
-    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
+    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
+    SnapshotUnread,
 };
 pub use unsent::{UnsentDraft, UnsentFile, UnsentMention, UnsentReply, UnsentSend};
 pub use web_storage::{

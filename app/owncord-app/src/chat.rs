@@ -10,9 +10,9 @@ use owncord_bridge::spawn_tokio;
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, ReplyTo,
-    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
-    UserId, UserStatus, WindowKey, WsErrorCode,
+    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
+    TrustedKey, UserId, WindowKey, WsErrorCode,
 };
 use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
@@ -768,14 +768,8 @@ impl ChatActions for ClientChat {
         }
     }
 
-    fn set_presence(
-        &self,
-        session: SessionId,
-        status: Option<UserStatus>,
-        custom_status: Option<String>,
-        cx: &mut App,
-    ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status) {
+    fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App) {
+        if let Err(e) = self.0.set_presence(session, change) {
             not_queued("status change", e, cx);
         }
     }

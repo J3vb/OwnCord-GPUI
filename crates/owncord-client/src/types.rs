@@ -14,6 +14,7 @@ pub use owncord_core::actions::{
 pub use owncord_core::forums::{
     ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow, has_a_tag,
 };
+pub use owncord_core::presence::PresenceChange;
 pub use owncord_core::threads::{
     ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };

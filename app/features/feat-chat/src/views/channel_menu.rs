@@ -93,7 +93,7 @@ fn length_label(minutes: u64) -> Text {
 }
 
 /// "Until 15:30", with the date when that is not today.
-fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
+pub(super) fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
     let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
         None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),

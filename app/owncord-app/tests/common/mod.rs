@@ -184,14 +184,7 @@ impl ChatActions for Chat {
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
-    fn set_presence(
-        &self,
-        _: SessionId,
-        _: Option<owncord_client::types::UserStatus>,
-        _: Option<String>,
-        _: &mut App,
-    ) {
-    }
+    fn set_presence(&self, _: SessionId, _: owncord_client::types::PresenceChange, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.joined.borrow_mut().push(channel.get());
