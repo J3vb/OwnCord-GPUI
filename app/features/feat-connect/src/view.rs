@@ -39,7 +39,7 @@ use crate::backend::{
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
-use crate::servers::{AddServerDialog, RemoveServerDialog};
+use crate::servers::{RemoveServerDialog, ServerDialog};
 
 actions!(
     connect,
@@ -358,7 +358,23 @@ impl ConnectView {
         if self.cert.is_none() {
             self.show_stage(window, cx);
         }
+        // Typing goes on at once, say after a log out.
+        if self.dialog.is_none() && self.flow.stage() == &Stage::Form {
+            self.focus_form(window, cx);
+        }
         cx.notify();
+    }
+
+    /// The first field left to fill in takes the keyboard.
+    fn focus_form(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = if self.host.value(cx).is_empty() {
+            &self.host
+        } else if self.username.value(cx).is_empty() {
+            &self.username
+        } else {
+            &self.password
+        };
+        field.focus(window, cx);
     }
 
     fn check_one(&mut self, key: String, address: String, cx: &mut Context<Self>) {
@@ -521,6 +537,28 @@ impl ConnectView {
         true
     }
 
+    /// Why `username` cannot sign in to the server `key` now: it is open as
+    /// someone else, and a server has one session.
+    fn open_as_another(&self, key: Option<&str>, username: &str, cx: &App) -> Option<SharedString> {
+        let servers = self.models.read(cx).servers.read(cx);
+        let entry = (servers.entries().iter())
+            .find(|e| e.session.is_some() && key == Some(e.key.as_ref()))?;
+        // The name it signed in with; the tab has the display name.
+        let saved = self.backend.saved_servers();
+        let saved = saved.iter().find(|s| key == Some(s.key.as_str()))?;
+        let user = Some(saved.username.as_str()).filter(|u| !u.is_empty())?;
+        let username = username.trim();
+        if username.is_empty() || username.eq_ignore_ascii_case(user) {
+            return None;
+        }
+        Some(
+            Text::new(Key::ErrorOpenAsAnother)
+                .arg("server", UserText::new(entry.name.to_string()).0)
+                .arg("user", UserText::new(user.to_owned()).0)
+                .resolve(),
+        )
+    }
+
     /// Closes the dialog and shows the server at `address` when it is signed
     /// in to already: a server has one session.
     fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
@@ -530,7 +568,7 @@ impl ConnectView {
         }
         self.dialog = None;
         self.close_prompts(cx);
-        self.backend.abandon();
+        self.backend.abandon(cx);
         cx.notify();
         true
     }
@@ -577,9 +615,8 @@ impl ConnectView {
     /// Turns Auto connect on or off for a saved server (row menu).
     pub fn set_server_auto_login(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
         let now = self.backend.set_auto_login(key, on);
-        if let Some(s) = self.servers.iter_mut().find(|s| s.key == key) {
-            s.auto_login = now;
-        }
+        // Another server may have lost it.
+        self.servers = self.backend.saved_servers();
         if self.selected.as_deref() == Some(key) {
             self.auto_login = now;
             self.remember |= now;
@@ -608,8 +645,25 @@ impl ConnectView {
         if self.flow.is_busy() {
             return;
         }
+        self.show_server_dialog(None, window, cx);
+    }
+
+    /// Opens the Edit Server dialog for the saved server `key`.
+    pub fn open_edit_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let server = self.servers.iter().find(|s| s.key == key).cloned();
+        if !self.flow.is_busy() && server.is_some() {
+            self.show_server_dialog(server, window, cx);
+        }
+    }
+
+    fn show_server_dialog(
+        &mut self,
+        edits: Option<SavedServer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let me = cx.entity().downgrade();
-        let dialog = cx.new(|cx| AddServerDialog::new(me.clone(), window, cx));
+        let dialog = cx.new(|cx| ServerDialog::new(me, edits.as_ref(), window, cx));
         let on_dismiss = self.refocus_on_dismiss(cx);
         self.overlay.update(cx, |o, cx| {
             o.push(dialog.clone().into(), Some(on_dismiss), window, cx);
@@ -636,6 +690,36 @@ impl ConnectView {
         self.close_dialog(window, cx);
         self.servers = self.backend.saved_servers();
         self.pick_server(&key, window, cx);
+        Ok(())
+    }
+
+    /// The Edit Server dialog's submit: saves and closes the dialog. The
+    /// form follows when it holds that server.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it; the dialog stays open.
+    pub fn edit_server(
+        &mut self,
+        key: &str,
+        name: &str,
+        address: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ProfileError> {
+        let now = self.backend.edit_server(key, name, address, cx)?;
+        self.close_dialog(window, cx);
+        self.servers = self.backend.saved_servers();
+        if now != key {
+            self.health.remove(key);
+        }
+        if let Some(server) = self.servers.iter().find(|s| s.key == now) {
+            let address = server.address.clone();
+            self.check_one(now.clone(), address, cx);
+        }
+        if self.selected.as_deref() == Some(key) {
+            self.pick_server(&now, window, cx);
+        }
         Ok(())
     }
 
@@ -803,7 +887,7 @@ impl ConnectView {
     fn dialog_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
         self.close_prompts(cx);
-        self.backend.abandon();
+        self.backend.abandon(cx);
         self.flow.clear_error();
         self.refocus(window, cx);
         cx.notify();
@@ -890,10 +974,16 @@ impl ConnectView {
         self.auto = false;
         let host = self.host.value(cx);
         let key = server_key_of(&host);
+        let username = self.username.value(cx);
+        if let Some(words) = self.open_as_another(key.as_ref().map(|k| k.as_str()), &username, cx) {
+            self.flow.show_words(words);
+            self.password.set_value("", window, cx);
+            cx.notify();
+            return;
+        }
         if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
             return;
         }
-        let username = self.username.value(cx);
         let password = self.password.value(cx);
         let use_saved = self.uses_saved_password(cx);
         // The saved password counts as filled in for the form's check.
@@ -950,23 +1040,33 @@ impl ConnectView {
 
     fn cancel_totp(&mut self, _: &CancelTotp, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.stage() == &Stage::Totp && self.flow.back_to_form() {
-            self.backend.abandon();
+            self.backend.abandon(cx);
             self.code.set_value("", window, cx);
             self.password.focus(window, cx);
             self.follow_route(window, cx);
             cx.notify();
-        } else if self.flow.stage() == &Stage::Busy {
-            self.cancel_busy(window, cx);
+        } else {
+            self.cancel_sign_in(window, cx);
         }
     }
 
-    /// Stops waiting for a busy server.
-    pub fn cancel_busy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.stage() == &Stage::Busy && self.flow.back_to_form() {
+    /// Gives up on the sign-in under way: back to the form.
+    pub fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Too late once the session starts: it opens in a moment.
+        if self.flow.can_cancel() && self.backend.cancel(cx) {
+            self.flow.cancel();
             self.step = None;
+            self.auto = false;
+            // An answer still on its way finds another job and is dropped.
             self.job += 1;
-            self.backend.abandon();
-            self.password.focus(window, cx);
+            self.code.set_value("", window, cx);
+            self.hold_dialog(cx);
+            if self.dialog.is_some() {
+                self.refocus(window, cx);
+            } else {
+                self.password.focus(window, cx);
+            }
+            self.follow_route(window, cx);
             cx.notify();
         }
     }
@@ -993,7 +1093,7 @@ impl ConnectView {
     pub fn reject_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.back_to_form() {
             self.cert = None;
-            self.backend.abandon();
+            self.backend.abandon(cx);
             self.close_prompts(cx);
             self.refocus(window, cx);
             cx.notify();
@@ -1067,7 +1167,7 @@ impl ConnectView {
             Next::RetryAfter(wait) => self.retry_after(wait, window, cx),
             Next::Connected(info) => self.connected(info, window, cx),
             Next::GaveUp => {
-                self.backend.abandon();
+                self.backend.abandon(cx);
                 self.code.set_value("", window, cx);
                 self.leave_dialog(window, cx);
             }
@@ -1318,8 +1418,8 @@ impl ConnectView {
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let auto = cx.entity().downgrade();
-        let (k1, k2, k3) = (server.key.clone(), server.key.clone(), server.key.clone());
+        let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
         let auto_on = server.auto_login;
         let id = SharedString::from(format!("server-{}", server.key));
         let line = self.health_line(&server.key);
@@ -1472,6 +1572,11 @@ impl ConnectView {
                         })
                         .into_iter()
                         .chain([
+                            MenuItem::new(Text::new(Key::ServersEdit), move |window, cx| {
+                                change
+                                    .update(cx, |v, cx| v.open_edit_server(&k4, window, cx))
+                                    .ok();
+                            }),
                             MenuItem::new(Text::new(Key::ServersRemove), move |window, cx| {
                                 ask.update(cx, |v, cx| v.ask_remove_server(&k2, window, cx))
                                     .ok();
@@ -1634,25 +1739,12 @@ impl ConnectView {
                         }
                     }),
             )
-            .when(self.flow.is_retrying(), |d| {
-                let me = cx.entity().downgrade();
-                d.child(
-                    div().mt(Theme::of(cx).space.s2).child(
-                        Button::new("busy-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
-                            .full_width()
-                            .disabled(self.flow.stage() != &Stage::Busy)
-                            .on_click(move |window, cx| {
-                                me.update(cx, |v, cx| v.cancel_busy(window, cx)).ok();
-                            }),
-                    ),
-                )
-            })
             .child(self.account_links(cx))
             .into_any_element()
     }
 
-    /// The ways in without a password: register and recover. They stay in
-    /// place, dimmed, while a sign-in runs.
+    /// The ways in without a password: register and recover. While a sign-in
+    /// runs Cancel takes their place, so nothing on the form moves.
     fn account_links(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let off = self.flow.is_busy() || self.sign_in_blocked();
@@ -1666,13 +1758,29 @@ impl ConnectView {
                 .when(!off, |d| d.cursor_pointer())
                 .child(Text::new(key).resolve())
         };
-        div()
-            .mt(t.space.s4)
+        let cancel = self.flow.can_cancel().then(|| {
+            let me = cx.entity().downgrade();
+            div()
+                .debug_selector(|| "sign-in-cancel".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .child(
+                    Button::new("sign-in-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
+                        .full_width()
+                        .on_click(move |window, cx| {
+                            me.update(cx, |v, cx| v.cancel_sign_in(window, cx)).ok();
+                        }),
+                )
+        });
+        let links = div()
             .flex()
             .flex_col()
             .items_center()
             .gap(t.space.s2)
             .when(off, |d| d.opacity(0.5))
+            .when(cancel.is_some(), |d| d.invisible())
             .child(
                 link("register-link", Key::RegisterLink)
                     .on_click(cx.listener(|v, _, window, cx| v.open_register(window, cx))),
@@ -1680,7 +1788,12 @@ impl ConnectView {
             .child(
                 link("recover-link", Key::RecoverLink)
                     .on_click(cx.listener(|v, _, window, cx| v.open_recover(window, cx))),
-            )
+            );
+        div()
+            .relative()
+            .mt(t.space.s4)
+            .child(links)
+            .children(cancel)
     }
 
     fn login_choices_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1788,7 +1901,6 @@ impl ConnectView {
                 div().mt(t.space.s2).child(
                     Button::new("totp-cancel", ButtonKind::Ghost, Text::new(Key::TotpBack))
                         .full_width()
-                        .disabled(busy)
                         .on_click(move |window, cx| {
                             me2.update(cx, |v, cx| v.cancel_totp(&CancelTotp, window, cx))
                                 .ok();

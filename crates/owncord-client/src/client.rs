@@ -1019,6 +1019,24 @@ impl ClientHandle {
         self.session_handle(session)
     }
 
+    /// Waits (bounded) until the previous session of `profile` is over: the
+    /// UI acknowledged its `SessionEnded` barrier. `false` when it is not yet.
+    pub async fn previous_ended(&self, profile: &str) -> bool {
+        let inner = &self.inner;
+        let wait = async {
+            loop {
+                let notified = inner.barrier_acked.notified();
+                if !lock(&inner.registry).barriers.contains_key(profile) {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(inner.timings.barrier, wait)
+            .await
+            .is_ok()
+    }
+
     /// Starts a session. Waits (bounded) until the UI acknowledged the
     /// `SessionEnded` barrier of the profile's previous session.
     ///
@@ -1028,18 +1046,9 @@ impl ClientHandle {
     /// session of the profile is live, or [`ClientError::ShuttingDown`].
     pub async fn connect(&self, mut params: ConnectParams) -> Result<SessionId, ClientError> {
         let inner = &self.inner;
-        let wait = async {
-            loop {
-                let notified = inner.barrier_acked.notified();
-                if !lock(&inner.registry).barriers.contains_key(&params.profile) {
-                    return;
-                }
-                notified.await;
-            }
-        };
-        tokio::time::timeout(inner.timings.barrier, wait)
-            .await
-            .map_err(|_| ClientError::BarrierPending)?;
+        if !self.previous_ended(&params.profile).await {
+            return Err(ClientError::BarrierPending);
+        }
         let (identity, unsent) = tokio::join!(
             self.load_identity_for(&mut params.identity_public_key, params.account.as_ref()),
             self.open_unsent(params.account.as_ref()),

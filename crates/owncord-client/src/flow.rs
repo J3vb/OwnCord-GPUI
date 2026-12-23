@@ -941,6 +941,20 @@ impl SignInFlow {
         Ok(self.pins.confirm(pending)?)
     }
 
+    /// Does the waiting that comes before [`Self::connect`]: for the keychain
+    /// to open and for an earlier session of the account to end. `false`
+    /// while that session is still signing out.
+    pub async fn ready(
+        &self,
+        client: &ClientHandle,
+        target: &Target,
+        user: Option<UserId>,
+    ) -> bool {
+        self.opened_keychain().await;
+        let profile = profile_key(target.key().as_str(), user);
+        client.previous_ended(&profile).await
+    }
+
     /// Starts the session, then keeps the token (in that order): in the
     /// keychain when the account is `remembered`, else for this run only,
     /// removing one saved before.

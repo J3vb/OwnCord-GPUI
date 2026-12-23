@@ -18,6 +18,20 @@ fn image(icon: DecodedImage) -> Arc<RenderImage> {
 }
 
 impl ClientConnect {
+    /// Gives the tab of the saved server `key` the name the list has now.
+    pub(crate) fn name_tab(&self, key: &str, cx: &mut App) {
+        let named = self.profiles.list().into_iter().find(|s| s.key == key);
+        if let (Some(server), Some(servers)) = (named, &self.servers) {
+            servers
+                .update(cx, |list, cx| {
+                    if list.rename(key, server.shown_name()) {
+                        cx.notify();
+                    }
+                })
+                .ok();
+        }
+    }
+
     /// Shows the kept icons of the saved servers, read off the UI thread.
     pub fn show_kept_icons(&self, cx: &App) {
         let kept: Vec<(String, String)> = self
@@ -93,16 +107,7 @@ impl ClientConnect {
             if let Some(old) = before.icon.filter(|old| Some(old) != hash.as_ref()) {
                 self.drop_icon(&key, old, cx);
             }
-            let named = self.profiles.list().into_iter().find(|s| s.key == key);
-            if let (Some(server), Some(servers)) = (named, &self.servers) {
-                servers
-                    .update(cx, |list, cx| {
-                        if list.rename(&key, server.shown_name()) {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-            }
+            cx.update(|cx| self.name_tab(&key, cx));
         }
         let Some(hash) = hash else {
             cx.update(|cx| ServerPictures::remove(&key, cx));

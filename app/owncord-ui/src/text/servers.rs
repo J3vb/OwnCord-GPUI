@@ -32,6 +32,13 @@ keys! {
     ServersEmpty = "No saved servers yet — add one below.";
     /// "Add Server".
     ServersAdd = "Add Server";
+    /// Row menu and dialog title: change a saved server's name or address.
+    ServersEdit = "Edit Server";
+    /// The Edit Server dialog's button.
+    ServersEditSave = "Save";
+    /// Under the address while it names another server.
+    ServersEditMoved =
+        "This is another address, so you sign in there again. What was saved for the old one is removed.";
     /// The sign-in screen's button to the server shown before; `{server}`.
     BackToServer = "Back to {server}";
     /// The + button after the server tabs (UI-47).
