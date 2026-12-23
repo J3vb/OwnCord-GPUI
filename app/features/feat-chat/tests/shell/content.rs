@@ -4,7 +4,7 @@
 use feat_chat::ContentParts;
 use gpui::{AnyView, Render};
 use owncord_client::types::{ChannelKind, DeltaGroup, DeltaKind, Rev};
-use owncord_viewmodel::MainContent;
+use owncord_viewmodel::{ForumChoices, ForumLayout, MainContent};
 
 use super::*;
 
@@ -204,4 +204,50 @@ fn the_age_question_comes_before_the_posts(cx: &mut TestAppContext) {
         assert_eq!((shown("the-posts"), shown("age-bar")), (agreed, agreed));
         assert!(!shown("composer"));
     }
+}
+
+/// In the reader the open post gets the room and the forum a list's width;
+/// in the other layouts, and in a text channel, the thread keeps its own.
+#[gpui::test]
+fn the_reader_gives_the_open_post_the_room(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    select(&shell, &mut vcx, IDEAS);
+    let widths = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let of = |vcx: &mut VisualTestContext, id| vcx.debug_bounds(id).map(|b| b.size.width);
+        (of(vcx, "the-posts"), of(vcx, "thread-panel"))
+    };
+    let choose = |vcx: &mut VisualTestContext, layout| {
+        vcx.update(|_, cx| {
+            let choices = ForumChoices {
+                layout,
+                ..ForumChoices::default()
+            };
+            models.update(cx, |m, cx| m.set_forum_choices(choices, cx));
+        });
+    };
+    choose(&mut vcx, ForumLayout::Reader);
+    let (alone, _) = widths(&mut vcx);
+
+    let mut post = map_vote(true);
+    post.parent = ch(IDEAS);
+    thread_delta(&models, &mut vcx, 3, vec![post]);
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            assert!(n.open_thread(ch(50)));
+            cx.notify();
+        });
+    });
+    let (list, post) = widths(&mut vcx);
+    assert!(list < alone, "no post open: the list has the pane");
+    assert!(post > list);
+    assert!(vcx.debug_bounds("thread-resize").is_none());
+
+    choose(&mut vcx, ForumLayout::List);
+    let (wide, thread) = widths(&mut vcx);
+    assert!(wide > list && thread < post);
+    assert!(vcx.debug_bounds("thread-resize").is_some());
 }

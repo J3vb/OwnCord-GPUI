@@ -28,6 +28,8 @@ pub mod emoji_catalog;
 pub mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
+pub mod forum_pages;
+pub mod forum_view;
 pub mod identity;
 pub mod image_view;
 pub mod layout;
@@ -77,6 +79,8 @@ pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
+pub use forum_view::{ForumChoices, ForumLayout};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use main_content::MainContent;

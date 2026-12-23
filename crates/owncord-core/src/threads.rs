@@ -206,9 +206,10 @@ impl ThreadRow {
         }
     }
 
-    /// Replies of a forum post: every message but the opening one.
+    /// Its replies: every message, but not a forum post's opening one.
     pub fn replies(&self) -> u32 {
-        self.message_count.saturating_sub(1)
+        let opening = u32::from(self.post.is_some());
+        self.message_count.saturating_sub(opening)
     }
 }
 
@@ -524,6 +525,13 @@ mod tests {
             first_message: None,
         });
         t
+    }
+
+    #[test]
+    fn the_opening_message_of_a_post_is_no_reply() {
+        let replies = |t: &ThreadInfo| ThreadRow::from_wire(t, None).replies();
+        assert_eq!(replies(&info(9, 1, 1)), 1);
+        assert_eq!(replies(&post(9, 1, 1)), 0);
     }
 
     #[test]

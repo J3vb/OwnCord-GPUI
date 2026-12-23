@@ -109,6 +109,7 @@ gpui_kit::assets::icon_assets!(
         ZoomIn,
         ZoomOut,
         LayoutGrid,
+        Tag,
         Maximize,
         Minimize,
         EyeOff,

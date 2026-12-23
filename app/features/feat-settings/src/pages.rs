@@ -508,6 +508,9 @@ mod tests {
         registry::SELF_MUTED,
         registry::SELF_DEAFENED,
         registry::MUTED_BEFORE_DEAFEN,
+        // The forum screen's own buttons.
+        registry::FORUM_LAYOUT,
+        registry::FORUM_GUIDELINES,
         // Set in the file only, for development servers.
         registry::ALLOW_PLAIN_LOOPBACK,
     ];

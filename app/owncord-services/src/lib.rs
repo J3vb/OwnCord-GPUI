@@ -7,6 +7,7 @@
 //! Never: draws a screen; holds business rules (they live in `owncord-core`
 //! and `owncord-client`).
 
+pub mod attach;
 pub mod avatars;
 pub mod clips;
 pub mod downloads;
