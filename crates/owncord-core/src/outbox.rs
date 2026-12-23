@@ -4,9 +4,10 @@
 //! `chat_message` (either order, both idempotent); `Pending` -> `Failed` on
 //! an `error` or after 15 s. A failed entry stays reconcilable. After every
 //! `auth_ok`, an entry whose frame was written but not acknowledged is
-//! re-sent once with the same `client_message_id`; an entry never written is
-//! sent. They are written in order and paced ([`Outbox::next_due`]), so a
-//! full queue stays inside the server's rate limit and slow mode. User Retry reuses the id; an expired id
+//! re-sent with the same `client_message_id`, once per connection and three
+//! times at most; an entry never written is sent. They are written in order
+//! and paced ([`Outbox::next_due`]), so a full queue stays inside the
+//! server's rate limit and slow mode. User Retry reuses the id; an expired id
 //! is never re-minted.
 //!
 //! A message with files is held from the moment it is sent until its uploads
@@ -38,6 +39,9 @@ pub const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 pub const SEND_WINDOW: Duration = Duration::from_secs(1);
 /// See [`SEND_WINDOW`].
 pub const SEND_BURST: usize = 5;
+/// Transport re-sends of an unacknowledged entry, one per `auth_ok`. Bounded,
+/// so a frame that ends the connection cannot do so for ever.
+const MAX_RESENDS: u8 = 3;
 /// Added to a channel's slow-mode time: the server counts from when it took
 /// the last message, a little after it was written here.
 const SLOW_MODE_MARGIN: Duration = Duration::from_millis(500);
@@ -174,8 +178,8 @@ struct Entry {
     request: Option<RequestId>,
     /// When the latest frame was handed to the writer.
     written_at: Option<Instant>,
-    /// The one transport re-send after an `auth_ok` was used.
-    resent: bool,
+    /// Transport re-sends written after an `auth_ok`.
+    resends: u8,
     /// A frame of it was handed to a connection: the server may have it.
     sent: bool,
     /// To be written once its turn comes; its acknowledgement time has not
@@ -205,7 +209,7 @@ impl std::fmt::Debug for Entry {
             .field("files", &self.files.len())
             .field("held", &self.held)
             .field("state", &self.state)
-            .field("resent", &self.resent)
+            .field("resends", &self.resends)
             .finish_non_exhaustive()
     }
 }
@@ -300,7 +304,7 @@ impl Outbox {
                 state: EntryState::Failed(FailReason::Recovered),
                 request: None,
                 written_at: None,
-                resent: false,
+                resends: 0,
                 // The last run may have written it: its id stays.
                 sent: true,
                 owed: false,
@@ -438,7 +442,7 @@ impl Outbox {
             state: EntryState::Pending,
             request: None,
             written_at: None,
-            resent: false,
+            resends: 0,
             sent: false,
             owed: false,
             queued: false,
@@ -500,7 +504,7 @@ impl Outbox {
             e.state = EntryState::Pending;
             e.request = None;
             e.written_at = None;
-            e.resent = false;
+            e.resends = 0;
             e.owed = false;
             out.push(e.id);
         }
@@ -512,6 +516,13 @@ impl Outbox {
         let e = self.entries.iter().find(|e| e.id == id);
         e.map(|e| e.files.iter().map(|f| f.id.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Whether a send to `channel` is on the wire and not yet answered.
+    pub fn awaiting(&self, channel: ChannelId) -> bool {
+        self.entries.iter().any(|e| {
+            e.channel == channel && e.state == EntryState::Pending && e.written_at.is_some()
+        })
     }
 
     /// Whether `id` is still an entry.
@@ -528,7 +539,7 @@ impl Outbox {
         now: Instant,
     ) -> Option<ChatSend> {
         let e = self.entries.iter_mut().find(|e| e.id == id && !e.held)?;
-        e.resent |= e.written_at.is_some();
+        e.resends = e.resends.saturating_add(u8::from(e.written_at.is_some()));
         e.request = Some(request);
         e.written_at = Some(now);
         e.state = EntryState::Pending;
@@ -551,8 +562,7 @@ impl Outbox {
     }
 
     /// After an `auth_ok`, owes the server the entries never written and
-    /// those written but not acknowledged that have not used their one
-    /// re-send. Entries that failed by refusal or expiry wait for the user,
+    /// those written but not acknowledged that have re-sends left. Entries that failed by refusal or expiry wait for the user,
     /// held ones for their uploads. An entry whose uploads the server may
     /// have forgotten by `now_ms` is left to [`Outbox::hold_lapsed`] or
     /// [`Outbox::expire`]: sent now, it could arrive without them.
@@ -568,7 +578,7 @@ impl Outbox {
                 e.owed = false;
                 continue;
             }
-            if !e.owed && e.written_at.is_some() && e.resent {
+            if !e.owed && e.written_at.is_some() && e.resends >= MAX_RESENDS {
                 continue;
             }
             e.owed = true;
@@ -767,7 +777,7 @@ impl Outbox {
                 e.state = EntryState::Pending;
                 e.written_at = None;
                 e.request = None;
-                e.resent = false;
+                e.resends = 0;
                 Ok(())
             }
         }
@@ -938,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn written_entries_are_resent_once_with_the_same_id() {
+    fn written_entries_are_resent_once_a_connection_with_the_same_id() {
         let t = Instant::now();
         let mut o = Outbox::new();
         let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
@@ -951,15 +961,20 @@ mod tests {
         assert_eq!(due(&o, t), Some((t, a)));
         let again = o.frame_for(a, req(3), t).unwrap();
         assert_eq!(first.client_message_id, again.client_message_id);
-        // Cut before `b` was written: it is still owed, `a` is not.
-        o.after_auth_ok(NOW_MS);
+        // Cut before `b` was written: it is still owed.
         assert_eq!(due(&o, t), Some((t, b)));
         o.frame_for(b, req(4), t).unwrap();
         assert_eq!(due(&o, t), None);
-        // The one re-send of `a` is used; `b` gets its own one re-send.
+        for n in 1..MAX_RESENDS {
+            o.after_auth_ok(NOW_MS);
+            assert_eq!(due(&o, t).map(|d| d.1), Some(a), "drop {n}");
+            o.frame_for(a, req(5), t).unwrap();
+            o.frame_for(b, req(6), t).unwrap();
+        }
+        // `a` has used its re-sends; `b` has one left.
         o.after_auth_ok(NOW_MS);
-        assert_eq!(due(&o, t), Some((t, b)));
-        o.frame_for(b, req(5), t).unwrap();
+        assert_eq!(due(&o, t).map(|d| d.1), Some(b));
+        o.frame_for(b, req(7), t).unwrap();
         o.after_auth_ok(NOW_MS);
         assert_eq!(due(&o, t), None);
     }

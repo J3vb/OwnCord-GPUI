@@ -647,9 +647,9 @@ Rules:
   `client_message_id`) an acknowledgement by `message_id` turns it into the
   server row.
 - After every `auth_ok`, each entry whose frame was written but not
-  acknowledged is re-sent once with the same `client_message_id` (a transport
-  retry the protocol allows; the server answers `deduplicated: true` if it had
-  committed it). The acknowledgement is merged by `message_id` into any row
+  acknowledged is re-sent with the same `client_message_id`, once per
+  connection and three times at most (a transport retry the protocol allows;
+  the server answers `deduplicated: true` if it had committed it). The acknowledgement is merged by `message_id` into any row
   history already brought in.
 - Writes are paced (D-264): at most 5 a second, in order per channel, and
   what was queued offline waits out a channel's slow mode. The 15 s count
@@ -726,6 +726,9 @@ reach participants whatever they focus.
 - On refocus: paint from cache with a stale marker, then revalidate (fetch after
   the newest known id, plus `messages/around` for the scroll anchor), then mark
   live. Edits and deletes missed while stale are picked up by the refetch.
+- A channel or thread is read once more 2 s after it is focused: a message
+  posted between its first read and the server applying the focus comes by
+  neither.
 - After every `auth_ok`, `channel_focus` and `thread_focus` are re-sent and
   every window except DM windows is revalidated; a DM window is revalidated
   too when it has never been fetched (opened while offline) and after every
@@ -975,7 +978,7 @@ handshake" state.
 | WS session | Automatic (section 4.5); never on terminal reasons |
 | Idempotent GET | Up to 3 attempts, jittered backoff, on network errors, 5xx and 429 (honour `Retry-After`) |
 | Non-idempotent REST | Never automatic; the user retries |
-| Chat send and other `client_message_id` creates | One transport re-send after reconnect with the same id (4.6); otherwise user Retry with the same id |
+| Chat send and other `client_message_id` creates | One transport re-send per reconnect with the same id, three at most (4.6); otherwise user Retry with the same id |
 | Uploads | User-resumed; 30 s stall guard |
 | Image fetch | Negative cache 30 s with backoff; never per frame |
 | Voice join | On user action, once for a held call the server dropped while the socket was away or restarting, and for a lost media room of a held call up to 5 min (9.2) |

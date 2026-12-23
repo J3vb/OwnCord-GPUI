@@ -647,6 +647,19 @@ impl FakeServer {
         id
     }
 
+    /// Another user's message that no connection hears of: only a read of
+    /// the channel returns it.
+    pub fn post_unheard(&self, channel: i64, author: i64, text: &str) -> i64 {
+        let mut st = self.lock();
+        let id = st.next_msg;
+        st.next_msg += 1;
+        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
+        st.messages.entry(channel).or_default().insert(id, msg);
+        drop(st);
+        self.touched();
+        id
+    }
+
     /// Deletes a message.
     pub fn delete(&self, channel: i64, id: i64) {
         let mut st = self.lock();
