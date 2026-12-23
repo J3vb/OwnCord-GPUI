@@ -114,10 +114,40 @@ fn is_text_like(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
 }
 
-fn text_ids<'a>(groups: impl Iterator<Item = &'a ChannelGroup>) -> Vec<ChannelId> {
+/// The first channel of `list` that is `wanted`, going down it from `from`
+/// or up it when `step` is negative, and on from its other end. A `from`
+/// that is not in it starts at the edge.
+pub fn step_in(
+    list: &[ChannelId],
+    from: Option<ChannelId>,
+    step: isize,
+    wanted: impl Fn(ChannelId) -> bool,
+) -> Option<ChannelId> {
+    let here = from.and_then(|f| list.iter().position(|c| *c == f));
+    let (before, after) = match here {
+        Some(at) => (list.get(..at)?, list.get(at..)?),
+        None if step < 0 => (list, &[][..]),
+        None => (&[][..], list),
+    };
+    let skip = usize::from(here.is_some());
+    let wanted = |c: &&ChannelId| wanted(**c);
+    if step < 0 {
+        // Up from here to the top, then from the bottom back to here.
+        (before.iter().rev().chain(after.iter().rev())).find(wanted)
+    } else {
+        // The one here comes last: it is where a single channel wraps to.
+        (after.iter().skip(skip).chain(before).chain(after.first())).find(wanted)
+    }
+    .copied()
+}
+
+fn ids<'a>(
+    groups: impl Iterator<Item = &'a ChannelGroup>,
+    kind: impl Fn(ChannelKind) -> bool,
+) -> Vec<ChannelId> {
     groups
         .flat_map(|g| g.channels.iter())
-        .filter(|c| is_text_like(c.kind))
+        .filter(|c| kind(c.kind))
         .map(|c| c.id)
         .collect()
 }
@@ -273,7 +303,7 @@ impl ChannelTree {
 
     /// The text-like channels, in the order of [`Self::groups`].
     pub fn text_channels(&self) -> Vec<ChannelId> {
-        text_ids(self.groups.iter())
+        ids(self.groups.iter(), is_text_like)
     }
 
     /// The channel opened after sign-in: the first text-like one the viewer
@@ -285,36 +315,21 @@ impl ChannelTree {
 
     /// The text channel or forum `step` places after (or before, when
     /// negative) `from` in the order of [`Self::sidebar`], wrapping around and
-    /// passing over the groups `folded` names and the channels `left_out`
-    /// names. A `from` that is passed over steps from the edge.
+    /// passing over the groups `folded` names. A `from` that is passed over
+    /// steps from the edge. Only a channel that is `wanted` is stepped to.
     pub fn step_text_channel(
         &self,
         from: Option<ChannelId>,
         step: isize,
         pins: &SidebarPins,
         folded: impl Fn(&GroupKey) -> bool,
-        left_out: impl Fn(ChannelId) -> bool,
+        wanted: impl Fn(ChannelId) -> bool,
     ) -> Option<ChannelId> {
         let groups = self.sidebar(pins);
-        let list: Vec<ChannelId> = (groups.iter().filter(|g| !folded(&g.key)))
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| is_text_like(c.kind) || c.kind == ChannelKind::Forum)
-            .map(|c| c.id)
-            .filter(|c| !left_out(*c))
-            .collect();
-        let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
-        let here = from
-            .and_then(|f| list.iter().position(|c| *c == f))
-            .and_then(|p| isize::try_from(p).ok());
-        let next = match here {
-            Some(p) => (p + step).rem_euclid(len),
-            None if step < 0 => len - 1,
-            None => 0,
-        };
-        usize::try_from(next)
-            .ok()
-            .and_then(|i| list.get(i))
-            .copied()
+        let list = ids(groups.iter().filter(|g| !folded(&g.key)), |kind| {
+            is_text_like(kind) || kind == ChannelKind::Forum
+        });
+        step_in(&list, from, step, wanted)
     }
 
     /// Voice participants of `channel` (empty when nobody is in it).
@@ -569,7 +584,7 @@ mod tests {
 
         let step = |from: i64, folded: Option<GroupKey>| {
             let shut = |k: &GroupKey| Some(k) == folded.as_ref();
-            t.step_text_channel(ChannelId::new(from), 1, &pins(&[8, 1]), shut, |_| false)
+            t.step_text_channel(ChannelId::new(from), 1, &pins(&[8, 1]), shut, |_| true)
         };
         assert_eq!(
             step(8, None),
@@ -607,28 +622,20 @@ mod tests {
         let open = |_: &GroupKey| false;
         let none = &SidebarPins::new();
         assert_eq!(
-            t.step_text_channel(ChannelId::new(1), 1, none, open, |_| false),
+            t.step_text_channel(ChannelId::new(1), 1, none, open, |_| true),
             Some(c2)
         );
         assert_eq!(
-            t.step_text_channel(Some(c2), 1, none, open, |_| false),
+            t.step_text_channel(Some(c2), 1, none, open, |_| true),
             ChannelId::new(1),
             "wraps"
         );
         assert_eq!(
-            t.step_text_channel(None, -1, none, open, |_| false),
+            t.step_text_channel(None, -1, none, open, |_| true),
             Some(c2)
         );
-        assert_ne!(
-            t.step_text_channel(None, -1, none, open, |c| c == c2),
-            Some(c2),
-            "a channel left out is passed over"
-        );
         let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
-        assert_eq!(
-            t.step_text_channel(Some(c2), 1, none, shut, |_| false),
-            None
-        );
+        assert_eq!(t.step_text_channel(Some(c2), 1, none, shut, |_| true), None);
         let v = ChannelId::new(10).unwrap();
         assert!(t.set_voice_participants(
             v,
@@ -658,5 +665,19 @@ mod tests {
         assert!(t.apply(&d(DeltaKind::SessionEnded)));
         assert!(t.groups().is_empty());
         assert_eq!(t.session(), None);
+    }
+
+    /// A step over a plain list goes to the next wanted place that way,
+    /// around the end, and nowhere when none is wanted.
+    #[test]
+    fn a_step_goes_to_the_next_wanted_place() {
+        let list = [1, 2, 3, 4].map(|n| ChannelId::new(n).unwrap());
+        let at = |n: usize| Some(list[n]);
+        let even = |c: ChannelId| c.get() % 2 == 0;
+        assert_eq!(step_in(&list, at(0), 1, even), at(1));
+        assert_eq!(step_in(&list, at(3), 1, even), at(1), "around the end");
+        assert_eq!(step_in(&list, at(0), -1, even), at(3));
+        assert_eq!(step_in(&list, at(0), 1, |_| false), None);
+        assert_eq!(step_in(&[], at(0), 1, |_| true), None);
     }
 }

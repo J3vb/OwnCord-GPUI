@@ -17,8 +17,8 @@ use owncord_client::types::{SessionId, StickerRow};
 use owncord_services::Pictures;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme, UserText};
-use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::autocomplete::MentionSource;
+use owncord_viewmodel::{Right, ViewModels};
 
 use super::gif::{Place, overlay, player};
 use super::picker_grid::{GridRow, GridRows};
@@ -26,8 +26,6 @@ use super::picker_grid::{GridRow, GridRows};
 const COLUMNS: usize = 4;
 const CELL: f32 = 78.;
 const PICTURE: f32 = 64.;
-/// Manage Server, which adding stickers takes.
-const MANAGE_SERVER: u64 = 0x200_0000;
 
 /// Takes the sticker that was picked.
 pub(super) type OnPick = Rc<dyn Fn(Arc<StickerRow>, &mut Window, &mut App)>;
@@ -174,7 +172,7 @@ impl StickerPicker {
                     recent_authors: &[],
                     me,
                 }
-                .may(MANAGE_SERVER)
+                .may(Right::MANAGE_SERVER)
             })
     }
 

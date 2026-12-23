@@ -1195,6 +1195,8 @@ mod posting;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/shortcuts.rs"]
+mod shortcuts;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]

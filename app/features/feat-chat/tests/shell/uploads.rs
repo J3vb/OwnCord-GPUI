@@ -406,6 +406,12 @@ fn picked_files_become_tiles(cx: &mut TestAppContext) {
     assert_eq!(r.up.names(1), ["notes.zip"]);
     click(&mut r.vcx, "upload-remove-0");
     assert!(!r.drawn("upload-tray"));
+
+    r.vcx.simulate_keystrokes("ctrl-shift-u");
+    r.vcx
+        .simulate_path_prompt_response(|_| Some(vec!["/tmp/key.zip".into()]));
+    r.vcx.run_until_parked();
+    assert_eq!(r.up.names(1), ["key.zip"], "the key asks too");
 }
 
 /// A picture on disk shows itself in its tile.
@@ -613,6 +619,8 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     click(&mut r.vcx, "plus");
     assert!(!r.vcx.did_prompt_for_paths(), "only stickers are left");
     r.vcx.simulate_keystrokes("escape");
+    r.vcx.simulate_keystrokes("ctrl-shift-u");
+    assert!(!r.vcx.did_prompt_for_paths(), "the key does nothing");
     let chat = bounds(&mut r.vcx, "main-pane").center();
     r.drag_over(chat, &["/tmp/b.png"]);
     assert!(!r.drawn("drop-zone"));
