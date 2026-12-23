@@ -134,7 +134,7 @@ impl ServerShell {
     }
 
     fn sync_slot(&mut self, slot: Slot, channel: Option<ChannelId>, cx: &mut Context<Self>) {
-        let session = self.open.as_ref().map(|o| o.session);
+        let session = self.session(cx);
         let (Some(channel), Some(session)) = (channel, session) else {
             *self.slot(slot) = None;
             return;

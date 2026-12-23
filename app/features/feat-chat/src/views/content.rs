@@ -1,0 +1,91 @@
+//! What stands in the main pane in place of a chat: the view of another
+//! feature, for a channel that is no conversation or for a page of the
+//! server. No chat is open then: there is no message box and no draft, and
+//! no messages are read. The thread column beside it works as always.
+
+use std::collections::HashMap;
+
+use gpui::{AnyView, App, Context, Window};
+use owncord_client::types::ChannelId;
+use owncord_viewmodel::MainContent;
+
+use super::call::BuildView;
+use super::shell::ServerShell;
+
+/// The views other features draw in place of the chat, one for each kind of
+/// content. Each is built when it first shows and then kept, so it follows
+/// the navigator for what to show.
+#[derive(Clone, Default)]
+pub struct ContentParts(HashMap<MainContent, BuildView>);
+
+impl ContentParts {
+    /// Shows `content` with `view`.
+    #[must_use]
+    pub fn with(mut self, content: MainContent, view: BuildView) -> Self {
+        self.0.insert(content, view);
+        self
+    }
+}
+
+/// The parts of one shell and the views built from them.
+#[derive(Default)]
+pub(crate) struct ContentSlots {
+    parts: ContentParts,
+    views: HashMap<MainContent, AnyView>,
+}
+
+impl ServerShell {
+    /// Shows `parts` in place of the chat.
+    #[must_use]
+    pub fn with_content(
+        mut self,
+        parts: ContentParts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.set_content(parts, window, cx);
+        self
+    }
+
+    /// As [`Self::with_content`], on a shell that is open.
+    pub fn set_content(
+        &mut self,
+        parts: ContentParts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.contents = ContentSlots {
+            parts,
+            views: HashMap::new(),
+        };
+        self.sync(window, cx);
+    }
+
+    /// What stands in place of the chat now. Content nobody draws is none:
+    /// its channel opens as a chat.
+    pub fn content(&self, cx: &App) -> Option<MainContent> {
+        let content = self.models.read(cx).main_content(cx)?;
+        (self.contents.parts.0.contains_key(&content)).then_some(content)
+    }
+
+    /// The view of [`Self::content`].
+    pub(crate) fn content_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyView> {
+        let content = self.content(cx)?;
+        if let Some(view) = self.contents.views.get(&content) {
+            return Some(view.clone());
+        }
+        let build = self.contents.parts.0.get(&content)?.clone();
+        let view = build(window, cx);
+        self.contents.views.insert(content, view.clone());
+        Some(view)
+    }
+
+    /// The main pane's channel, open as a chat or not.
+    pub(crate) fn shown_channel(&self, cx: &App) -> Option<ChannelId> {
+        self.models.read(cx).navigator.read(cx).main_channel()
+    }
+}

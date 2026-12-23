@@ -1,0 +1,176 @@
+//! Content in place of the chat: a forum channel shows the view another
+//! feature draws, and no chat is open under it. The view is a plain box here.
+
+use feat_chat::ContentParts;
+use gpui::{AnyView, Render};
+use owncord_client::types::{ChannelKind, DeltaGroup, DeltaKind, Rev};
+use owncord_viewmodel::MainContent;
+
+use super::*;
+
+const IDEAS: i64 = 2;
+
+struct Posts;
+
+impl Render for Posts {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, Styled as _};
+        gpui::div()
+            .size_full()
+            .debug_selector(|| "the-posts".into())
+    }
+}
+
+fn apply(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, kind: DeltaKind) {
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// The sample's tree, with channel 2 as a forum.
+fn with_forum() -> DeltaKind {
+    let channels = fixtures::channels()
+        .iter()
+        .map(|c| {
+            let mut c = (**c).clone();
+            if c.id == ch(IDEAS) {
+                c.kind = ChannelKind::Forum;
+                c.topic = Some(Arc::from("One idea per post"));
+            }
+            Arc::new(c)
+        })
+        .collect();
+    DeltaKind::ChannelTreeChanged { channels }
+}
+
+fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) {
+    vcx.update(|w, cx| {
+        let parts = ContentParts::default().with(
+            MainContent::Forum,
+            Rc::new(|_, cx| AnyView::from(cx.new(|_| Posts))),
+        );
+        shell.update(cx, |s, cx| s.set_content(parts, w, cx));
+    });
+    vcx.run_until_parked();
+}
+
+fn select(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, channel: i64) {
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(channel), cx)));
+    vcx.run_until_parked();
+}
+
+/// The forum's view stands under the channel's name, without the message
+/// box; what was being written elsewhere waits there, and nothing typed on
+/// the forum lands in it.
+#[gpui::test]
+fn a_forum_takes_the_place_of_the_chat(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+    vcx.simulate_input("half");
+
+    select(&shell, &mut vcx, IDEAS);
+    assert!(vcx.debug_bounds("the-posts").is_some());
+    assert!(vcx.debug_bounds("main-title").is_some());
+    assert!(vcx.debug_bounds("composer").is_none());
+    assert!(vcx.debug_bounds("channel-topic").is_none());
+    assert!(vcx.debug_bounds("toggle-pins").is_none());
+    assert_eq!(open_channel(&shell, &mut vcx), None);
+    let panes = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).visible_panes());
+    assert_eq!(panes.main_channel, Some(ch(IDEAS)), "the server is told");
+    assert!(!panes.main_at_bottom, "no messages are read");
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.sends.borrow().is_empty());
+
+    vcx.simulate_keystrokes("alt-up");
+    assert!(vcx.debug_bounds("the-posts").is_none());
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.sends.borrow().last().cloned(),
+        Some((session(), ch(1), "half".to_owned()))
+    );
+}
+
+/// The channel is on screen before the tree says it is a forum (the start of
+/// a session), and a forum nobody draws stays a chat.
+#[gpui::test]
+fn a_channel_that_turns_out_to_be_a_forum_becomes_one(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    select(&shell, &mut vcx, IDEAS);
+    apply(&models, &mut vcx, 2, with_forum());
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(IDEAS)));
+
+    draw_posts(&shell, &mut vcx);
+    assert!(vcx.debug_bounds("the-posts").is_some());
+    assert_eq!(open_channel(&shell, &mut vcx), None);
+
+    let channels = fixtures::channels();
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::ChannelTreeChanged { channels },
+    );
+    assert!(vcx.debug_bounds("the-posts").is_none());
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(IDEAS)));
+    apply(&models, &mut vcx, 4, with_forum());
+    assert!(vcx.debug_bounds("the-posts").is_some());
+}
+
+/// A post opens beside its forum, and its messages take the same actions as
+/// in any thread although no chat is open.
+#[gpui::test]
+fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    select(&shell, &mut vcx, IDEAS);
+    let mut post = map_vote(true);
+    post.parent = ch(IDEAS);
+    thread_delta(&models, &mut vcx, 3, vec![post]);
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            assert!(n.open_thread(ch(50)));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert!(vcx.debug_bounds("the-posts").is_some());
+
+    let rows = fixtures::messages(50, 2);
+    let own = Arc::clone(&rows[0]);
+    apply(
+        &models,
+        &mut vcx,
+        4,
+        DeltaKind::WindowSnapshot {
+            window: WindowKey(ch(50)),
+            rev: Rev(4),
+            rows,
+            stale: false,
+        },
+    );
+    let weak = shell.downgrade();
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own, cx));
+    assert!(has(&menu, "Reply"));
+    assert!(!has(&menu, "Create thread"));
+    vcx.update(|_, cx| {
+        shell.update(cx, |s, cx| {
+            s.set_pinned(ch(50), own.server_id().unwrap(), true, cx);
+        });
+    });
+    assert_eq!(sent.actions.borrow().len(), 1);
+}

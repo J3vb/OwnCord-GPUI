@@ -23,6 +23,7 @@ use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use views::call::CallParts;
 pub use views::call_card::CallCard;
+pub use views::content::ContentParts;
 pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
@@ -493,11 +494,25 @@ pub fn register(
     call: Option<CallParts>,
     cx: &mut App,
 ) {
+    register_with_content(registry, models, chat, call, ContentParts::default(), cx);
+}
+
+/// As [`register`], showing `content` in place of the chat where it applies.
+pub fn register_with_content(
+    registry: &mut DestinationRegistry,
+    models: Entity<ViewModels>,
+    chat: Rc<dyn ChatActions>,
+    call: Option<CallParts>,
+    content: ContentParts,
+    cx: &mut App,
+) {
     actions::bind_keys(cx);
     registry.register(RouteKind::Server, move |window, cx| {
         let (models, chat, call) = (models.clone(), Rc::clone(&chat), call.clone());
+        let content = content.clone();
         cx.new(|cx| {
-            let shell = ServerShell::new(models, chat, window, cx);
+            let shell =
+                ServerShell::new(models, chat, window, cx).with_content(content, window, cx);
             match call {
                 Some(parts) => shell.with_call(parts, window, cx),
                 None => shell,
