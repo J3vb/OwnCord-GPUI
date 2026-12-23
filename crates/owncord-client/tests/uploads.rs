@@ -18,15 +18,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::types::{PicturePlace, UploadError, UploadPolicy};
+use owncord_client::types::{PicturePlace, UploadError, UploadPolicy, VoiceNote};
 use owncord_client::uploads::{
     AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure, UploadFile,
     UploadId, UploadItem, UploadState, Uploads,
 };
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind};
 use owncord_core::{
-    ConnectionState, DeltaView, FailReason, MessageRow, OutboxError, RowState, SessionCommand,
-    SessionConfig, VisiblePanes, WindowKey,
+    ConnectionState, DeltaView, FailReason, HistoryQuery, MessageRow, OutboxError, RowState,
+    SessionCommand, SessionConfig, VisiblePanes, WindowKey,
 };
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, UploadFault};
@@ -909,4 +909,71 @@ async fn a_picture_is_set_and_removed() {
     let gone = set(PicturePlace::Avatar, Some(b"late")).await;
     assert_eq!(gone, Err(UploadError::Network));
     assert_eq!(r.server.pictures().len(), 2);
+}
+
+fn voice() -> UploadFile {
+    let note = VoiceNote {
+        duration_ms: 1_500,
+        waveform: "_wA".into(),
+    };
+    UploadFile {
+        name: "voice-message.ogg".into(),
+        data: UploadData::Voice(Arc::from(&b"0123456789"[..]), note),
+    }
+}
+
+/// A voice message goes out by itself: the text and the files of the draft
+/// stay, and its length and loudness come back on the stored message. One that
+/// fails keeps the recording for a retry.
+#[tokio::test(start_paused = true)]
+async fn a_voice_message_goes_out_beside_the_draft_and_survives_a_failure() {
+    let mut r = Rig::new().await;
+    r.add("a.png");
+    r.uploaded().await;
+    r.server
+        .script_uploads([UploadFault::Fail(UploadError::Network)]);
+    let sent = |r: &Rig| r.up.send_file(r.sid, ch(1), voice(), &policy(), None);
+    let m = sent(&r).unwrap().await.unwrap().unwrap();
+    r.delivery(m, RowState::Failed(FailReason::UploadFailed))
+        .await;
+    assert_eq!(r.draft().len(), 1, "the draft keeps its own file only");
+
+    assert!(r.up.retry_send(r.sid, m));
+    let row = r.delivery(m, RowState::Delivered).await;
+    assert_eq!(row.attachments.len(), 1);
+    let stored = HistoryQuery::Message(row.server_id().unwrap());
+    let page = r.server.history().fetch(ch(1), stored).await.unwrap();
+    let a = &page.messages[0].attachments[0];
+    assert_eq!(a.duration_ms, Some(1_500));
+    assert_eq!(a.waveform.as_deref(), Some("_wA"));
+    assert_eq!(r.states(), [UploadState::Done]);
+    settle().await;
+    assert!(r.server.withdrawn_uploads().is_empty());
+
+    let mut small = policy();
+    small.max_upload_bytes = 9;
+    assert_eq!(
+        voice().refused_by(&small),
+        Some(UploadFailure::TooLarge { max: 9 })
+    );
+    let refused = r.up.send_file(r.sid, ch(1), voice(), &small, None);
+    assert_eq!(refused.unwrap_err(), SendRefusal::FailedFile);
+}
+
+/// The outbox has no room: the recording is in the draft, still a voice
+/// message.
+#[tokio::test(start_paused = true)]
+async fn a_voice_message_that_is_not_taken_waits_in_the_draft() {
+    let r = Rig::new().await;
+    let session = r.h.session(r.sid).unwrap();
+    r.server.script(|s| s.swallow_sends = true);
+    let mut full = false;
+    while !full {
+        let t = session.send_message(ch(2), "x".into()).unwrap();
+        full = matches!(t.result.await.unwrap(), Err(OutboxError::Full));
+    }
+    let answer = r.up.send_file(r.sid, ch(1), voice(), &policy(), None);
+    assert_eq!(answer.unwrap().await.unwrap(), Err(OutboxError::Full));
+    r.uploaded().await;
+    assert_eq!(r.draft()[0].data, voice().data);
 }

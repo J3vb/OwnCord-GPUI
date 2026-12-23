@@ -125,11 +125,22 @@ impl UploadError {
     }
 }
 
+/// What makes an uploaded sound a voice message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceNote {
+    /// How long it plays, 1 to 300,000 ms.
+    pub duration_ms: u32,
+    /// How loud it is over that length: a byte for each of at most 256
+    /// slices, as base64url without padding.
+    pub waveform: String,
+}
+
 /// What an upload sends: an opened file, or bytes in memory.
 pub struct UploadBody {
     reader: Box<dyn AsyncRead + Send + Unpin>,
     size: u64,
     left: u64,
+    voice: Option<VoiceNote>,
 }
 
 impl std::fmt::Debug for UploadBody {
@@ -159,6 +170,7 @@ impl UploadBody {
             reader: Box::new(BufReader::with_capacity(READ_AHEAD, file)),
             size,
             left: size,
+            voice: None,
         })
     }
 
@@ -170,7 +182,23 @@ impl UploadBody {
             reader: Box::new(io::Cursor::new(bytes)),
             size,
             left: size,
+            voice: None,
         }
+    }
+
+    /// The same bytes as a voice message.
+    #[must_use]
+    pub fn with_voice(self, note: VoiceNote) -> Self {
+        Self {
+            voice: Some(note),
+            ..self
+        }
+    }
+
+    /// What makes it a voice message, if it is one.
+    #[must_use]
+    pub fn voice(&self) -> Option<&VoiceNote> {
+        self.voice.as_ref()
     }
 
     /// The whole size in bytes.
@@ -358,7 +386,12 @@ impl Transport {
         bearer: &SecretString,
         sent: Arc<AtomicU64>,
     ) -> Result<(u16, Vec<u8>), UploadError> {
-        let url = self.addr().resolve(path)?;
+        let mut url = self.addr().resolve(path)?;
+        if let Some(note) = &body.voice {
+            url.query_pairs_mut()
+                .append_pair("voice_duration_ms", &note.duration_ms.to_string())
+                .append_pair("voice_waveform", &note.waveform);
+        }
         let size = body.size();
         let (moved_tx, moved) = watch::channel(Moved {
             at: Instant::now(),

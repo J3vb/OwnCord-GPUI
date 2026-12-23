@@ -6,9 +6,10 @@ use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::UploadFailure;
 use crate::images::{DecodedImage, Fit, decode};
 use owncord_proto::payloads::UploadPolicy;
-use owncord_transport::{UploadBody, UploadError, upload_name};
+use owncord_transport::{UploadBody, UploadError, VoiceNote, upload_name};
 
 /// A file whose name starts with this is a spoiler: nothing else in the
 /// protocol says so.
@@ -29,6 +30,8 @@ pub enum UploadData {
     Path(PathBuf),
     /// Held until the file is sent or removed.
     Bytes(Arc<[u8]>),
+    /// A recorded voice message.
+    Voice(Arc<[u8]>, VoiceNote),
 }
 
 impl std::fmt::Debug for UploadData {
@@ -37,6 +40,7 @@ impl std::fmt::Debug for UploadData {
         match self {
             Self::Path(_) => f.write_str("Path"),
             Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
+            Self::Voice(b, _) => write!(f, "Voice({})", b.len()),
         }
     }
 }
@@ -46,7 +50,7 @@ impl UploadData {
     pub(super) fn known_size(&self) -> Option<u64> {
         match self {
             Self::Path(_) => None,
-            Self::Bytes(b) => u64::try_from(b.len()).ok(),
+            Self::Bytes(b) | Self::Voice(b, _) => u64::try_from(b.len()).ok(),
         }
     }
 
@@ -56,7 +60,7 @@ impl UploadData {
     pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
         let from_disk;
         let bytes: &[u8] = match self {
-            Self::Bytes(b) => b,
+            Self::Bytes(b) | Self::Voice(b, _) => b,
             Self::Path(path) => {
                 // Asked before opening: opening a pipe waits for its writer.
                 let meta = std::fs::metadata(path).ok()?;
@@ -83,6 +87,7 @@ impl UploadData {
         match self {
             Self::Path(p) => UploadBody::open(p).await,
             Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
+            Self::Voice(b, note) => Ok(UploadBody::bytes(Arc::clone(b)).with_voice(note.clone())),
         }
     }
 }
@@ -106,6 +111,11 @@ impl UploadFile {
             name,
             data: UploadData::Path(path),
         })
+    }
+
+    /// Why `policy` does not take it, as far as its size is known.
+    pub fn refused_by(&self, policy: &UploadPolicy) -> Option<UploadFailure> {
+        refusal(&self.name, self.data.known_size().unwrap_or(0), policy)
     }
 }
 
@@ -186,6 +196,17 @@ pub const LONG_TEXT_FILE: &str = "message.txt";
 pub fn takes_long_text(bytes: usize, policy: &UploadPolicy) -> bool {
     u64::try_from(bytes).is_ok_and(|n| n <= policy.max_upload_bytes)
         && refused_extension(LONG_TEXT_FILE, policy).is_none()
+}
+
+/// Why `policy` does not take a file of `size` bytes named `name`.
+pub(super) fn refusal(name: &str, size: u64, policy: &UploadPolicy) -> Option<UploadFailure> {
+    let max = policy.max_upload_bytes;
+    match refused_extension(name, policy) {
+        Some(extension) => Some(UploadFailure::BlockedType { extension }),
+        // `0`: no uploads at all, which is no matter of size.
+        None if max > 0 && size > max => Some(UploadFailure::TooLarge { max }),
+        None => None,
+    }
 }
 
 /// How long an unsent upload is trusted: a sixth under what the server says.
