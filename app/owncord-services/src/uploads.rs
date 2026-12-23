@@ -73,6 +73,20 @@ pub trait UploadActions: Send + Sync + 'static {
         text: String,
         reply: Option<ReplyTo>,
     ) -> Result<BoxFuture<'static, bool>, SendRefusal>;
+    /// Sends `file` as a message of its own, beside the draft. Resolves with
+    /// whether the message was taken; when it was not, the file is in the
+    /// draft.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRefusal`]; nothing happened then.
+    fn send_file(
+        &self,
+        at: DraftKey,
+        file: UploadFile,
+        policy: &UploadPolicy,
+        reply: Option<ReplyTo>,
+    ) -> Result<BoxFuture<'static, bool>, SendRefusal>;
     /// The files of a message that waits for them.
     fn sending(&self, session: SessionId, message: ClientMessageId) -> Vec<UploadItem>;
     /// Cancels the uploads of a message.
@@ -123,6 +137,16 @@ impl UploadActions for Uploads {
     ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
         let answer = self.send(at.session, at.channel, text, reply)?;
         // No answer: the session ended, and its drafts with it.
+        Ok(Box::pin(async move { !matches!(answer.await, Ok(Err(_))) }))
+    }
+    fn send_file(
+        &self,
+        at: DraftKey,
+        file: UploadFile,
+        policy: &UploadPolicy,
+        reply: Option<ReplyTo>,
+    ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
+        let answer = self.send_file(at.session, at.channel, file, policy, reply)?;
         Ok(Box::pin(async move { !matches!(answer.await, Ok(Err(_))) }))
     }
     fn sending(&self, session: SessionId, message: ClientMessageId) -> Vec<UploadItem> {

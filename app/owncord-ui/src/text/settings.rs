@@ -127,6 +127,8 @@ keys! {
     /// Text & images settings.
     ImagesPollButton = "Show Poll in the + menu";
     /// Text & images settings.
+    ImagesVoiceButton = "Show voice message button";
+    /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.
     ImagesResetDesc =

@@ -13,8 +13,8 @@ use owncord_client::types::{
     RowState, ServerPolicies, UploadError, UploadPolicy,
 };
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState,
+    AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure, UploadFile,
+    UploadId, UploadItem, UploadState,
 };
 use owncord_services::UploadActions;
 use owncord_viewmodel::DraftKey;
@@ -22,7 +22,7 @@ use owncord_viewmodel::DraftKey;
 use super::*;
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     changes: u64,
     waiting: Vec<Waker>,
     next: u64,
@@ -30,17 +30,19 @@ struct State {
     /// Messages sent with files: where, the text, how many files.
     sent: Vec<(DraftKey, String, usize)>,
     /// The outbox does not take the next message.
-    reject: bool,
+    pub(super) reject: bool,
     /// What the views asked for messages on their way.
     asked: Vec<&'static str>,
+    /// Voice messages sent: where, how long, the message replied to.
+    pub(super) voices: Vec<(ChannelId, u32, Option<MessageId>)>,
 }
 
 /// Uploads that go as far as the test says.
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<State>>);
+pub(super) struct Fake(pub(super) Arc<Mutex<State>>);
 
 impl Fake {
-    fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
         let mut s = self.0.lock().unwrap();
         let out = f(&mut s);
         s.changes += 1;
@@ -212,6 +214,25 @@ impl UploadActions for Fake {
         });
         Ok(Box::pin(std::future::ready(taken)))
     }
+    fn send_file(
+        &self,
+        at: DraftKey,
+        file: UploadFile,
+        _: &UploadPolicy,
+        reply: Option<ReplyTo>,
+    ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
+        let UploadData::Voice(_, note) = &file.data else {
+            return Err(SendRefusal::NoFiles);
+        };
+        self.with(|s| {
+            if s.reject {
+                return Err(SendRefusal::Busy);
+            }
+            let reply = reply.map(|r| r.id);
+            s.voices.push((at.channel, note.duration_ms, reply));
+            Ok(Box::pin(std::future::ready(true)) as BoxFuture<'static, bool>)
+        })
+    }
     fn sending(&self, _: SessionId, id: ClientMessageId) -> Vec<UploadItem> {
         let s = self.0.lock().unwrap();
         s.files
@@ -235,15 +256,15 @@ fn message() -> ClientMessageId {
     ClientMessageId::new(1_800_000_000_000, [7; 16]).unwrap()
 }
 
-struct Rig {
-    shell: Entity<ServerShell>,
+pub(super) struct Rig {
+    pub(super) shell: Entity<ServerShell>,
     models: Entity<ViewModels>,
-    up: Fake,
+    pub(super) up: Fake,
     sent: Rc<Sent>,
-    vcx: VisualTestContext,
+    pub(super) vcx: VisualTestContext,
 }
 
-fn start(cx: &mut TestAppContext) -> Rig {
+pub(super) fn start(cx: &mut TestAppContext) -> Rig {
     let up = Fake::default();
     let actions = Arc::new(up.clone());
     cx.update(|cx| owncord_services::init_uploads(actions, cx));
@@ -268,7 +289,7 @@ impl Rig {
     }
 
     /// The server's new upload policy.
-    fn policy(&mut self, rev: u64, change: impl FnOnce(&mut UploadPolicy)) {
+    pub(super) fn policy(&mut self, rev: u64, change: impl FnOnce(&mut UploadPolicy)) {
         let mut policies = ServerPolicies::default();
         change(&mut policies.upload);
         let policies = Arc::new(policies);
@@ -276,7 +297,7 @@ impl Rig {
     }
 
     /// Whether the viewer may attach files in the open channel.
-    fn permission(&mut self, rev: u64, can: bool) {
+    pub(super) fn permission(&mut self, rev: u64, can: bool) {
         let mut channels = fixtures::channels().to_vec();
         for c in &mut channels {
             if c.id == ch(fixtures::GENERAL) {
@@ -294,12 +315,12 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
-    fn drawn(&mut self, name: &'static str) -> bool {
+    pub(super) fn drawn(&mut self, name: &'static str) -> bool {
         self.vcx.run_until_parked();
         self.vcx.debug_bounds(name).is_some()
     }
 
-    fn error(&mut self) -> Option<String> {
+    pub(super) fn error(&mut self) -> Option<String> {
         self.vcx.run_until_parked();
         let text = self
             .vcx
@@ -333,7 +354,7 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
-    fn text(&mut self) -> String {
+    pub(super) fn text(&mut self) -> String {
         composer_text(&self.shell, &mut self.vcx)
     }
 

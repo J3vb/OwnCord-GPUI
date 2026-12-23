@@ -202,6 +202,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             std::sync::Arc::new(crate::voice::ClipDevice),
             cx,
         );
+        let microphone = crate::voice::MessageMicrophone(handle.settings());
+        owncord_services::init_recording(std::sync::Arc::new(microphone), cx);
         #[cfg(windows)]
         if let Some((paths, _)) = persistence.disk() {
             crate::youtube::start(paths.cache_dir().join("player"), cx);

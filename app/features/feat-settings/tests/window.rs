@@ -292,6 +292,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-sticker_button-off", registry::STICKER_BUTTON),
         ("settings-gif_button-off", registry::GIF_BUTTON),
         ("settings-poll_button-off", registry::POLL_BUTTON),
+        ("settings-voice_button-off", registry::VOICE_BUTTON),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);

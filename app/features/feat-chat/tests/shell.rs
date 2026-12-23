@@ -1397,6 +1397,8 @@ mod polls;
 mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
+#[path = "shell/recording.rs"]
+mod recording;
 #[path = "shell/reopen.rs"]
 mod reopen;
 #[path = "shell/search.rs"]
