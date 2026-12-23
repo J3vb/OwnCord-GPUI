@@ -317,6 +317,10 @@ pub const SELF_DEAFENED: &str = "voice.self_deafened";
 pub const MUTED_BEFORE_DEAFEN: &str = "voice.muted_before_deafen";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
+/// `text_images.emoji_button`: the message box shows its emoji button.
+pub const EMOJI_BUTTON: &str = "text_images.emoji_button";
+/// `text_images.sticker_button`: the same for stickers.
+pub const STICKER_BUTTON: &str = "text_images.sticker_button";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -671,6 +675,20 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["animation", "stickers", "motion", "autoplay"],
+            ),
+            def(
+                EMOJI_BUTTON,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["chat bar", "smiley", "hide"],
+            ),
+            def(
+                STICKER_BUTTON,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["chat bar", "hide"],
             ),
             def(
                 INPUT_MODE,

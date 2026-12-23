@@ -20,6 +20,8 @@ pub const MAX_LAYOUT_SERVERS: usize = 256;
 pub const MAX_LAYOUT_GROUPS: usize = 2_000;
 /// Most open DM tabs kept per server.
 pub const MAX_LAYOUT_TABS: usize = 100;
+/// Most recent stickers kept per server.
+pub const MAX_LAYOUT_STICKERS: usize = 8;
 /// The widest or highest window, in logical pixels.
 pub const MAX_WINDOW_SIDE: u32 = 32_767;
 /// The farthest a window's corner may be from the first screen's.
@@ -41,6 +43,12 @@ pub struct ServerLayout {
     /// The account (user id) the tabs are of; `None` without tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_user: Option<i64>,
+    /// The stickers sent last, newest first, by sticker id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<i64>,
+    /// The account (user id) that sent them; `None` without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker_user: Option<i64>,
 }
 
 /// Where the main window stood, in logical pixels.
@@ -121,6 +129,7 @@ impl LayoutFile {
             && self.servers.iter().all(|(key, s)| {
                 fits(key)
                     && s.dm_tabs.len() <= MAX_LAYOUT_TABS
+                    && s.stickers.len() <= MAX_LAYOUT_STICKERS
                     && s.folded.len() <= MAX_LAYOUT_GROUPS
                     && s.folded.iter().all(fits)
             })
@@ -162,6 +171,8 @@ mod tests {
                 folded,
                 dm_tabs: vec![40, 41],
                 dm_user: Some(7),
+                stickers: vec![3, 1],
+                sticker_user: Some(7),
             },
         );
         doc.value.members_hidden = true;

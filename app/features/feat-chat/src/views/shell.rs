@@ -153,7 +153,10 @@ pub struct ServerShell {
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// Where the press that last closed the picker was.
-    pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
+    pub(crate) picker_shut_at: Option<(
+        gpui::Point<gpui::Pixels>,
+        Option<super::expressions::PickerTab>,
+    )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
@@ -530,10 +533,9 @@ impl ServerShell {
         }));
 
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = cx.entity().downgrade();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Main, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
         };
         let sidebar_pane = CachedColumn::new(
             &models,
@@ -1058,10 +1060,15 @@ impl ServerShell {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(open) = &self.open {
-                open.pane.clone().update(cx, Conversation::show_sent);
-            }
+            self.show_sent(cx);
             self.own_typing.put("");
+        }
+    }
+
+    /// Scrolls to the message the viewer just sent.
+    pub(super) fn show_sent(&self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.open {
+            open.pane.clone().update(cx, Conversation::show_sent);
         }
     }
 
@@ -1529,7 +1536,7 @@ impl Render for ServerShell {
                     .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, cx))
-            .children(self.reaction_picker().cloned())
+            .children(self.picker_view())
             .children(self.volume_menu.clone())
             .child(self.overlay.clone())
     }

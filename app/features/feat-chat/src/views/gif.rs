@@ -37,6 +37,9 @@ pub(super) enum Place {
     Message,
     /// A sticker: no mark, and hovering plays it again.
     Sticker,
+    /// A picker's cell: as a sticker, without a play button, so a click
+    /// always picks.
+    Picker,
     /// The viewer: plays for as long as it is open.
     Viewer,
 }
@@ -162,7 +165,8 @@ impl GifPlayer {
     pub(super) fn set_hovered(&mut self, on: bool, cx: &mut Context<Self>) {
         self.hovered = on;
         let playing = matches!(self.state, State::Playing(_));
-        let again = self.place == Place::Sticker && self.state == State::Stopped;
+        let again =
+            matches!(self.place, Place::Sticker | Place::Picker) && self.state == State::Stopped;
         if on && !playing && (!self.plays_alone(cx) || again) {
             self.start(Cause::Hover, cx);
         } else if !on && !self.plays_alone(cx) && self.state != State::Playing(Cause::Button) {
@@ -311,7 +315,8 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
         .size_full()
         .into_any_element(),
     ];
-    if p.place == Place::Viewer && matches!(p.state, State::Playing(_)) {
+    let watched = p.place == Place::Viewer && matches!(p.state, State::Playing(_));
+    if watched || p.place == Place::Picker {
         return out;
     }
     if p.place == Place::Message {

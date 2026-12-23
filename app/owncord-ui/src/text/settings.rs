@@ -104,6 +104,12 @@ keys! {
     /// Text & images settings.
     ImagesAnimateDesc =
         "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
+    /// Text & images settings: the heading over the button switches.
+    ImagesChatBar = "Chat bar buttons";
+    /// Text & images settings.
+    ImagesEmojiButton = "Show emoji button";
+    /// Text & images settings.
+    ImagesStickerButton = "Show sticker button";
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.

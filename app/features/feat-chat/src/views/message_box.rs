@@ -1,7 +1,8 @@
 //! What every message box shares (the main pane's, the thread panel's and
 //! the DM popup's): the autocomplete list (UI-30), the reply bar (UI-26)
-//! and how its text becomes a message. The composer itself is drawn by the
-//! pane's [`UploadTray`], under this view.
+//! and how its text becomes a message.
+//! The composer itself is drawn by the pane's [`UploadTray`], under this
+//! view.
 
 use std::rc::Rc;
 
@@ -10,8 +11,10 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px,
 };
-use owncord_client::types::{Byline, ChannelId, MessageRow, ReplyTo, SessionId, WindowKey};
-use owncord_ui::kit::IconName;
+use owncord_client::types::{
+    Byline, ChannelId, MessageRow, MessageSticker, ReplyTo, SessionId, StickerRow, WindowKey,
+};
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
@@ -21,7 +24,7 @@ use super::composer_ring::ComposerRing;
 use super::message_actions::Replying;
 use super::messages::Names;
 use super::upload_tray::{FileSend, UploadTray};
-use crate::{ChatActions, SendRejected};
+use crate::{ChatActions, SendAnswer, SendRejected};
 
 /// The list, the reply and the sending of one message box.
 pub struct MessageBox {
@@ -376,23 +379,10 @@ impl MessageBox {
         };
         let answer = match sent {
             Ok(answer) => answer,
-            Err(why) => {
-                self.ring.update(cx, |r, cx| r.refuse(why, cx));
-                cx.notify();
-                return false;
-            }
+            Err(why) => return self.refused(why, cx),
         };
         if let Some(answer) = answer {
-            let at = DraftKey { session, channel };
-            cx.spawn_in(window, async move |this, cx| {
-                if let Err(why) = answer.await {
-                    this.update_in(cx, |this, window, cx| {
-                        this.give_back(at, typed, why, window, cx);
-                    })
-                    .ok();
-                }
-            })
-            .detach();
+            self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
         }
         self.composer.set_value("", window, cx);
         self.ring.update(cx, ComposerRing::cleared);
@@ -402,6 +392,99 @@ impl MessageBox {
         self.keep_draft(cx);
         cx.notify();
         true
+    }
+
+    /// The client did not take a message: the ring says why.
+    fn refused(&self, why: SendRejected, cx: &mut Context<Self>) -> bool {
+        self.ring.update(cx, |r, cx| r.refuse(why, cx));
+        cx.notify();
+        false
+    }
+
+    /// Gives `typed` back should the outbox refuse it after all.
+    fn await_answer(
+        &self,
+        answer: SendAnswer,
+        at: DraftKey,
+        typed: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            if let Err(why) = answer.await {
+                this.update_in(cx, |this, window, cx| {
+                    this.give_back(at, typed, why, window, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Sends `sticker` at once, as the reply being written if there is one.
+    /// What is typed stays. Returns whether it went out.
+    pub(crate) fn send_sticker(
+        &mut self,
+        sticker: &StickerRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = sticker.id;
+        let sent = self.send_alone(window, cx, |chat, at, reply, cx| {
+            let sticker = MessageSticker {
+                id: Some(id),
+                name: sticker.name.to_string(),
+            };
+            chat.send_sticker(at.session, at.channel, sticker, reply, cx)
+        });
+        if let Some((session, _)) = self.at.filter(|_| sent) {
+            let m = self.models.read(cx);
+            let server = m.servers.read(cx).entry(session);
+            let owner = server.and_then(|s| Some((s.key.clone(), s.user?)));
+            let layout = m.layout.clone();
+            if let Some((server, user)) = owner {
+                layout.update(cx, |l, _| l.sticker_sent(&server, user, id));
+            }
+        }
+        sent
+    }
+
+    /// Sends a message of its own past the text in the box, which stays;
+    /// only the reply goes with it.
+    fn send_alone(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        send: impl FnOnce(
+            &dyn ChatActions,
+            DraftKey,
+            Option<ReplyTo>,
+            &mut App,
+        ) -> Result<SendAnswer, SendRejected>,
+    ) -> bool {
+        let Some((session, channel)) = self.at.filter(|_| !self.composer.is_locked()) else {
+            return false;
+        };
+        let may = self.ring.update(cx, |r, cx| r.may_send("", cx));
+        // The ring counts what is typed again.
+        self.measure(cx);
+        if !may {
+            return false;
+        }
+        let reply = self.draft(cx).reply;
+        let at = DraftKey { session, channel };
+        match send(&*self.chat, at, reply.as_ref().map(|r| r.to), cx) {
+            Ok(answer) => {
+                let sent = Draft {
+                    reply,
+                    ..Draft::default()
+                };
+                self.await_answer(answer, at, sent, window, cx);
+                self.cancel_reply(cx);
+                true
+            }
+            Err(why) => self.refused(why, cx),
+        }
     }
 
     /// Whether `text` is what the box itself put back: not typing.
@@ -444,15 +527,18 @@ impl MessageBox {
             })
             .map_or(0, |(_, block)| block.len());
         let (block, typed_since) = since.text.split_at(earlier);
-        let block = match block.is_empty() {
-            true => std::mem::take(&mut draft.text),
-            false => format!("{block}\n{}", draft.text),
+        let block = match (block.is_empty(), draft.text.is_empty()) {
+            (true, _) => std::mem::take(&mut draft.text),
+            (false, true) => block.to_owned(),
+            (false, false) => format!("{block}\n{}", draft.text),
         };
         self.given_back = Some((at, block.clone()));
         draft.text = block;
         let typed_since = typed_since.trim_start_matches('\n');
         if !typed_since.is_empty() {
-            draft.text.push('\n');
+            if !draft.text.is_empty() {
+                draft.text.push('\n');
+            }
             draft.text.push_str(typed_since);
         }
         draft.picks.extend(since.picks);
@@ -514,9 +600,7 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
             .font_weight(FontWeight::BOLD)
             .text_color(if r.ping { c.accent_text } else { c.text_muted })
             .hover(move |s| s.bg(c.modifier_hover))
-            .tooltip(owncord_ui::kit::tooltip(
-                Text::new(Key::ReplyPingLabel).resolve(),
-            ))
+            .tooltip(tooltip(Text::new(Key::ReplyPingLabel).resolve()))
             .on_click(move |_, window, cx| {
                 drop(me.update(cx, |s, cx| s.toggle_reply_ping(window, cx)));
             })
