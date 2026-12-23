@@ -40,6 +40,14 @@ const THREE: &[(i64, &str, Option<&str>)] = &[
     (3, "Doge", None),
 ];
 
+/// Opens the stickers from the "+", under "Create a poll": these tests have
+/// no uploads.
+pub(super) fn open_stickers(vcx: &mut VisualTestContext) {
+    click(vcx, "plus");
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+}
+
 /// A pick goes out at once, past the text and with the reply; it leads the
 /// recent ones after that. The search finds names and emoji.
 #[gpui::test]
@@ -49,7 +57,7 @@ fn a_picked_sticker_is_sent_and_remembered(cx: &mut TestAppContext) {
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-reply-9");
     vcx.simulate_input("typed");
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     assert_eq!(shown(&shell, &mut vcx), ["Cat", "Dog", "Doge"]);
     click(&mut vcx, "pick-sticker-1");
     {
@@ -61,7 +69,7 @@ fn a_picked_sticker_is_sent_and_remembered(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("reply-bar").is_none());
     assert_eq!(composer_text(&shell, &mut vcx), "typed");
 
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     assert_eq!(shown(&shell, &mut vcx), ["Dog", "Cat", "Dog", "Doge"]);
     vcx.simulate_input("dog");
     vcx.run_until_parked();
@@ -78,9 +86,9 @@ fn a_picked_sticker_is_sent_and_remembered(cx: &mut TestAppContext) {
 fn the_open_tab_follows_the_server(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     set(&models, &mut vcx, 2, THREE);
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     click(&mut vcx, "pick-sticker-1");
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     assert_eq!(shown(&shell, &mut vcx).len(), 4);
     set(&models, &mut vcx, 3, &THREE[..1]);
     assert_eq!(shown(&shell, &mut vcx), ["Cat"]);
@@ -99,11 +107,11 @@ fn a_refused_sticker_says_why(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     set(&models, &mut vcx, 2, THREE);
     sent.reject.set(Some(SendRejected::Full));
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     click(&mut vcx, "pick-sticker-0");
     assert!(vcx.debug_bounds("composer-refused").is_some());
     sent.reject.set(None);
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     assert_eq!(shown(&shell, &mut vcx).len(), 3, "no recent one");
 }
 
@@ -115,7 +123,7 @@ fn the_buttons_open_their_tabs(cx: &mut TestAppContext) {
     let tab = |vcx: &mut VisualTestContext| {
         vcx.read_entity(&shell, |s, cx| Some(s.expressions()?.read(cx).tab()))
     };
-    click(&mut vcx, "plus");
+    open_stickers(&mut vcx);
     assert_eq!(tab(&mut vcx), Some(PickerTab::Stickers));
     click(&mut vcx, "emoji-button");
     assert_eq!(tab(&mut vcx), Some(PickerTab::Emoji));
@@ -147,7 +155,8 @@ fn the_buttons_open_their_tabs(cx: &mut TestAppContext) {
     };
     vcx.update(|_, cx| bar.set(cx));
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("plus").is_none());
+    open_stickers(&mut vcx);
+    assert_eq!(tab(&mut vcx), None, "the row is gone");
     assert!(vcx.debug_bounds("emoji-button").is_some());
 }
 

@@ -90,6 +90,21 @@ impl ChatActions for Chat {
     ) -> Result<feat_chat::SendAnswer, feat_chat::SendRejected> {
         Ok(feat_chat::SendAnswer::ready(Ok(())))
     }
+    fn poll_action(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::PollAction,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
+    fn new_message_id(
+        &self,
+        _: SessionId,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        gpui::Task::ready(None)
+    }
     fn thread_action(
         &self,
         _: SessionId,
