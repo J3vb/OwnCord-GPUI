@@ -67,8 +67,13 @@ pub(super) fn thread(id: i64, parent: i64, starter: i64, owner: i64, name: &str)
     })
 }
 
-/// A followed thread in `ready`: the thread and the viewer's counters.
+/// A followed thread in `ready`: the thread, without a forum post's data,
+/// and the viewer's counters.
 pub(super) fn followed(thread: &Value) -> Value {
+    let mut thread = thread.clone();
+    if let Some(t) = thread.as_object_mut() {
+        t.remove("post");
+    }
     json!({
         "thread": thread, "last_message_id": 0, "last_read_message_id": 0,
         "unread_count": 0, "mention_count": 0

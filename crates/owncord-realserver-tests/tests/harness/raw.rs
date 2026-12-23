@@ -46,7 +46,23 @@ impl RawClient {
         Self::with_token(&self.t, &self.name, self.token.clone(), last_seq).await
     }
 
+    /// Signs in as `name` with a client that declares `features` in `auth`.
+    pub async fn connect_with(t: &Arc<Transport>, name: &str, features: &[&str]) -> Self {
+        let token = password_sign_in(t, name).await;
+        Self::open(t, name, token, 0, features).await
+    }
+
     async fn with_token(t: &Arc<Transport>, name: &str, token: SecretString, seq: u64) -> Self {
+        Self::open(t, name, token, seq, &[]).await
+    }
+
+    async fn open(
+        t: &Arc<Transport>,
+        name: &str,
+        token: SecretString,
+        seq: u64,
+        features: &[&str],
+    ) -> Self {
         let (mut r, writer) = t.connect_ws().await.unwrap();
         let frames = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&frames);
@@ -74,10 +90,13 @@ impl RawClient {
             next_id: 0,
             replies: Vec::new(),
         };
-        let auth = json!({
+        let mut auth = json!({
             "token": c.token.expose_secret(), "last_seq": seq,
             "epoch": owncord_proto::PROTOCOL_EPOCH,
         });
+        if !features.is_empty() {
+            auth["features"] = json!(features);
+        }
         c.send("auth", auth).await;
         let ok = c.wait("auth_ok").await;
         if ok["replay_source"] == "none" {
@@ -159,6 +178,16 @@ impl RawClient {
         path: &str,
         body: Value,
     ) -> Value {
+        let v = self.admin(method, path, body).await;
+        if !v.is_null() {
+            self.replies.push((name, v.clone()));
+        }
+        v
+    }
+
+    /// Writes to `path` without keeping the reply: for requests this client
+    /// never makes.
+    pub async fn admin(&self, method: &str, path: &str, body: Value) -> Value {
         let token = Some(&self.token);
         let reply = match method {
             "POST" => self.t.post_json(path, &body, token, None).await,
@@ -171,17 +200,32 @@ impl RawClient {
         if reply.is_empty() {
             return Value::Null;
         }
-        let v: Value = serde_json::from_slice(&reply).unwrap();
-        self.replies.push((name, v.clone()));
-        v
+        serde_json::from_slice(&reply).unwrap()
     }
 
-    /// Uploads `bytes` as `file_name` and returns the upload's id. The
-    /// client has no upload yet, so this goes through `curl`.
+    /// Uploads `bytes` as `file_name` and returns the upload's id.
     pub async fn upload(&mut self, file_name: &str, mime: &str, bytes: &[u8]) -> String {
+        let v = self
+            .multipart("/api/v1/uploads", &[], file_name, mime, bytes)
+            .await;
+        self.replies.push(("POST uploads", v.clone()));
+        v["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Posts `fields` and a file to `path`. The client has no upload yet, so
+    /// this goes through `curl`.
+    pub async fn multipart(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+        file_name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Value {
         use tokio::io::AsyncWriteExt as _;
         let addr = self.t.addr().key().as_str().to_owned();
-        let mut child = tokio::process::Command::new("curl")
+        let mut command = tokio::process::Command::new("curl");
+        command
             .args(["--silent", "--show-error", "--fail-with-body"])
             // The test's own server on 127.0.0.1, with a certificate made a
             // moment ago.
@@ -190,10 +234,14 @@ impl RawClient {
             .arg(format!(
                 "Authorization: Bearer {}",
                 self.token.expose_secret()
-            ))
+            ));
+        for (name, value) in fields {
+            command.arg("--form-string").arg(format!("{name}={value}"));
+        }
+        let mut child = command
             .arg("--form")
             .arg(format!("file=@-;filename={file_name};type={mime}"))
-            .arg(format!("https://{addr}/api/v1/uploads"))
+            .arg(format!("https://{addr}{path}"))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -209,9 +257,7 @@ impl RawClient {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        self.replies.push(("POST uploads", v.clone()));
-        v["id"].as_str().unwrap().to_owned()
+        serde_json::from_slice(&out.stdout).unwrap()
     }
 
     /// Adds everything received to `shapes`.

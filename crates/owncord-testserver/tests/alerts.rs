@@ -173,7 +173,7 @@ impl Harness {
         self.server.broadcast(
             "chat_message",
             json!({"id": id, "channel_id": channel, "user": {"id": 2, "username": "u"},
-                "content": "x", "timestamp": at.to_string()}),
+                "content": "x", "timestamp": at.strftime("%Y-%m-%d %H:%M:%S").to_string()}),
         );
     }
 
@@ -202,6 +202,9 @@ async fn a_live_message_is_offered_and_a_replayed_one_is_not() {
     h.until("resume", |h| h.server.client_frames("auth").len() >= 2)
         .await;
     h.connected().await;
+    // The server's times are whole seconds: a message in the same second as
+    // the resume cannot be told from a missed one.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     h.post(2, 102, 0);
     h.until("message after the resume", |h| {
         h.alerts.messages().contains(&102)

@@ -44,6 +44,13 @@ impl FakeServer {
                     ("member", vec![everyone])
                 };
                 let mut m = rows::member(id, &format!("user{id}"));
+                // `ready` omits an unset banner and never says when a
+                // status ends.
+                if let Some(m) = m.as_object_mut() {
+                    for key in ["banner", "banner_color", "custom_status_expires_at"] {
+                        m.remove(key);
+                    }
+                }
                 m["display_name"] = json!(format!("Member number {id}"));
                 m["role"] = json!(role);
                 m["role_ids"] = json!(roles);

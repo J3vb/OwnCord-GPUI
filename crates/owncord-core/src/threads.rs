@@ -270,8 +270,12 @@ impl Threads {
             return false;
         }
         let known = self.by_id.get(&t.id).and_then(|r| r.following);
-        let row = ThreadRow::from_wire(t, following.or(known));
+        let mut row = ThreadRow::from_wire(t, following.or(known));
         let old = self.by_id.get(&t.id);
+        // `ready.threads` sends a followed forum post without its post data.
+        if row.post.is_none() {
+            row.post = old.and_then(|o| o.post.clone());
+        }
         if old.is_some_and(|old| **old == row) {
             return false;
         }
@@ -559,6 +563,18 @@ mod tests {
         assert_eq!(known(&t), [1, 5, 6]);
         t.drop_missing(cid(5), &ThreadQuery::default(), &page(vec![], false), since);
         assert_eq!(known(&t), [5]);
+    }
+
+    #[test]
+    fn a_followed_post_keeps_its_post_data_over_ready() {
+        let mut t = Threads::default();
+        t.learn([&post(1, 1, 2)]);
+        let mut bare = post(1, 1, 2);
+        bare.post = None;
+        t.apply_ready(Some(&[bare]));
+        let row = &t.by_id[&cid(1)];
+        assert_eq!(row.following, Some(true));
+        assert!(row.post.as_ref().is_some_and(|p| p.tags.len() == 1));
     }
 
     #[test]

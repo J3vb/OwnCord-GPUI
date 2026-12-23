@@ -1,4 +1,9 @@
 {
+  "DELETE blocks": {
+    "": {
+      "message": "string"
+    }
+  },
   "GET auth/me": {
     "": {
       "about": "null",
@@ -13,6 +18,14 @@
       "status": "string",
       "totp_enabled": "bool",
       "username": "string"
+    }
+  },
+  "GET blocks": {
+    "": {
+      "blocked_user_ids": "list"
+    },
+    "blocked_user_ids[]": {
+      "*": "number"
     }
   },
   "GET dm-requests": {
@@ -70,6 +83,13 @@
       "id": "number",
       "status": "string",
       "username": "string"
+    }
+  },
+  "GET emoji": {
+    "[]": {
+      "id": "number",
+      "shortcode": "string",
+      "url": "string"
     }
   },
   "GET messages": {
@@ -263,6 +283,12 @@
       "username": "string"
     }
   },
+  "GET privacy": {
+    "": {
+      "allow_member_dms": "bool",
+      "message_requests": "bool"
+    }
+  },
   "GET reaction users": {
     "": {
       "users": "list"
@@ -294,6 +320,20 @@
     "results[].user": {
       "id": "number",
       "username": "string"
+    }
+  },
+  "GET stickers": {
+    "[]": {
+      "emoji": "null",
+      "id": "number",
+      "name": "string",
+      "url": "string"
+    }
+  },
+  "GET storage": {
+    "": {
+      "quota_bytes": "number",
+      "used_bytes": "number"
     }
   },
   "GET thread": {
@@ -384,6 +424,22 @@
       "username": "string"
     }
   },
+  "PATCH users/me": {
+    "": {
+      "about": "null|string",
+      "banner": "null|string",
+      "banner_color": "null|string",
+      "created_at": "stored time",
+      "custom_status": "null",
+      "custom_status_expires_at": "null",
+      "display_name": "string",
+      "id": "number",
+      "role_id": "number",
+      "status": "string",
+      "totp_enabled": "bool",
+      "username": "string"
+    }
+  },
   "POST admin channels": {
     "": {
       "afk": "bool",
@@ -461,10 +517,23 @@
   "POST uploads": {
     "": {
       "filename": "string",
+      "height": "absent|number",
       "id": "string",
       "mime": "string",
       "size": "number",
-      "url": "string"
+      "url": "string",
+      "width": "absent|number"
+    }
+  },
+  "PUT blocks": {
+    "": {
+      "message": "string"
+    }
+  },
+  "PUT privacy": {
+    "": {
+      "allow_member_dms": "bool",
+      "message_requests": "bool"
     }
   },
   "auth_ok": {
@@ -503,13 +572,13 @@
       "*": "string"
     },
     "user": {
-      "about": "null",
+      "about": "null|string",
       "avatar": "null",
-      "banner": "null",
-      "banner_color": "null",
+      "banner": "null|string",
+      "banner_color": "null|string",
       "custom_status": "null",
       "custom_status_expires_at": "null",
-      "display_name": "null",
+      "display_name": "null|string",
       "id": "number",
       "role": "string",
       "role_ids": "list",
@@ -538,6 +607,16 @@
       "message_id": "number"
     }
   },
+  "channel_categories": {
+    "": {
+      "categories": "list"
+    },
+    "categories[]": {
+      "id": "number",
+      "name": "string",
+      "position": "number"
+    }
+  },
   "channel_create": {
     "": {
       "afk": "bool",
@@ -552,6 +631,7 @@
       "category": "string",
       "category_id": "number",
       "category_position": "number",
+      "forum": "absent|object",
       "id": "number",
       "join_to_create": "bool",
       "name": "string",
@@ -566,6 +646,17 @@
       "type": "string",
       "voice_max_users": "number",
       "voice_max_video": "number"
+    },
+    "forum": {
+      "default_auto_archive_minutes": "number",
+      "require_tag": "bool",
+      "tags": "list"
+    },
+    "forum.tags[]": {
+      "emoji": "absent|string",
+      "id": "number",
+      "name": "string",
+      "position": "number"
     }
   },
   "channel_update": {
@@ -574,6 +665,7 @@
       "category": "string",
       "category_id": "number",
       "category_position": "number",
+      "forum": "absent|object",
       "id": "number",
       "join_to_create": "bool",
       "name": "string",
@@ -588,6 +680,17 @@
       "type": "string",
       "voice_max_users": "number",
       "voice_max_video": "number"
+    },
+    "forum": {
+      "default_auto_archive_minutes": "number",
+      "require_tag": "bool",
+      "tags": "list"
+    },
+    "forum.tags[]": {
+      "emoji": "absent|string",
+      "id": "number",
+      "name": "string",
+      "position": "number"
     }
   },
   "chat_deleted": {
@@ -675,7 +778,11 @@
       "client_message_id": "absent|string",
       "deduplicated": "absent|bool",
       "message_id": "number",
+      "skipped_attachment_ids": "absent|list",
       "timestamp": "stored time"
+    },
+    "skipped_attachment_ids[]": {
+      "*": "string"
     }
   },
   "dm_channel_close": {
@@ -735,11 +842,74 @@
       "username": "string"
     }
   },
+  "emoji_update": {
+    "": {
+      "emoji": "list"
+    },
+    "emoji[]": {
+      "id": "number",
+      "shortcode": "string",
+      "url": "string"
+    }
+  },
   "error": {
     "": {
       "code": "string",
       "message": "string",
       "thread_id": "absent|number"
+    }
+  },
+  "forum_post_create_ok": {
+    "": {
+      "client_message_id": "string",
+      "deduplicated": "bool",
+      "message_id": "number",
+      "thread": "object"
+    },
+    "thread": {
+      "archived": "bool",
+      "auto_archive_minutes": "number",
+      "created_at": "stored time",
+      "id": "number",
+      "last_message_at": "stored time",
+      "locked": "bool",
+      "message_count": "number",
+      "name": "string",
+      "owner_id": "number",
+      "parent_id": "number",
+      "post": "object",
+      "starter_message_id": "null"
+    },
+    "thread.post": {
+      "first_message": "object",
+      "tag_ids": "list"
+    },
+    "thread.post.first_message": {
+      "author_id": "number",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "preview": "string"
+    },
+    "thread.post.tag_ids[]": {
+      "*": "number"
+    }
+  },
+  "game_activity_policy": {
+    "": {
+      "enabled": "bool"
+    }
+  },
+  "join_alarm": {
+    "": {
+      "count": "number",
+      "lockdown": "bool",
+      "minutes": "number"
+    }
+  },
+  "member_ban": {
+    "": {
+      "user_id": "number"
     }
   },
   "member_join": {
@@ -752,6 +922,7 @@
       "avatar": "null",
       "created_at": "rfc3339 time",
       "id": "number",
+      "identity_public_key": "absent|string",
       "role": "string",
       "role_ids": "list",
       "username": "string"
@@ -760,10 +931,38 @@
       "*": "number"
     }
   },
+  "member_update": {
+    "": {
+      "role": "string",
+      "role_ids": "list",
+      "user_id": "number"
+    },
+    "role_ids[]": {
+      "*": "number"
+    }
+  },
+  "member_update_batch": {
+    "": {
+      "members": "list"
+    },
+    "members[]": {
+      "role": "string",
+      "role_ids": "list",
+      "user_id": "number"
+    },
+    "members[].role_ids[]": {
+      "*": "number"
+    }
+  },
   "mention_count": {
     "": {
       "channel_id": "number",
       "count": "number"
+    }
+  },
+  "notification_default": {
+    "": {
+      "level": "string"
     }
   },
   "nsfw_ack": {
@@ -851,11 +1050,12 @@
       "category": "string",
       "category_id": "number",
       "category_position": "number",
+      "forum": "absent|object",
       "id": "number",
       "join_to_create": "bool",
-      "last_message_id": "number",
-      "last_read_message_id": "number",
-      "mention_count": "number",
+      "last_message_id": "absent|number",
+      "last_read_message_id": "absent|number",
+      "mention_count": "absent|number",
       "name": "string",
       "nsfw": "bool",
       "nsfw_acknowledged": "bool",
@@ -867,9 +1067,20 @@
       "temp_room": "bool",
       "topic": "string",
       "type": "string",
-      "unread_count": "number",
+      "unread_count": "absent|number",
       "voice_max_users": "number",
       "voice_max_video": "number"
+    },
+    "channels[].forum": {
+      "default_auto_archive_minutes": "number",
+      "require_tag": "bool",
+      "tags": "list"
+    },
+    "channels[].forum.tags[]": {
+      "emoji": "absent|string",
+      "id": "number",
+      "name": "string",
+      "position": "number"
     },
     "dm_channels[]": {
       "channel_id": "number",
@@ -901,12 +1112,15 @@
       "username": "string"
     },
     "members[]": {
-      "about": "null",
+      "about": "null|string",
       "avatar": "null",
+      "banner": "absent|string",
+      "banner_color": "absent|string",
       "created_at": "rfc3339 time",
       "custom_status": "null",
-      "display_name": "null",
+      "display_name": "null|string",
       "id": "number",
+      "identity_public_key": "absent|string",
       "role": "string",
       "role_ids": "list",
       "status": "string",
@@ -929,6 +1143,9 @@
       "channel_ids": "list",
       "rev": "number"
     },
+    "sidebar_pins.channel_ids[]": {
+      "*": "number"
+    },
     "threads[]": {
       "last_message_id": "number",
       "last_read_message_id": "number",
@@ -947,7 +1164,7 @@
       "name": "string",
       "owner_id": "number",
       "parent_id": "number",
-      "starter_message_id": "number"
+      "starter_message_id": "null|number"
     },
     "voice_channel_sessions[]": {
       "channel_id": "number",
@@ -969,6 +1186,63 @@
       "username": "string"
     }
   },
+  "roles_update": {
+    "": {
+      "roles": "list"
+    },
+    "roles[]": {
+      "color": "null|string",
+      "hoist": "bool",
+      "id": "number",
+      "is_default": "bool",
+      "mentionable": "bool",
+      "name": "string",
+      "permissions": "number",
+      "position": "number"
+    }
+  },
+  "server_settings": {
+    "": {
+      "settings": "object"
+    },
+    "settings": {
+      "default_notification_level": "string",
+      "game_activity_enabled": "bool",
+      "voice_max_video_kbps": "number",
+      "voice_text_chat_enabled": "bool"
+    }
+  },
+  "sidebar_pin_ok": {
+    "": {
+      "channel_id": "number",
+      "channel_ids": "list",
+      "pinned": "bool",
+      "rev": "number"
+    },
+    "channel_ids[]": {
+      "*": "number"
+    }
+  },
+  "sidebar_pins_update": {
+    "": {
+      "channel_ids": "list",
+      "rev": "number"
+    },
+    "channel_ids[]": {
+      "*": "number"
+    }
+  },
+  "sticker_update": {
+    "": {
+      "stickers": "list"
+    },
+    "stickers[]": {
+      "emoji": "null",
+      "id": "number",
+      "name": "string",
+      "url": "string"
+    }
+  },
   "thread_changed": {
     "": {
       "thread": "object"
@@ -984,7 +1258,22 @@
       "name": "string",
       "owner_id": "number",
       "parent_id": "number",
-      "starter_message_id": "number"
+      "post": "absent|object",
+      "starter_message_id": "null|number"
+    },
+    "thread.post": {
+      "first_message": "object",
+      "tag_ids": "list"
+    },
+    "thread.post.first_message": {
+      "author_id": "number",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "preview": "string"
+    },
+    "thread.post.tag_ids[]": {
+      "*": "number"
     }
   },
   "thread_create_ok": {
@@ -1034,12 +1323,44 @@
       "name": "string",
       "owner_id": "number",
       "parent_id": "number",
-      "starter_message_id": "number"
+      "post": "absent|object",
+      "starter_message_id": "null|number"
+    },
+    "thread.post": {
+      "first_message": "object",
+      "tag_ids": "list"
+    },
+    "thread.post.first_message": {
+      "author_id": "number",
+      "deleted": "bool",
+      "has_attachments": "bool",
+      "id": "number",
+      "preview": "string"
+    },
+    "thread.post.tag_ids[]": {
+      "*": "number"
     }
   },
   "thread_update_ok": {
     "": {
       "thread_id": "number"
+    }
+  },
+  "user_update": {
+    "": {
+      "about": "null|string",
+      "avatar": "null",
+      "banner": "null|string",
+      "banner_color": "null|string",
+      "display_name": "null|string",
+      "identity_public_key": "absent|string",
+      "user_id": "number",
+      "username": "string"
+    }
+  },
+  "video_bitrate_cap": {
+    "": {
+      "max_video_bitrate": "number"
     }
   },
   "voice_channel_session": {
@@ -1071,6 +1392,45 @@
       "user_id": "number"
     }
   },
+  "voice_room_warning": {
+    "": {
+      "channel_id": "number",
+      "limit": "number",
+      "measured": "number",
+      "users": "number"
+    }
+  },
+  "voice_roster": {
+    "": {
+      "channel_id": "number",
+      "keys": "list",
+      "states": "list",
+      "watching": "list"
+    },
+    "keys[]": {
+      "public_key": "string",
+      "signature": "string",
+      "user_id": "number"
+    },
+    "states[]": {
+      "camera": "bool",
+      "channel_id": "number",
+      "deafened": "bool",
+      "muted": "bool",
+      "screenshare": "bool",
+      "server_deafened": "bool",
+      "server_muted": "bool",
+      "user_id": "number",
+      "username": "string"
+    },
+    "watching[]": {
+      "user_id": "number",
+      "user_ids": "list"
+    },
+    "watching[].user_ids[]": {
+      "*": "number"
+    }
+  },
   "voice_state": {
     "": {
       "camera": "bool",
@@ -1082,6 +1442,11 @@
       "server_muted": "bool",
       "user_id": "number",
       "username": "string"
+    }
+  },
+  "voice_text_chat": {
+    "": {
+      "enabled": "bool"
     }
   },
   "voice_token": {
