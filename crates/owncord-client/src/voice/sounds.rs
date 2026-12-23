@@ -93,6 +93,16 @@ impl VoiceOrchestrator {
     /// [`super::VoiceNotice::SoundShare`].
     pub fn share_sound(&self, sound: SharedSound, target: Option<SoundTarget>) {
         let mut st = self.lock();
+        self.set_shared(&mut st, sound, target);
+        self.release(st);
+    }
+
+    pub(super) fn set_shared(
+        &self,
+        st: &mut State,
+        sound: SharedSound,
+        target: Option<SoundTarget>,
+    ) {
         if let Some(owner) = st.held {
             st.sounds.share(sound, target.clone());
             let share = VoiceDirective::ShareSound {
@@ -100,11 +110,10 @@ impl VoiceOrchestrator {
                 sound,
                 target,
             };
-            self.submit(&mut st, share);
+            self.submit(st, share);
         } else if st.sounds.back {
             st.sounds.share(sound, target);
         }
-        self.release(st);
     }
 
     /// Listens to the music of `user` in the held call, or in the lost one

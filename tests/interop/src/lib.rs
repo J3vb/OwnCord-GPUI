@@ -29,6 +29,7 @@
 pub mod audio;
 pub mod observe;
 pub mod pictures;
+pub mod screens;
 pub mod servers;
 pub mod sounds;
 pub mod tone;

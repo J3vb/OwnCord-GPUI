@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use owncord_proto::payloads::{
-    VoiceCamera, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
-    VoiceWatch,
+    VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
+    VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::PendingCert;
@@ -165,8 +164,10 @@ pub enum VoiceSignal {
         /// Lit, dark or no verdict.
         speaking: Option<bool>,
     },
-    /// The server refused the last [`VoiceFrame::Camera`].
-    CameraRefused {
+    /// The server refused the last [`VoiceFrame::Video`] of this video.
+    VideoRefused {
+        /// Which one.
+        video: OwnVideo,
         /// Its request id.
         request: RequestId,
         /// The refusal code, when this build knows it.
@@ -269,8 +270,13 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("user", user)
                 .field("speaking", speaking)
                 .finish(),
-            Self::CameraRefused { request, code } => f
-                .debug_struct("CameraRefused")
+            Self::VideoRefused {
+                video,
+                request,
+                code,
+            } => f
+                .debug_struct("VideoRefused")
+                .field("video", video)
                 .field("request", request)
                 .field("code", code)
                 .finish(),
@@ -317,6 +323,15 @@ pub enum LeaveOutcome {
     Owed,
 }
 
+/// One of this user's videos in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnVideo {
+    /// Their camera.
+    Camera,
+    /// Their shared screen.
+    Screen,
+}
+
 /// A client frame of the call held here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -333,13 +348,16 @@ pub enum VoiceFrame {
     Mute(VoiceMute),
     /// `voice_deafen`: the user's own deafen.
     Deafen(VoiceDeafen),
-    /// `voice_camera`: the user's camera is on or off. A refusal comes back
-    /// as [`VoiceSignal::CameraRefused`] with `request`.
-    Camera {
+    /// `voice_camera` or `voice_screenshare`: one of the user's videos is on
+    /// or off. A refusal comes back as [`VoiceSignal::VideoRefused`] with
+    /// `request`.
+    Video {
+        /// Which one.
+        video: OwnVideo,
         /// The envelope id of the frame.
         request: RequestId,
         /// On or off.
-        camera: VoiceCamera,
+        enabled: bool,
     },
     /// `voice_token_refresh`: a fresh access token for the call.
     RefreshToken(VoiceTokenRefresh),

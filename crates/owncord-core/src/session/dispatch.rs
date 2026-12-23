@@ -853,16 +853,27 @@ impl Task {
                 self.outstanding_join = None;
                 self.voice(VoiceSignal::JoinFailed { request: req, code });
             }
-            if self.camera_frame.take_if(|r| *r == req).is_some() {
-                self.voice(VoiceSignal::CameraRefused { request: req, code });
+            if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
+                let (video, request, _) = self.video_frames.remove(at);
+                self.voice(VoiceSignal::VideoRefused {
+                    video,
+                    request,
+                    code,
+                });
             }
             return None;
         }
         // Older servers send refusals without an id.
         if code == Some(WsErrorCode::VideoLimit)
-            && let Some(request) = self.camera_frame.take()
+            // Only one that turns a video on is refused for this.
+            && let Some(at) = self.video_frames.iter().rposition(|(_, _, on)| *on)
         {
-            self.voice(VoiceSignal::CameraRefused { request, code });
+            let (video, request, _) = self.video_frames.remove(at);
+            self.voice(VoiceSignal::VideoRefused {
+                video,
+                request,
+                code,
+            });
         }
         if let (Some((req, _)), Some(c)) = (self.outstanding_join, code)
             && JOIN_REFUSAL_CODES.contains(&c)

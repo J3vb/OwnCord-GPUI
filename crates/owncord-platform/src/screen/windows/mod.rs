@@ -1,6 +1,6 @@
 //! Shared screens on Windows: what can be shared, and the thread that
 //! captures (`capture.rs`, `duplication.rs`), scales (`gpu.rs`) and encodes
-//! (`encoder.rs`). After J3vb/OwnCord `Client/src-tauri/src/windows_capture/`
+//! (`encoder.rs`) or reads (`read.rs`). After J3vb/OwnCord `Client/src-tauri/src/windows_capture/`
 //! (AGPL-3.0).
 //!
 //! Only these calls touch another app: listing windows with their title,
@@ -28,12 +28,13 @@ use windows::core::{BOOL, Error, PCWSTR, factory};
 use crate::com::{Com, pointer, process_of, size, written};
 
 use super::listing::{Facts, shareable};
-use super::{Event, Link, Request, ScreenProblem, Size, Source, SourceId};
+use super::{Link, Request, ScreenProblem, Sink, Size, Source, SourceId};
 
 mod capture;
 mod duplication;
 mod encoder;
 mod gpu;
+mod read;
 mod run;
 #[cfg(test)]
 mod tests;
@@ -268,7 +269,7 @@ fn item(source: SourceId) -> Result<GraphicsCaptureItem, ScreenProblem> {
 pub(super) fn spawn(
     request: Request,
     link: Arc<Link>,
-    sink: Box<dyn FnMut(Event) + Send>,
+    sink: Sink,
 ) -> Result<JoinHandle<()>, ScreenProblem> {
     std::thread::Builder::new()
         .name("oc-screen".into())

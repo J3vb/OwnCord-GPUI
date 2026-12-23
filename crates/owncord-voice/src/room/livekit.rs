@@ -304,10 +304,11 @@ impl Checked {
     }
 }
 
-/// `CAMERA`, `MICROPHONE` and `SCREEN_SHARE_AUDIO` of LiveKit's `TrackSource`
+/// `CAMERA`, `MICROPHONE`, `SCREEN_SHARE` and `SCREEN_SHARE_AUDIO` of LiveKit's `TrackSource`
 /// (`livekit_models.proto`).
 const CAMERA_SOURCE: i32 = 1;
 const MICROPHONE_SOURCE: i32 = 2;
+const SCREEN_SOURCE: i32 = 3;
 const SCREEN_SOUND_SOURCE: i32 = 4;
 
 /// What a participant with this permission may publish: an empty source list
@@ -317,6 +318,7 @@ fn rights(can_publish: bool, sources: &[i32]) -> Rights {
     Rights {
         microphone: allowed(MICROPHONE_SOURCE),
         camera: allowed(CAMERA_SOURCE),
+        screen: allowed(SCREEN_SOURCE),
         shared_sound: allowed(SCREEN_SOUND_SOURCE),
     }
 }
@@ -1092,16 +1094,31 @@ mod policy_tests {
 
     #[test]
     fn a_source_needs_the_right_to_publish_it() {
-        for (publish, sources, microphone, camera, shared_sound) in [
-            (true, &[][..], true, true, true),
-            (true, &[MICROPHONE_SOURCE][..], true, false, false),
-            (true, &[CAMERA_SOURCE, 3][..], false, true, false),
-            (true, &[3][..], false, false, false),
-            (true, &[3, SCREEN_SOUND_SOURCE][..], false, false, true),
-            (false, &[][..], false, false, false),
+        for (publish, sources, microphone, camera, screen, shared_sound) in [
+            (true, &[][..], true, true, true, true),
+            (true, &[MICROPHONE_SOURCE][..], true, false, false, false),
+            (
+                true,
+                &[CAMERA_SOURCE, SCREEN_SOURCE][..],
+                false,
+                true,
+                true,
+                false,
+            ),
+            (true, &[SCREEN_SOURCE][..], false, false, true, false),
+            (
+                true,
+                &[SCREEN_SOURCE, SCREEN_SOUND_SOURCE][..],
+                false,
+                false,
+                true,
+                true,
+            ),
+            (false, &[][..], false, false, false, false),
             (
                 false,
                 &[MICROPHONE_SOURCE, SCREEN_SOUND_SOURCE][..],
+                false,
                 false,
                 false,
                 false,
@@ -1110,6 +1127,7 @@ mod policy_tests {
             let want = Rights {
                 microphone,
                 camera,
+                screen,
                 shared_sound,
             };
             assert_eq!(rights(publish, sources), want, "{publish} {sources:?}");

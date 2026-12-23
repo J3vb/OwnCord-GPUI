@@ -62,7 +62,8 @@ pub use handle::{
 };
 use signals::bump;
 pub use signals::{
-    AttemptId, ConnectionState, LeaveOutcome, SessionCounters, SessionExit, VoiceFrame, VoiceSignal,
+    AttemptId, ConnectionState, LeaveOutcome, OwnVideo, SessionCounters, SessionExit, VoiceFrame,
+    VoiceSignal,
 };
 
 /// Capacity of the session command queue (UI -> client commands, 256).
@@ -367,8 +368,9 @@ struct Task {
     /// earlier join.
     last_join: Option<RequestId>,
     desk: call_frames::CallDesk,
-    /// The last `voice_camera` written.
-    camera_frame: Option<RequestId>,
+    /// The last `voice_camera` and `voice_screenshare` written, newest last,
+    /// and whether they turn it on.
+    video_frames: Vec<(OwnVideo, RequestId, bool)>,
     /// The video limit last signalled.
     video_cap: u64,
     presence: crate::presence::PresenceOut,
@@ -540,7 +542,7 @@ impl Task {
             outstanding_join: None,
             last_join: None,
             desk: call_frames::CallDesk::default(),
-            camera_frame: None,
+            video_frames: Vec::new(),
             video_cap: 0,
             presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),

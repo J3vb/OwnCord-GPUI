@@ -5,25 +5,23 @@
 //! the parts in line: the capture, its publication, what the screen shows
 //! and what the client is told. Nothing else starts or stops them.
 
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use futures_util::FutureExt;
-use owncord_proto::UserId;
 use owncord_voice_api::{
-    CameraProblem, CameraQuality, CameraState, DeviceId, PictureSize, VideoFormat, VideoSettings,
-    VoiceError, VoiceInboundEvent, VoiceOutputKind,
+    CameraProblem, CameraQuality, CameraState, DeviceId, PictureSize, VideoSettings, VoiceError,
+    VoiceInboundEvent, VoiceOutputKind,
 };
 use tokio::time::Instant;
-use tokio_util::sync::DropGuard;
 
-use super::super::format::{FormatPick, Viewers};
-use super::{Call, Done, EngineTask, MAX_PUBLISH_TRIES, Media, retry_delay, sleep_until};
+use super::super::format::FormatPick;
+use super::super::video::Own;
+use super::publish_video::{CallVideo, budget, budgeted};
+use super::{Call, EngineTask, sleep_until};
 use crate::camera::{Cameras, Capture, CaptureRequest, CaptureState, shape};
-use crate::room::{LocalVideo, PublishFailed, VideoSpec};
-use crate::video::{Encoders, TrackFrames};
+use crate::room::VideoSpec;
+use crate::video::TrackFrames;
 
 /// The longest the engine's end waits for the camera's thread.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -130,6 +128,13 @@ impl LocalCamera {
         }
     }
 
+    /// The call gets no pictures from now on.
+    pub(super) fn stop_sending(&self) {
+        if let Some(capture) = &self.capture {
+            capture.send_to(None);
+        }
+    }
+
     /// Ends the capture and waits for its thread, a while.
     pub(super) async fn close(&mut self) {
         self.end();
@@ -143,13 +148,9 @@ impl LocalCamera {
 }
 
 /// The camera in one call, over its rooms.
+#[derive(Default)]
 pub(super) struct CallCamera {
-    on: bool,
-    /// The most the server lets a person send, in bit/s; `0` is no limit.
-    pub(super) cap: u64,
-    me: UserId,
-    viewers: Viewers,
-    encoders: Encoders,
+    pub(super) on: bool,
     pick: FormatPick,
     /// The format was picked in the last step: only then can a planned
     /// change of it be made.
@@ -159,23 +160,6 @@ pub(super) struct CallCamera {
 }
 
 impl CallCamera {
-    pub(super) fn new(me: UserId, encoders: Encoders) -> Self {
-        Self {
-            on: false,
-            cap: 0,
-            me,
-            viewers: Viewers::new(me),
-            encoders,
-            pick: FormatPick::default(),
-            picking: false,
-            told: CameraState::Off,
-        }
-    }
-
-    pub(super) fn me(&self) -> UserId {
-        self.me
-    }
-
     /// The camera went off by itself.
     fn fail(&mut self, problem: CameraProblem, out: &mut Vec<VoiceOutputKind>) {
         tracing::info!(target: "owncord_voice", ?problem, "the camera went off");
@@ -183,40 +167,25 @@ impl CallCamera {
         out.push(VoiceOutputKind::Error(VoiceError::Camera(problem)));
     }
 
-    /// What to publish pictures of this `size` with.
-    fn spec(&mut self, settings: VideoSettings, size: PictureSize, now: Instant) -> VideoSpec {
-        let format = self.format(settings, now);
-        let rate = bitrate(settings.camera);
+    /// What to publish pictures of this `size` with, in at most `budget`.
+    fn spec(
+        &mut self,
+        video: &CallVideo,
+        budget: u64,
+        settings: VideoSettings,
+        size: PictureSize,
+        now: Instant,
+    ) -> VideoSpec {
+        let (format, hardware) = video.format(&mut self.pick, settings.format, now);
         VideoSpec {
-            screen: false,
+            screen: None,
             format,
-            hardware: format == VideoFormat::H264 && self.encoders.h264_hardware,
+            hardware,
             size,
             fps: shape(settings.camera).1,
-            bitrate: if self.cap == 0 {
-                rate
-            } else {
-                rate.min(self.cap)
-            },
+            bitrate: budgeted(bitrate(settings.camera), budget),
             copies: settings.camera != CameraQuality::Source,
         }
-    }
-
-    fn format(&mut self, settings: VideoSettings, now: Instant) -> VideoFormat {
-        let preferred = preferred(settings.format, self.encoders);
-        let shown = self.viewers.show(preferred);
-        self.pick.pick(preferred, shown, now)
-    }
-}
-
-/// The format to send in when everybody shows it. Left to the engine, that
-/// is H.264 where the graphics card makes it (on Windows, as the current
-/// client), and VP8 elsewhere: in software it costs the least.
-fn preferred(chosen: Option<VideoFormat>, encoders: Encoders) -> VideoFormat {
-    match chosen {
-        Some(format) if encoders.has(format) => format,
-        None if cfg!(windows) && encoders.h264_hardware => VideoFormat::H264,
-        _ => VideoFormat::Vp8,
     }
 }
 
@@ -231,55 +200,12 @@ fn bitrate(quality: CameraQuality) -> u64 {
     }
 }
 
-/// The camera in one live room.
-#[derive(Default)]
-pub(super) struct RoomCamera {
-    publication: Publication,
-    /// Publishes that failed in a row.
-    tries: u32,
-}
-
-#[derive(Default)]
-enum Publication {
-    #[default]
-    None,
-    /// Being published; dropping the guard gives it up.
-    Publishing {
-        spec: VideoSpec,
-        /// The camera went off meanwhile, or the right to send it: what
-        /// comes of it is withdrawn, also when it is on again by then.
-        stale: bool,
-        _cancel: DropGuard,
-    },
-    Live {
-        spec: VideoSpec,
-        video: Box<dyn LocalVideo>,
-    },
-    Withdrawing,
-    /// It failed: again at this time.
-    Waiting(Instant),
-}
-
-impl RoomCamera {
-    fn deadline(&self) -> Option<Instant> {
-        match self.publication {
-            Publication::Waiting(at) => Some(at),
-            _ => None,
-        }
-    }
-}
-
 impl Call {
-    /// When something about the camera is due.
+    /// When a planned change of the camera's format is due.
     pub(super) fn camera_deadline(&self) -> Option<Instant> {
-        let retry = match &self.media {
-            Media::Live { camera, .. } => camera.deadline(),
-            _ => None,
-        };
         // While the camera opens no format is picked: a change whose time
         // has passed must not wake the task over and over.
-        let change = self.camera.pick.deadline().filter(|_| self.camera.picking);
-        retry.into_iter().chain(change).min()
+        self.camera.pick.deadline().filter(|_| self.camera.picking)
     }
 }
 
@@ -297,7 +223,7 @@ impl EngineTask {
 
     pub(super) fn note_viewers(&mut self, event: &VoiceInboundEvent) {
         if let Some(call) = self.call.as_mut() {
-            call.camera.viewers.note(call.owner.channel, event);
+            call.video.viewers.note(call.owner.channel, event);
         }
     }
 
@@ -320,10 +246,7 @@ impl EngineTask {
         if let Some(call) = self.call.as_mut().filter(|c| c.camera.on) {
             if !call.camera_allowed {
                 call.camera.fail(CameraProblem::NotAllowed, &mut out);
-            } else if let Media::Live { camera, .. } = &mut call.media
-                && camera.tries >= MAX_PUBLISH_TRIES
-            {
-                camera.tries = 0;
+            } else if call.gave_up_sending(Own::Camera) {
                 call.camera.fail(CameraProblem::NotSent, &mut out);
             }
         }
@@ -342,14 +265,10 @@ impl EngineTask {
         self.show_camera(on(&self.call), preview);
 
         if let Some(call) = self.call.as_mut() {
-            let state = match &call.media {
-                _ if !call.camera.on => CameraState::Off,
-                Media::Live { camera, .. }
-                    if matches!(camera.publication, Publication::Live { .. }) =>
-                {
-                    CameraState::On
-                }
-                _ => CameraState::Starting,
+            let state = match (call.camera.on, call.own_video(Own::Camera)) {
+                (false, _) => CameraState::Off,
+                (true, Some(_)) => CameraState::On,
+                (true, None) => CameraState::Starting,
             };
             if state != call.camera.told {
                 call.camera.told = state;
@@ -359,8 +278,6 @@ impl EngineTask {
         out
     }
 
-    /// Publishes the camera in the live room, withdraws it, or replaces a
-    /// publication that no longer fits.
     fn publish_camera(&mut self, capture: Option<CaptureState>, now: Instant) {
         let Some(call) = self.call.as_mut() else {
             return;
@@ -369,74 +286,32 @@ impl EngineTask {
         if !on {
             call.camera.pick = FormatPick::default();
         }
+        let budget = budget(call.video.cap, Own::Camera, call.screen.on());
         // Nothing while the camera opens: what is published stays, for the
         // next pictures.
         let spec = match capture {
             Some(CaptureState::Running(size)) if on => {
-                Some(call.camera.spec(self.camera.settings, size, now))
+                let settings = self.camera.settings;
+                Some(call.camera.spec(&call.video, budget, settings, size, now))
             }
             _ => None,
         };
         call.camera.picking = spec.is_some();
-        let secured = call.secured;
-        let Media::Live {
-            id,
-            room,
-            camera,
-            restoring,
-            ..
-        } = &mut call.media
-        else {
-            return;
-        };
-        let id = *id;
-        match &mut camera.publication {
-            Publication::Publishing { stale, .. } => *stale |= !on,
-            Publication::Live { spec: sent, .. } if !on || spec.is_some_and(|s| s != *sent) => {
-                return self.withdraw_camera(id);
-            }
-            Publication::Waiting(at) if !on || *at <= now => {
-                camera.publication = Publication::None;
-            }
-            _ => {}
-        }
-        if let Some(spec) = spec
-            && secured
-            && restoring.is_none()
-            && matches!(camera.publication, Publication::None)
-            && let Some(publish) = room.publish_video(spec)
-        {
-            let cancel = self.stop.child_token();
-            camera.publication = Publication::Publishing {
-                spec,
-                stale: false,
-                _cancel: cancel.clone().drop_guard(),
-            };
-            self.work.spawn(async move {
-                let result = tokio::select! {
-                    r = AssertUnwindSafe(publish).catch_unwind() => r.unwrap_or(Err(PublishFailed)),
-                    () = cancel.cancelled() => Err(PublishFailed),
-                };
-                Done::CameraPublished { id, result }
-            });
-        }
+        self.publish_video(Own::Camera, on, spec, now);
     }
 
     /// The pictures go to the publication, the user's own tile and the
     /// preview.
     fn show_camera(&mut self, on: bool, preview: bool) {
-        let owner = self
-            .call
-            .as_ref()
-            .map(|c| (c.owner.session_id, c.camera.me));
+        let owner = self.call.as_ref().map(|c| (c.owner.session_id, c.video.me));
         match owner.filter(|_| on) {
             Some((session, me)) => {
                 let video = &mut self.video;
                 self.camera
                     .own
-                    .get_or_insert_with(|| video.own_camera(session, me));
+                    .get_or_insert_with(|| video.own(session, me, Own::Camera));
             }
-            None if self.camera.own.take().is_some() => self.video.no_own_camera(),
+            None if self.camera.own.take().is_some() => self.video.no_own(Own::Camera),
             None => {}
         }
         let stale = std::mem::take(&mut self.camera.stale_preview);
@@ -453,117 +328,10 @@ impl EngineTask {
         let Some(capture) = &self.camera.capture else {
             return;
         };
-        let live = match self.call.as_ref().map(|c| &c.media) {
-            Some(Media::Live { camera, .. }) if on => match &camera.publication {
-                Publication::Live { video, .. } => Some(video.sink()),
-                _ => None,
-            },
-            _ => None,
-        };
+        let call = self.call.as_ref().filter(|_| on);
+        let live = call.and_then(|c| c.own_video(Own::Camera));
         capture.send_to(live);
         let screens = self.camera.own.iter().chain(&self.camera.preview);
         capture.show_on(screens.cloned().collect());
-    }
-
-    /// A publish of the camera in room `id` ended. The send slot is set on
-    /// the room again, as for the microphone.
-    pub(super) fn camera_published(
-        &mut self,
-        id: u64,
-        result: Result<Box<dyn LocalVideo>, PublishFailed>,
-    ) {
-        let Some(Call {
-            send,
-            media:
-                Media::Live {
-                    id: live,
-                    room,
-                    camera,
-                    ..
-                },
-            ..
-        }) = self.call.as_mut()
-        else {
-            return;
-        };
-        if *live != id {
-            return;
-        }
-        let Publication::Publishing { spec, stale, .. } = &camera.publication else {
-            return;
-        };
-        let (spec, stale) = (*spec, *stale);
-        match result {
-            Ok(video) => {
-                room.send_with(*send);
-                camera.tries = 0;
-                camera.publication = Publication::Live { spec, video };
-                if stale {
-                    self.withdraw_camera(id);
-                }
-            }
-            Err(PublishFailed) => {
-                camera.tries += 1;
-                tracing::info!(target: "owncord_voice", tries = camera.tries, "camera not published");
-                camera.publication =
-                    Publication::Waiting(Instant::now() + retry_delay(camera.tries));
-            }
-        }
-    }
-
-    /// Ends the publication of the camera in room `id`; its pictures stop
-    /// here at once.
-    fn withdraw_camera(&mut self, id: u64) {
-        let Some(Call {
-            media: Media::Live {
-                id: live, camera, ..
-            },
-            ..
-        }) = self.call.as_mut()
-        else {
-            return;
-        };
-        if *live != id || !matches!(camera.publication, Publication::Live { .. }) {
-            return;
-        }
-        let was = std::mem::replace(&mut camera.publication, Publication::Withdrawing);
-        let Publication::Live { video, .. } = was else {
-            return;
-        };
-        if let Some(capture) = &self.camera.capture {
-            capture.send_to(None);
-        }
-        self.work.spawn(async move {
-            let _ = AssertUnwindSafe(video.withdraw()).catch_unwind().await;
-            Done::CameraWithdrawn { id }
-        });
-    }
-
-    /// The publication is gone: a new one follows when it is wanted.
-    pub(super) fn camera_withdrawn(&mut self, id: u64) {
-        if let Some(Call {
-            media: Media::Live {
-                id: live, camera, ..
-            },
-            ..
-        }) = self.call.as_mut()
-            && *live == id
-            && matches!(camera.publication, Publication::Withdrawing)
-        {
-            camera.publication = Publication::None;
-        }
-    }
-
-    /// Replaces a publication the room no longer holds.
-    pub(super) fn check_camera(&mut self, id: u64) {
-        if let Some(Call {
-            media: Media::Live { camera, .. },
-            ..
-        }) = &self.call
-            && let Publication::Live { video, .. } = &camera.publication
-            && !video.is_published()
-        {
-            self.withdraw_camera(id);
-        }
     }
 }

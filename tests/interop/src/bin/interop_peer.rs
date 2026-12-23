@@ -12,9 +12,11 @@
 //! blue in turn), `format NAME` (a value of `voice.video_format`), `music on`
 //! and `music off` (a tone on the left, another on the right), `listen USER`
 //! and `unlisten` (that user's music), `hear-screen USER` and `unhear-screen`
-//! (the sound of their shared screen), `report`, `quit`. A plain `http`
-//! server must be on this machine (the developer setting, NET-2); an `https` server needs `--pin`,
-//! the leaf certificate's SHA-256, and is trusted only when the certificate
+//! (the sound of their shared screen), `share sharp`, `share smooth`,
+//! `share copied` (with a smaller copy beside it) and `share off` (a screen of
+//! two colours in turn), `report`, `quit`. A plain `http` server must be on
+//! this machine (the developer setting, NET-2); an `https` server needs
+//! `--pin`, the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
 //! a real sign-in, with the answer given up front).
 //!
@@ -44,6 +46,7 @@ use owncord_core::ConnectionState;
 use owncord_interop_tests::audio::SyntheticAudio;
 use owncord_interop_tests::observe::{Observed, observe};
 use owncord_interop_tests::pictures::Watched;
+use owncord_interop_tests::screens::ColourScreen;
 use owncord_interop_tests::servers::{EngineServers, MemoryBackend};
 use owncord_interop_tests::sounds::ToneApp;
 use owncord_platform::Keychain;
@@ -52,9 +55,12 @@ use owncord_transport::{
     AddrPolicy, LiveKitClients, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
     register_livekit_clients,
 };
-use owncord_voice::LiveKitEngine;
 use owncord_voice::camera::fake::FakeCameras;
-use owncord_voice_api::{CallOwnership, SharedSound, SoundTarget, VideoViews};
+use owncord_voice::{Devices, LiveKitEngine};
+use owncord_voice_api::{
+    CallOwnership, ScreenShare, ScreenSource, ShareMode, ShareQuality, SharedSound, SoundTarget,
+    VideoViews,
+};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -166,6 +172,22 @@ fn ownership_text(o: CallOwnership) -> Value {
         }
     }
 }
+
+const SHARP: ScreenShare = ScreenShare {
+    source: ScreenSource::Screen { monitor: 1 },
+    quality: ShareQuality::High,
+    mode: ShareMode::Detail,
+    fps: 30,
+    cursor: true,
+    copy: false,
+};
+
+const SMOOTH: ScreenShare = ScreenShare {
+    quality: ShareQuality::Medium,
+    mode: ShareMode::Motion,
+    fps: 60,
+    ..SHARP
+};
 
 struct Peer {
     handle: ClientHandle,
@@ -339,9 +361,12 @@ async fn run() -> Result<(), String> {
     let (engine, outputs) = LiveKitEngine::start(
         &rt,
         Arc::new(EngineServers(Arc::clone(&servers))),
-        audio.clone(),
-        Arc::new(FakeCameras::default()),
-        Arc::new(ToneApp(rt.clone())),
+        Devices {
+            audio: audio.clone(),
+            cameras: Arc::new(FakeCameras::default()),
+            screens: Arc::new(ColourScreen(rt.clone())),
+            sounds: Arc::new(ToneApp(rt.clone())),
+        },
     );
     let views = engine.video();
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
@@ -408,6 +433,16 @@ async fn run() -> Result<(), String> {
             "unwatch" => peer.watch(None),
             "camera on" => handle.set_voice_camera(true),
             "camera off" => handle.set_voice_camera(false),
+            "share sharp" => handle.share_screen(Some(SHARP), true),
+            "share smooth" => handle.share_screen(Some(SMOOTH), true),
+            "share copied" => handle.share_screen(
+                Some(ScreenShare {
+                    copy: true,
+                    ..SHARP
+                }),
+                true,
+            ),
+            "share off" => handle.share_screen(None, false),
             "music on" => {
                 handle.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
             }

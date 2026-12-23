@@ -1,0 +1,109 @@
+//! The synthetic screen that is shared: all one colour, then all another,
+//! each for half a second. It sits in the engine's `Screens` seam and gives
+//! pictures as a card that does not scale does, so the colours, the size and
+//! everything after them are the real stack's.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use owncord_voice::screen::{
+    Event, Picture, Pixels, Request, RunningScreen, ScreenProblem, Screens, Shape, Size, Tell,
+};
+use owncord_voice_api::{PictureSize, ScreenSource, ShareableScreen};
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+
+/// The size of the screen.
+const SCREEN: Size = Size {
+    width: 1600,
+    height: 900,
+};
+
+/// Its colours, blue, green and red: ones that a viewer with other video
+/// colours than ours shows visibly wrong.
+const COLOURS: [[u8; 4]; 2] = [[60, 170, 40, 0], [30, 140, 230, 0]];
+
+/// Screens that show the colours, whichever is asked for.
+#[derive(Debug)]
+pub struct ColourScreen(pub Handle);
+
+/// A running capture; ends when it is dropped.
+struct Showing {
+    task: JoinHandle<()>,
+    shape: Arc<Mutex<Shape>>,
+}
+
+impl Drop for Showing {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl RunningScreen for Showing {
+    fn set_shape(&self, shape: Shape) {
+        *self.shape.lock().unwrap_or_else(PoisonError::into_inner) = shape;
+    }
+
+    fn silent_for(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The screen made to fit; its sides are 16:9, as every box here.
+fn fitted(shape: &Shape) -> Size {
+    let height = SCREEN.height.min(shape.max.height);
+    Size {
+        width: height * 16 / 9,
+        height,
+    }
+}
+
+impl Screens for ColourScreen {
+    fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {
+        Ok(vec![ShareableScreen {
+            source: ScreenSource::Screen { monitor: 1 },
+            title: Arc::from(""),
+            number: 1,
+            size: PictureSize {
+                width: SCREEN.width,
+                height: SCREEN.height,
+            },
+            refresh: None,
+        }])
+    }
+
+    fn start(
+        &self,
+        request: Request,
+        mut tell: Tell,
+    ) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
+        let shape = Arc::new(Mutex::new(request.shape));
+        let now = shape.clone();
+        let show = async move {
+            let pixels = (SCREEN.width * SCREEN.height) as usize;
+            let screens = COLOURS.map(|colour| colour.repeat(pixels));
+            let begun = Instant::now();
+            let mut tick = tokio::time::interval(Duration::from_millis(66));
+            tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let half_seconds = begun.elapsed().as_millis() / 500;
+                let bgra = &screens[usize::from(half_seconds % 2 == 1)];
+                let size = fitted(&now.lock().unwrap_or_else(PoisonError::into_inner));
+                tell(Event::Picture(Picture {
+                    pixels: Pixels::Bgra {
+                        bgra,
+                        stride: SCREEN.width as usize * 4,
+                        size: SCREEN,
+                    },
+                    size,
+                    at: Instant::now(),
+                    repeat: false,
+                }));
+            }
+        };
+        let task = self.0.spawn(show);
+        Ok(Box::new(Showing { task, shape }))
+    }
+}

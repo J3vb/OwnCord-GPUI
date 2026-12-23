@@ -90,9 +90,9 @@ pub use search::{
 };
 pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
-    AttemptId, CommandRoom, ConnectionState, GroupDmOp, HeldFiles, LeaveOutcome, SendTicket,
-    ServerSession, SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams,
-    VoiceFrame, VoiceSignal, new_request_id,
+    AttemptId, CommandRoom, ConnectionState, GroupDmOp, HeldFiles, LeaveOutcome, OwnVideo,
+    SendTicket, ServerSession, SessionCommand, SessionCounters, SessionExit, SessionHandle,
+    SessionParams, VoiceFrame, VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};

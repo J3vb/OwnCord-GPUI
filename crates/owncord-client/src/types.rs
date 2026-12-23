@@ -51,7 +51,9 @@ pub use owncord_transport::{
 pub use owncord_voice_api::{
     CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
     DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,
-    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, TalkGate,
-    Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
+    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, ScreenShare,
+    ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode, ShareQuality, ShareableScreen,
+    TalkGate, Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError,
+    VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

@@ -1,6 +1,6 @@
 //! The graphics card's part: a device on the card the source is shown by, and
 //! the pass that scales a captured picture and turns it into the colours
-//! video has (NV12, BT.709, limited range).
+//! video has (NV12, limited range).
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
@@ -33,8 +33,8 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
 use windows::core::{Error, Interface, Result};
 
-use crate::screen::Size;
 use crate::screen::rules::placed;
+use crate::screen::{Output, Size};
 
 /// The most a program without higher rights gets.
 const HIGH_PRIORITY: i32 = 7;
@@ -85,7 +85,6 @@ impl Gpu {
     }
 
     /// One that only captures: Windows' stand-in for a card makes no video.
-    #[cfg(test)]
     pub(super) fn without_video(monitor: Option<HMONITOR>) -> Result<Self> {
         Self::with(monitor, false, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
     }
@@ -207,10 +206,17 @@ pub(super) struct Picture {
 /// and the next.
 const PICTURES: usize = super::encoder::UNDER_WAY + 2;
 
-/// BT.709 in limited range, and full range for the screen's own colours, as
-/// the bits of `D3D11_VIDEO_PROCESSOR_COLOR_SPACE`.
-const VIDEO_COLOURS: u32 = (1 << 2) | (1 << 4);
+/// Full range for the screen's own colours, as the bits of
+/// `D3D11_VIDEO_PROCESSOR_COLOR_SPACE`.
 const SCREEN_COLOURS: u32 = 0;
+
+/// The colours a scaler gives, both in limited range: BT.709 beside the
+/// encoder, which says so in its stream, and BT.601 for pictures, which the
+/// call's own encoders expect and VP8 cannot say otherwise.
+fn video_colours(output: Output) -> u32 {
+    let bt709 = u32::from(output == Output::Video);
+    (bt709 << 2) | (1 << 4)
+}
 
 /// Scales pictures of one size into another. A new size needs a new one.
 pub(super) struct Scaler {
@@ -226,7 +232,7 @@ pub(super) struct Scaler {
 }
 
 impl Scaler {
-    pub(super) fn new(gpu: &Gpu, from: Size, to: Size, fps: u32) -> Result<Self> {
+    pub(super) fn new(gpu: &Gpu, from: Size, to: Size, fps: u32, given: Output) -> Result<Self> {
         let video: ID3D11VideoDevice = gpu.device.cast()?;
         let context: ID3D11VideoContext = gpu.context.cast()?;
         let rate = DXGI_RATIONAL {
@@ -258,7 +264,7 @@ impl Scaler {
         // SAFETY: a plain call on live interfaces of one device.
         let processor = unsafe { video.CreateVideoProcessor(&kinds, 0) }?;
         let colours = |bits| D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: bits };
-        let (screen, output) = (colours(SCREEN_COLOURS), colours(VIDEO_COLOURS));
+        let (screen, output) = (colours(SCREEN_COLOURS), colours(video_colours(given)));
         // SAFETY: the colour space is valid for the call.
         unsafe { context.VideoProcessorSetOutputColorSpace(&processor, &raw const output) };
         // SAFETY: as above.
