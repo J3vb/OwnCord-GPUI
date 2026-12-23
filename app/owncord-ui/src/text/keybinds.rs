@@ -14,6 +14,14 @@ keys! {
     /// Keybinds row.
     KeybindsQuickSwitcher = "Quick switcher";
     /// Keybinds row.
+    KeybindsSearchMessages = "Search messages";
+    /// Keybinds row.
+    KeybindsOpenSettings = "Open settings";
+    /// Keybinds row, and the title of the list it opens.
+    KeybindsShowShortcuts = "Keyboard shortcuts";
+    /// Keybinds row.
+    KeybindsScrollChat = "Scroll the messages";
+    /// Keybinds row.
     KeybindsNextChannel = "Previous / next channel";
     /// Keybinds row.
     KeybindsCloseOverlay = "Close overlay / cancel";
