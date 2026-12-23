@@ -337,6 +337,23 @@ const TOPIC_LIMITS: PlainTextLimits = PlainTextLimits {
     ..PlainTextLimits::NAME
 };
 
+/// A welcome message: with its line breaks, as long as the server lets it be.
+const WELCOME_LIMITS: PlainTextLimits = PlainTextLimits {
+    max_chars: 500,
+    ..PlainTextLimits::TEXT
+};
+
+/// The text a new server has; it says nothing.
+const DEFAULT_WELCOME: &str = "Welcome!";
+
+/// The server's welcome message (`motd`); `None` when the server's owner
+/// wrote none.
+pub(crate) fn welcome(motd: Option<&str>) -> Option<Arc<str>> {
+    let text = sanitize_plain(motd?.trim(), WELCOME_LIMITS);
+    let said = !is_blank(&text) && text != DEFAULT_WELCOME;
+    said.then(|| Arc::from(&*text))
+}
+
 /// A name from the server as it may be drawn: one line, capped, without
 /// direction overrides or stacked marks (NET-6, REN-6).
 pub(crate) fn clean_name(s: &str) -> Arc<str> {
@@ -1314,6 +1331,8 @@ pub struct ServerPolicies {
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
+    /// The welcome message the server's owner wrote (`motd`).
+    pub welcome: Option<Arc<str>>,
 }
 
 impl ServerPolicies {
@@ -1346,6 +1365,7 @@ impl Default for ServerPolicies {
             games_supported: false,
             sidebar_pins: false,
             new_member_wait_until_ms: None,
+            welcome: None,
         }
     }
 }
@@ -1417,6 +1437,17 @@ mod tests {
                 color: Some(0xff_00_00)
             }
         );
+    }
+
+    #[test]
+    fn a_welcome_message_is_what_the_owner_wrote() {
+        let said = |motd: &str| welcome(Some(motd)).map(|t| t.to_string());
+        assert_eq!(welcome(None), None);
+        for nothing in ["", " \n ", "Welcome!", " Welcome! ", "\u{200b}"] {
+            assert_eq!(said(nothing), None, "{nothing:?}");
+        }
+        assert_eq!(said("One\r\nTwo\u{202e}"), Some("One\nTwo".into()));
+        assert_eq!(said(&"a".repeat(900)).unwrap().chars().count(), 500);
     }
 
     #[test]

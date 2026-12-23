@@ -318,6 +318,14 @@ impl ViewModels {
         self.policies.get(&session).cloned().unwrap_or_default()
     }
 
+    /// The welcome message of `session`'s server, until the user closed it.
+    pub fn welcome(&self, session: SessionId, cx: &App) -> Option<Arc<str>> {
+        let text = self.policies.get(&session)?.welcome.clone()?;
+        let server = self.server_key(session, cx)?;
+        let closed = self.layout.read(cx).welcome_closed(server, &text);
+        (!closed).then_some(text)
+    }
+
     /// The viewer's row in the member list on screen: the truth about their
     /// status (D-265).
     pub fn own_member<'a>(&self, cx: &'a App) -> Option<&'a Member> {
@@ -907,13 +915,14 @@ impl ViewModels {
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
                         || held.threads != policies.threads;
                     let followed = held.upload != policies.upload
-                        || held.shows_games() != policies.shows_games();
+                        || held.shows_games() != policies.shows_games()
+                        || held.welcome != policies.welcome;
                     let level = held.notification_default;
                     chat |= held.voice_text_chat != policies.voice_text_chat;
                     self.policies.insert(session, Arc::clone(policies));
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
-                    // The composers follow the upload policy, and
-                    // the shared game whether the server shows one.
+                    // The composers follow the upload policy, the shared game
+                    // whether the server shows one, the welcome bar its text.
                     if followed {
                         self.servers.update(cx, |_, cx| cx.notify());
                     }

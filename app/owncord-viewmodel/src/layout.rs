@@ -69,6 +69,22 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Whether the user closed the welcome message `text` of `server`.
+    #[must_use]
+    pub fn welcome_closed(&self, server: &str, text: &str) -> bool {
+        let closed = self.file.servers.get(server);
+        closed.and_then(|s| s.welcome_closed.as_deref()) == Some(text)
+    }
+
+    /// The user closed the welcome message `text` of `server`. Returns
+    /// whether anything changed.
+    pub fn close_welcome(&mut self, server: &str, text: &str) -> bool {
+        let mut next = self.file.clone();
+        let saved = next.servers.entry(server.to_owned()).or_default();
+        saved.welcome_closed = Some(text.to_owned());
+        self.replace(next)
+    }
+
     /// Where the window stood, once it was placed.
     #[must_use]
     pub fn window(&self) -> Option<WindowPlace> {

@@ -119,6 +119,10 @@ keys! {
     ServerAuditLog = "Audit Log";
     /// The button under the server's name that opens the Moderation Center.
     ServerModeration = "Moderation Center";
+    /// The bar with a server's welcome message (D-489).
+    WelcomeTo = "Welcome to {server}";
+    /// Closes that bar.
+    WelcomeClose = "Close this message";
     /// Server tab menu (UI-49).
     ServerMarkRead = "Mark as read";
     /// Server tab menu.
