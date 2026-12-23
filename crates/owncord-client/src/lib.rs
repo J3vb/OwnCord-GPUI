@@ -28,6 +28,7 @@ pub mod images;
 pub mod import;
 pub mod layout;
 pub mod logs;
+pub mod member_actions;
 pub mod moderation;
 pub mod my_uploads;
 pub mod notify;
@@ -41,6 +42,7 @@ pub mod servers;
 pub mod settings;
 pub mod signin;
 pub mod sounds;
+pub mod standing;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;

@@ -430,7 +430,7 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     server: ServerState,
-    moderation: crate::moderation::QueueChanges,
+    moderation: crate::moderation::ModerationChanges,
     threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
@@ -488,7 +488,7 @@ impl DomainState {
     }
 
     /// The moderation queues' counters, for the session's dispatch.
-    pub fn moderation_mut(&mut self) -> &mut crate::moderation::QueueChanges {
+    pub fn moderation_mut(&mut self) -> &mut crate::moderation::ModerationChanges {
         &mut self.moderation
     }
 
