@@ -218,12 +218,7 @@ impl NotificationsPage {
 
     /// The window opened: the slider shows what is saved.
     pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = self
-            .actions
-            .store()
-            .get(registry::SOUND_VOLUME)
-            .and_then(|v| v.as_int())
-            .unwrap_or(100);
+        let saved = self.actions.store().int(registry::SOUND_VOLUME);
         self.volume.set_value(saved, window, cx);
         self.sync_lists(window, cx);
         self.ask_permission(cx);
@@ -287,11 +282,7 @@ impl NotificationsPage {
     }
 
     fn is_on(&self, key: &str) -> bool {
-        self.actions
-            .store()
-            .get(key)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        self.actions.store().bool(key)
     }
 
     /// Plays what `switch` controls, or stops it while it plays. Another

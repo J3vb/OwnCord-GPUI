@@ -20,11 +20,10 @@ use owncord_client::SettingValue;
 use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, UserStatus};
+use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::{Avatar, status_label};
 use owncord_ui::kit::{FocusTrapElement as _, icon};
-use owncord_ui::theme::parse_hex;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
     TextField, Theme, ThemeTokens, UserText, retention_text,
@@ -35,14 +34,17 @@ use crate::SettingsActions;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
+use crate::controls::{level_at, level_place, slider_place};
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
-use crate::privacy::{self, DmSwitch, Load, PrivacyState};
-use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
+use crate::privacy::PrivacyState;
+use crate::privacy_page::PrivacyPage;
+use crate::profile::ProfileEditor;
+use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
 use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
@@ -58,45 +60,9 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
     ((w - 2. * inset_x).min(1280.), (h - 2. * inset_y).min(960.))
 }
 
-/// The number setting `key` now (0 for a key that is not a number).
-fn int_setting(actions: &dyn SettingsActions, key: &str) -> i64 {
-    (actions.store().get(key))
-        .and_then(|v| v.as_int())
-        .unwrap_or(0)
-}
-
-/// The place of `value` among `levels`, for a slider over them.
-fn level_place(levels: &[i64], value: i64) -> i64 {
-    let at = levels.iter().position(|l| *l == value).unwrap_or(0);
-    i64::try_from(at).unwrap_or(0)
-}
-
-/// The level at `place`, the reverse of [`level_place`].
-fn level_at(levels: &[i64], place: i64) -> i64 {
-    let at = usize::try_from(place).unwrap_or(0);
-    levels.get(at).or(levels.last()).copied().unwrap_or(0)
-}
-
-/// Where the slider of the number setting `key` stands.
-fn slider_place(actions: &dyn SettingsActions, key: &str) -> i64 {
-    let value = int_setting(actions, key);
-    match registry::find(key).map(|d| &d.kind) {
-        Some(SettingKind::Level(levels)) => level_place(levels, value),
-        _ => value,
-    }
-}
-
 /// The least height of the settings window that keeps the sample chat above
 /// the scrolled part, px.
 const PIN_PREVIEW_MIN: f32 = 560.;
-
-/// The last part of a setting's key, which names its controls.
-fn short_name(key: &'static str) -> &'static str {
-    key.rsplit('.').next().unwrap_or(key)
-}
-
-/// What an On | Off control does with the value picked.
-type SetSwitch = Rc<dyn Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>)>;
 
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +80,7 @@ pub struct SettingsWindow {
     query: String,
     focus: FocusHandle,
     overlay: Entity<OverlayHost>,
-    devices: Vec<DeviceInfo>,
+    pub(crate) devices: Vec<DeviceInfo>,
     /// Whether the device list was read since the window opened.
     devices_read: bool,
     /// What had the focus before the window opened; it gets it back.
@@ -124,9 +90,9 @@ pub struct SettingsWindow {
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
     /// The On and Off segments of each on/off setting.
-    switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
+    pub(crate) switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
     /// The segments of each setting with a list of choices.
-    choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
+    pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
     pub(crate) accent_focus: Vec<FocusHandle>,
     /// The accent as text and sliders.
@@ -134,19 +100,13 @@ pub struct SettingsWindow {
     /// The consent for other sites was taken back since the window opened.
     pub(crate) consent_reset: bool,
     /// The slider of each number a page sets with one.
-    sliders: HashMap<&'static str, SliderField>,
+    pub(crate) sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
-    zoom_shown: i64,
+    pub(crate) zoom_shown: i64,
     /// The Notifications page.
     notifications: Entity<NotificationsPage>,
-    /// Privacy & safety, for one session.
-    privacy: PrivacyState,
-    /// Counts privacy loads, so a late reply from an earlier one is dropped.
-    privacy_gen: u64,
-    /// The On and Off segments of the two DM switches.
-    privacy_focus: [[FocusHandle; 2]; 2],
-    /// Each blocked user's Unblock button.
-    block_focus: HashMap<UserId, FocusHandle>,
+    /// Privacy & safety.
+    privacy: Entity<PrivacyPage>,
     /// Advanced.
     pub(crate) advanced: AdvancedState,
     /// The page's scroll, back at the top when another tab shows.
@@ -160,10 +120,7 @@ pub struct SettingsWindow {
     /// Newest and Largest.
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
-    profile: ProfileEditor,
-    /// The banner swatches: "No colour", each swatch, then a current
-    /// colour that is not a swatch.
-    banner_focus: Vec<FocusHandle>,
+    profile: Entity<ProfilePage>,
     /// The nav's Edit profile link.
     edit_profile_focus: FocusHandle,
     /// The microphone part of Voice & video; there only while that page
@@ -193,7 +150,11 @@ impl SettingsWindow {
             let m = models.read(cx);
             (m.members.clone(), m.servers.clone())
         };
-        let profile = ProfileEditor::new(window, cx);
+        let profile = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            ProfilePage::new(models, actions, window, cx)
+        });
+        let privacy = cx.new(|cx| PrivacyPage::new(models.clone(), Rc::clone(&actions), cx));
         let scroll = ScrollHandle::new();
         let account = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
@@ -212,22 +173,10 @@ impl SettingsWindow {
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let mut subs = vec![
-            // A closing window takes the fields along without leaving them.
-            cx.on_release(|this: &mut Self, cx| this.profile.keep_draft(cx)),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
-            profile
-                .name
-                .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
-                    this.profile.edited();
-                    cx.notify();
-                }),
-            profile
-                .about
-                .subscribe(window, cx, |this: &mut Self, _, _, cx| {
-                    this.profile.edited();
-                    cx.notify();
-                }),
+            cx.observe(&profile, |_, _, cx| cx.notify()),
+            cx.observe(&privacy, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
                 if this.shown_tab(cx) == Some(SettingsTab::Account) {
@@ -285,21 +234,11 @@ impl SettingsWindow {
                 }
             }),
         );
-        subs.extend(profile.banner_field.subscribe(
-            window,
-            cx,
-            |this: &mut Self, color, window, cx| {
-                let color = Some(color).filter(|c| !c.is_empty());
-                if color != this.profile.banner_color.as_deref() {
-                    this.pick_banner(color, window, cx);
-                }
-            },
-        ));
         let mut sliders = HashMap::new();
         for key in pages::SLIDERS {
             let kind = registry::find(key).map(|d| &d.kind);
             if let Some(SettingKind::Level(levels)) = kind {
-                let at = level_place(levels, int_setting(&*actions, key));
+                let at = level_place(levels, actions.store().int(key));
                 let last = i64::try_from(levels.len()).unwrap_or(1) - 1;
                 let slider = SliderField::new(0, last, 1, at, cx);
                 // Applied when the thumb is let go: a level that moves the
@@ -317,7 +256,7 @@ impl SettingsWindow {
             let Some(SettingKind::Int { min, max }) = kind else {
                 continue;
             };
-            let slider = SliderField::new(*min, *max, 1, int_setting(&*actions, key), cx);
+            let slider = SliderField::new(*min, *max, 1, actions.store().int(key), cx);
             subs.push(
                 slider.subscribe(window, cx, move |this: &mut Self, value, _, cx| {
                     this.actions.store().set(key, SettingValue::Int(value)).ok();
@@ -326,7 +265,7 @@ impl SettingsWindow {
             );
             sliders.insert(*key, slider);
         }
-        let zoom_shown = int_setting(&*actions, registry::ZOOM);
+        let zoom_shown = actions.store().int(registry::ZOOM);
         let notifications = {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
@@ -346,12 +285,7 @@ impl SettingsWindow {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            privacy: PrivacyState::default(),
-            privacy_gen: 0,
-            privacy_focus: std::array::from_fn(|_| {
-                std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
-            }),
-            block_focus: HashMap::new(),
+            privacy,
             switch_focus: registry::all()
                 .iter()
                 .filter(|d| d.kind == SettingKind::Bool)
@@ -379,9 +313,6 @@ impl SettingsWindow {
             notifications,
             theme_focus: pages::THEME_TILES
                 .iter()
-                .map(|_| cx.focus_handle().tab_stop(true))
-                .collect(),
-            banner_focus: (0..=profile::BANNER_SWATCHES.len() + 1)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
@@ -448,10 +379,8 @@ impl SettingsWindow {
     fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.clear(cx));
         // Closed from outside (sign-out): the edits go with the session.
-        self.profile.discard(window, cx);
-        // Asked again on the next visit: another device may have changed it.
-        self.privacy_gen += 1;
-        self.privacy = PrivacyState::default();
+        self.profile.update(cx, |p, cx| p.discard(window, cx));
+        self.privacy.update(cx, |p, _| p.forget());
         self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
@@ -533,7 +462,7 @@ impl SettingsWindow {
                 );
                 (dialog, Key::AccountSecretStay)
             }
-            Hold::Free if !self.profile.dirty(cx) => {
+            Hold::Free if !self.profile_dirty(cx) => {
                 self.go(to, cx);
                 return;
             }
@@ -547,7 +476,7 @@ impl SettingsWindow {
                     ButtonKind::Danger,
                     move |window, cx| {
                         me.update(cx, |s, cx| {
-                            s.profile.discard(window, cx);
+                            s.profile.update(cx, |p, cx| p.discard(window, cx));
                             s.go(to, cx);
                         })
                         .ok();
@@ -577,7 +506,7 @@ impl SettingsWindow {
         if let Some(&first) = tabs.first()
             && shown.is_some_and(|t| !tabs.contains(&t))
             && (shown != Some(SettingsTab::Account)
-                || (self.account.read(cx).hold() == Hold::Free && !self.profile.dirty(cx)))
+                || (self.account.read(cx).hold() == Hold::Free && !self.profile_dirty(cx)))
         {
             self.go(Leave::To(first), cx);
         }
@@ -721,117 +650,6 @@ impl SettingsWindow {
             .map(|t| if BUILT.contains(&t) { t } else { pages::FIRST })
     }
 
-    /// The signed-in user of the active server: session, user and member
-    /// row.
-    fn own_row(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<(SessionId, UserId, Arc<owncord_client::types::MemberRow>)> {
-        let m = self.models.read(cx);
-        let servers = m.servers.read(cx);
-        let entry = servers.active()?;
-        let (session, user) = (entry.session?, entry.user?);
-        let members = m.members.read(cx);
-        // The list may still hold another server's members.
-        if members.session() != Some(session) {
-            return None;
-        }
-        let row = members
-            .members()
-            .iter()
-            .find(|x| x.user == user)
-            .map(|x| Arc::clone(&x.row))?;
-        Some((session, user, row))
-    }
-
-    /// Fills the profile fields from the user's row: for a new user, or
-    /// when the server's copy changed and nothing is being edited.
-    fn sync_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, user, row)) = self.own_row(cx) else {
-            return;
-        };
-        let values = ProfileValues {
-            display_name: row.display_name.as_deref().unwrap_or("").to_owned(),
-            about: row.about.as_deref().unwrap_or("").to_owned(),
-            banner_color: row.banner_color.as_deref().map(str::to_owned),
-        }
-        .normalized();
-        let who = (session, user);
-        if self.profile.loaded_for != Some(who) {
-            self.profile.take_draft(who, window, cx);
-        }
-        let fresh = self.profile.loaded_for != Some(who);
-        if fresh || (!self.profile.dirty(cx) && self.profile.saved != values) {
-            self.profile.load(who, values, window, cx);
-            cx.notify();
-        } else if self.profile.saved != values {
-            // Saved elsewhere while edits are open: untouched fields take
-            // the new values, edited ones stay.
-            self.profile.rebase(values, window, cx);
-            cx.notify();
-        }
-    }
-
-    /// Picks the banner colour `color` (`None`: no colour).
-    pub fn pick_banner(
-        &mut self,
-        color: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let color = color.map(str::to_owned);
-        self.profile.show_banner(color, window, cx);
-        self.profile.edited();
-        cx.notify();
-    }
-
-    /// The profile editor (tests).
-    #[must_use]
-    pub fn profile(&self) -> &ProfileEditor {
-        &self.profile
-    }
-
-    /// Sends the changed profile fields.
-    pub fn save_profile(&mut self, cx: &mut Context<Self>) {
-        let Some((session, user)) = self.profile.loaded_for else {
-            return;
-        };
-        // Only for the account the fields were filled for, while its row
-        // is known.
-        if self.own_row(cx).map(|(s, u, _)| (s, u)) != Some((session, user)) {
-            return;
-        }
-        if self.profile.state == SaveState::Saving || self.profile.field_problem(cx).is_some() {
-            return;
-        }
-        let changes = self.profile.changes(cx);
-        if changes.is_empty() {
-            return;
-        }
-        let sent = self.profile.current(cx);
-        self.profile.state = SaveState::Saving;
-        cx.notify();
-        let task = self.actions.update_profile(session, changes, cx);
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if this.profile.loaded_for.map(|(s, _)| s) != Some(session) {
-                    return;
-                }
-                this.profile.state = match result {
-                    Ok(()) => {
-                        this.profile.saved = sent.normalized();
-                        SaveState::Saved
-                    }
-                    Err(e) => SaveState::Failed(profile::save_problem(&e)),
-                };
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// The built tabs the search keeps, in nav order.
     #[must_use]
     pub fn visible_tabs(&self, cx: &gpui::App) -> Vec<SettingsTab> {
@@ -868,12 +686,7 @@ impl SettingsWindow {
             DeviceKind::AudioOutput => registry::OUTPUT_DEVICE,
             DeviceKind::Camera => registry::CAMERA_DEVICE,
         };
-        let id = self
-            .actions
-            .store()
-            .get(key)
-            .and_then(|v| v.as_text().map(str::to_owned))
-            .unwrap_or_default();
+        let id = self.actions.store().text(key);
         if id.is_empty() {
             return Text::new(Key::SettingsDeviceDefault).resolve();
         }
@@ -1314,45 +1127,6 @@ impl SettingsWindow {
         Some(section(Key::RetentionHeading, [note], cx))
     }
 
-    pub(crate) fn device_picker(
-        &self,
-        kind: DeviceKind,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let me = cx.entity().downgrade();
-        let id = match kind {
-            DeviceKind::AudioInput => "settings-input-device",
-            DeviceKind::AudioOutput => "settings-output-device",
-            DeviceKind::Camera => "settings-camera-device",
-        };
-        let mut items = vec![MenuItem::new(Text::new(Key::SettingsDeviceDefault), {
-            let me = me.clone();
-            move |_, cx| {
-                me.update(cx, |s, cx| s.pick_device(kind, "", cx)).ok();
-            }
-        })];
-        for d in self.devices.iter().filter(|d| d.kind == kind) {
-            let (me, device) = (me.clone(), d.id.0.to_string());
-            items.push(MenuItem::user(
-                UserText::new(d.name.to_string()),
-                move |_, cx| {
-                    me.update(cx, |s, cx| s.pick_device(kind, &device, cx)).ok();
-                },
-            ));
-        }
-        div()
-            .debug_selector(move || id.into())
-            .max_w(px(320.))
-            .child(
-                Button::user(
-                    id,
-                    ButtonKind::Secondary,
-                    UserText::new(self.device_label(kind, cx)),
-                )
-                .with_menu(items),
-            )
-    }
-
     /// Picks the theme `value` (a registry theme name).
     pub fn pick_theme(&mut self, value: &str, cx: &mut Context<Self>) {
         self.actions
@@ -1507,853 +1281,60 @@ impl SettingsWindow {
             .children(tiles)
     }
 
-    /// The banner choices: `None` (no colour), the swatches, and the
-    /// current colour when it is none of them.
-    fn banner_choices(&self) -> Vec<Option<String>> {
-        let mut out: Vec<Option<String>> = vec![None];
-        out.extend(
-            profile::BANNER_SWATCHES
-                .iter()
-                .map(|s| Some((*s).to_owned())),
-        );
-        // The server's colour, so picking another swatch keeps it on offer.
-        if let Some(c) = &self.profile.saved.banner_color
-            && !profile::BANNER_SWATCHES.contains(&c.as_str())
-        {
-            out.push(Some(c.clone()));
-        }
-        out
-    }
-
-    fn banner_swatches(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let chosen = self.profile.banner_color.clone();
-        let swatches = self
-            .banner_choices()
-            .into_iter()
-            .enumerate()
-            .map(|(i, color)| {
-                let on = color == chosen;
-                let focus = self.banner_focus[i].clone();
-                let name = color.clone().unwrap_or_else(|| "none".to_owned());
-                let id =
-                    SharedString::from(format!("settings-banner-{}", name.trim_start_matches('#')));
-                let sel = id.to_string();
-                let fill = color.as_deref().and_then(parse_hex);
-                let (pick, key_pick) = (color.clone(), color.clone());
-                div()
-                    .id(id)
-                    .debug_selector(move || sel.clone())
-                    .size(px(32.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .track_focus(&focus)
-                    .border_2()
-                    .border_color(if on { c.header_primary } else { c.border })
-                    .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .map(|d| match fill {
-                        Some(f) => d.bg(f),
-                        None => d
-                            .bg(c.bg_tertiary)
-                            .text_color(c.text_muted)
-                            .child(icon(owncord_ui::kit::IconName::X).size(px(14.))),
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick_banner(pick.as_deref(), window, cx);
-                    }))
-                    .on_key_down(
-                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                this.pick_banner(key_pick.as_deref(), window, cx);
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
-            })
-            .collect::<Vec<_>>();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .children(swatches)
-            .child(self.profile.banner_field.render("settings-banner-hex", cx))
-    }
-
-    fn field_label(label: Key, counter: Text, cx: &App) -> impl IntoElement + use<> {
-        let t = Theme::of(cx);
-        div()
-            .flex()
-            .justify_between()
-            .text_size(t.text.sm)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.colors.text_normal)
-                    .child(marked(Text::new(label).resolve(), cx)),
-            )
-            .child(
-                div()
-                    .text_size(t.text.xs)
-                    .text_color(t.colors.text_muted)
-                    .child(counter.resolve()),
-            )
-    }
-
-    /// The preview card: banner strip, avatar, name, handle, about me.
-    fn profile_preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let v = self.profile.current(cx);
-        let username = self
-            .own_row(cx)
-            .map(|(_, _, row)| row.username.to_string())
-            .unwrap_or_default();
-        let shown = if v.display_name.trim().is_empty() {
-            username.clone()
-        } else {
-            v.display_name.clone()
-        };
-        let strip = v
-            .banner_color
-            .as_deref()
-            .and_then(parse_hex)
-            .unwrap_or(c.bg_tertiary);
-        div()
-            .debug_selector(|| "settings-profile-preview".into())
-            .w(px(280.))
-            .flex_none()
-            .overflow_hidden()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(c.border)
-            .bg(c.bg_secondary)
-            .child(div().h(px(56.)).bg(strip))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pb(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .mt(px(-24.))
-                            .child(Avatar::new(shown.clone(), px(56.))),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(shown).0),
-                    )
-                    .child(
-                        div().text_size(t.text.sm).text_color(c.text_muted).child(
-                            Text::new(Key::ProfileHandle)
-                                .arg("username", username)
-                                .resolve(),
-                        ),
-                    )
-                    .when(!v.about.trim().is_empty(), |d| {
-                        d.child(
-                            div()
-                                .mt(px(8.))
-                                .text_size(t.text.xs)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.text_muted)
-                                .child(Text::new(Key::ProfileAbout).resolve().to_uppercase()),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.text.sm)
-                                .text_color(c.text_normal)
-                                .child(UserText::new(v.about.clone()).0),
-                        )
-                    }),
-            )
-    }
-
-    fn profile_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let v = self.profile.current(cx);
-        let problem = self.profile.field_problem(cx);
-        let dirty = self.profile.dirty(cx);
-        let saving = self.profile.state == SaveState::Saving;
-        let status = match self.profile.state {
-            SaveState::Saving => Some((Key::ProfileSaving, c.text_muted)),
-            SaveState::Saved => Some((Key::ProfileSaved, c.green)),
-            SaveState::Failed(k) => Some((k, c.red)),
-            SaveState::Idle => problem.map(|k| (k, c.red)),
-        };
-        let me = cx.entity().downgrade();
-        let save = Button::new(
-            "settings-profile-save",
-            ButtonKind::Primary,
-            Text::new(Key::ProfileSave),
-        )
-        .loading(saving)
-        .disabled(!dirty || problem.is_some() || saving)
-        .on_click(move |_, cx| {
-            me.update(cx, |s, cx| s.save_profile(cx)).ok();
-        });
-        let fields = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(Self::field_label(
-                        Key::ProfileDisplayName,
-                        profile::name_counter(&v.display_name),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .debug_selector(|| "settings-profile-name".into())
-                            .child(self.profile.name.render("settings-profile-name".into())),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(Self::field_label(
-                        Key::ProfileAbout,
-                        profile::about_counter(&v.about),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .debug_selector(|| "settings-profile-about".into())
-                            .child(
-                                self.profile
-                                    .about
-                                    .render_area("settings-profile-about".into()),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(marked(Text::new(Key::ProfileBannerColour).resolve(), cx)),
-                    )
-                    .child(self.banner_swatches(window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .debug_selector(|| "settings-profile-save".into())
-                            .child(save),
-                    )
-                    .children(status.map(|(k, color)| {
-                        div()
-                            .debug_selector(|| "settings-profile-status".into())
-                            .text_size(t.text.sm)
-                            .text_color(color)
-                            .child(Text::new(k).resolve())
-                    })),
-            )
-            .child(
-                div()
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::ProfileLeaveHint).resolve()),
-            );
-        let body = div()
-            .py(px(10.))
-            .flex()
-            .gap(px(20.))
-            .child(fields)
-            .child(self.profile_preview(cx))
-            .into_any_element();
-        let mut rows = vec![body];
-        if self.active_session_id(cx).is_some() {
-            rows.push(self.account.update(cx, |a, cx| a.username_row(cx)));
-        }
-        section(Key::ProfileHeading, rows, cx)
-    }
-
-    /// Sets the on/off setting `key`.
-    pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
-        self.actions.store().set(key, SettingValue::Bool(on)).ok();
-        cx.notify();
-    }
-
-    /// A squared On | Off segmented control for the setting `key` (UI-15).
-    pub(crate) fn switch(
-        &self,
-        key: &'static str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on = self.switch_on(key);
-        let name = short_name(key);
-        let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
-        match self.switch_focus.get(key) {
-            Some(focus) => self.on_off(name, focus, on, true, set, window, cx),
-            None => div().into_any_element(),
-        }
-    }
-
-    /// Whether the on/off setting `key` is on.
-    pub(crate) fn switch_on(&self, key: &str) -> bool {
-        (self.actions.store().get(key))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    }
-
-    /// The slider for the number setting `key` and its value (or `shown`,
-    /// what the app draws when that differs), worded by `label` (`{value}`).
-    pub(crate) fn slider(
-        &self,
-        key: &'static str,
-        label: Key,
-        shown: Option<i64>,
-        cx: &App,
-    ) -> AnyElement {
-        let name = short_name(key);
-        let value = shown.unwrap_or_else(|| int_setting(&*self.actions, key));
-        div()
-            .flex()
-            .items_center()
-            .gap(Theme::of(cx).space.s3)
-            .children(self.sliders.get(key).map(|s| {
-                div()
-                    .debug_selector(move || format!("settings-{name}-slider"))
-                    .w(px(180.))
-                    .child(s.render())
-            }))
-            .child(self.value(name, label, value, cx))
-            .into_any_element()
-    }
-
-    /// The zoom slider, the level under the thumb, and Reset.
-    pub(crate) fn zoom_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        let zoomed = int_setting(&*self.actions, registry::ZOOM) != registry::DEFAULT_ZOOM;
-        let under_thumb = (self.sliders.get(registry::ZOOM))
-            .map(|s| level_at(registry::ZOOM_LEVELS, s.value(cx)));
-        let reset = Button::new(
-            "settings-zoom-reset",
-            ButtonKind::Secondary,
-            Text::new(Key::AppearanceZoomReset),
-        )
-        .disabled(!zoomed)
-        .on_click({
-            let this = cx.weak_entity();
-            move |_, cx| {
-                this.update(cx, |this, cx| {
-                    this.set_int(registry::ZOOM, registry::DEFAULT_ZOOM, cx);
-                })
-                .ok();
-            }
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(Theme::of(cx).space.s3)
-            .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))
-            .child(
-                div()
-                    .debug_selector(|| "settings-zoom-reset".into())
-                    .child(reset),
-            )
-            .into_any_element()
-    }
-
-    /// Sets the number setting `key`; an invalid value changes nothing.
-    fn set_int(&mut self, key: &'static str, value: i64, cx: &mut Context<Self>) {
-        self.actions.store().set(key, SettingValue::Int(value)).ok();
-        cx.notify();
-    }
-
-    /// Moves the zoom slider when the level changed another way (the keys,
-    /// Reset); a thumb that is being dragged stays under the mouse.
-    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let level = int_setting(&*self.actions, registry::ZOOM);
-        if self.zoom_shown != level {
-            self.zoom_shown = level;
-            if let Some(slider) = self.sliders.get(registry::ZOOM) {
-                slider.set_value(level_place(registry::ZOOM_LEVELS, level), window, cx);
-            }
-        }
-    }
-
-    /// A number drawn as text, `settings-<name>-value` for tests.
-    pub(crate) fn value(&self, name: &'static str, label: Key, value: i64, cx: &App) -> AnyElement {
-        let t = Theme::of(cx);
-        div()
-            .debug_selector(move || format!("settings-{name}-value"))
-            .min_w(px(48.))
-            .text_right()
-            .text_size(t.text.sm)
-            .text_color(t.colors.text_muted)
-            .child(Text::new(label).arg("value", value.to_string()).resolve())
-            .into_any_element()
-    }
-
-    /// Sets the text setting `key`; an invalid value changes nothing.
-    pub fn set_text(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
-        let value = SettingValue::Text(Arc::from(value));
-        self.actions.store().set(key, value).ok();
-        cx.notify();
-    }
-
-    /// The text setting `key`.
-    pub(crate) fn text_setting(&self, key: &str) -> String {
-        (self.actions.store().get(key))
-            .and_then(|v| v.as_text().map(str::to_owned))
-            .unwrap_or_default()
-    }
-
-    /// A squared segmented control for the choice setting `key`
-    /// (`settings-<name>-<value>`).
-    pub(crate) fn choice(
-        &self,
-        key: &'static str,
-        options: &[(&'static str, Key)],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let chosen = self.text_setting(key);
-        let at = options.iter().position(|(v, _)| *v == chosen).unwrap_or(0);
-        let Some(focus) = self.choice_focus.get(key) else {
-            return div().into_any_element();
-        };
-        let values: Vec<&'static str> = options.iter().map(|(v, _)| *v).collect();
-        let me = cx.entity().downgrade();
-        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
-            let Some(value) = values.get(i) else {
-                return;
-            };
-            me.update(cx, |this, cx| this.set_text(key, value, cx)).ok();
-        });
-        pages::segments(short_name(key), options, focus, at, true, set, window, cx)
-    }
-
-    /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
-    /// `set` runs with the value picked; a disabled one shows its value
-    /// and takes no input.
-    #[allow(clippy::too_many_arguments, reason = "one drawing helper")]
-    fn on_off(
-        &self,
-        name: &str,
-        focus: &[FocusHandle; 2],
-        on: bool,
-        enabled: bool,
-        set: SetSwitch,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let me = cx.entity().downgrade();
-        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
-            me.update(cx, |this, cx| set(this, i == 0, cx)).ok();
-        });
-        pages::segments(
-            name,
-            pages::ON_OFF,
-            focus,
-            usize::from(!on),
-            enabled,
-            set,
-            window,
-            cx,
-        )
-    }
-
-    /// Asks the server for the privacy page of the active session when it
-    /// shows and has nothing for that session yet.
+    /// The privacy page asks the server when it shows.
     fn load_privacy_if_shown(&mut self, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::PrivacySafety) {
             return;
         }
-        let Some(session) = self.active_session_id(cx) else {
-            return;
-        };
-        if self.privacy.session == Some(session) {
-            return;
+        if let Some(session) = self.active_session_id(cx) {
+            self.privacy.update(cx, |p, cx| p.show(session, cx));
         }
-        self.privacy_gen += 1;
-        self.privacy = PrivacyState::loading(session, self.privacy_gen);
-        self.fetch_dm(session, cx);
-        self.fetch_blocks(session, cx);
     }
 
     fn active_session_id(&self, cx: &App) -> Option<SessionId> {
         self.models.read(cx).servers.read(cx).active()?.session
     }
 
-    fn fetch_dm(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        self.privacy.dm = Load::Loading;
-        let task = self.actions.dm_privacy(session, cx);
-        let generation = self.privacy.generation;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if this.privacy.owns(session, generation) {
-                    this.privacy.dm = privacy::loaded(result);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+    /// The profile editor (tests).
+    pub fn profile<'a>(&self, cx: &'a App) -> &'a ProfileEditor {
+        self.profile.read(cx).editor()
     }
 
-    fn fetch_blocks(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        self.privacy.blocks = Load::Loading;
-        let task = self.actions.blocked_users(session, cx);
-        let generation = self.privacy.generation;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if this.privacy.owns(session, generation) {
-                    this.privacy.blocks = privacy::loaded(result);
-                    this.ensure_block_focus(cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+    fn profile_dirty(&self, cx: &App) -> bool {
+        self.profile(cx).dirty(cx)
     }
 
-    fn ensure_block_focus(&mut self, cx: &mut Context<Self>) {
-        if let Load::Ready(users) = &self.privacy.blocks {
-            for user in users {
-                self.block_focus
-                    .entry(*user)
-                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
-            }
-        }
+    /// Fills the profile fields from the signed-in user.
+    fn sync_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.profile.update(cx, |p, cx| p.sync(window, cx));
     }
 
-    /// Changes one DM switch: the server's answer becomes the shown value;
-    /// a refusal leaves the last confirmed one and says why.
-    pub fn set_dm_switch(&mut self, which: DmSwitch, on: bool, cx: &mut Context<Self>) {
-        let (Some(session), Load::Ready(current)) = (self.privacy.session, &self.privacy.dm) else {
-            return;
-        };
-        if self.privacy.saving {
-            return;
-        }
-        let next = PrivacyState::with_switch(*current, which, on);
-        if next == *current {
-            return;
-        }
-        self.privacy.saving = true;
-        self.privacy.dm_problem = None;
-        cx.notify();
-        let task = self.actions.set_dm_privacy(session, next, cx);
-        let generation = self.privacy.generation;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if !this.privacy.owns(session, generation) {
-                    return;
-                }
-                this.privacy.saving = false;
-                match result {
-                    Ok(stored) => this.privacy.dm = Load::Ready(stored),
-                    Err(e) => this.privacy.dm_problem = Some(privacy::change_problem(&e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Unblocks `user`; the row goes once the server agrees.
-    pub fn unblock(&mut self, user: UserId, cx: &mut Context<Self>) {
-        let Some(session) = self.privacy.session else {
-            return;
-        };
-        if self.privacy.unblocking.contains(&user) {
-            return;
-        }
-        self.privacy.unblocking.push(user);
-        self.privacy.blocks_problem = None;
-        cx.notify();
-        let task = self.actions.unblock(session, user, cx);
-        let generation = self.privacy.generation;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if !this.privacy.owns(session, generation) {
-                    return;
-                }
-                this.privacy.unblocking.retain(|u| *u != user);
-                match result {
-                    Ok(()) => {
-                        if let Load::Ready(users) = &mut this.privacy.blocks {
-                            users.retain(|u| *u != user);
-                        }
-                    }
-                    Err(e) => {
-                        this.privacy.blocks_problem = Some(privacy::change_problem(&e));
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+    /// Picks a banner swatch.
+    pub fn pick_banner(
+        &mut self,
+        color: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.profile
+            .update(cx, |p, cx| p.pick_banner(color, window, cx));
     }
 
     /// The privacy page state (tests).
     #[must_use]
-    pub fn privacy(&self) -> &PrivacyState {
-        &self.privacy
+    pub fn privacy<'a>(&self, cx: &'a App) -> &'a PrivacyState {
+        self.privacy.read(cx).state()
     }
 
-    fn status_line(key: Key, color: gpui::Hsla, cx: &App) -> AnyElement {
-        div()
-            .py(px(6.))
-            .text_size(Theme::of(cx).text.sm)
-            .text_color(color)
-            .child(Text::new(key).resolve())
-            .into_any_element()
-    }
-
-    fn retry(
-        id: &'static str,
-        cx: &mut Context<Self>,
-        again: fn(&mut Self, SessionId, &mut Context<Self>),
-    ) -> AnyElement {
-        let me = cx.entity().downgrade();
-        div()
-            .debug_selector(move || id.into())
-            .child(
-                Button::new(id, ButtonKind::Secondary, Text::new(Key::PrivacyRetry)).on_click(
-                    move |_, cx| {
-                        me.update(cx, |this, cx| {
-                            if let Some(s) = this.privacy.session {
-                                again(this, s, cx);
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    },
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn dm_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = Theme::of(cx).colors;
-        let rows: Vec<AnyElement> = match &self.privacy.dm {
-            Load::Unavailable => return None,
-            Load::Idle | Load::Loading => {
-                vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
-            }
-            Load::Failed => vec![
-                Self::status_line(Key::PrivacyDmLoadFailed, c.red, cx),
-                Self::retry("settings-dm-retry", cx, Self::fetch_dm),
-            ],
-            Load::Ready(v) => {
-                let v = *v;
-                let enabled = !self.privacy.saving;
-                let allow: SetSwitch =
-                    Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::AllowMemberDms, on, cx));
-                let requests: SetSwitch =
-                    Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::MessageRequests, on, cx));
-                let allow = self.on_off(
-                    "allow-member-dms",
-                    &self.privacy_focus[0],
-                    v.allow_member_dms,
-                    enabled,
-                    allow,
-                    window,
-                    cx,
-                );
-                let requests_desc = if v.allow_member_dms {
-                    Key::PrivacyRequestsDesc
-                } else {
-                    Key::PrivacyRequestsDisabled
-                };
-                let requests = self.on_off(
-                    "message-requests",
-                    &self.privacy_focus[1],
-                    v.message_requests,
-                    enabled && v.allow_member_dms,
-                    requests,
-                    window,
-                    cx,
-                );
-                let mut rows = vec![
-                    row(
-                        Key::PrivacyAllowDms,
-                        Some(Text::new(Key::PrivacyAllowDmsDesc).resolve()),
-                        allow,
-                        cx,
-                    ),
-                    row(
-                        Key::PrivacyRequests,
-                        Some(Text::new(requests_desc).resolve()),
-                        requests,
-                        cx,
-                    ),
-                ];
-                if let Some(k) = self.privacy.dm_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
-                }
-                rows
-            }
-        };
-        Some(section(Key::PrivacyDmHeading, rows, cx))
-    }
-
-    /// The name of `user` and, when a nickname hides it, "@username".
-    fn blocked_name(&self, user: UserId, cx: &App) -> (SharedString, Option<SharedString>) {
-        let m = self.models.read(cx);
-        let members = m.members.read(cx);
-        members
-            .members()
-            .iter()
-            .find(|x| x.user == user && members.session() == self.privacy.session)
-            .map_or_else(
-                || (Text::new(Key::PrivacyUnknownUser).resolve(), None),
-                |x| {
-                    let handle = (x.row.username != x.row.name)
-                        .then(|| SharedString::from(format!("@{}", x.row.username)));
-                    (SharedString::from(x.row.name.to_string()), handle)
-                },
-            )
-    }
-
-    /// The blocked users as listed: name and "@username" (tests).
+    /// The names on the blocked list.
+    #[must_use]
     pub fn blocked_names(&self, cx: &App) -> Vec<(SharedString, Option<SharedString>)> {
-        match &self.privacy.blocks {
-            Load::Ready(users) => users.iter().map(|u| self.blocked_name(*u, cx)).collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn blocks_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let rows: Vec<AnyElement> = match &self.privacy.blocks {
-            Load::Unavailable => return None,
-            Load::Idle | Load::Loading => vec![Self::status_line(
-                Key::PrivacyBlockedLoading,
-                c.text_muted,
-                cx,
-            )],
-            Load::Failed => vec![
-                Self::status_line(Key::PrivacyBlockedLoadFailed, c.red, cx),
-                Self::retry("settings-blocked-retry", cx, Self::fetch_blocks),
-            ],
-            Load::Ready(users) if users.is_empty() => {
-                vec![Self::status_line(
-                    Key::PrivacyBlockedEmpty,
-                    c.text_muted,
-                    cx,
-                )]
-            }
-            Load::Ready(users) => {
-                let mut rows: Vec<AnyElement> = users
-                    .iter()
-                    .map(|&user| {
-                        let (name, handle) = self.blocked_name(user, cx);
-                        let busy = self.privacy.unblocking.contains(&user);
-                        let me = cx.entity().downgrade();
-                        let id = SharedString::from(format!("settings-unblock-{}", user.get()));
-                        let sel = id.to_string();
-                        let mut button = Button::new(
-                            id.clone(),
-                            ButtonKind::Secondary,
-                            Text::new(Key::PrivacyUnblock),
-                        )
-                        .loading(busy)
-                        .disabled(busy)
-                        .on_click(move |_, cx| {
-                            me.update(cx, |this, cx| this.unblock(user, cx)).ok();
-                        });
-                        if let Some(h) = self.block_focus.get(&user) {
-                            button = button.track_focus(h);
-                        }
-                        div()
-                            .min_h(px(42.))
-                            .py(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(Avatar::new(name.clone(), px(28.)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_baseline()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(c.text_normal)
-                                            .child(UserText::new(name).0),
-                                    )
-                                    .children(handle.map(|h| {
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(t.text.xs)
-                                            .text_color(c.text_muted)
-                                            .child(UserText::new(h).0)
-                                    })),
-                            )
-                            .child(div().debug_selector(move || sel.clone()).child(button))
-                            .into_any_element()
-                    })
-                    .collect();
-                if let Some(k) = self.privacy.blocks_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
-                }
-                rows
-            }
-        };
-        let mut all = vec![
-            div()
-                .py(px(6.))
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .child(marked(Text::new(Key::PrivacyBlockedDesc).resolve(), cx))
-                .into_any_element(),
-        ];
-        all.extend(rows);
-        Some(section(Key::PrivacyBlockedHeading, all, cx))
+        self.privacy.read(cx).blocked_names(cx)
     }
 
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
-            SettingsTab::PrivacySafety => self
-                .dm_section(window, cx)
-                .into_iter()
-                .chain(self.blocks_section(cx))
-                .collect(),
+            SettingsTab::PrivacySafety => self.privacy.update(cx, |p, cx| p.sections(window, cx)),
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
@@ -2368,7 +1349,10 @@ impl SettingsWindow {
             SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Logs => self.diagnostics_page(window, cx),
             SettingsTab::Account => {
-                let mut page = vec![self.profile_page(window, cx)];
+                let username = (self.active_session_id(cx))
+                    .map(|_| self.account.update(cx, |a, cx| a.username_row(cx)));
+                let profile = (self.profile).update(cx, |p, cx| p.section(username, window, cx));
+                let mut page = vec![profile];
                 let mut account = self.account.update(cx, |a, cx| a.sections(cx));
                 // Deleting the account stays last.
                 let end = account.len().saturating_sub(1);

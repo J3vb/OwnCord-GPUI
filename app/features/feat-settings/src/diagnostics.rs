@@ -328,10 +328,7 @@ impl DiagnosticsPage {
                 cx.notify();
             }
         }
-        let show = (self.actions.store())
-            .get(registry::LOG_SHOW)
-            .and_then(|v| v.as_text().map(str::to_owned))
-            .unwrap_or_default();
+        let show = self.actions.store().text(registry::LOG_SHOW);
         let log = self.actions.log();
         let changes = Some(log.changes());
         if self.seen == changes && self.shown == show {

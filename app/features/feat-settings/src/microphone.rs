@@ -177,13 +177,19 @@ impl MicrophoneSettings {
     }
 
     fn on(&self, key: &str) -> bool {
-        (self.actions.store().get(key))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        self.actions.store().bool(key)
     }
 
     fn set_on(&self, key: &'static str, on: bool) {
         self.actions.store().set(key, SettingValue::Bool(on)).ok();
+    }
+
+    fn set_noise(&self, suppression: bool, enhanced: bool) {
+        let changes = [
+            (registry::NOISE_SUPPRESSION, SettingValue::Bool(suppression)),
+            (registry::ENHANCED_SUPPRESSION, SettingValue::Bool(enhanced)),
+        ];
+        self.actions.store().set_many(&changes).ok();
     }
 
     /// The push-to-talk mode is picked, and why its key does nothing if it
@@ -210,9 +216,7 @@ impl MicrophoneSettings {
     /// The handle on a manual sensitivity, 0 to 100 from the left. The
     /// setting runs the other way: 100 sends everything.
     fn manual(&self) -> u8 {
-        let sensitivity = (self.actions.store().get(registry::SENSITIVITY))
-            .and_then(|v| v.as_int())
-            .unwrap_or(50);
+        let sensitivity = self.actions.store().int(registry::SENSITIVITY);
         100 - u8::try_from(sensitivity.clamp(0, 100)).unwrap_or(50)
     }
 
@@ -501,8 +505,7 @@ impl Render for MicrophoneSettings {
                 .unwrap_or(0),
             true,
             pick(|m, i| {
-                m.set_on(registry::NOISE_SUPPRESSION, i > 0);
-                m.set_on(registry::ENHANCED_SUPPRESSION, i == 2);
+                m.set_noise(i > 0, i == 2);
             }),
             window,
             cx,

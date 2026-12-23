@@ -277,6 +277,26 @@ impl SettingsStore {
         Some(self.lock().effective(def))
     }
 
+    /// The effective bool of `key`; `false` if it is not a bool setting.
+    #[must_use]
+    pub fn bool(&self, key: &str) -> bool {
+        self.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+
+    /// The effective number of `key`; `0` if it is not a number setting.
+    #[must_use]
+    pub fn int(&self, key: &str) -> i64 {
+        self.get(key).and_then(|v| v.as_int()).unwrap_or(0)
+    }
+
+    /// The effective text of `key`; empty if it is not a text setting.
+    #[must_use]
+    pub fn text(&self, key: &str) -> String {
+        self.get(key)
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
     /// Whether the user changed `key` (it is not following its default).
     #[must_use]
     pub fn is_set(&self, key: &str) -> bool {
