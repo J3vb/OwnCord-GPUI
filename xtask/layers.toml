@@ -21,8 +21,9 @@
 "owncord-bridge" = []
 "owncord-viewmodel" = ["owncord-text", "owncord-client", "owncord-bridge"]
 "owncord-ui" = ["owncord-text", "owncord-client", "owncord-bridge", "owncord-viewmodel"]
-"feat-*" = ["owncord-client", "owncord-bridge", "owncord-viewmodel", "owncord-ui"]
-"owncord-app" = ["owncord-client", "owncord-voice", "owncord-bridge", "owncord-viewmodel", "owncord-ui", "feat-*"]
+"owncord-services" = ["owncord-client", "owncord-bridge", "owncord-viewmodel", "owncord-ui"]
+"feat-*" = ["owncord-client", "owncord-bridge", "owncord-viewmodel", "owncord-ui", "owncord-services"]
+"owncord-app" = ["owncord-client", "owncord-voice", "owncord-bridge", "owncord-viewmodel", "owncord-ui", "owncord-services", "feat-*"]
 "xtask" = []
 # Dev crates: anything below them (the crates/ production crates).
 "owncord-testutil" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client"]
@@ -43,7 +44,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 # QR codes (two-factor setup): drawn by owncord-ui only.
 "qrcode" = ["owncord-ui"]
 # GPUI: app crates only; the gpui-kit family only in owncord-ui (D-01, D-02).
-"gpui*" = ["owncord-bridge", "owncord-viewmodel", "owncord-ui", "feat-*", "owncord-app"]
+"gpui*" = ["owncord-bridge", "owncord-viewmodel", "owncord-ui", "owncord-services", "feat-*", "owncord-app"]
 "gpui-kit" = ["owncord-ui"]
 "gpui-component" = ["owncord-ui"]
 "gpui-base" = ["owncord-ui"]

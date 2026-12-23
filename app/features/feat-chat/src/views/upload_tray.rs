@@ -37,7 +37,7 @@ use owncord_viewmodel::{DraftKey, ViewModels};
 use super::composer_ring::ComposerRing;
 use super::reaction_picker::emoji_button;
 use super::shell::ServerShell;
-use crate::uploads::{UploadBoard, UploadDesk, files_at};
+use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
 const TILE: f32 = 96.;

@@ -1,0 +1,19 @@
+//! `owncord-services` (L4): what the screens of every feature share and
+//! that fetches or saves: pictures, downloads, audio clips, uploads and the
+//! consent for content from other sites. The app starts each one once
+//! (`init_*`); features read them from GPUI.
+//!
+//! Never: draws a screen; holds business rules (they live in `owncord-core`
+//! and `owncord-client`).
+
+pub mod clips;
+pub mod downloads;
+pub mod external;
+pub mod pictures;
+pub mod uploads;
+
+pub use clips::{Clips, init_clips};
+pub use downloads::{Downloads, init_downloads};
+pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
+pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
+pub use uploads::{UploadActions, init_uploads};

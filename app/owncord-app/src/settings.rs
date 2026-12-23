@@ -4,7 +4,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
 use feat_settings::{MicMeter, SettingsActions, StepHeard, VoiceKeysApi};
 use feat_voice_ui::CameraCheck;
@@ -28,6 +27,7 @@ use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
     SettingsStore, platform,
 };
+use owncord_services::Pictures;
 use owncord_ui::import_card::{ImportDone, ImportServer};
 
 use owncord_viewmodel::ViewModels;

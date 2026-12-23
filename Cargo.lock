@@ -2380,6 +2380,7 @@ dependencies = [
  "gpui",
  "owncord-bridge",
  "owncord-client",
+ "owncord-services",
  "owncord-testserver",
  "owncord-ui",
  "owncord-viewmodel",
@@ -6772,6 +6773,7 @@ dependencies = [
  "owncord-bench",
  "owncord-bridge",
  "owncord-client",
+ "owncord-services",
  "owncord-testserver",
  "owncord-ui",
  "owncord-viewmodel",
@@ -6982,6 +6984,17 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "tokio",
+]
+
+[[package]]
+name = "owncord-services"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "owncord-bridge",
+ "owncord-client",
+ "owncord-ui",
+ "owncord-viewmodel",
 ]
 
 [[package]]

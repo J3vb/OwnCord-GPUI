@@ -15,7 +15,7 @@ use owncord_ui::{Key, Text, Theme};
 
 use super::gif;
 use super::pictures::unavailable;
-use crate::Pictures;
+use owncord_services::Pictures;
 
 const SIDE: f32 = 160.;
 

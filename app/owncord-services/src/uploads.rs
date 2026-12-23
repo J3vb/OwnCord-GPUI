@@ -155,17 +155,20 @@ pub struct UploadBoard {
     /// The refusal shown over a draft's tray.
     notices: HashMap<DraftKey, Text>,
     /// Files whose failure the user dismissed.
-    pub(crate) dismissed: HashSet<UploadId>,
+    pub dismissed: HashSet<UploadId>,
     /// Redraws the progress; runs only while a file is under way.
     progress: Option<Task<()>>,
     /// A sent message uploaded at the last change.
     messages: bool,
 }
 
+/// The one desk: what the trays ask of the app, and what they show.
 #[derive(Clone)]
-pub(crate) struct UploadDesk {
-    pub(crate) actions: Arc<dyn UploadActions>,
-    pub(crate) board: Entity<UploadBoard>,
+pub struct UploadDesk {
+    /// What the app does with the files.
+    pub actions: Arc<dyn UploadActions>,
+    /// What the trays show besides the files.
+    pub board: Entity<UploadBoard>,
     rows: Entity<UploadRows>,
 }
 
@@ -201,19 +204,21 @@ pub fn init_uploads(actions: Arc<dyn UploadActions>, cx: &mut App) {
 }
 
 impl UploadDesk {
-    pub(crate) fn get(cx: &App) -> Option<Self> {
+    /// The desk, once uploads were started.
+    pub fn get(cx: &App) -> Option<Self> {
         cx.try_global::<Self>().cloned()
     }
 
     /// Shows `text` over the tray of `at`.
-    pub(crate) fn refuse(&self, at: DraftKey, text: Text, cx: &mut App) {
+    pub fn refuse(&self, at: DraftKey, text: Text, cx: &mut App) {
         self.board.update(cx, |b, cx| {
             b.notices.insert(at, text);
             cx.notify();
         });
     }
 
-    pub(crate) fn clear_notice(&self, at: DraftKey, cx: &mut App) {
+    /// Takes the refusal over the tray of `at` away.
+    pub fn clear_notice(&self, at: DraftKey, cx: &mut App) {
         if self.board.read(cx).notices.contains_key(&at) {
             self.board.update(cx, |b, cx| {
                 b.notices.remove(&at);
@@ -224,7 +229,8 @@ impl UploadDesk {
 }
 
 impl UploadBoard {
-    pub(crate) fn notice(&self, at: DraftKey) -> Option<&Text> {
+    /// The refusal shown over the tray of `at`.
+    pub fn notice(&self, at: DraftKey) -> Option<&Text> {
         self.notices.get(&at)
     }
 
@@ -282,7 +288,7 @@ impl UploadBoard {
 
     /// The thumbnail of `item`, decoded off the UI thread on first use;
     /// `None` until it is there, or for a file that has none.
-    pub(crate) fn thumb(
+    pub fn thumb(
         &mut self,
         at: DraftKey,
         item: &UploadItem,
@@ -319,13 +325,13 @@ impl UploadBoard {
 }
 
 /// The files at `paths`; one without a file name is left out.
-pub(crate) fn files_at(paths: impl IntoIterator<Item = PathBuf>) -> Vec<UploadFile> {
+pub fn files_at(paths: impl IntoIterator<Item = PathBuf>) -> Vec<UploadFile> {
     paths.into_iter().filter_map(UploadFile::at).collect()
 }
 
 /// Redraws `list` while one of its messages uploads. A list without such a
 /// row is left alone.
-pub(crate) fn follow_rows<T: 'static>(
+pub fn follow_rows<T: 'static>(
     list: &Entity<MessageList>,
     cx: &mut Context<T>,
 ) -> Option<Subscription> {
