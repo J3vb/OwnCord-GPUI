@@ -1515,11 +1515,12 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
 | Source | Linux | Windows |
 | --- | --- | --- |
 | Camera | GStreamer (v4l2/PipeWire), ported | Media Foundation, our own reader (D-283) |
-| Screen and window | libwebrtc `DesktopCapturer`: PipeWire + portal on Wayland (needs `glib-main-loop`, GPUI runs no GLib loop), X11 capturer with in-app picker | libwebrtc `DesktopCapturer` (WGC/DXGI) with in-app picker |
+| Screen and window | Our own pipeline (D-290): portal and PipeWire on Wayland, X11 with in-app picker, GStreamer encoders | Our own pipeline (D-290): WGC or DXGI with in-app picker, Media Foundation hardware encoder |
 | App audio | PulseAudio protocol per-app capture (X11), session audio on Wayland | WASAPI process loopback (ported) |
 | Music share track | ported | ported |
 
-Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated).
+Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated); a shared screen is
+H.264 where the graphics card makes it. The screen pipeline: `docs/screen-share.md`.
 
 ### 9.8 Other media
 
