@@ -5,8 +5,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, Global, RenderImage};
+use gpui::{App, AppContext as _, Entity, Global, RenderImage, Task};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
     Animation, DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
@@ -89,6 +90,46 @@ pub fn set_pictures_in_view(visible: bool, cx: &mut App) {
         p.store
             .set_cache_bytes(if visible { full } else { full / 2 });
     }
+}
+
+/// How long after leaving a channel its pictures stay in memory: going
+/// back within it shows them at once.
+const KEPT_AFTER_LEAVING: Duration = Duration::from_secs(15);
+/// Time for every window to draw once.
+const ONE_DRAW: Duration = Duration::from_secs(1);
+
+/// Lets go of a channel's pictures some seconds after the user left it
+/// (section 8 "Memory"); the disk cache brings them back. A picture that any
+/// window still shows stays: each window draws once, and what that asks for
+/// is kept.
+pub fn forget_left_pictures(models: &Entity<ViewModels>, cx: &mut App) {
+    let navigator = models.read(cx).navigator.clone();
+    let mut open = navigator.read(cx).main();
+    // Leaving again starts the wait again.
+    let mut _leaving = Task::ready(());
+    cx.observe(&navigator, move |navigator, cx| {
+        let now = navigator.read(cx).main();
+        if now == open {
+            return;
+        }
+        open = now;
+        _leaving = cx.spawn(async move |cx| {
+            cx.background_executor().timer(KEPT_AFTER_LEAVING).await;
+            cx.update(|cx| {
+                if let Some(p) = cx.try_global::<Pictures>() {
+                    p.store.next_round();
+                }
+                cx.refresh_windows();
+            });
+            cx.background_executor().timer(ONE_DRAW).await;
+            cx.update(|cx| {
+                if let Some(p) = cx.try_global::<Pictures>() {
+                    p.store.forget_unasked();
+                }
+            });
+        });
+    })
+    .detach();
 }
 
 impl Pictures {

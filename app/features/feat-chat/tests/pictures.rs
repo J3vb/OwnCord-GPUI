@@ -13,12 +13,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, TestAppContext};
+use gpui::{App, AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div};
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::images::{
-    BoxFuture, ExternalFailure, ImageFailure, ImageState, MediaFetch, MediaReply, TransportError,
+    BoxFuture, ExternalFailure, ImageFailure, ImageSource, ImageState, MediaFetch, MediaReply,
+    TransportError,
 };
-use owncord_client::types::SessionId;
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_services::Pictures;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
@@ -131,6 +132,76 @@ fn a_reconnect_fetches_a_picture_that_did_not_arrive(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(matches!(settled(cx), ImageState::Ready(_)));
     assert_eq!(server.fetches.load(Ordering::SeqCst), 2);
+    cx.update(|cx| {
+        Tokio::shutdown(cx, Duration::from_secs(1));
+    });
+}
+
+/// Draws one attachment, as a message that is on screen does.
+struct Shows(&'static str);
+
+impl Render for Shows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = Pictures::attachment(session(), self.0, false, (8, 8), cx);
+        div()
+    }
+}
+
+/// Some seconds after the user left a channel its pictures leave the
+/// memory. Edge cases: a picture that a window still shows stays, also when
+/// nothing redrew that window since, and going back in time keeps them all.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the store's loads run on real runtime threads, outside the test clock"
+)]
+fn a_channel_the_user_left_takes_its_pictures_along(cx: &mut TestAppContext) {
+    start(cx);
+    let models = cx.update(|cx| {
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        owncord_services::forget_left_pictures(&m, cx);
+        m
+    });
+    let open = |channel: i64, cx: &mut TestAppContext| {
+        let navigator = models.read_with(cx, |m, _| m.navigator.clone());
+        navigator.update(cx, |n, cx| {
+            n.open_channel(session(), ChannelId::new(channel).unwrap());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let kept = |id: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let source = ImageSource::attachment(id, false);
+            Pictures::cached(session(), source, (8, 8), cx).is_some()
+        })
+    };
+    let pass = |secs: u64, cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    open(1, cx);
+    let other_window = cx.add_window(|_, _| Shows("shown"));
+    assert!(matches!(settled(cx), ImageState::Ready(_)));
+    for _ in 0..500 {
+        if kept("shown", cx) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    open(2, cx);
+    pass(10, cx);
+    open(1, cx);
+    pass(10, cx);
+    assert!(kept("a1", cx), "back before the time was over");
+    // Asked for just now by `kept`, but by no window.
+    open(2, cx);
+    pass(15, cx);
+    pass(1, cx);
+    assert!(!kept("a1", cx));
+    assert!(kept("shown", cx));
+    let _ = other_window;
     cx.update(|cx| {
         Tokio::shutdown(cx, Duration::from_secs(1));
     });

@@ -564,6 +564,32 @@ async fn the_cache_stays_inside_its_byte_budget() {
     assert!(s.cached_bytes() <= 64 * 64 * 4);
 }
 
+/// Left behind: only what a view still asks for in the new round stays, and
+/// what is small and shared. A forgotten picture is fetched again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_nobody_asks_for_any_more_are_forgotten() {
+    let fake = Fake::new(png(64, 64));
+    let s = store(&fake, ImageStoreConfig::default());
+    let (left, shown, moving) = (key(1, "left"), key(1, "shown"), key(1, "moving"));
+    let person = ImageKey {
+        source: ImageSource::avatar("person", AvatarSize::Small).unwrap(),
+        ..key(1, "x")
+    };
+    for k in [&left, &shown, &moving, &person] {
+        assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
+    }
+    s.next_round();
+    assert!(matches!(s.get(&shown), ImageState::Ready(_)));
+    assert!(s.peek(&moving).is_some());
+    s.forget_unasked();
+    assert!(s.peek(&left).is_none());
+    assert!(s.peek(&shown).is_some());
+    assert!(s.peek(&moving).is_some());
+    assert!(s.peek(&person).is_some());
+    assert!(matches!(settled(&s, &left).await, ImageState::Ready(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 5);
+}
+
 /// A full-size picture (several MB decoded) is cached after one fetch, and
 /// one larger than the whole budget fails once instead of reloading on
 /// every redraw.

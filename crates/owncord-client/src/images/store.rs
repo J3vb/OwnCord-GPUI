@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -143,6 +144,17 @@ impl ImageSource {
     /// Whether it comes from another site, through the broker.
     pub fn is_external(&self) -> bool {
         matches!(self, Self::External(_) | Self::PreviewImage(_))
+    }
+
+    /// Whether it belongs to a message, not to a person or the server.
+    fn of_one_message(&self) -> bool {
+        match self {
+            Self::Attachment { .. }
+            | Self::LinkCard(_)
+            | Self::External(_)
+            | Self::PreviewImage(_) => true,
+            Self::Avatar { .. } | Self::Sticker(_) | Self::Emoji(_) => false,
+        }
     }
 
     /// The name of its bytes in the account's blob cache; `None` for an
@@ -371,13 +383,22 @@ type Prepare<P> = dyn Fn(DecodedImage) -> P + Send + Sync;
 #[derive(Clone)]
 struct ByteWeight;
 
-impl<P> quick_cache::Weighter<ImageKey, (P, u64)> for ByteWeight {
-    fn weight(&self, _key: &ImageKey, val: &(P, u64)) -> u64 {
-        val.1.max(1)
+/// A picture in the memory cache.
+#[derive(Clone)]
+struct Kept<P> {
+    picture: P,
+    bytes: u64,
+    /// The [`ImageStore::next_round`] in which it was last asked for.
+    round: Arc<AtomicU64>,
+}
+
+impl<P> quick_cache::Weighter<ImageKey, Kept<P>> for ByteWeight {
+    fn weight(&self, _key: &ImageKey, val: &Kept<P>) -> u64 {
+        val.bytes.max(1)
     }
 }
 
-type Cache<P> = quick_cache::sync::Cache<ImageKey, (P, u64), ByteWeight>;
+type Cache<P> = quick_cache::sync::Cache<ImageKey, Kept<P>, ByteWeight>;
 
 #[derive(Default)]
 struct State {
@@ -425,6 +446,8 @@ struct Inner<P> {
     prepare: Box<Prepare<P>>,
     config: ImageStoreConfig,
     cache: Cache<P>,
+    /// Counted up by [`ImageStore::next_round`].
+    round: AtomicU64,
     state: Mutex<State>,
     global: Arc<Semaphore>,
     external_global: Arc<Semaphore>,
@@ -490,6 +513,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 fetch,
                 prepare: Box::new(prepare),
                 cache,
+                round: AtomicU64::new(0),
                 state: Mutex::new(State::default()),
                 global: Arc::new(Semaphore::new(config.global.max(1))),
                 external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
@@ -511,7 +535,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
 
     /// The picture's state; starts a load when it has none.
     pub fn get(&self, key: &ImageKey) -> ImageState<P> {
-        if let Some((p, _)) = self.inner.cache.get(key) {
+        if let Some(p) = self.inner.cached(key) {
             return ImageState::Ready(p);
         }
         if key.fit.width == 0 || key.fit.height == 0 {
@@ -522,7 +546,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             return ImageState::Failed(*f);
         }
         // A load may have finished since the first look.
-        if let Some((p, _)) = self.inner.cache.get(key) {
+        if let Some(p) = self.inner.cached(key) {
             return ImageState::Ready(p);
         }
         if st.ended.contains(&key.session) {
@@ -555,7 +579,9 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
 
     /// The picture if it is decoded and cached; starts nothing.
     pub fn peek(&self, key: &ImageKey) -> Option<P> {
-        self.inner.cache.peek(key).map(|(p, _)| p)
+        let kept = self.inner.cache.peek(key)?;
+        self.inner.stamp(&kept);
+        Some(kept.picture)
     }
 
     /// Plays the animation of `key` over and over from its first frame, until
@@ -661,6 +687,22 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         self.inner.tick();
     }
 
+    /// Starts a new round: from here on the store notes which pictures are
+    /// still asked for.
+    pub fn next_round(&self) {
+        self.inner.round.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Lets go of the pictures in messages that nobody asked for since the
+    /// last [`next_round`](Self::next_round). Pictures of people, emoji and
+    /// stickers stay: they are small and come back in every channel.
+    pub fn forget_unasked(&self) {
+        let round = self.inner.round.load(Ordering::Relaxed);
+        self.inner.cache.retain(|k, kept| {
+            !k.source.of_one_message() || kept.round.load(Ordering::Relaxed) >= round
+        });
+    }
+
     /// Sets the memory budget (halved under memory pressure or when
     /// minimised, restored after).
     pub fn set_cache_bytes(&self, bytes: u64) {
@@ -674,6 +716,19 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
 }
 
 impl<P: Clone + Send + Sync + 'static> Inner<P> {
+    /// The picture of `key` if it is in memory.
+    fn cached(&self, key: &ImageKey) -> Option<P> {
+        let kept = self.cache.get(key)?;
+        self.stamp(&kept);
+        Some(kept.picture)
+    }
+
+    /// Notes that `kept` is asked for in this round.
+    fn stamp(&self, kept: &Kept<P>) {
+        kept.round
+            .store(self.round.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -862,8 +917,16 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         if !cancel.is_cancelled() {
             st.loading.remove(&key);
             let failure = match outcome {
-                Ok(entry) => {
-                    self.cache.insert(key.clone(), entry);
+                Ok((picture, bytes)) => {
+                    let round = Arc::new(AtomicU64::new(self.round.load(Ordering::Relaxed)));
+                    self.cache.insert(
+                        key.clone(),
+                        Kept {
+                            picture,
+                            bytes,
+                            round,
+                        },
+                    );
                     // Larger than the whole budget: refused by the cache.
                     // Failing it stops a redraw from loading it again.
                     (!self.cache.contains_key(&key))
