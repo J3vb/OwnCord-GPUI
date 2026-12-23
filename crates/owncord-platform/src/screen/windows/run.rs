@@ -1,0 +1,320 @@
+//! The share's thread: takes the newest picture when one is due, scales it,
+//! gives it to the encoder and hands on what comes out. It starts again by
+//! itself when the graphics card or the capture fails.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
+
+use super::capture::{Capture, Grab};
+use super::duplication::Duplication;
+use super::encoder::{Encoder, Input, Want};
+use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
+use super::{failed, monitor_of, noted};
+use crate::media_foundation;
+use crate::screen::pace::{Due, Pace};
+use crate::screen::rules::{Sizes, Tries};
+use crate::screen::{Event, Link, Method, Request, ScreenProblem, Shape, Size, SourceId, Started};
+
+/// The longest sleep, so that the owner sees the thread is alive.
+const NAP: Duration = Duration::from_millis(250);
+/// A capture of a screen gives a picture at once; one that gives none for
+/// this long does not work here.
+const FIRST: Duration = Duration::from_secs(5);
+/// Between a failure and the next try.
+const BREATH: Duration = Duration::from_millis(500);
+/// How often the graphics card is asked whether it is still there.
+const LOOK: Duration = Duration::from_secs(1);
+
+type Sink = Box<dyn FnMut(Event) + Send>;
+
+pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
+    link.alive();
+    let _started = match media_foundation::Started::new() {
+        Ok(started) => started,
+        Err(why) => {
+            let problem = match why {
+                media_foundation::NotStarted::Missing => ScreenProblem::NoEncoder,
+                media_foundation::NotStarted::Com(e) => failed("COM")(e),
+            };
+            sink(Event::Ended(problem));
+            return;
+        }
+    };
+    if request.priority {
+        // The thread does little, but a game must not keep it waiting.
+        // SAFETY: the value stands for the thread that asks.
+        let own = unsafe { GetCurrentThread() };
+        // SAFETY: a plain call about this thread.
+        let _ = unsafe { SetThreadPriority(own, THREAD_PRIORITY_HIGHEST) };
+    }
+    let mut tries = Tries::default();
+    while let Err(problem) = session(&mut request, link, &mut sink) {
+        tracing::info!(target: "owncord_platform", %problem, "the screen share stopped");
+        let over = matches!(problem, ScreenProblem::Unsupported | ScreenProblem::Gone);
+        if over || !tries.again(problem, Instant::now()) {
+            sink(Event::Ended(problem));
+            return;
+        }
+        let until = Instant::now() + BREATH;
+        while Instant::now() < until {
+            link.alive();
+            link.bell.wait(NAP);
+            if link.stopped() {
+                return;
+            }
+        }
+    }
+}
+
+/// Captures until the owner ends it.
+fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {
+    let monitor = monitor_of(request.source);
+    if monitor.is_none() {
+        return Err(ScreenProblem::Gone);
+    }
+    let gpu = Gpu::new(monitor, request.priority).map_err(failed("graphics card"))?;
+    let gpu = Arc::new(gpu);
+    Session::new(request, &gpu, link)?
+        .run(link, sink)
+        // Everything fails once the driver was restarted: that is no reason
+        // to give up on the window or the encoder.
+        .map_err(|problem| match gpu.check() {
+            Ok(()) => problem,
+            Err(e) => failed("graphics card lost")(e),
+        })
+}
+
+/// Where the pictures come from.
+enum Pictures {
+    Capture(Capture),
+    Duplication(Duplication),
+}
+
+impl Pictures {
+    fn start(request: &Request, gpu: &Arc<Gpu>, link: &Arc<Link>) -> Result<Self, ScreenProblem> {
+        let screen = matches!(request.source, SourceId::Screen { .. });
+        match (request.method, screen) {
+            (Method::Duplication, false) => Err(ScreenProblem::Unsupported),
+            (Method::Duplication, true) => Duplication::start(gpu, link).map(Self::Duplication),
+            (Method::Auto, _) => match Capture::start(request, gpu, link) {
+                Ok(capture) => Ok(Self::Capture(capture)),
+                Err(problem) if !screen || problem == ScreenProblem::Gone => Err(problem),
+                Err(problem) => Duplication::start(gpu, link)
+                    .map(Self::Duplication)
+                    .map_err(|_| problem),
+            },
+        }
+    }
+
+    fn newest(&mut self) -> Result<Option<Grab>, ScreenProblem> {
+        match self {
+            Self::Capture(capture) => capture.newest(),
+            Self::Duplication(duplication) => duplication.newest(),
+        }
+    }
+
+    fn size(&self) -> Size {
+        match self {
+            Self::Capture(capture) => capture.size(),
+            Self::Duplication(duplication) => duplication.size(),
+        }
+    }
+}
+
+struct Session<'a> {
+    request: &'a mut Request,
+    gpu: &'a Arc<Gpu>,
+    pictures: Pictures,
+    pace: Pace,
+    sizes: Sizes,
+    /// The newest picture, and the same one scaled.
+    held: Option<Grab>,
+    scaled: Option<Rc<Picture>>,
+    encoder: Option<Encoder>,
+    scaler: Option<Scaler>,
+    skipped: u64,
+    begun: Instant,
+}
+
+impl<'a> Session<'a> {
+    fn new(
+        request: &'a mut Request,
+        gpu: &'a Arc<Gpu>,
+        link: &Arc<Link>,
+    ) -> Result<Self, ScreenProblem> {
+        Ok(Self {
+            pictures: Pictures::start(request, gpu, link)?,
+            pace: Pace::new(request.shape.fps),
+            sizes: Sizes::new(request.shape.max),
+            request,
+            gpu,
+            held: None,
+            scaled: None,
+            encoder: None,
+            scaler: None,
+            skipped: 0,
+            begun: Instant::now(),
+        })
+    }
+
+    fn run(&mut self, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {
+        let mut looked = Instant::now();
+        loop {
+            link.alive();
+            let wishes = link.take();
+            if wishes.stop {
+                return Ok(());
+            }
+            if let Some(shape) = wishes.shape {
+                self.reshape(shape);
+            }
+            self.pace.set_rest(wishes.rest);
+            if wishes.key {
+                self.pace.key();
+            }
+            self.hand_on(sink)?;
+            self.look(link)?;
+            let now = Instant::now();
+            let room = self.encoder.as_ref().is_none_or(Encoder::room);
+            match self.pace.due(now, room) {
+                Due::Nothing => {}
+                Due::Skipped => self.skipped += 1,
+                Due::Picture { repeat, key } => self.make(repeat, key, now, link, sink)?,
+            }
+            if looked.elapsed() > LOOK {
+                looked = Instant::now();
+                self.gpu.check().map_err(failed("graphics card lost"))?;
+            }
+            link.bell.wait(self.pace.wait(Instant::now()).min(NAP));
+        }
+    }
+
+    fn reshape(&mut self, shape: Shape) {
+        let old = std::mem::replace(&mut self.request.shape, shape);
+        self.sizes.set_max(shape.max);
+        if shape.fps != old.fps {
+            self.pace.set_fps(shape.fps);
+            if let Pictures::Capture(capture) = &self.pictures {
+                capture.set_fps(shape.fps);
+            }
+        } else if shape.bitrate != old.bitrate
+            && let Some(encoder) = &mut self.encoder
+            && !encoder.set_bitrate(shape.bitrate)
+        {
+            self.encoder = None;
+        }
+    }
+
+    /// Hands on what the encoder finished.
+    fn hand_on(&mut self, sink: &mut Sink) -> Result<(), ScreenProblem> {
+        let Some(encoder) = &mut self.encoder else {
+            return Ok(());
+        };
+        let broken = noted("encoder", ScreenProblem::NoEncoder);
+        while let Some(mut encoded) = encoder.finished().map_err(&broken)? {
+            encoded.skipped = self.skipped;
+            sink(Event::Encoded(encoded));
+        }
+        encoder.check(Instant::now()).map_err(broken)
+    }
+
+    /// Takes the newest picture.
+    fn look(&mut self, link: &Arc<Link>) -> Result<(), ScreenProblem> {
+        if let Some(grab) = self.pictures.newest()? {
+            self.held = Some(grab);
+            self.scaled = None;
+            self.pace.fresh();
+        } else if self.held.is_none()
+            && matches!(self.pictures, Pictures::Capture(_))
+            && matches!(self.request.source, SourceId::Screen { .. })
+            && self.begun.elapsed() > FIRST
+        {
+            tracing::info!(target: "owncord_platform", "no pictures; trying desktop duplication");
+            let other = Duplication::start(self.gpu, link).map_err(|_| ScreenProblem::Failed)?;
+            self.pictures = Pictures::Duplication(other);
+        }
+        Ok(())
+    }
+
+    fn make(
+        &mut self,
+        repeat: bool,
+        key: bool,
+        now: Instant,
+        link: &Arc<Link>,
+        sink: &mut Sink,
+    ) -> Result<(), ScreenProblem> {
+        let Some(grab) = &self.held else {
+            return Ok(());
+        };
+        let size = self.sizes.of(grab.content, now);
+        let (fps, bitrate) = (self.request.shape.fps, self.request.shape.bitrate);
+        let picture = match self.scaled.take().filter(|_| self.scaled_fits(size)) {
+            Some(picture) => picture,
+            None => match self.scale(size, fps)? {
+                Some(picture) => picture,
+                None => {
+                    self.skipped += 1;
+                    return Ok(());
+                }
+            },
+        };
+        self.scaled = Some(Rc::clone(&picture));
+        let same = |e: &Encoder| (e.want.size, e.want.fps) == (size, fps);
+        if !self.encoder.as_ref().is_some_and(same) {
+            // The old one goes first: some cards run only a few at a time.
+            self.encoder = None;
+            let want = Want { size, fps, bitrate };
+            let encoder = Encoder::new(self.gpu, want, link)
+                .map_err(noted("encoder", ScreenProblem::NoEncoder))?;
+            sink(Event::Started(Started {
+                card: self.gpu.name.clone(),
+                encoder: encoder.name.clone(),
+                duplication: matches!(self.pictures, Pictures::Duplication(_)),
+                priority: self.gpu.priority,
+                source: self.pictures.size(),
+                size,
+            }));
+            self.encoder = Some(encoder);
+        }
+        let (Some(encoder), Some(grab)) = (&mut self.encoder, &self.held) else {
+            return Ok(());
+        };
+        let given = encoder
+            .give(Input::Picture(picture), grab.at, repeat, key)
+            .map_err(noted("encoder input", ScreenProblem::NoEncoder))?;
+        if !given {
+            // It comes again, as soon as the encoder takes one.
+            self.pace.fresh();
+            if key {
+                self.pace.key();
+            }
+        }
+        Ok(())
+    }
+
+    fn scaled_fits(&self, size: Size) -> bool {
+        self.scaler.as_ref().is_some_and(|s| s.to == size)
+    }
+
+    fn scale(&mut self, size: Size, fps: u32) -> Result<Option<Rc<Picture>>, ScreenProblem> {
+        let Some(grab) = &self.held else {
+            return Ok(None);
+        };
+        let from = size_of_texture(&grab.texture);
+        let mut scaler = match self.scaler.take().filter(|s| s.fits(from, size)) {
+            Some(scaler) => scaler,
+            None => Scaler::new(self.gpu, from, size, fps).map_err(failed("scaler"))?,
+        };
+        let picture = scaler
+            .scale(self.gpu, &grab.texture, grab.content)
+            .map_err(failed("scaling"));
+        self.scaler = Some(scaler);
+        picture
+    }
+}

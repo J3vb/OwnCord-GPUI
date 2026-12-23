@@ -1,0 +1,397 @@
+//! Shared screens (`docs/screen-share.md`, D-290): the screens and windows
+//! that can be shared, and a [`Share`] that captures one, scales it and gives
+//! it back as H.264 made by the graphics card. What is sent and at which rate
+//! is up to the caller. Windows only for now.
+//!
+//! Only Windows' own capture is used: nothing is put into another process,
+//! its memory is not read, and no higher rights are asked for.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+mod annexb;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+mod listing;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+mod pace;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+mod rules;
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(not(windows))]
+use unsupported as backend;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as backend;
+
+/// A picture size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    /// Pixels from left to right.
+    pub width: u32,
+    /// Pixels from top to bottom.
+    pub height: u32,
+}
+
+/// Which screen or window, while it exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceId {
+    /// A screen.
+    Screen {
+        /// The system's handle.
+        monitor: u64,
+    },
+    /// A window.
+    Window {
+        /// The system's handle.
+        window: u64,
+        /// The process it belongs to: a handle that went to another app
+        /// since the listing is refused.
+        process: u32,
+    },
+}
+
+/// Something that can be shared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// What [`Request::source`] takes.
+    pub id: SourceId,
+    /// The window's title (not sanitised); empty for a screen.
+    pub title: String,
+    /// The number Windows shows for a screen in its settings; 0 for a window.
+    pub number: u32,
+    /// Its size now.
+    pub size: Size,
+    /// Pictures a second a screen shows, when known.
+    pub refresh: Option<u32>,
+}
+
+/// Why nothing (more) can be shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ScreenProblem {
+    /// This system cannot capture its screen this way.
+    #[error("the system cannot capture its screen")]
+    Unsupported,
+    /// The window was closed or the screen unplugged.
+    #[error("the screen or window is gone")]
+    Gone,
+    /// The graphics card has no encoder for this, or it stopped working.
+    #[error("the graphics card gives no video")]
+    NoEncoder,
+    /// The capture itself does not work.
+    #[error("the screen could not be captured")]
+    Failed,
+}
+
+/// How pictures are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    /// The box the picture is made to fit in. It is never made larger.
+    pub max: Size,
+    /// The most pictures a second.
+    pub fps: u32,
+    /// Bits a second.
+    pub bitrate: u32,
+}
+
+/// The ways Windows gives a screen's pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// Windows Graphics Capture; for screens Desktop Duplication when that
+    /// does not start.
+    Auto,
+    /// Desktop Duplication: whole screens only, without the mouse pointer.
+    Duplication,
+}
+
+/// What to share, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Request {
+    /// What to capture.
+    pub source: SourceId,
+    /// How to send it.
+    pub shape: Shape,
+    /// Show the mouse pointer.
+    pub cursor: bool,
+    /// How to capture.
+    pub method: Method,
+    /// Ask the graphics card to put this work before that of other apps.
+    pub priority: bool,
+}
+
+/// What a share started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// The graphics card's name.
+    pub card: String,
+    /// The encoder's name.
+    pub encoder: String,
+    /// The pictures come from Desktop Duplication.
+    pub duplication: bool,
+    /// The card accepted the higher priority.
+    pub priority: bool,
+    /// The size of the source.
+    pub source: Size,
+    /// The size sent.
+    pub size: Size,
+}
+
+/// A finished picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Encoded {
+    /// H.264 with 4-byte start codes; a keyframe begins with its headers.
+    pub bytes: Vec<u8>,
+    /// It can be shown without any picture before it.
+    pub key: bool,
+    /// Its size.
+    pub size: Size,
+    /// When the screen showed it.
+    pub at: Instant,
+    /// The screen had not changed: the last picture once more.
+    pub repeat: bool,
+    /// The time the encoder took.
+    pub encoding: Duration,
+    /// Pictures left out so far because the encoder was still busy.
+    pub skipped: u64,
+}
+
+/// What a [`Share`] tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Event {
+    /// The capture and the encoder run, also after they were made again.
+    Started(Started),
+    /// The next picture.
+    Encoded(Encoded),
+    /// The share is over; the last event.
+    Ended(ScreenProblem),
+}
+
+/// The screens, then the windows from front to back, without this app's own.
+/// Blocks while the system is asked.
+pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
+    backend::sources()
+}
+
+/// What the owner of a share and its thread both hold.
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+struct Link {
+    /// Counts the thread's rounds in milliseconds since `made`.
+    alive: AtomicU64,
+    made: Instant,
+    bell: Bell,
+    wishes: std::sync::Mutex<Wishes>,
+}
+
+/// What the owner wants, newest only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Wishes {
+    stop: bool,
+    shape: Option<Shape>,
+    key: bool,
+    rest: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+impl Link {
+    fn wish(&self, set: impl FnOnce(&mut Wishes)) {
+        set(&mut lock(&self.wishes));
+        self.bell.ring();
+    }
+
+    /// The wishes now; a new shape and an asked keyframe are given once.
+    fn take(&self) -> Wishes {
+        let mut wishes = lock(&self.wishes);
+        let now = *wishes;
+        wishes.shape = None;
+        wishes.key = false;
+        now
+    }
+
+    fn stopped(&self) -> bool {
+        lock(&self.wishes).stop
+    }
+
+    fn alive(&self) {
+        let now = u64::try_from(self.made.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.alive.store(now, Ordering::Relaxed);
+    }
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Wakes the share's thread.
+#[derive(Default)]
+struct Bell {
+    rung: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+impl Bell {
+    fn ring(&self) {
+        *lock(&self.rung) = true;
+        self.wake.notify_one();
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+    fn wait(&self, most: Duration) {
+        let (mut rung, _) = self
+            .wake
+            .wait_timeout_while(lock(&self.rung), most, |rung| !*rung)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *rung = false;
+    }
+}
+
+/// A running capture. Dropping it ends the capture without waiting: a thread
+/// that hangs in a graphics driver is left behind.
+pub struct Share {
+    link: Arc<Link>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Share {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Share")
+    }
+}
+
+impl Share {
+    /// Starts capturing on a thread of its own, which calls `sink`. That must
+    /// not block: the capture waits for it.
+    pub fn start(
+        request: Request,
+        sink: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, ScreenProblem> {
+        let link = Arc::new(Link {
+            alive: AtomicU64::new(0),
+            made: Instant::now(),
+            bell: Bell::default(),
+            wishes: std::sync::Mutex::default(),
+        });
+        let thread = backend::spawn(request, Arc::clone(&link), Box::new(sink))?;
+        Ok(Self {
+            link,
+            thread: Some(thread),
+        })
+    }
+
+    /// Changes how pictures are sent, from the next one on. A new size or
+    /// rate of pictures makes a new encoder, which starts with a keyframe.
+    pub fn set_shape(&self, shape: Shape) {
+        self.link.wish(|w| w.shape = Some(shape));
+    }
+
+    /// Makes the next picture a keyframe, at once, also when the screen does
+    /// not change.
+    pub fn keyframe(&self) {
+        self.link.wish(|w| w.key = true);
+    }
+
+    /// While nobody watches only two pictures a second are made; afterwards
+    /// the first one is a keyframe.
+    pub fn rest(&self, rest: bool) {
+        self.link.wish(|w| {
+            w.key |= w.rest && !rest;
+            w.rest = rest;
+        });
+    }
+
+    /// How long the thread has given no sign of life. It wakes at least twice
+    /// a second, so two seconds mean it hangs.
+    #[must_use]
+    pub fn silent_for(&self) -> Duration {
+        let alive = Duration::from_millis(self.link.alive.load(Ordering::Relaxed));
+        self.link.made.elapsed().saturating_sub(alive)
+    }
+
+    /// Ends the capture and waits `most` for its thread; `false` when that
+    /// did not end in time.
+    #[must_use]
+    pub fn stop(mut self, most: Duration) -> bool {
+        self.link.wish(|w| w.stop = true);
+        let Some(thread) = self.thread.take() else {
+            return true;
+        };
+        let until = Instant::now() + most;
+        while !thread.is_finished() {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+        thread.join().is_ok()
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.link.wish(|w| w.stop = true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link() -> Link {
+        Link {
+            alive: AtomicU64::new(0),
+            made: Instant::now(),
+            bell: Bell::default(),
+            wishes: std::sync::Mutex::default(),
+        }
+    }
+
+    #[test]
+    fn a_wish_is_taken_once_and_a_rest_stays() {
+        let link = link();
+        let shape = Shape {
+            max: Size {
+                width: 1280,
+                height: 720,
+            },
+            fps: 30,
+            bitrate: 1,
+        };
+        link.wish(|w| {
+            w.shape = Some(shape);
+            w.key = true;
+            w.rest = true;
+        });
+        let first = link.take();
+        assert_eq!(
+            (first.shape, first.key, first.rest),
+            (Some(shape), true, true)
+        );
+        let second = link.take();
+        assert_eq!((second.shape, second.key, second.rest), (None, false, true));
+    }
+
+    #[test]
+    fn a_ring_before_the_wait_is_not_lost() {
+        let bell = Bell::default();
+        bell.ring();
+        let start = Instant::now();
+        bell.wait(Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn elsewhere_nothing_can_be_shared_yet() {
+        assert_eq!(sources(), Err(ScreenProblem::Unsupported));
+    }
+}
