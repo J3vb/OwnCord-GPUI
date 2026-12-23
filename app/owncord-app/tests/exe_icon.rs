@@ -16,6 +16,10 @@ fn images(ico: &[u8]) -> Vec<&[u8]> {
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-800: the test reads the built binary"
+)]
 fn the_binary_carries_every_size_of_the_app_icon() {
     let exe = std::fs::read(env!("CARGO_BIN_EXE_owncord-native")).unwrap();
     let images = images(ICON);
