@@ -430,7 +430,7 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     server: ServerState,
-    moderation: crate::moderation::QueueChanges,
+    moderation: crate::moderation::ModerationChanges,
     threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
@@ -488,7 +488,7 @@ impl DomainState {
     }
 
     /// The moderation queues' counters, for the session's dispatch.
-    pub fn moderation_mut(&mut self) -> &mut crate::moderation::QueueChanges {
+    pub fn moderation_mut(&mut self) -> &mut crate::moderation::ModerationChanges {
         &mut self.moderation
     }
 
@@ -512,6 +512,29 @@ impl DomainState {
         vec![DeltaKind::ChannelTreeChanged {
             channels: self.channel_tree(),
         }]
+    }
+
+    /// The channel a window belongs to: a thread's parent, else itself.
+    pub fn channel_of(&self, channel: ChannelId) -> ChannelId {
+        self.threads.get(channel).map_or(channel, |t| t.parent)
+    }
+
+    /// Whether `channel`, or the channel of thread `channel`, waits for the
+    /// viewer to agree to its age restriction.
+    pub fn age_gated(&self, channel: ChannelId) -> bool {
+        self.channels
+            .get(&self.channel_of(channel))
+            .is_some_and(|c| c.needs_age_consent())
+    }
+
+    /// Drops the messages held of channels the viewer has not (or no
+    /// longer) agreed to view.
+    pub fn unload_age_gated(&mut self) -> Vec<DeltaKind> {
+        let closed: Vec<WindowKey> = (self.windows.keys())
+            .filter(|w| self.age_gated(w.0))
+            .copied()
+            .collect();
+        closed.into_iter().flat_map(|w| self.unload(w)).collect()
     }
 
     /// The member reducer, for the session's dispatch.
@@ -1366,6 +1389,24 @@ impl DomainState {
         self.windows.clear();
     }
 
+    /// Drops window `w` with its rows. The view holds the same rows: told,
+    /// it frees them too.
+    fn unload(&mut self, w: WindowKey) -> Vec<DeltaKind> {
+        let Some(win) = self.windows.remove(&w).filter(|win| !win.rows.is_empty()) else {
+            return Vec::new();
+        };
+        let keys = win.rows.keys().map(|id| MessageKey::Server(*id)).collect();
+        vec![
+            DeltaKind::MessagesUnloaded { window: w, keys },
+            // Opened again, it is loading, not an empty channel.
+            DeltaKind::HistoryChanged {
+                window: w,
+                older: HistoryEdge::More,
+                newer: HistoryEdge::End,
+            },
+        ]
+    }
+
     /// Marks a window stale (it lost its subscription) and trims the recent
     /// cache. Returns the deltas.
     pub fn mark_stale(&mut self, w: WindowKey, visible: &[WindowKey]) -> Vec<DeltaKind> {
@@ -1394,19 +1435,7 @@ impl DomainState {
         hidden.sort();
         while hidden.len() > CACHED_WINDOWS {
             let (_, k) = hidden.remove(0);
-            // The view holds the same rows: told, it frees them too.
-            if let Some(win) = self.windows.remove(&k)
-                && !win.rows.is_empty()
-            {
-                let keys = win.rows.keys().map(|id| MessageKey::Server(*id)).collect();
-                out.push(DeltaKind::MessagesUnloaded { window: k, keys });
-                // Opened again, it is loading, not an empty channel.
-                out.push(DeltaKind::HistoryChanged {
-                    window: k,
-                    older: HistoryEdge::More,
-                    newer: HistoryEdge::End,
-                });
-            }
+            out.extend(self.unload(k));
         }
         for (_, k) in hidden {
             // A window with an older page in flight keeps its rows until

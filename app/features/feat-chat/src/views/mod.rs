@@ -1,5 +1,6 @@
 //! The shell's views; no business logic.
 
+mod age_gate;
 pub(crate) mod autocomplete;
 pub(crate) mod cached;
 pub mod call;
@@ -61,6 +62,7 @@ pub mod room_info;
 pub mod search;
 pub mod search_panel;
 pub mod search_suggest;
+mod server_buttons;
 pub(crate) mod server_menu;
 pub mod shell;
 pub mod status_menu;

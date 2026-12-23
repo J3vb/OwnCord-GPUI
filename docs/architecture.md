@@ -754,6 +754,9 @@ reach participants whatever they focus.
   `before` pages down to the oldest held row instead (at most the pages
   those rows need plus five), so missed edits and deletes reach it; rows it
   does not read again are dropped.
+- An age-restricted channel the viewer has not agreed to view, and its
+  threads, count as not on screen: they are not focused, not read, and lose
+  their rows (D-340, UI-112).
 - A `channel_activity` hint for the channel on screen that names a message
   the window does not hold starts a revalidation: the message was stored
   before the focus took hold.

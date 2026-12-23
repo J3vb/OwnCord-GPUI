@@ -20,6 +20,8 @@
 
 #[path = "scenarios/actions.rs"]
 mod actions;
+#[path = "scenarios/channels.rs"]
+mod channels;
 mod harness;
 
 use std::time::Duration;

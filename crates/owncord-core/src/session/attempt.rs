@@ -308,6 +308,7 @@ impl Task {
             }
         };
         loop {
+            self.follow_age_gates(None);
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -360,6 +361,7 @@ impl Task {
         tokio::pin!(dial);
         let mut redial = false;
         loop {
+            self.follow_age_gates(None);
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -396,6 +398,7 @@ impl Task {
 
     pub(super) async fn wait_for_cert(&mut self) -> bool {
         loop {
+            self.follow_age_gates(None);
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -519,6 +522,7 @@ impl Task {
             };
             let connected = matches!(ctx.phase, Phase::Connected(_));
             let outbox_busy = !self.domain.outbox().is_empty();
+            self.follow_age_gates(connected.then_some(&live));
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -776,6 +780,9 @@ impl Task {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 SessionCommand::Privacy { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::AgeConsent { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 other => self.handle_command(other, None),
