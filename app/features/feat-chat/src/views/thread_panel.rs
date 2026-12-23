@@ -686,7 +686,7 @@ impl ThreadPanel {
 }
 
 /// The reply count: "1 reply", "12 replies".
-fn replies(n: u32) -> SharedString {
+pub(super) fn replies(n: u32) -> SharedString {
     if n == 1 {
         Text::new(Key::ThreadReplyOne).resolve()
     } else {

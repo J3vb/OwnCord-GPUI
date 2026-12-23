@@ -49,6 +49,7 @@ pub mod settings_tab;
 pub mod sidebar_pins;
 pub mod sign_ins;
 pub mod source;
+pub mod thread_pages;
 pub mod threads;
 pub mod tile_pack;
 pub mod time;

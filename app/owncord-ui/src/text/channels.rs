@@ -9,6 +9,26 @@ keys! {
     PinsTitle = "Pinned Messages";
     /// The pins panel's close button.
     PinsClose = "Close pinned messages";
+    /// The top bar's Threads button and its pop-out's title (UI-80).
+    ThreadsTitle = "Threads";
+    /// The pop-out's close button.
+    ThreadsClose = "Close threads";
+    /// The heading over the open threads.
+    ThreadsActive = "Active threads";
+    /// The heading over the archived ones.
+    ThreadsArchived = "Archived threads";
+    /// A channel without threads.
+    ThreadsEmpty = "No threads yet";
+    /// A page is on its way.
+    ThreadsLoading = "Loading...";
+    /// A page did not come.
+    ThreadsFailed = "Couldn't load threads";
+    /// Asks for that page again.
+    ThreadsRetry = "Retry";
+    /// The next page of the same group.
+    ThreadsMore = "Load more";
+    /// The first page of the archived threads.
+    ThreadsShowArchived = "Show archived threads";
     /// The thread header's menu button.
     ThreadMore = "Thread actions";
     /// "in #general", under a thread's name.
