@@ -1,5 +1,6 @@
 //! The shell's views; no business logic.
 
+mod age_gate;
 pub(crate) mod autocomplete;
 pub(crate) mod cached;
 pub mod call;

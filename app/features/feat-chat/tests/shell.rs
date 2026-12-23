@@ -88,6 +88,10 @@ struct Sent {
     /// Sidebar pins asked, in order, and the answer to give.
     sidebar_pins: RefCell<Vec<(ChannelId, bool)>>,
     sidebar_pin_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Age consents asked, in order, and the answers to come: how long each
+    /// takes, and what it is (done at once without one).
+    age_asks: RefCell<Vec<(ChannelId, bool)>>,
+    age_answers: RefCell<VecDeque<(Duration, Result<(), owncord_client::ChannelError>)>>,
     /// Conversations read as far as they were seen, in order.
     seen_reads: RefCell<Vec<(ChannelId, MessageId)>>,
     /// Threads read alone, in order, and how such a read ends.
@@ -176,6 +180,23 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.sidebar_pins.borrow_mut().push((channel, pinned));
         gpui::Task::ready(self.0.sidebar_pin_outcome.get())
+    }
+    fn set_age_consent(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        agreed: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        self.0.age_asks.borrow_mut().push((channel, agreed));
+        let (wait, answer) = (self.0.age_answers.borrow_mut())
+            .pop_front()
+            .unwrap_or((Duration::ZERO, Ok(())));
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            answer
+        })
     }
     fn load_reaction_users(
         &self,
@@ -1103,6 +1124,8 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
     vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
 }
 
+#[path = "shell/age_gate.rs"]
+mod age_gate;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
 #[path = "shell/composer.rs"]

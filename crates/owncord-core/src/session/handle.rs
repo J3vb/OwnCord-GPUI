@@ -46,6 +46,8 @@ pub struct SessionParams {
     pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     /// The privacy routes.
     pub privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    /// The channel routes.
+    pub channels_source: Arc<dyn crate::channels_api::ChannelsSource>,
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
@@ -332,6 +334,26 @@ impl SessionHandle {
     > {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::Privacy { call, reply })?;
+        Ok(result)
+    }
+
+    /// Tells the server the viewer agrees to view age-restricted `channel`
+    /// (or takes that back); the receiver answers when the server has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn set_age_consent(
+        &self,
+        channel: ChannelId,
+        agreed: bool,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::AgeConsent {
+            channel,
+            agreed,
+            reply,
+        })?;
         Ok(result)
     }
 

@@ -36,6 +36,7 @@ use crate::outbox::Delivery;
 use crate::state::{DomainState, FetchTicket, PageTicket};
 use crate::subscriptions::{Subscriptions, VisiblePanes};
 
+mod age_gate;
 mod attempt;
 mod blocks;
 mod call_frames;
@@ -217,6 +218,7 @@ enum DmDone {
     RequestDecided(Box<dm_requests::RequestDecided>),
     BlocksRead(Box<blocks::BlocksRead>),
     BlockWritten(Box<blocks::BlockWritten>),
+    ConsentWritten(Box<age_gate::ConsentWritten>),
 }
 
 /// A group DM route answered.
@@ -379,6 +381,12 @@ struct Task {
     dms: Arc<dyn DmSource>,
     profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    channels_source: Arc<dyn crate::channels_api::ChannelsSource>,
+    /// The panes the user sees; the session follows those they agreed to
+    /// view ([`Task::agreed_panes`]).
+    shown_panes: VisiblePanes,
+    /// How often another device withdrew a consent.
+    consents_withdrawn: u64,
     dm_tx: mpsc::Sender<DmDone>,
     dm_rx: mpsc::Receiver<DmDone>,
     assets: Arc<dyn AssetSource>,
@@ -471,6 +479,9 @@ impl Task {
             dms: p.dms,
             profile_source: p.profile_source,
             privacy_source: p.privacy_source,
+            channels_source: p.channels_source,
+            shown_panes: VisiblePanes::default(),
+            consents_withdrawn: 0,
             dm_tx,
             dm_rx,
             assets: p.assets,

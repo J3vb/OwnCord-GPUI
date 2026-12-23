@@ -146,6 +146,13 @@ impl ChannelRow {
         next
     }
 
+    /// The channel is age-restricted and the viewer has not agreed to view
+    /// it: none of its content is asked for or shown.
+    #[must_use]
+    pub fn needs_age_consent(&self) -> bool {
+        self.nsfw && !self.nsfw_acknowledged
+    }
+
     /// How long slow mode holds the viewer back after a message, if it
     /// does. A server that does not say whether the viewer is exempt is
     /// left to judge itself.

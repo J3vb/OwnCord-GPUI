@@ -661,23 +661,22 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
             Text::new(Key::SearchScopeDm).arg("name", title.unwrap_or_default().to_string())
         }
     };
-    let scope = segmented(
-        vec![
-            (
-                "search-scope-server",
-                Text::new(Key::SearchScopeServer).resolve(),
-                scoped.is_none(),
-                listener(cx.listener(|this, _, _, cx| this.set_scope(None, cx))),
-            ),
-            (
-                "search-scope-channel",
-                scope_label.resolve(),
-                scoped.is_some(),
-                listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
-            ),
-        ],
-        &t,
-    );
+    let mut scopes = vec![(
+        "search-scope-server",
+        Text::new(Key::SearchScopeServer).resolve(),
+        scoped.is_none(),
+        listener(cx.listener(|this, _, _, cx| this.set_scope(None, cx))),
+    )];
+    // Without an open channel (UI-112) there is only the server to search.
+    if scope_target.is_some() {
+        scopes.push((
+            "search-scope-channel",
+            scope_label.resolve(),
+            scoped.is_some(),
+            listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
+        ));
+    }
+    let scope = segmented(scopes, &t);
     let sort = segmented(
         vec![
             (

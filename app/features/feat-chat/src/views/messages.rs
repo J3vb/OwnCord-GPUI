@@ -1180,7 +1180,7 @@ pub fn main_pane(
     let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
-    let channel = shell.open_channel().and_then(|id| {
+    let channel = shell.main_channel().and_then(|id| {
         shell
             .models
             .read(cx)
@@ -1217,26 +1217,27 @@ pub fn main_pane(
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
         .when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
-    let chat = div()
-        .min_h_0()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .children(call.is_none().then(|| shell.call_panel.clone()))
-        .child(messages)
-        .child(shell.waiting_notice.clone())
-        .child(shell.typing.clone())
-        .child(
-            div()
-                .debug_selector(|| "composer".into())
-                .relative()
-                .flex_none()
-                .px(t.space.s4)
-                .pb(t.space.s4)
-                .child(shell.message_box.clone())
-                .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.tray.clone()),
-        );
+    let chat = div().min_h_0().min_w_0().flex().flex_col();
+    let chat = match super::age_gate::question(shell, cx) {
+        Some(question) => chat.child(question),
+        None => chat
+            .children(super::age_gate::bar(shell, cx))
+            .children(call.is_none().then(|| shell.call_panel.clone()))
+            .child(messages)
+            .child(shell.waiting_notice.clone())
+            .child(shell.typing.clone())
+            .child(
+                div()
+                    .debug_selector(|| "composer".into())
+                    .relative()
+                    .flex_none()
+                    .px(t.space.s4)
+                    .pb(t.space.s4)
+                    .child(shell.message_box.clone())
+                    .children(shell.posting.line(&shell.composer, cx))
+                    .child(shell.tray.clone()),
+            ),
+    };
     let body = match call {
         Some(view) => super::call::call_pane(shell, view, chat, cx),
         None => chat.flex_1().into_any_element(),

@@ -46,7 +46,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
-    let open = shell.open_channel();
+    let open = shell.main_channel();
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())
@@ -91,6 +91,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            if ch.nsfw {
+                row = row.trailing(super::age_gate::mark(id, cx));
+            }
             let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {

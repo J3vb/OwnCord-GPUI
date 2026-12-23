@@ -493,12 +493,14 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
                 Key::ThreadsTitle,
             ))
         })
-        .child(button(
-            Popout::Pins,
-            "toggle-pins",
-            IconName::Pin,
-            Key::PinsToggle,
-        ))
+        .when(!shell.asks_age(), |d| {
+            d.child(button(
+                Popout::Pins,
+                "toggle-pins",
+                IconName::Pin,
+                Key::PinsToggle,
+            ))
+        })
 }
 
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the

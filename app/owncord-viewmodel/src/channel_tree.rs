@@ -276,10 +276,11 @@ impl ChannelTree {
         text_ids(self.groups.iter())
     }
 
-    /// The channel opened after sign-in: the first text-like one, whatever
-    /// the viewer pinned.
+    /// The channel opened after sign-in: the first text-like one the viewer
+    /// needs to agree to nothing for, whatever they pinned.
     pub fn first_text_channel(&self) -> Option<ChannelId> {
-        self.text_channels().first().copied()
+        let opens = |id: &ChannelId| self.channel(*id).is_some_and(|c| !c.needs_age_consent());
+        self.text_channels().into_iter().find(opens)
     }
 
     /// The text channel `step` places after (or before, when negative)

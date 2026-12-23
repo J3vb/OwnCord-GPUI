@@ -239,6 +239,19 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
+    /// The viewer agrees to view age-restricted `channel`, or takes that
+    /// back (UI-112). The channel opens or closes through the deltas once
+    /// the server has the choice.
+    fn set_age_consent(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _agreed: bool,
+        _cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        gpui::Task::ready(Err(owncord_client::ChannelError::Failed))
+    }
+
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
     fn load_reaction_users(

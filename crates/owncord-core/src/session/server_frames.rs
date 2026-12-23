@@ -151,6 +151,9 @@ impl Task {
             }
             ServerMsgType::NsfwAck => {
                 let a: NsfwAck = decode(env)?;
+                if !a.acknowledged {
+                    self.consents_withdrawn = self.consents_withdrawn.wrapping_add(1);
+                }
                 self.domain.apply_nsfw_ack(a.channel_id, a.acknowledged)
             }
             ServerMsgType::EmojiUpdate => {

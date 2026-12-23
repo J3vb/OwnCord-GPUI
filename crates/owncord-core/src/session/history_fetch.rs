@@ -111,6 +111,7 @@ impl Task {
     }
 
     pub(super) fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
+        self.shown_panes = panes;
         if panes.session_id.is_some_and(|s| s != self.id) {
             // Another server is on screen: this one keeps its subscriptions
             // but nothing of it is being read, and it holds no messages
@@ -128,6 +129,7 @@ impl Task {
         if panes.session_id == Some(self.id) && panes.main_channel.is_some() {
             self.last_main = panes.main_channel;
         }
+        let panes = self.agreed_panes(panes);
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
         }
@@ -347,6 +349,7 @@ impl Task {
             DmDone::RequestDecided(r) => self.finish_request_decided(*r),
             DmDone::BlocksRead(r) => self.finish_block_read(*r),
             DmDone::BlockWritten(w) => self.finish_block_written(*w),
+            DmDone::ConsentWritten(w) => self.finish_age_consent(*w),
             DmDone::Group(g) => {
                 if let Some(summary) = &g.summary {
                     let d = self.domain.apply_dm_reply(summary, g.marks);
@@ -516,6 +519,9 @@ impl Task {
             self.fetches.remove(&ticket.window);
         }
         let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
+        if let Err(e) = &result {
+            self.note_consent_refusal(ticket.window.0, e);
+        }
         match result {
             Ok(FetchReply::Tail(fetched)) => {
                 for page in &fetched.pages {

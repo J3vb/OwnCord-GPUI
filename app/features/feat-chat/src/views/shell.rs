@@ -93,6 +93,7 @@ pub struct ServerShell {
     /// The composer's box with its files (UI-23), its own view.
     pub(crate) tray: Entity<UploadTray>,
     pub(crate) posting: super::posting::PostingGate,
+    pub(super) age_gate: super::age_gate::AgeGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -566,6 +567,7 @@ impl ServerShell {
             own_typing: OwnTyping::default(),
             waved: HashSet::new(),
             posting: super::posting::PostingGate::default(),
+            age_gate: super::age_gate::AgeGate::new(cx),
             open: None,
             today,
             today_cell,
@@ -762,7 +764,7 @@ impl ServerShell {
         if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
-        let target = session.zip(channel);
+        let target = self.sync_age_gate(session.zip(channel), window, cx);
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
         } else if let Some(open) = &self.open {
@@ -810,6 +812,7 @@ impl ServerShell {
         }
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
+            self.tray.update(cx, |t, cx| t.show(None, window, cx));
             return;
         };
         let entity = self
@@ -1356,6 +1359,8 @@ impl ServerShell {
             && open.pane.clone().update(cx, Conversation::escape)
         {
             // Nothing left to close: back to the newest message.
+            cx.stop_propagation();
+        } else if self.decline_age(cx) {
             cx.stop_propagation();
         }
     }
