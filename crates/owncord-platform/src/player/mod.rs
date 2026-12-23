@@ -36,6 +36,9 @@ pub enum PlayerError {
 pub enum PlayerEvent {
     /// The user followed a link to YouTube in it, for their browser.
     Link(String),
+    /// The user turned its full screen on or off. The web view only fills its
+    /// own area; the window has to follow.
+    FullScreen(bool),
     /// Its process ended, and the player shows nothing any more.
     Gone,
 }

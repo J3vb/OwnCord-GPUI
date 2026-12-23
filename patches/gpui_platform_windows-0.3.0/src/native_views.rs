@@ -11,7 +11,13 @@
 //! back to the window when it asks for it. Scrolling over a view stays with
 //! the window's content.
 
-use std::{any::Any, cell::RefCell, ffi::c_void, ptr::NonNull, rc::Rc};
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    ptr::NonNull,
+    rc::Rc,
+};
 
 use anyhow::{Context as _, Result};
 use gpui::{Bounds, Hsla, NativeViewId, Rgba, ScaledPixels, Scene, WindowBackgroundAppearance};
@@ -47,6 +53,8 @@ use crate::{HiLoWord as _, WindowsWindowInner, logical_point};
 /// The web views attached to a window.
 pub(crate) struct NativeViews {
     hwnd: HWND,
+    /// The window is minimized or hidden, which hides every view in it.
+    hidden: Cell<bool>,
     state: RefCell<State>,
 }
 
@@ -165,13 +173,14 @@ impl Composition {
 }
 
 impl WebView {
-    fn place(&self, placement: Option<Placement>) {
+    fn place(&self, placement: Option<Placement>, hidden: bool) {
         // SAFETY: live interfaces, used on the thread that made them.
         unsafe {
             if let Some(placement) = placement {
                 self.controller.SetBounds(placement.view).log_err();
             }
-            self.controller.SetIsVisible(placement.is_some()).log_err();
+            let shown = placement.is_some() && !hidden;
+            self.controller.SetIsVisible(shown).log_err();
         }
     }
 
@@ -311,6 +320,7 @@ impl NativeViews {
     pub(crate) fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
+            hidden: Cell::new(false),
             state: RefCell::default(),
         }
     }
@@ -363,7 +373,22 @@ impl NativeViews {
             }
         }
         for (web, placement) in moved {
-            web.place(placement);
+            web.place(placement, self.hidden.get());
+        }
+    }
+
+    /// Tells the views whether the window can be seen. Without a frame drawn
+    /// they would go on as if it could.
+    pub(crate) fn window_shown(&self, shown: bool) {
+        if self.hidden.replace(!shown) != shown {
+            return;
+        }
+        let state = self.state.borrow();
+        let views = state.views.iter();
+        let views: Vec<_> = views.map(|v| (v.web.clone(), v.placement)).collect();
+        drop(state);
+        for (web, placement) in views {
+            web.place(placement, !shown);
         }
     }
 
@@ -542,6 +567,12 @@ impl WindowsWindowInner {
                 }
                 views.state.borrow_mut().pressed = Some(id);
                 views.hover(Some(id));
+                let clicks = self.state.click_state.current_count.get();
+                let kind = if msg == WM_LBUTTONDOWN && clicks % 2 == 0 {
+                    COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOUBLE_CLICK
+                } else {
+                    kind
+                };
                 views.send_mouse(id, kind, wparam, point);
                 return Some(0);
             }

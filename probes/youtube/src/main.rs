@@ -144,7 +144,7 @@ mod windows {
                         cx.notify();
                     })
                     .expect("window");
-                let stages: [(&str, u64, fn(&mut Probe)); 7] = [
+                let stages: [(&str, u64, fn(&mut Probe)); 9] = [
                     ("rest", 14, |_| {}),
                     ("menu", 5, |p| p.menu = true),
                     ("clipped", 5, |p| p.top = -90.),
@@ -153,14 +153,23 @@ mod windows {
                         p.menu = false;
                     }),
                     ("back", 5, |p| p.top = 60.),
+                    ("minimized", 4, |_| {}),
+                    ("restored", 6, |_| {}),
                     ("closed", 8, |p| p.player = None),
                     ("end", 0, |_| {}),
                 ];
                 for (name, secs, change) in stages {
                     window
-                        .update(cx, |probe, _, cx| {
+                        .update(cx, |probe, window, cx| {
+                            if let Some((_, player)) = &probe.player {
+                                say(&format!("visible={}", player.is_visible()));
+                            }
                             change(probe);
-                            cx.notify();
+                            match name {
+                                "minimized" => window.minimize_window(),
+                                "restored" => window.activate_window(),
+                                _ => cx.notify(),
+                            }
                             say(&format!(
                                 "stage {name} moves={} clicks={} wheel={}",
                                 probe.moves, probe.clicks, probe.wheel

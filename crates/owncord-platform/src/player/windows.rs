@@ -6,7 +6,8 @@ use std::path::Path;
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2CompositionControllerCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
+    CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
@@ -73,6 +74,29 @@ impl Player {
     #[must_use]
     pub fn view(&self) -> IUnknown {
         self.composition.clone().into()
+    }
+
+    /// Ends the full screen the user asked for in the player.
+    pub fn leave_full_screen(&self) {
+        // SAFETY: a live interface, on the thread that made it.
+        let web = unsafe { self.controller.CoreWebView2() };
+        let left = web.and_then(|web| {
+            // SAFETY: as above, and a constant string.
+            unsafe { web.ExecuteScript(w!("document.exitFullscreen()"), None) }
+        });
+        if let Err(e) = left {
+            tracing::debug!(error = %e, "ending the player's full screen");
+        }
+    }
+
+    /// Whether any of the player was on screen in the last frame. Not when
+    /// its process or window is gone.
+    #[must_use]
+    pub fn is_visible(&self) -> bool {
+        let mut visible = BOOL::default();
+        // SAFETY: a live interface, on the thread that made it, and a result
+        // that outlives the call.
+        unsafe { self.controller.IsVisible(&raw mut visible) }.is_ok() && visible.as_bool()
     }
 }
 
@@ -258,6 +282,19 @@ fn listen(web: &ICoreWebView2, events: mpsc::Sender<PlayerEvent>) -> Com<()> {
     }));
     // SAFETY: see above.
     unsafe { web.add_NewWindowRequested(&window, &raw mut token) }?;
+
+    let full = events.clone();
+    let full_screen =
+        ContainsFullScreenElementChangedEventHandler::create(Box::new(move |web, _| {
+            let Some(web) = web else { return Ok(()) };
+            let mut on = BOOL::default();
+            // SAFETY: a live interface, and a result that outlives the call.
+            unsafe { web.ContainsFullScreenElement(&raw mut on) }?;
+            let _ = full.try_send(PlayerEvent::FullScreen(on.as_bool()));
+            Ok(())
+        }));
+    // SAFETY: see above.
+    unsafe { web.add_ContainsFullScreenElementChanged(&full_screen, &raw mut token) }?;
 
     let permission = PermissionRequestedEventHandler::create(Box::new(|_, args| {
         let Some(args) = args else { return Ok(()) };

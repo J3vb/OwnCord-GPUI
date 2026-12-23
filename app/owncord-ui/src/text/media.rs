@@ -75,6 +75,10 @@ keys! {
     YouTubePlay = "Play on YouTube";
     /// "Play on YouTube opens your browser".
     YouTubeNote = "Play on YouTube opens your browser";
+    /// "Play here" (a video that plays in its message).
+    YouTubePlayHere = "Play here";
+    /// "Open in your browser" (under a video that plays in its message).
+    YouTubeOpenBrowser = "Open in your browser";
     /// "YouTube Video" (a video card without a title).
     YouTubeFallbackTitle = "YouTube Video";
     /// "Preview unavailable" (a page preview from another site failed).

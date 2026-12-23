@@ -1323,6 +1323,8 @@ impl WindowsWindowInner {
                     return;
                 }
                 this.state.last_visibility.set(Some(visibility));
+                let shown = visibility == WindowVisibility::Visible;
+                this.state.native_views.window_shown(shown);
                 if let Some(mut callback) = this.state.callbacks.visibility_change.take() {
                     callback(visibility);
                     this.state.callbacks.visibility_change.set(Some(callback));

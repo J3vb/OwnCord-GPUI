@@ -43,13 +43,14 @@ function Wait-For($text) {
 }
 Wait-For "open window"; $p.Refresh(); [void][Win]::SetForegroundWindow($p.MainWindowHandle); Memory "before"
 Wait-For "stage rest"; Start-Sleep 8; Shot "1-rest"; Memory "rest"
-# The title in YouTube's player, at its top left: a link to the video.
-Point-At 200 135; [Win]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep 1; Shot "2-hover"; Write-Host "cursor over the title: $([Windows.Forms.Cursor]::Current)"
+# "Learn more", a link on the page YouTube shows build machines.
+Point-At 310 297; [Win]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep 1; Shot "2-hover"; Write-Host "cursor over the link: $([Windows.Forms.Cursor]::Current)"
 Click
 Wait-For "stage menu"; Point-At 400 200; Click; Start-Sleep 1; Shot "3-menu"
 Wait-For "stage clipped"; Start-Sleep 1; Shot "4-clipped"
 Wait-For "stage out"; Shot "5-out"
 Wait-For "stage back"; Shot "6-back"
+Wait-For "stage restored"; Start-Sleep 2; Shot "6b-restored"
 Wait-For "stage closed"; Start-Sleep 3; Shot "7-closed"; Memory "closed"
 Wait-For "stage end"; Start-Sleep 2
 if (-not $p.HasExited) { $p.Kill($true) }

@@ -15,9 +15,9 @@ use std::sync::Arc;
 use owncord_client::ExternalChoice;
 use owncord_client::images::SitePreview;
 use owncord_client::types::{LinkPreview, LinkPreviewImage};
+pub use owncord_text::embed_link::youtube_id;
 use owncord_text::embed_link::{
-    MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_id, youtube_oembed,
-    youtube_still,
+    MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_oembed, youtube_still,
 };
 use owncord_text::link::check_link;
 use owncord_text::{LinkForm, PlainTextLimits, RichText, is_blank, sanitize_plain};

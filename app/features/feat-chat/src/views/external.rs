@@ -3,6 +3,7 @@
 //! how a server treats such content, and a link to an image shown as a
 //! picture (UI-18) once it may load.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -68,17 +69,24 @@ pub(super) fn load_button(
             )
             .leading_icon(IconName::Shield)
             .small()
-            .on_click(move |window, cx| press(&shell, &key, &url, window, cx)),
+            .on_click(move |window, cx| {
+                press(&shell, &key, &url, None, window, cx);
+            }),
         )
         .into_any_element()
 }
 
+/// What to do once an item may load.
+pub(super) type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The Load button: asks how the server treats content from other sites
-/// when it has no choice yet, else lets just this item load.
-fn press(
+/// when it has no choice yet, else lets just this item load. `then` runs
+/// once it may.
+pub(super) fn press(
     shell: &WeakEntity<ServerShell>,
     key: &Arc<str>,
     url: &Arc<str>,
+    then: Option<Then>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -93,6 +101,9 @@ fn press(
         LoadPress::Admit => {
             ExternalContent::admit(key, url, cx);
             models.update(cx, |m, cx| m.redraw_windows(cx));
+            if let Some(then) = then {
+                then(window, cx);
+            }
         }
         LoadPress::AskServer => {
             let dialog = ConsentDialog::open(
@@ -100,6 +111,7 @@ fn press(
                 &models,
                 Arc::clone(key),
                 Arc::clone(url),
+                then,
                 window,
                 cx,
             );
@@ -202,6 +214,7 @@ pub(crate) struct ConsentDialog {
     models: WeakEntity<ViewModels>,
     key: Arc<str>,
     url: Arc<str>,
+    then: Option<Then>,
     cancel: FocusHandle,
 }
 
@@ -211,6 +224,7 @@ impl ConsentDialog {
         models: &gpui::Entity<ViewModels>,
         key: Arc<str>,
         url: Arc<str>,
+        then: Option<Then>,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::Entity<Self> {
@@ -219,6 +233,7 @@ impl ConsentDialog {
             models: models.downgrade(),
             key,
             url,
+            then,
             cancel: cx.focus_handle(),
         });
         present(host, &dialog, window, cx);
@@ -238,10 +253,10 @@ impl ConsentDialog {
         let Some(d) = me.upgrade() else {
             return;
         };
-        let (host, models, key, url) = {
+        let (host, models, key, url, then) = {
             let d = d.read(cx);
             let (key, url) = (Arc::clone(&d.key), Arc::clone(&d.url));
-            (d.host.clone(), d.models.clone(), key, url)
+            (d.host.clone(), d.models.clone(), key, url, d.then.clone())
         };
         drop(host.update(cx, |o, cx| o.close(me.entity_id(), window, cx)));
         let Some(choice) = choice else {
@@ -252,6 +267,9 @@ impl ConsentDialog {
             ExternalContent::admit(&key, &url, cx);
         }
         drop(models.update(cx, |m, cx| m.redraw_windows(cx)));
+        if let Some(then) = then {
+            then(window, cx);
+        }
     }
 }
 
