@@ -322,7 +322,7 @@ impl SettingsWindow {
             microphone: None,
             camera_preview: None,
             cards: (Vec::new(), None),
-            advanced: AdvancedState::default(),
+            advanced: AdvancedState::new(cx),
             scroll,
             scrolled: None,
             account,
@@ -356,6 +356,7 @@ impl SettingsWindow {
         self.reload_devices(cx);
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
+        self.read_launch_at_login(cx);
         self.sync_profile(window, cx);
         self.show_saved_values(window, cx);
     }

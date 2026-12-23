@@ -83,6 +83,7 @@ fn main() -> ExitCode {
     let dir = logs.dir.clone().filter(|_| logs.written);
     let config = RunConfig {
         instance: Some((Arc::clone(&lock), request)),
+        at_login: os::started_at_login(std::env::args_os().skip(1)),
         persist: Some(PersistRoot::Discover),
         logs,
         ..RunConfig::default()

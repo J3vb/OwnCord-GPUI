@@ -76,6 +76,29 @@ impl CardStart {
         }
     }
 
+    /// No window opens yet, so an app that ends before one says nothing
+    /// about the card: the mark goes until [`Self::trying`].
+    pub fn not_yet(&self) {
+        if let Some(marker) = &self.marker {
+            remove(marker);
+        }
+    }
+
+    /// A window opens now: the start is marked, unless it was already.
+    pub fn trying(&self) {
+        if let Some(marker) = &self.marker
+            && let Err(e) = write_atomic(marker, b"")
+        {
+            tracing::warn!(error = %e, "the start on the picked graphics card is not marked");
+        }
+    }
+
+    /// Whether a picked card still has to show that it works.
+    #[must_use]
+    pub fn is_tried(&self) -> bool {
+        self.marker.is_some()
+    }
+
     /// The app is on the screen: the card works.
     pub fn works(&mut self) {
         if let Some(marker) = self.marker.take() {
@@ -156,6 +179,23 @@ mod tests {
             start.works();
             assert!(!marker.exists());
         }
+    }
+
+    /// An app that waits in the tray has not tried the card: its end is no
+    /// failure. Once a window opens it is.
+    #[test]
+    fn a_start_without_a_window_does_not_count_against_the_card() {
+        let marker = marker("hidden");
+        let store = picked("big");
+        let start = CardStart::plan(&store, Some(marker.clone()), pc);
+        start.not_yet();
+        assert!(!marker.exists());
+        let next = CardStart::plan(&store, Some(marker.clone()), pc);
+        assert_eq!((next.card, next.problem), (Some(LUID), None));
+        next.not_yet();
+        next.trying();
+        let after = CardStart::plan(&store, Some(marker), pc);
+        assert_eq!(after.problem, Some(CardProblem::Failed));
     }
 
     /// The app never got to the screen: the next start undoes the pick, and

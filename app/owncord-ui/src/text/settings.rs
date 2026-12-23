@@ -403,6 +403,16 @@ keys! {
     /// What Developer mode adds.
     DeveloperModeDesc = "Add Copy Message ID to right-click menus";
     /// Row label.
+    LaunchAtLogin = "Launch on login";
+    /// What Launch on login does.
+    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your computer";
+    /// In its place when the change did not work.
+    LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
+    /// Row label.
+    StartMinimized = "Start minimized";
+    /// What Start minimized does.
+    StartMinimizedDesc = "When OwnCord starts at login, keep the window hidden in the tray";
+    /// Row label.
     CloseToTray = "Close to tray";
     /// What Close to tray does.
     CloseToTrayDesc =

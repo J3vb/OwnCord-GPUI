@@ -6,6 +6,8 @@
 //! (printable ASCII), then for an open-link request the link as UTF-8. The
 //! reply is one byte. Decoding is total: anything malformed is an error.
 
+use crate::autostart::MINIMIZED_ARG;
+
 /// Largest payload accepted, in bytes (DL-4).
 pub const MAX_FRAME: usize = 4096;
 
@@ -159,7 +161,8 @@ pub(crate) fn valid_token(t: &str) -> bool {
 
 /// Reads the launch from the command line, without the program name:
 /// nothing is activate, `-- <url>` opens the link, anything else is
-/// treated as activate (DL-3).
+/// treated as activate (DL-3); [`started_at_login`] reads the login entry's
+/// own argument.
 pub fn launch_from_args<I, S>(args: I) -> Launch
 where
     I: IntoIterator<Item = S>,
@@ -173,6 +176,17 @@ where
         },
         _ => Launch::Activate,
     }
+}
+
+/// Whether the command line is the login entry's (`crate::autostart`): the
+/// system started the app, not the user.
+pub fn started_at_login<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString>,
+{
+    let mut args = args.into_iter().map(Into::into);
+    args.next().is_some_and(|a| a == MINIMIZED_ARG) && args.next().is_none()
 }
 
 #[cfg(test)]
@@ -250,6 +264,11 @@ mod tests {
         );
         assert_eq!(launch_from_args(["--", "a", "b"]), Launch::Activate);
         assert_eq!(launch_from_args(["--flag"]), Launch::Activate);
+        assert_eq!(launch_from_args(["--minimized"]), Launch::Activate);
+        assert!(started_at_login(["--minimized"]));
+        assert!(!started_at_login(Vec::<String>::new()));
+        assert!(!started_at_login(["--", "--minimized"]), "a link");
+        assert!(!started_at_login(["--minimized", "--", "x"]));
     }
 
     proptest! {
