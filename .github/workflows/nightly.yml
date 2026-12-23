@@ -1,9 +1,8 @@
 name: Nightly
 
 # Deeper and slower checks than the PR gate (docs/architecture.md sections 12
-# and 13), trimmed per O-14 until the go/stop decision: no mutation testing
-# or golden screenshots yet. Nothing here gates a merge; a red night
-# is fixed or quarantined like a red PR.
+# and 13). No mutation testing or golden screenshots until the first release
+# (D-461). Nothing here gates a merge; a red night is fixed like a red PR.
 
 on:
   schedule:
