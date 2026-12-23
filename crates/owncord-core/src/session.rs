@@ -385,8 +385,8 @@ struct Task {
     /// The panes the user sees; the session follows those they agreed to
     /// view ([`Task::agreed_panes`]).
     shown_panes: VisiblePanes,
-    /// How often another device withdrew a consent.
-    consents_withdrawn: u64,
+    /// How often another device withdrew the consent for a channel.
+    consents_withdrawn: HashMap<ChannelId, u64>,
     dm_tx: mpsc::Sender<DmDone>,
     dm_rx: mpsc::Receiver<DmDone>,
     assets: Arc<dyn AssetSource>,
@@ -481,7 +481,7 @@ impl Task {
             privacy_source: p.privacy_source,
             channels_source: p.channels_source,
             shown_panes: VisiblePanes::default(),
-            consents_withdrawn: 0,
+            consents_withdrawn: HashMap::new(),
             dm_tx,
             dm_rx,
             assets: p.assets,

@@ -511,15 +511,18 @@ impl Task {
         result: Result<FetchReply, crate::error::ApiError>,
         online: bool,
     ) {
-        if self
+        let current = self
             .fetches
             .get(&ticket.window)
-            .is_some_and(|(generation, _)| *generation == ticket.generation)
-        {
+            .is_some_and(|(generation, _)| *generation == ticket.generation);
+        if current {
             self.fetches.remove(&ticket.window);
         }
         let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
-        if let Err(e) = &result {
+        // An older read may have been refused before the viewer agreed.
+        if let Err(e) = result.as_ref()
+            && current
+        {
             self.note_consent_refusal(ticket.window.0, e);
         }
         match result {

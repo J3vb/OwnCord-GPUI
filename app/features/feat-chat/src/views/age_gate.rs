@@ -9,9 +9,9 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, EntityId, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon, tooltip};
@@ -31,6 +31,8 @@ pub(crate) struct AgeGate {
     saving: HashSet<Place>,
     /// The channel whose agreement the server did not take.
     failed: Option<Place>,
+    /// The last dialog that showed something of a channel or thread.
+    dialog: Option<(Place, EntityId)>,
 }
 
 impl AgeGate {
@@ -40,6 +42,7 @@ impl AgeGate {
             asked: None,
             saving: HashSet::new(),
             failed: None,
+            dialog: None,
         }
     }
 }
@@ -57,6 +60,39 @@ impl ServerShell {
         self.age_gate.asked.is_some()
     }
 
+    /// The dialog `view` shows something of `channel` (or a thread): it
+    /// closes when the channel does.
+    pub(super) fn dialog_shows(&mut self, session: SessionId, channel: ChannelId, view: EntityId) {
+        self.age_gate.dialog = Some(((session, channel), view));
+    }
+
+    /// Whether `channel`, or the channel of thread `channel`, waits for the
+    /// viewer to agree.
+    fn is_age_gated(&self, (session, channel): Place, cx: &App) -> bool {
+        let m = self.models.read(cx);
+        let thread = m.threads.read(cx).get(session, channel);
+        let channel = thread.map_or(channel, |t| t.parent);
+        (m.channel(session, channel)).is_some_and(|c| c.needs_age_consent())
+    }
+
+    /// Closes what shows messages of a channel that closed, wherever the
+    /// user is: the search results and a dialog.
+    fn close_age_gated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.search_panel.as_ref().is_some_and(|p| {
+            let mut hits = p.hit_channels();
+            hits.any(|c| self.is_age_gated((p.session, c), cx))
+        });
+        if found {
+            self.replace_search_panel(window, cx);
+        }
+        if let Some((place, view)) = self.age_gate.dialog
+            && self.is_age_gated(place, cx)
+        {
+            self.age_gate.dialog = None;
+            (self.overlay.clone()).update(cx, |o, cx| o.close(view, window, cx));
+        }
+    }
+
     /// Follows the main pane to `target`: returns it when it may open. A
     /// channel the viewer has not agreed to view closes with all that shows
     /// its content, and the question comes up.
@@ -66,10 +102,8 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Place> {
-        let m = self.models.read(cx);
-        let asked = target.filter(|(session, channel)| {
-            (m.channel(*session, *channel)).is_some_and(|c| c.needs_age_consent())
-        });
+        self.close_age_gated(window, cx);
+        let asked = target.filter(|place| self.is_age_gated(*place, cx));
         if asked.is_some() {
             self.close_popout(cx);
             self.close_thread(cx);
@@ -81,8 +115,11 @@ impl ServerShell {
                 let closes = self.open.as_ref().map(|o| (o.session, o.channel)) == asked;
                 self.replace_search_panel(window, cx);
                 // Consent withdrawn elsewhere takes the focus from its own
-                // message box only.
-                if !closes || self.composer.is_focused(window, cx) {
+                // message box only, and a call view without a chat shows no
+                // question.
+                if (!closes || self.composer.is_focused(window, cx))
+                    && self.models.read(cx).chat_shown(cx)
+                {
                     window.focus(&self.age_gate.focus, cx);
                 }
             }
@@ -118,12 +155,15 @@ impl ServerShell {
     }
 
     /// Go back, or Escape: the channel shown before, else the first one
-    /// without a question. Returns whether a question was open.
+    /// without a question. Returns whether a question showed.
     pub(super) fn decline_age(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((session, channel)) = self.age_gate.asked else {
             return false;
         };
         let m = self.models.read(cx);
+        if !m.chat_shown(cx) {
+            return false;
+        }
         let navigator = m.navigator.clone();
         let opens = |c: &ChannelId| {
             *c != channel

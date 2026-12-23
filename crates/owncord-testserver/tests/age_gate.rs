@@ -199,6 +199,52 @@ async fn a_withdrawal_elsewhere_beats_an_agreement_in_flight() {
     h.finish().await;
 }
 
+/// A withdrawal for another channel does not touch the agreement.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_for_another_channel_changes_nothing_here() {
+    let server = restricted(3);
+    server.patch_channel(2, &json!({"nsfw": true, "nsfw_acknowledged": true}));
+    let mut h = Harness::new(&server);
+    h.connected().await;
+    server.hold_consents(true);
+    let answer = h.handle.set_age_consent(w().0, true).unwrap();
+    h.until("the server took it", |_| !server.consents().is_empty())
+        .await;
+    server.consent_elsewhere(2, false);
+    h.settle().await;
+    server.hold_consents(false);
+    answer.await.unwrap().unwrap();
+    assert!(h.agreed());
+    h.finish().await;
+}
+
+/// Consent goes away while another server is on screen: a reconnect asks
+/// for the channel no more.
+#[tokio::test(start_paused = true)]
+async fn a_server_in_the_background_lets_go_of_a_closed_channel() {
+    let server = restricted(3);
+    server.patch_channel(1, &json!({"nsfw_acknowledged": true}));
+    let mut h = Harness::new(&server);
+    h.connected().await;
+    h.until("the channel", |_| focused(&server)).await;
+    h.panes.send_replace(VisiblePanes {
+        session_id: SessionId::new(2),
+        ..VisiblePanes::default()
+    });
+    h.settle().await;
+    let focuses = || server.client_frames("channel_focus").len();
+    let before = focuses();
+    server.consent_elsewhere(1, false);
+    h.settle().await;
+    let signed_in = server.auth_count();
+    server.cut_all();
+    h.until("signed in again", |_| server.auth_count() > signed_in)
+        .await;
+    h.settle().await;
+    assert_eq!(focuses(), before);
+    h.finish().await;
+}
+
 /// The viewer withdraws on another device, or a moderator restricts the
 /// channel, while its messages are on screen.
 #[tokio::test(start_paused = true)]

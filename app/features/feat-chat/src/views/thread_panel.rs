@@ -626,7 +626,9 @@ impl ThreadPanel {
         };
         let session = open.session;
         shell.update(cx, |s, cx| {
-            super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+            let dialog =
+                super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+            s.dialog_shows(session, row.id, dialog.entity_id());
         });
     }
 
@@ -639,7 +641,7 @@ impl ThreadPanel {
         };
         let (chat, session, thread) = (Rc::clone(&self.chat), open.session, open.thread);
         let host = shell.read(cx).overlay.clone();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &host,
             "delete-thread",
             Text::new(Key::ThreadDeleteTitle),
@@ -653,6 +655,9 @@ impl ThreadPanel {
             window,
             cx,
         );
+        shell.update(cx, |s, _| {
+            s.dialog_shows(session, thread, dialog.entity_id());
+        });
     }
 
     /// "in #general · Archived · Locked".

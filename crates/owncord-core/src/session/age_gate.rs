@@ -16,7 +16,7 @@ use crate::subscriptions::VisiblePanes;
 pub(super) struct ConsentWritten {
     channel: ChannelId,
     agreed: bool,
-    /// [`Task::consents_withdrawn`] when the call was made.
+    /// Its [`Task::consents_withdrawn`] when the call was made.
     withdrawn: u64,
     result: Result<(), ApiError>,
     reply: oneshot::Sender<Result<(), ApiError>>,
@@ -45,7 +45,7 @@ impl Task {
     ) {
         let source = Arc::clone(&self.channels_source);
         let tx = self.dm_tx.clone();
-        let withdrawn = self.consents_withdrawn;
+        let withdrawn = self.withdrawals(channel);
         self.aux.spawn(async move {
             let done = ConsentWritten {
                 channel,
@@ -58,10 +58,15 @@ impl Task {
         });
     }
 
+    /// How often another device withdrew the consent for `channel`.
+    fn withdrawals(&self, channel: ChannelId) -> u64 {
+        self.consents_withdrawn.get(&channel).copied().unwrap_or(0)
+    }
+
     pub(super) fn finish_age_consent(&mut self, done: ConsentWritten) {
         // Another device withdrew while this one agreed. Which of the two
         // the server took last is unknown, so the channel stays closed.
-        let crossed = done.agreed && done.withdrawn != self.consents_withdrawn;
+        let crossed = done.agreed && done.withdrawn != self.withdrawals(done.channel);
         let result = match done.result {
             Ok(()) if crossed => Err(ApiError::Unavailable),
             r => r,
@@ -104,9 +109,15 @@ impl Task {
         self.emit(d);
         let shown = self.shown_panes;
         if shown.session_id.is_some_and(|s| s != self.id) {
-            return;
-        }
-        if self.agreed_panes(shown) != self.subs.panes() {
+            // Another server is on screen: this one only keeps subscriptions.
+            let kept = self.subs.panes();
+            let agreed = self.agreed_panes(kept);
+            if agreed != kept {
+                for a in self.subs.update(agreed, live.is_some()) {
+                    self.sub_action(a, live);
+                }
+            }
+        } else if self.agreed_panes(shown) != self.subs.panes() {
             self.apply_panes(shown, live);
         }
     }

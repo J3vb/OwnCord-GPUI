@@ -70,6 +70,14 @@ pub(crate) struct SearchPanel {
     task: Option<Task<()>>,
 }
 
+impl SearchPanel {
+    /// The channel of each hit; a thread's hit is of its parent.
+    pub(crate) fn hit_channels(&self) -> impl Iterator<Item = ChannelId> + '_ {
+        let hits = self.results.hits().iter();
+        hits.map(|h| h.thread_parent_id.unwrap_or(h.channel_id))
+    }
+}
+
 /// The index, among the list's children, of hit `hit`: the notice above the
 /// groups takes `lead` places, each group a header and its rows.
 fn child_index(groups: &[HitGroup], hit: usize, lead: usize) -> usize {

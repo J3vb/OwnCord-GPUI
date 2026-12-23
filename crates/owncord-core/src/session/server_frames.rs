@@ -152,7 +152,7 @@ impl Task {
             ServerMsgType::NsfwAck => {
                 let a: NsfwAck = decode(env)?;
                 if !a.acknowledged {
-                    self.consents_withdrawn = self.consents_withdrawn.wrapping_add(1);
+                    *self.consents_withdrawn.entry(a.channel_id).or_default() += 1;
                 }
                 self.domain.apply_nsfw_ack(a.channel_id, a.acknowledged)
             }

@@ -153,3 +153,33 @@ fn the_sidebar_marks_restricted_channels(cx: &mut TestAppContext) {
     }
     assert!(!shown(&mut vcx, "age-mark-3"));
 }
+
+/// Consent for a channel that is not open goes away: its search results,
+/// its threads in the sidebar and a dialog with one of its messages go too.
+#[gpui::test]
+fn what_shows_a_closed_channel_elsewhere_closes(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    restrict(&models, &mut vcx, 2, &[(1, true), (GAMES, true)]);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    assert!(shown(&mut vcx, "followed-thread-50"));
+    let page = fixtures::search_page(vec![hit(101, 1, "general", 2, "The lobby link")], None);
+    script(&sent, 0, Ok(page));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "channel-3");
+    assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    restrict(&models, &mut vcx, 4, &[(1, true), (GAMES, false)]);
+    assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    restrict(&models, &mut vcx, 5, &[(1, false)]);
+    assert!(!vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    assert!(!shown(&mut vcx, "followed-thread-50"));
+    assert!(!shown(&mut vcx, "age-gate"), "another channel is open");
+
+    restrict(&models, &mut vcx, 6, &[]);
+    click(&mut vcx, "channel-1");
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-delete-11");
+    assert!(shown(&mut vcx, "delete-message-confirm"));
+    restrict(&models, &mut vcx, 7, &[(1, false)]);
+    assert!(!shown(&mut vcx, "delete-message-confirm"));
+    assert!(shown(&mut vcx, "age-gate"));
+}
