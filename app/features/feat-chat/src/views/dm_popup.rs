@@ -147,7 +147,14 @@ impl DirectDock {
         // A picture that finished loading, a download's progress or a
         // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
-        let mut media = Vec::new();
+        // The server refused a DM, or took one again.
+        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
+            let target = this.popup.as_ref().map(|o| (o.session, o.channel));
+            if this.posting.moved(&this.models, target, cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        })];
         if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {

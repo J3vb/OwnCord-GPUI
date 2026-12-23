@@ -36,6 +36,8 @@ fn lock_text(lock: PostingLock, now_ms: i64, until: impl Fn(i64) -> String) -> T
         PostingLock::NewMember { until_ms } => {
             Text::new(Key::PostNewMember).arg("time", countdown(until_ms - now_ms))
         }
+        PostingLock::BlockedByMe => Text::new(Key::PostBlockedByMe),
+        PostingLock::DmRefused => Text::new(Key::PostDmRefused),
         PostingLock::VoiceChatOff => Text::new(Key::PostVoiceChatOff),
         PostingLock::AnnouncementOnly => Text::new(Key::PostAnnouncementOnly),
         PostingLock::NotAllowed => Text::new(Key::PostNotAllowed),
@@ -67,6 +69,7 @@ fn next_look(lock: PostingLock, now_ms: i64) -> Option<Duration> {
 #[derive(Default)]
 pub(crate) struct PostingGate {
     reason: Option<Text>,
+    lock: Option<PostingLock>,
     look_again: Option<Task<()>>,
 }
 
@@ -74,6 +77,17 @@ impl PostingGate {
     /// Whether the viewer may not post here.
     pub(crate) fn locked(&self) -> bool {
         self.reason.is_some()
+    }
+
+    /// Whether the answer for `target` is another one than the box shows.
+    pub(crate) fn moved(
+        &self,
+        models: &Entity<ViewModels>,
+        target: Option<(SessionId, ChannelId)>,
+        cx: &App,
+    ) -> bool {
+        let m = models.read(cx);
+        target.and_then(|(s, c)| m.posting_lock(s, c, now_unix_ms(), cx)) != self.lock
     }
 
     /// Asks again for the conversation shown (`target`) and locks or opens
@@ -91,6 +105,7 @@ impl PostingGate {
         let now_ms = now_unix_ms();
         let m = models.read(cx);
         let lock = target.and_then(|(s, c)| m.posting_lock(s, c, now_ms, cx));
+        self.lock = lock;
         let reason = lock.map(|l| lock_text(l, now_ms, |ms| moment(m, ms, cx)));
         self.look_again = lock.and_then(|l| next_look(l, now_ms)).map(|wait| {
             cx.spawn_in(window, async move |this, cx| {

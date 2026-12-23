@@ -1202,6 +1202,8 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
 mod age_gate;
 #[path = "shell/avatars.rs"]
 mod avatars;
+#[path = "shell/blocked.rs"]
+mod blocked;
 #[path = "shell/categories.rs"]
 mod categories;
 #[path = "shell/channel_menu.rs"]

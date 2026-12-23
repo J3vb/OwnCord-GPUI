@@ -13,6 +13,11 @@ use owncord_proto::payloads::ChannelKind;
 /// Why the viewer cannot post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PostingLock {
+    /// A 1:1 DM with someone the viewer blocked.
+    BlockedByMe,
+    /// A 1:1 DM whose last send the server refused: it does not say who
+    /// blocked whom.
+    DmRefused,
     /// A moderator's timeout.
     TimedOut {
         /// When it ends, Unix ms.
@@ -39,6 +44,10 @@ pub struct PostingFacts<'a> {
     /// For a DM: some channel's `can_send` is true, so neither a timeout nor
     /// the new-member wait is in force.
     pub posts_elsewhere: bool,
+    /// For a 1:1 DM: the viewer blocked the other person.
+    pub blocked_by_me: bool,
+    /// For a 1:1 DM: the server refused the last send in it.
+    pub dm_refused: bool,
     /// When the viewer's own timeout ends, Unix ms.
     pub timeout_until_ms: Option<i64>,
     /// The server's policies.
@@ -55,6 +64,9 @@ pub fn voice_chat_on(c: &ChannelRow, policies: &ServerPolicies) -> bool {
 
 /// Why the viewer cannot post, or `None` when they may.
 pub fn posting_lock(f: PostingFacts<'_>) -> Option<PostingLock> {
+    if f.blocked_by_me {
+        return Some(PostingLock::BlockedByMe);
+    }
     let can_send = f.channel.and_then(|c| c.can_send);
     let free = match f.channel {
         Some(_) => can_send == Some(true),
@@ -66,6 +78,9 @@ pub fn posting_lock(f: PostingFacts<'_>) -> Option<PostingLock> {
     }
     if let Some(until_ms) = running(f.policies.new_member_wait_until_ms) {
         return Some(PostingLock::NewMember { until_ms });
+    }
+    if f.dm_refused {
+        return Some(PostingLock::DmRefused);
     }
     let c = f.channel?;
     if c.kind == ChannelKind::Voice && !voice_chat_on(c, f.policies) {
@@ -99,6 +114,8 @@ mod tests {
         posting_lock(PostingFacts {
             channel,
             posts_elsewhere: elsewhere,
+            blocked_by_me: false,
+            dm_refused: false,
             timeout_until_ms: timeout,
             policies: &ServerPolicies {
                 new_member_wait_until_ms: wait,
@@ -125,6 +142,29 @@ mod tests {
             Some(PostingLock::AnnouncementOnly)
         );
         assert_eq!(lock(None, None, None, false), None, "a DM says nothing");
+    }
+
+    #[test]
+    fn a_block_locks_a_dm_and_the_viewers_own_comes_first() {
+        let policies = ServerPolicies::default();
+        let dm = |blocked_by_me, dm_refused, timeout_until_ms| {
+            posting_lock(PostingFacts {
+                channel: None,
+                posts_elsewhere: false,
+                blocked_by_me,
+                dm_refused,
+                timeout_until_ms,
+                policies: &policies,
+                now_ms: 100,
+            })
+        };
+        assert_eq!(dm(true, true, Some(200)), Some(PostingLock::BlockedByMe));
+        assert_eq!(dm(false, true, None), Some(PostingLock::DmRefused));
+        assert_eq!(
+            dm(false, true, Some(200)),
+            Some(PostingLock::TimedOut { until_ms: 200 }),
+            "the timeout is why it was refused"
+        );
     }
 
     #[test]
@@ -160,6 +200,8 @@ mod tests {
             posting_lock(PostingFacts {
                 channel: Some(c),
                 posts_elsewhere: true,
+                blocked_by_me: false,
+                dm_refused: false,
                 timeout_until_ms: None,
                 policies: &ServerPolicies {
                     voice_text_chat: on,
