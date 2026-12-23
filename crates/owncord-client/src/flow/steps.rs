@@ -1,0 +1,239 @@
+//! The steps of [`SignInFlow`] as a trait, so tests can stand in for it.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use owncord_proto::UserId;
+use owncord_proto::payloads::ServerInfo;
+use owncord_transport::PendingCert;
+use secrecy::SecretString;
+
+use super::{Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target};
+use crate::client::ClientHandle;
+use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
+
+/// A boxed `Send` future.
+pub type StepFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The flow steps [`SignIns`](super::SignIns) drives: [`SignInFlow`] in the
+/// app, a fake in tests.
+pub trait SignInSteps: Send + Sync + 'static {
+    /// See [`SignInFlow::target`].
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::target`].
+    fn target(&self, address: &str) -> Result<Target, FlowError>;
+    /// See [`SignInFlow::password`].
+    fn password<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        password: SecretString,
+    ) -> StepFuture<'a, Result<SignInStep, FlowError>>;
+    /// See [`SignInFlow::register`].
+    fn register<'a>(
+        &'a self,
+        target: &'a Target,
+        registration: Registration,
+    ) -> StepFuture<'a, Result<RegisterStep, FlowError>>;
+    /// See [`SignInFlow::recover`].
+    fn recover<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        secret: SecretString,
+        new_password: SecretString,
+    ) -> StepFuture<'a, Result<SignedIn, FlowError>>;
+    /// See [`SignInFlow::server_info`].
+    fn server_info<'a>(
+        &'a self,
+        target: &'a Target,
+    ) -> StepFuture<'a, Result<ServerInfo, FlowError>>;
+    /// See [`SignInFlow::kept_session`].
+    fn kept_session<'a>(
+        &'a self,
+        target: &'a Target,
+        user: UserId,
+        remembered: bool,
+    ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>>;
+    /// See [`SignInFlow::totp`].
+    fn totp(
+        &self,
+        challenge: TotpChallenge,
+        code: SecretString,
+    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>>;
+    /// See [`SignInFlow::trust`].
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::trust`].
+    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError>;
+    /// See [`SignInFlow::connect`].
+    fn connect<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        signed: SignedIn,
+        remembered: bool,
+    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
+    /// See [`SignInFlow::forget_token`].
+    fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::keep_for_run`].
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()>;
+    /// See [`SignInFlow::end_run_sessions`].
+    fn end_run_sessions(&self) -> StepFuture<'_, ()>;
+    /// See [`SignInFlow::end_session`].
+    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()>;
+    /// See [`SignInFlow::remove_sign_in`].
+    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::forget_accounts`].
+    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::health`].
+    fn health<'a>(&'a self, address: &'a str)
+    -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)>;
+    /// See [`SignInFlow::server_icon`].
+    fn server_icon<'a>(&'a self, target: &'a Target) -> StepFuture<'a, Result<Vec<u8>, FlowError>>;
+    /// See [`SignInFlow::saved_password`].
+    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword>;
+    /// See [`SignInFlow::save_password`].
+    fn save_password<'a>(
+        &'a self,
+        key: &'a str,
+        user: UserId,
+        password: SecretString,
+    ) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::drop_password`].
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+}
+
+impl SignInSteps for SignInFlow {
+    fn target(&self, address: &str) -> Result<Target, FlowError> {
+        SignInFlow::target(self, address)
+    }
+
+    fn password<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        password: SecretString,
+    ) -> StepFuture<'a, Result<SignInStep, FlowError>> {
+        Box::pin(SignInFlow::password(self, target, username, password))
+    }
+
+    fn register<'a>(
+        &'a self,
+        target: &'a Target,
+        registration: Registration,
+    ) -> StepFuture<'a, Result<RegisterStep, FlowError>> {
+        Box::pin(SignInFlow::register(self, target, registration))
+    }
+
+    fn recover<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        secret: SecretString,
+        new_password: SecretString,
+    ) -> StepFuture<'a, Result<SignedIn, FlowError>> {
+        Box::pin(SignInFlow::recover(
+            self,
+            target,
+            username,
+            secret,
+            new_password,
+        ))
+    }
+
+    fn server_info<'a>(
+        &'a self,
+        target: &'a Target,
+    ) -> StepFuture<'a, Result<ServerInfo, FlowError>> {
+        Box::pin(SignInFlow::server_info(self, target))
+    }
+
+    fn kept_session<'a>(
+        &'a self,
+        target: &'a Target,
+        user: UserId,
+        remembered: bool,
+    ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>> {
+        Box::pin(SignInFlow::kept_session(self, target, user, remembered))
+    }
+
+    fn totp(
+        &self,
+        challenge: TotpChallenge,
+        code: SecretString,
+    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>> {
+        Box::pin(SignInFlow::totp(self, challenge, code))
+    }
+
+    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
+        SignInFlow::trust(self, pending)
+    }
+
+    fn connect<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        signed: SignedIn,
+        remembered: bool,
+    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>> {
+        Box::pin(SignInFlow::connect(
+            self, client, target, signed, remembered,
+        ))
+    }
+
+    fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::forget_token(self, key, user))
+    }
+
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
+        Box::pin(SignInFlow::keep_for_run(self, key, user))
+    }
+
+    fn end_run_sessions(&self) -> StepFuture<'_, ()> {
+        Box::pin(SignInFlow::end_run_sessions(self))
+    }
+
+    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()> {
+        Box::pin(SignInFlow::end_session(self, target, signed))
+    }
+
+    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::remove_sign_in(self, key, user))
+    }
+
+    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::forget_accounts(self, key, users))
+    }
+
+    fn health<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)> {
+        Box::pin(SignInFlow::health(self, address))
+    }
+
+    fn server_icon<'a>(&'a self, target: &'a Target) -> StepFuture<'a, Result<Vec<u8>, FlowError>> {
+        Box::pin(SignInFlow::server_icon(self, target))
+    }
+
+    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword> {
+        Box::pin(SignInFlow::saved_password(self, key, user))
+    }
+
+    fn save_password<'a>(
+        &'a self,
+        key: &'a str,
+        user: UserId,
+        password: SecretString,
+    ) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::save_password(self, key, user, password))
+    }
+
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::drop_password(self, key, user))
+    }
+}

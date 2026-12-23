@@ -61,8 +61,9 @@ pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };
 pub use flow::{
-    Connected, FlowError, RefusalText, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
-    connect_then_remember, profile_key,
+    Connected, FlowError, RefusalText, Registrations, Retry, SavedPassword, ServerHealth,
+    SignInFlow, SignInForm, SignInNote, SignInSteps, SignIns, Step, StepFailure, StepFuture,
+    StepResult, Target, connect_then_remember, profile_key,
 };
 pub use layout::{LayoutFile, LayoutSink};
 pub use notify_choices::NotifyChoices;

@@ -1,296 +1,32 @@
-//! `ConnectBackend` over the client's sign-in flow: each step runs on tokio
-//! and resolves on the UI thread. The pending secrets (what a step sends
-//! again after a certificate prompt or a busy server, the TOTP challenge, the signed-in
-//! token while a sign-out finishes, and, with Remember password ticked, the
-//! password until the session starts) stay here, never in view state.
-//! The remembered password is read from the keychain here too, so it never
-//! reaches the form.
-
-mod account;
+//! `ConnectBackend` over the client's sign-ins
+//! (`owncord_client::flow::SignIns`): each step runs on tokio and resolves on
+//! the UI thread. What is pending between steps, what is remembered and what
+//! a log out clears are the client's; this adds the screen's part: tasks,
+//! notices, toasts, server icons and the import.
 
 use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer, RecoverForm,
-    RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest, SignedInfo,
-    StepFailure, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer, NoteToast,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
+    SignedInfo, StepFailure, StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::account::AccountHooks;
+use owncord_client::flow::{SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::server_icons::ServerIcons;
-use owncord_client::types::{
-    FailureKind, PendingCert, PinStore, SecretString, ServerInfo, SessionId, UserId,
-};
+use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
 use owncord_client::{
-    AppPaths, ClientError, ClientHandle, Connected, FlowError, Persistence, ProfileError,
-    ProfileStore, RegisterStep, Registration, Retry, SavedPassword, SavedServer, ServerHealth,
-    SignInFlow, SignInStep, SignedIn, Target, TeardownKind, TotpChallenge,
+    AppPaths, ClientHandle, Persistence, ProfileError, ProfileStore, Registration, SavedServer,
+    ServerHealth,
 };
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
-use tokio::sync::{OnceCell, RwLock};
-
-/// How long a session with a full command queue is left alone before it is
-/// asked again to go on.
-const RESUME_RETRY: Duration = Duration::from_millis(100);
-
-/// A boxed `Send` future.
-pub type StepFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// The flow steps [`ClientConnect`] drives: [`SignInFlow`] in the app, a
-/// fake in tests.
-pub trait SignInSteps: Send + Sync + 'static {
-    /// See [`SignInFlow::target`].
-    ///
-    /// # Errors
-    ///
-    /// As [`SignInFlow::target`].
-    fn target(&self, address: &str) -> Result<Target, FlowError>;
-    /// See [`SignInFlow::password`].
-    fn password<'a>(
-        &'a self,
-        target: &'a Target,
-        username: String,
-        password: SecretString,
-    ) -> StepFuture<'a, Result<SignInStep, FlowError>>;
-    /// See [`SignInFlow::register`].
-    fn register<'a>(
-        &'a self,
-        target: &'a Target,
-        registration: Registration,
-    ) -> StepFuture<'a, Result<RegisterStep, FlowError>>;
-    /// See [`SignInFlow::recover`].
-    fn recover<'a>(
-        &'a self,
-        target: &'a Target,
-        username: String,
-        secret: SecretString,
-        new_password: SecretString,
-    ) -> StepFuture<'a, Result<SignedIn, FlowError>>;
-    /// See [`SignInFlow::server_info`].
-    fn server_info<'a>(
-        &'a self,
-        target: &'a Target,
-    ) -> StepFuture<'a, Result<ServerInfo, FlowError>>;
-    /// See [`SignInFlow::kept_session`].
-    fn kept_session<'a>(
-        &'a self,
-        target: &'a Target,
-        user: UserId,
-        remembered: bool,
-    ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>>;
-    /// See [`SignInFlow::totp`].
-    fn totp(
-        &self,
-        challenge: TotpChallenge,
-        code: SecretString,
-    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>>;
-    /// See [`SignInFlow::trust`].
-    ///
-    /// # Errors
-    ///
-    /// As [`SignInFlow::trust`].
-    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError>;
-    /// See [`SignInFlow::connect`].
-    fn connect<'a>(
-        &'a self,
-        client: &'a ClientHandle,
-        target: &'a Target,
-        signed: SignedIn,
-        remembered: bool,
-    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
-    /// See [`SignInFlow::forget_token`].
-    fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
-    /// See [`SignInFlow::keep_for_run`].
-    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()>;
-    /// See [`SignInFlow::end_run_sessions`].
-    fn end_run_sessions(&self) -> StepFuture<'_, ()>;
-    /// See [`SignInFlow::end_session`].
-    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()>;
-    /// See [`SignInFlow::remove_sign_in`].
-    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
-    /// See [`SignInFlow::forget_accounts`].
-    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool>;
-    /// See [`SignInFlow::health`].
-    fn health<'a>(&'a self, address: &'a str)
-    -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)>;
-    /// See [`SignInFlow::server_icon`].
-    fn server_icon<'a>(&'a self, target: &'a Target) -> StepFuture<'a, Result<Vec<u8>, FlowError>>;
-    /// See [`SignInFlow::saved_password`].
-    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword>;
-    /// See [`SignInFlow::save_password`].
-    fn save_password<'a>(
-        &'a self,
-        key: &'a str,
-        user: UserId,
-        password: SecretString,
-    ) -> StepFuture<'a, bool>;
-    /// See [`SignInFlow::drop_password`].
-    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
-}
-
-impl SignInSteps for SignInFlow {
-    fn target(&self, address: &str) -> Result<Target, FlowError> {
-        SignInFlow::target(self, address)
-    }
-
-    fn password<'a>(
-        &'a self,
-        target: &'a Target,
-        username: String,
-        password: SecretString,
-    ) -> StepFuture<'a, Result<SignInStep, FlowError>> {
-        Box::pin(SignInFlow::password(self, target, username, password))
-    }
-
-    fn register<'a>(
-        &'a self,
-        target: &'a Target,
-        registration: Registration,
-    ) -> StepFuture<'a, Result<RegisterStep, FlowError>> {
-        Box::pin(SignInFlow::register(self, target, registration))
-    }
-
-    fn recover<'a>(
-        &'a self,
-        target: &'a Target,
-        username: String,
-        secret: SecretString,
-        new_password: SecretString,
-    ) -> StepFuture<'a, Result<SignedIn, FlowError>> {
-        Box::pin(SignInFlow::recover(
-            self,
-            target,
-            username,
-            secret,
-            new_password,
-        ))
-    }
-
-    fn server_info<'a>(
-        &'a self,
-        target: &'a Target,
-    ) -> StepFuture<'a, Result<ServerInfo, FlowError>> {
-        Box::pin(SignInFlow::server_info(self, target))
-    }
-
-    fn kept_session<'a>(
-        &'a self,
-        target: &'a Target,
-        user: UserId,
-        remembered: bool,
-    ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>> {
-        Box::pin(SignInFlow::kept_session(self, target, user, remembered))
-    }
-
-    fn totp(
-        &self,
-        challenge: TotpChallenge,
-        code: SecretString,
-    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>> {
-        Box::pin(SignInFlow::totp(self, challenge, code))
-    }
-
-    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
-        SignInFlow::trust(self, pending)
-    }
-
-    fn connect<'a>(
-        &'a self,
-        client: &'a ClientHandle,
-        target: &'a Target,
-        signed: SignedIn,
-        remembered: bool,
-    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>> {
-        Box::pin(SignInFlow::connect(
-            self, client, target, signed, remembered,
-        ))
-    }
-
-    fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-        Box::pin(SignInFlow::forget_token(self, key, user))
-    }
-
-    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
-        Box::pin(SignInFlow::keep_for_run(self, key, user))
-    }
-
-    fn end_run_sessions(&self) -> StepFuture<'_, ()> {
-        Box::pin(SignInFlow::end_run_sessions(self))
-    }
-
-    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()> {
-        Box::pin(SignInFlow::end_session(self, target, signed))
-    }
-
-    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-        Box::pin(SignInFlow::remove_sign_in(self, key, user))
-    }
-
-    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
-        Box::pin(SignInFlow::forget_accounts(self, key, users))
-    }
-
-    fn health<'a>(
-        &'a self,
-        address: &'a str,
-    ) -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)> {
-        Box::pin(SignInFlow::health(self, address))
-    }
-
-    fn server_icon<'a>(&'a self, target: &'a Target) -> StepFuture<'a, Result<Vec<u8>, FlowError>> {
-        Box::pin(SignInFlow::server_icon(self, target))
-    }
-
-    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword> {
-        Box::pin(SignInFlow::saved_password(self, key, user))
-    }
-
-    fn save_password<'a>(
-        &'a self,
-        key: &'a str,
-        user: UserId,
-        password: SecretString,
-    ) -> StepFuture<'a, bool> {
-        Box::pin(SignInFlow::save_password(self, key, user, password))
-    }
-
-    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-        Box::pin(SignInFlow::drop_password(self, key, user))
-    }
-}
-
-/// A step stopped by a certificate prompt or a busy server, with all it
-/// takes to send it again.
-#[derive(Clone)]
-enum Resume {
-    /// The kept session of this account, or its saved password when
-    /// `saved`.
-    Kept {
-        username: String,
-        user: UserId,
-        saved: bool,
-    },
-    Password {
-        username: String,
-        password: SecretString,
-    },
-    LookUp,
-    Register(Registration),
-    Recover {
-        username: String,
-        secret: SecretString,
-        new_password: SecretString,
-    },
-}
-
-type StepResult = Result<BackendStep, StepFailure>;
 
 /// Runs `step` on the runtime and tells the user what it found about the
 /// server `name`.
@@ -313,47 +49,6 @@ fn show_notes(
     .detach();
 }
 
-fn failure(e: &FlowError) -> StepFailure {
-    StepFailure {
-        kind: e.kind(),
-        said: e.said().cloned(),
-    }
-}
-
-fn busy(e: &FlowError) -> BackendStep {
-    BackendStep::Busy(e.said().and_then(|s| s.retry_after))
-}
-
-#[derive(Default)]
-struct Pending {
-    target: Option<Target>,
-    resume: Option<Resume>,
-    totp: Option<TotpChallenge>,
-    signed: Option<SignedIn>,
-    cert: Option<PendingCert>,
-    /// The address and username of the attempt, saved once it connects.
-    who: Option<(String, String)>,
-    /// What to remember once it connects.
-    keep: Keep,
-    /// The account whose saved password this attempt sent, so a refusal
-    /// forgets it.
-    saved_from: Option<UserId>,
-}
-
-/// The Remember password and Auto connect choice of an attempt.
-#[derive(Default)]
-enum Keep {
-    /// Remember nothing; a password remembered before is forgotten.
-    #[default]
-    Nothing,
-    /// Whatever was chosen before stays.
-    AsItWas,
-    /// The password remembered before stays; sign in at launch when `auto`.
-    Saved { auto: bool },
-    /// Remember this password, and sign in at launch when `auto`.
-    Password { password: SecretString, auto: bool },
-}
-
 /// The sign-in screen's notice for a saved file that did not load.
 fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
     let path = SharedString::from(p.path.display().to_string());
@@ -370,52 +65,11 @@ fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
     }
 }
 
-/// A session this backend started.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Live {
-    key: String,
-    session: SessionId,
-    user: Option<UserId>,
-}
-
-/// One attempt: what it keeps, and how many of its steps run.
-#[derive(Default)]
-struct Attempt {
-    pending: Mutex<Pending>,
-    running: AtomicUsize,
-}
-
-impl Attempt {
-    fn idle(&self) -> bool {
-        self.running.load(Ordering::SeqCst) == 0
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Held by a running step.
-struct Running(Arc<Attempt>);
-
-impl Running {
-    fn start(attempt: Arc<Attempt>) -> Self {
-        attempt.running.fetch_add(1, Ordering::SeqCst);
-        Self(attempt)
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.running.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 /// The production backend.
 #[derive(Clone)]
 pub struct ClientConnect {
-    flow: Arc<OnceCell<Arc<dyn SignInSteps>>>,
-    pins: Arc<PinStore>,
+    /// The sign-ins of this run.
+    pub(crate) sign_ins: SignIns,
     pub(crate) profiles: Arc<ProfileStore>,
     /// The icons kept on disk.
     pub(crate) icons: Arc<ServerIcons>,
@@ -423,22 +77,8 @@ pub struct ClientConnect {
     pub(crate) servers: Option<WeakEntity<ServerList>>,
     notices: Arc<[SavedFileNotice]>,
     client: ClientHandle,
-    /// The attempt this value works on.
-    attempt: Arc<Attempt>,
-    /// The newest attempt. A step still running for an older one keeps its
-    /// own state, so the two never mix.
-    latest: Arc<Mutex<Arc<Attempt>>>,
-    /// Held to remove what a log out left behind, shared by sign-ins: a
-    /// removal never takes what a new one just saved.
-    removals: Arc<RwLock<()>>,
-    /// Sessions this backend started, by server key, so removing the
-    /// server ends them.
-    live: Arc<Mutex<Vec<Live>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
-    /// The last account signed in here was deleted: the sign-in screen says
-    /// so until the next attempt.
-    deleted: Arc<AtomicBool>,
     /// Where account folders live (warm start, pictures); `None` keeps
     /// none.
     paths: Option<AppPaths>,
@@ -454,21 +94,22 @@ impl ClientConnect {
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
         let notices = persistence.problems().iter().map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
+        let paths = persistence.disk().map(|(p, _)| p.clone());
+        let sign_ins = SignIns::new(
+            client.clone(),
+            Arc::clone(&persistence.pins),
+            Arc::clone(&persistence.profiles),
+            paths.clone(),
+        );
         Self {
-            flow: Arc::new(OnceCell::new()),
-            pins: Arc::clone(&persistence.pins),
+            sign_ins,
             profiles: Arc::clone(&persistence.profiles),
             icons: Arc::new(ServerIcons::open(persistence.disk().map(|(p, _)| p))),
             servers: None,
             notices,
             client,
-            attempt: Arc::default(),
-            latest: Arc::default(),
-            removals: Arc::default(),
-            live: Arc::default(),
             auto_taken: Arc::default(),
-            deleted: Arc::default(),
-            paths: persistence.disk().map(|(p, _)| p.clone()),
+            paths,
             import: Some(import),
             found: Arc::default(),
         }
@@ -482,19 +123,13 @@ impl ClientConnect {
         profiles: Arc<ProfileStore>,
     ) -> Self {
         Self {
-            flow: Arc::new(OnceCell::new_with(Some(steps))),
-            pins: Arc::new(PinStore::new(None)),
+            sign_ins: SignIns::with_steps(client.clone(), steps, Arc::clone(&profiles)),
             profiles,
             icons: Arc::default(),
             servers: None,
             notices: Arc::from([]),
             client,
-            attempt: Arc::default(),
-            latest: Arc::default(),
-            removals: Arc::default(),
-            live: Arc::default(),
             auto_taken: Arc::default(),
-            deleted: Arc::default(),
             paths: None,
             import: None,
             found: Arc::default(),
@@ -516,147 +151,43 @@ impl ClientConnect {
             .spawn(async move { client.clear_image_cache(paths.as_ref()) })
     }
 
-    /// Logs out of `session` (UI-17): this account's remembered password
-    /// and Auto connect for its server are cleared first, so no later
-    /// launch signs in with them, then the session is torn down as a
-    /// sign-out (its token and saved password leave the keychain and the
-    /// server is told). A session that is not live any more (a second
-    /// press) changes nothing.
+    /// Logs out of `session` (UI-17); see [`SignIns::log_out`].
     pub fn log_out(&self, session: SessionId, cx: &mut App) {
-        let Some(account) = self.forget_login(session) else {
-            return;
-        };
-        let name = self.server_name(&account.key);
-        let this = self.clone();
-        show_notes(
-            name,
-            async move { this.end_sign_in(session, &account).await },
-            cx,
-        );
+        if let Some((name, end)) = self.sign_ins.log_out(session) {
+            show_notes(name, end, cx);
+        }
     }
 
     /// Ends the sign-ins that are not to outlive this run (at quit).
     pub async fn end_run_sessions(&self) {
-        if let Some(flow) = self.flow.get() {
-            flow.end_run_sessions().await;
-        }
+        self.sign_ins.end_run_sessions().await;
     }
 
     /// Removes what earlier log outs could not, once per start.
     pub fn retry_removals(&self, cx: &mut App) {
-        let left: Vec<(String, UserId)> = (self.profiles.list().into_iter())
-            .flat_map(|s| {
-                let key = s.key;
-                (s.unremoved.into_iter()).map(move |user| (key.clone(), user))
-            })
-            .collect();
-        if left.is_empty() {
-            return;
+        if let Some(removals) = self.sign_ins.retry_removals() {
+            spawn_tokio(cx, removals).detach();
         }
-        let this = self.clone();
-        spawn_tokio(cx, async move {
-            let flow = this.flow().await;
-            for (key, user) in left {
-                let _alone = this.removals.write().await;
-                // A sign-in since the log out owns the entries again.
-                let still = (this.profiles.list().iter())
-                    .any(|s| s.key == key && s.unremoved.contains(&user));
-                if still && flow.remove_sign_in(&key, user).await {
-                    let _ = this.profiles.set_unremoved(&key, user, false);
-                }
-            }
-        })
-        .detach();
     }
 
-    fn server_name(&self, key: &str) -> String {
-        (self.profiles.list().iter())
-            .find(|s| s.key == key)
-            .map_or_else(|| key.to_owned(), |s| s.shown_name().to_owned())
-    }
-
-    /// Takes `session` off the live list and clears its account's saved
-    /// sign-in; `None` when it is not live any more.
-    fn forget_login(&self, session: SessionId) -> Option<Live> {
-        let account = self.take_live(session)?;
-        if self.remembers(&account)
-            && let Err(e) = self.profiles.set_login(&account.key, None, false)
-        {
-            tracing::warn!(error = %e, "the saved sign-in was not cleared");
-        }
-        Some(account)
-    }
-
-    /// Whether this PC remembers the password of `account`.
-    fn remembers(&self, account: &Live) -> bool {
-        account.user.is_some()
-            && (self.profiles.list().iter())
-                .any(|s| s.key == account.key && s.remembered == account.user)
-    }
-
-    /// Ends the sign-in of `session` and returns what the user should know.
-    async fn end_sign_in(&self, session: SessionId, account: &Live) -> Vec<SignInNote> {
-        // Marked before anything runs, so a quit in between is caught up on.
-        if let Some(user) = account.user {
-            let _ = self.profiles.set_unremoved(&account.key, user, true);
-        }
-        let token = async {
-            match account.user {
-                Some(user) => {
-                    let flow = self.flow().await;
-                    flow.forget_token(&account.key, user).await
-                }
-                None => true,
-            }
-        };
-        let teardown = self.client.teardown(session, TeardownKind::SignOut);
-        let (report, _) = tokio::join!(teardown, token);
-        let mut notes = Vec::new();
-        if report.cleanup_failed {
-            notes.push(SignInNote::LogOutNotRemoved);
-        } else if let Some(user) = account.user {
-            let _ = self.profiles.set_unremoved(&account.key, user, false);
-        }
-        if report.logout_failed {
-            notes.push(SignInNote::LogOutNotTold);
-        }
-        if !notes.is_empty() {
-            tracing::warn!(?report, "log out finished with leftovers");
-        }
-        notes
-    }
-
-    /// Takes `session` off the sessions this backend started; `None` when it
-    /// was closed before.
-    fn take_live(&self, session: SessionId) -> Option<Live> {
-        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = live.iter().position(|l| l.session == session)?;
-        Some(live.remove(at))
+    /// The hooks for the account signed in on `session`; `None` once it is
+    /// not live.
+    pub fn account_hooks(&self, session: SessionId) -> Option<Arc<dyn AccountHooks>> {
+        self.sign_ins.account_hooks(session)
     }
 
     /// Closes `session` and leaves everything saved as it is, its sign-in
     /// included: the server stays in the list and can be opened again.
     pub fn close_server(&self, session: SessionId, cx: &mut App) {
-        if self.take_live(session).is_none() {
-            return;
+        if let Some(close) = self.sign_ins.close(session) {
+            spawn_tokio(cx, close).detach();
         }
-        let client = self.client.clone();
-        spawn_tokio(cx, async move {
-            client.teardown(session, TeardownKind::SwitchServer).await;
-        })
-        .detach();
     }
 
     /// Removes the server of `session` from the saved list with all it kept
     /// here, and ends the session.
     pub fn remove_server(&self, session: SessionId, cx: &mut App) {
-        let key = {
-            let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-            live.iter()
-                .find(|l| l.session == session)
-                .map(|l| l.key.clone())
-        };
-        let Some(key) = key else {
+        let Some(key) = self.sign_ins.server_of(session) else {
             return;
         };
         self.forget_server(&key, cx);
@@ -665,614 +196,88 @@ impl ClientConnect {
     }
 
     /// Pins the certificate the user accepted while `session` waited for the
-    /// answer, and lets it dial again. A pin that was not stored makes the
-    /// session ask again.
+    /// answer, and lets it dial again.
     pub fn trust_for_session(&self, session: SessionId, pending: PendingCert, cx: &mut App) {
-        let this = self.clone();
-        spawn_tokio(cx, async move {
-            if let Err(e) = this.flow().await.trust(&pending) {
-                tracing::warn!(error = %e, "the certificate was not pinned");
-            }
-            // The question is gone, so a full queue is tried until it takes
-            // this: nothing else would dial again.
-            loop {
-                match this.client.resume_after_certificate(session) {
-                    Err(ClientError::Busy) => tokio::time::sleep(RESUME_RETRY).await,
-                    Err(e) => break tracing::warn!(error = %e, "the session was not resumed"),
-                    Ok(()) => break,
-                }
-            }
-        })
-        .detach();
+        spawn_tokio(cx, self.sign_ins.trust_for_session(session, pending)).detach();
     }
 
     fn blocked(&self) -> bool {
         self.notices.iter().any(SavedFileNotice::blocks_sign_in)
     }
 
-    /// A backend for a new attempt, with nothing pending.
-    fn fresh(&self) -> Self {
-        let mut fresh = self.clone();
-        fresh.attempt = Arc::default();
-        let latest = self.latest.lock();
-        *latest.unwrap_or_else(PoisonError::into_inner) = Arc::clone(&fresh.attempt);
-        fresh
-    }
-
-    /// A backend going on with the newest attempt.
-    fn current(&self) -> Self {
-        let mut current = self.clone();
-        current.attempt = self.newest();
-        current
-    }
-
-    fn newest(&self) -> Arc<Attempt> {
-        let latest = self.latest.lock();
-        Arc::clone(&latest.unwrap_or_else(PoisonError::into_inner))
-    }
-
-    fn with<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
-        f(&mut self.attempt.lock())
-    }
-
-    pub(crate) async fn flow(&self) -> Arc<dyn SignInSteps> {
-        Arc::clone(
-            self.flow
-                .get_or_init(|| async {
-                    let pins = Arc::clone(&self.pins);
-                    let mut flow = SignInFlow::open_with_pins(pins).await;
-                    if let Some(paths) = &self.paths {
-                        flow = flow.with_paths(paths.clone());
-                    }
-                    Arc::new(flow) as Arc<dyn SignInSteps>
-                })
-                .await,
-        )
-    }
-
-    /// Runs a step of the newest attempt.
+    /// Runs a step on the runtime and brings its answer back to the screen.
     fn spawn(&self, cx: &App, step: impl Future<Output = StepResult> + Send + 'static) -> StepTask {
-        let running = Running::start(self.newest());
-        let task = spawn_tokio(cx, async move {
-            let _running = running;
-            step.await
-        });
-        cx.background_executor()
-            .spawn(async move { task.await.unwrap_or(Err(FailureKind::Session.into())) })
-    }
-
-    /// Saves the server that just connected (section 4.9). A list that
-    /// cannot take it is logged, not shown: the session runs either way.
-    fn remember(
-        &self,
-        target: &Target,
-        address: &str,
-        username: &str,
-        user: Option<UserId>,
-    ) -> Result<Vec<UserId>, ()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        self.profiles
-            .remember(target.key().as_str(), address, username, user, now)
-            .map_err(|e| tracing::warn!(error = %e, "the server was not added to the saved list"))
-    }
-
-    /// Whether the sign-in of `user` is to outlive this run: Remember
-    /// password was ticked, now or when the account was saved.
-    fn keeps(&self, target: &Target, user: Option<UserId>) -> bool {
-        self.with(|s| match s.keep {
-            Keep::Password { .. } | Keep::Saved { .. } => true,
-            Keep::Nothing => false,
-            Keep::AsItWas => (self.profiles.list().iter())
-                .any(|p| p.key == target.key().as_str() && p.remembered == user),
+        let task = spawn_tokio(cx, step);
+        cx.background_executor().spawn(async move {
+            match task.await {
+                Ok(answer) => answer.map(backend_step),
+                Err(_) => Err(FailureKind::Session.into()),
+            }
         })
     }
+}
 
-    /// Remembers (or forgets) the password of the account that just
-    /// connected, after `connect` returned `Ok` (section 3.5), and records
-    /// the choice on the saved server. A password remembered before for
-    /// another account of the server is forgotten.
-    /// When the server did not name the account, nothing is remembered.
-    /// A save that failed (or timed out and may still land) is followed by
-    /// a delete, which the keychain's per-account lock orders after it.
-    /// Returns `false` when the password was to be remembered and is not.
-    async fn keep_login(
-        &self,
-        flow: &dyn SignInSteps,
-        key: &str,
-        user: Option<UserId>,
-        keep: Keep,
-    ) -> bool {
-        if matches!(keep, Keep::AsItWas) {
-            return true;
-        }
-        let wanted = !matches!(keep, Keep::Nothing);
-        let (saved, auto) = match (user, keep) {
-            (Some(u), Keep::Password { password, auto }) => {
-                (flow.save_password(key, u, password).await, auto)
-            }
-            // A sign-out may have removed it while this sign-in ran.
-            (Some(u), Keep::Saved { auto }) => {
-                let found = flow.saved_password(key, u).await;
-                (!matches!(found, SavedPassword::Missing), auto)
-            }
-            _ => (false, false),
-        };
-        if let (false, Some(u)) = (saved, user) {
-            flow.drop_password(key, u).await;
-        }
-        let remembered = user.filter(|_| saved);
-        match self.profiles.set_login(key, remembered, auto) {
-            Ok(Some(before)) if Some(before) != user => {
-                flow.drop_password(key, before).await;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, "the sign-in choice was not saved");
-                if let Some(u) = remembered {
-                    flow.drop_password(key, u).await;
-                }
-                if wanted && let Some(u) = user {
-                    flow.keep_for_run(key, u).await;
-                }
-                return !wanted;
-            }
-        }
-        if wanted
-            && !saved
-            && let Some(u) = user
-        {
-            // Not remembered after all: the token lasts this run only.
-            flow.keep_for_run(key, u).await;
-        }
-        saved || !wanted
-    }
-
-    /// The account remembered for `username` at the saved server `key`.
-    fn remembered(&self, key: &str, username: &str) -> Option<UserId> {
-        let server = self.profiles.list().into_iter().find(|s| s.key == key)?;
-        server.remembered.filter(|_| server.username == username)
-    }
-
-    /// The password the keychain remembers for `user` at the saved server
-    /// `key`. A password that is gone (a sign-out removed it) stops the
-    /// server claiming one; a keychain that did not answer changes nothing.
-    async fn saved_password(&self, key: &str, user: UserId) -> Result<SecretString, FailureKind> {
-        match self.flow().await.saved_password(key, user).await {
-            SavedPassword::Found(p) => Ok(p),
-            SavedPassword::Missing => {
-                let _ = self.profiles.set_login(key, None, false);
-                Err(FailureKind::SavedPasswordGone)
-            }
-            SavedPassword::Unreadable => Err(FailureKind::Keychain),
-        }
-    }
-
-    /// The server refused the saved password of `user` at `key` (changed
-    /// elsewhere): forget it, so no later launch sends it again.
-    async fn forget_saved(&self, key: &str, user: UserId) {
-        if self
-            .profiles
-            .list()
-            .iter()
-            .any(|s| s.key == key && s.remembered == Some(user))
-        {
-            let _ = self.profiles.set_login(key, None, false);
-        }
-        self.flow().await.drop_password(key, user).await;
-    }
-
-    /// A recovery gave `username` at `key` a new password: the one saved
-    /// before it goes, whether or not a session follows.
-    async fn forget_old_password(&self, key: &str, username: &str) {
-        let server = self.profiles.list().into_iter().find(|s| s.key == key);
-        let user = server
-            .filter(|s| s.username.eq_ignore_ascii_case(username))
-            .and_then(|s| s.remembered);
-        if let Some(user) = user {
-            self.forget_saved(key, user).await;
-        }
-    }
-
-    fn cert_step(&self, e: &FlowError) -> Option<BackendStep> {
-        let FlowError::Certificate(p) = e else {
-            return None;
-        };
-        self.with(|s| s.cert = Some(p.clone()));
-        Some(BackendStep::Certificate(CertPrompt {
+fn backend_step(step: Step) -> BackendStep {
+    match step {
+        Step::Connected(done, notes) => BackendStep::Connected(SignedInfo {
+            session: done.session,
+            server: done.server.into(),
+            user_name: done.user_name.map(Into::into),
+            user: done.user,
+            last_channel: done.last_channel,
+            notes,
+            drafts: done.drafts,
+        }),
+        Step::NeedsTotp => BackendStep::NeedsTotp,
+        Step::Certificate(p) => BackendStep::Certificate(CertPrompt {
             host: SharedString::from(p.server_key().as_str().to_owned()),
             fingerprint: SharedString::from(p.fingerprint().to_owned()),
             previous: p.previous().map(|v| SharedString::from(v.to_owned())),
-        }))
+        }),
+        Step::SigningOut => BackendStep::SigningOut,
+        Step::Busy(wait) => BackendStep::Busy(wait),
+        Step::Registrations(r) => BackendStep::Registrations(r),
+        Step::PendingApproval => BackendStep::PendingApproval,
+        Step::NotConnected(kind) => BackendStep::NotConnected(kind),
     }
+}
 
-    /// Sends a stopped step (again).
-    async fn resume(self, step: Resume) -> StepResult {
-        match step {
-            Resume::Kept {
-                username,
-                user,
-                saved,
-            } => self.kept_step(username, user, saved).await,
-            Resume::Password { username, password } => self.password_step(username, password).await,
-            Resume::LookUp => self.look_up_step().await,
-            Resume::Register(registration) => self.register_step(registration).await,
-            Resume::Recover {
-                username,
-                secret,
-                new_password,
-            } => self.recover_step(username, secret, new_password).await,
-        }
-    }
-
-    /// The target of the attempt, with `resume` pending while its step runs.
-    fn stepping(&self, resume: Resume) -> Result<Target, StepFailure> {
-        self.with(|s| {
-            let target = s.target.clone().ok_or(FailureKind::Address)?;
-            s.resume = Some(resume);
-            Ok(target)
-        })
-    }
-
-    /// A failed step. It stays pending only for a certificate prompt, which
-    /// resumes it; any other failure ends the attempt and clears everything
-    /// pending.
-    fn stopped(&self, e: &FlowError) -> StepResult {
-        if let Some(prompt) = self.cert_step(e) {
-            return Ok(prompt);
-        }
-        self.with(std::mem::take);
-        Err(failure(e))
-    }
-
-    /// The kept session of an account, which asks for no code; the password
-    /// remembered for it (`saved`) only when the server ended that session.
-    async fn kept_step(self, username: String, user: UserId, saved: bool) -> StepResult {
-        let target = self.stepping(Resume::Kept {
-            username: username.clone(),
-            user,
-            saved,
-        })?;
-        let flow = self.flow().await;
-        match flow.kept_session(&target, user, saved).await {
-            Ok(Some(signed)) => return self.connect(signed).await,
-            Ok(None) => {}
-            Err(e) if e.kind() == FailureKind::Busy => return Ok(busy(&e)),
-            Err(e) => return self.stopped(&e),
-        }
-        let found = if saved {
-            self.saved_password(target.key().as_str(), user).await
-        } else {
-            Err(FailureKind::SignInAgain)
-        };
-        let password = match found {
-            Ok(password) => password,
-            Err(kind) => {
-                self.with(std::mem::take);
-                return Err(kind.into());
-            }
-        };
-        self.with(|s| {
-            s.saved_from = Some(user);
-            if let Keep::Saved { auto } = s.keep {
-                s.keep = Keep::Password {
-                    password: password.clone(),
-                    auto,
-                };
-            }
-        });
-        self.password_step(username, password).await
-    }
-
-    /// The password step. The password stays pending for a step stopped by
-    /// a certificate prompt or a busy server, which resume it.
-    async fn password_step(self, username: String, password: SecretString) -> StepResult {
-        let target = self.stepping(Resume::Password {
-            username: username.clone(),
-            password: password.clone(),
-        })?;
-        let flow = self.flow().await;
-        let e = match flow.password(&target, username, password).await {
-            Ok(step) => return self.after_sign_in(step).await,
-            Err(e) => e,
-        };
-        if e.kind() == FailureKind::Busy {
-            return Ok(busy(&e));
-        }
-        let saved_from = self.with(|s| s.saved_from);
-        let stopped = self.stopped(&e);
-        match (&stopped, saved_from) {
-            (Err(f), Some(user)) if f.kind == FailureKind::InvalidCredentials => {
-                self.forget_saved(target.key().as_str(), user).await;
-                Err(FailureKind::SavedPasswordGone.into())
-            }
-            _ => stopped,
-        }
-    }
-
-    async fn look_up_step(self) -> StepResult {
-        let target = self.stepping(Resume::LookUp)?;
-        match self.flow().await.server_info(&target).await {
-            Ok(info) => {
-                self.with(std::mem::take);
-                Ok(BackendStep::Registrations(registrations_of(&info)))
-            }
-            Err(e) => self.stopped(&e),
-        }
-    }
-
-    async fn register_step(self, registration: Registration) -> StepResult {
-        let target = self.stepping(Resume::Register(registration.clone()))?;
-        match self.flow().await.register(&target, registration).await {
-            Ok(RegisterStep::SignedIn(signed)) => {
-                self.with(|s| s.resume = None);
-                self.connect(signed).await
-            }
-            Ok(RegisterStep::PendingApproval) => {
-                self.with(std::mem::take);
-                Ok(BackendStep::PendingApproval)
-            }
-            Err(e) => self.stopped(&e),
-        }
-    }
-
-    async fn recover_step(
-        self,
-        username: String,
-        secret: SecretString,
-        new_password: SecretString,
-    ) -> StepResult {
-        let target = self.stepping(Resume::Recover {
-            username: username.clone(),
-            secret: secret.clone(),
-            new_password: new_password.clone(),
-        })?;
-        let flow = self.flow().await;
-        let name = username.clone();
-        match flow.recover(&target, name, secret, new_password).await {
-            Ok(signed) => {
-                self.with(|s| s.resume = None);
-                self.forget_old_password(target.key().as_str(), &username)
-                    .await;
-                self.connect(signed).await
-            }
-            Err(e) => {
-                if e.kind() == FailureKind::RecoveredSignInRequired {
-                    self.forget_old_password(target.key().as_str(), &username)
-                        .await;
-                }
-                self.stopped(&e)
-            }
-        }
-    }
-
-    /// Starts an attempt at `address` that is not a sign-in with a password:
-    /// nothing of it is remembered but the server and the username.
-    fn begin(&self, address: String, username: Option<String>, step: Resume, cx: &App) -> StepTask {
-        if self.blocked() {
-            return gpui::Task::ready(Err(FailureKind::Certificate.into()));
-        }
-        self.deleted.store(false, Ordering::SeqCst);
-        let this = self.fresh();
-        self.spawn(cx, async move {
-            let target = this.flow().await.target(&address);
-            let target = target.map_err(|e| failure(&e))?;
-            this.with(|s| {
-                s.who = username.map(|u| (target.address().to_owned(), u));
-                s.target = Some(target);
-            });
-            this.resume(step).await
-        })
-    }
-
-    async fn after_sign_in(self, step: SignInStep) -> StepResult {
-        self.with(|s| s.resume = None);
-        match step {
-            SignInStep::NeedsTotp(challenge) => {
-                self.with(|s| s.totp = Some(challenge));
-                Ok(BackendStep::NeedsTotp)
-            }
-            SignInStep::SignedIn(signed) => self.connect(signed).await,
-        }
-    }
-
-    /// `connect` after a completed sign-in. A failure other than a sign-out
-    /// still running ends the attempt: nothing stays pending and the screen
-    /// starts over from the form.
-    async fn connect(self, signed: SignedIn) -> StepResult {
-        let Some(target) = self.with(|s| s.target.clone()) else {
-            return Err(FailureKind::Session.into());
-        };
-        let flow = self.flow().await;
-        // Until the account is saved, nothing an earlier log out left behind
-        // is removed.
-        let _saving = self.removals.read().await;
-        let codes_left = signed.recovery_codes_remaining;
-        let remembered = self.keeps(&target, signed.user.as_ref().map(|u| u.id));
-        match flow
-            .connect(&self.client, &target, signed, remembered)
-            .await
-        {
-            Ok(done) => {
-                let mut notes: Vec<_> = codes_left
-                    .map(SignInNote::RecoveryCodesLeft)
-                    .into_iter()
-                    .collect();
-                let Pending { who, keep, .. } = self.with(std::mem::take);
-                if let Some((address, username)) = who {
-                    let listed = self.remember(&target, &address, &username, done.user);
-                    let key = target.key().as_str();
-                    let kept = self.keep_login(&*flow, key, done.user, keep).await;
-                    if !kept {
-                        notes.push(SignInNote::PasswordNotSaved);
-                    }
-                    match listed {
-                        // Accounts that no longer fit leave nothing behind.
-                        Ok(dropped) if !dropped.is_empty() => {
-                            flow.forget_accounts(key, &dropped).await;
-                        }
-                        Ok(_) => {}
-                        // A server that is not listed could never be removed:
-                        // its sign-in lasts this run only.
-                        Err(()) => {
-                            if let Some(user) = done.user {
-                                flow.keep_for_run(key, user).await;
-                            }
-                        }
-                    }
-                }
-                if !done.has_keychain {
-                    notes.push(SignInNote::NoKeychain);
-                }
-                self.live
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(Live {
-                        key: target.key().as_str().to_owned(),
-                        session: done.session,
-                        user: done.user,
-                    });
-                Ok(BackendStep::Connected(SignedInfo {
-                    session: done.session,
-                    server: done.server.into(),
-                    user_name: done.user_name.map(Into::into),
-                    user: done.user,
-                    last_channel: done.last_channel,
-                    notes,
-                    drafts: done.drafts,
-                }))
-            }
-            Err(retry) => {
-                let Retry { state, error } = *retry;
-                if error.kind() == FailureKind::SignOutPending {
-                    // A kept session may be the one that is signing out: the
-                    // retry asks about it again.
-                    if !state.kept {
-                        self.with(|s| s.signed = Some(state));
-                    }
-                    return Ok(BackendStep::SigningOut);
-                }
-                self.with(|s| *s = Pending::default());
-                Ok(BackendStep::NotConnected(error.kind()))
-            }
-        }
-    }
+/// The answer to a step that the saved files do not allow.
+fn refused() -> StepTask {
+    gpui::Task::ready(Err(StepFailure::from(FailureKind::Certificate)))
 }
 
 impl ConnectBackend for ClientConnect {
     fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask {
         if self.blocked() {
-            return gpui::Task::ready(Err(FailureKind::Certificate.into()));
+            return refused();
         }
-        self.deleted.store(false, Ordering::SeqCst);
-        let this = self.fresh();
-        self.spawn(cx, async move {
-            let target = this
-                .flow()
-                .await
-                .target(&request.address)
-                .map_err(|e| failure(&e))?;
-            let SignInRequest {
-                username,
-                password,
-                use_saved,
-                remember,
-                auto_login: auto,
-                ..
-            } = request;
-            let (step, keep) = if use_saved {
-                let user = this
-                    .remembered(target.key().as_str(), &username)
-                    .ok_or(FailureKind::SavedPasswordGone)?;
-                let username = username.clone();
-                let step = Resume::Kept {
-                    username,
-                    user,
-                    saved: true,
-                };
-                (step, Keep::Saved { auto })
-            } else {
-                let step = Resume::Password {
-                    username: username.clone(),
-                    password: password.clone(),
-                };
-                (step, Keep::Password { password, auto })
-            };
-            this.with(|s| {
-                s.who = Some((target.address().to_owned(), username));
-                s.target = Some(target);
-                s.keep = if remember { keep } else { Keep::Nothing };
-            });
-            this.resume(step).await
-        })
+        self.spawn(cx, self.sign_ins.sign_in(request))
     }
 
     fn come_back(&self, key: &str, user: Option<UserId>, cx: &mut App) -> StepTask {
         if self.blocked() {
-            return gpui::Task::ready(Err(FailureKind::Certificate.into()));
+            return refused();
         }
-        self.deleted.store(false, Ordering::SeqCst);
-        let (this, key) = (self.fresh(), key.to_owned());
-        self.spawn(cx, async move {
-            let server = this.profiles.list().into_iter().find(|s| s.key == key);
-            // Without a user: the remembered account, else the last one.
-            let user = user.or_else(|| {
-                let server = server.as_ref()?;
-                server.remembered.or(server.accounts.last().copied())
-            });
-            let (Some(server), Some(user)) = (server, user) else {
-                return Err(FailureKind::SignInAgain.into());
-            };
-            let target = this.flow().await.target(&server.address);
-            let target = target.map_err(|e| failure(&e))?;
-            this.with(|s| {
-                s.target = Some(target);
-                s.who = Some((server.address, server.username.clone()));
-                s.keep = Keep::AsItWas;
-            });
-            this.resume(Resume::Kept {
-                username: server.username,
-                user,
-                saved: server.remembered == Some(user),
-            })
-            .await
-        })
+        self.spawn(cx, self.sign_ins.come_back(key, user))
     }
 
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
-        let this = self.current();
-        self.spawn(cx, async move {
-            let Some(challenge) = this.with(|s| s.totp.take()) else {
-                return Err(FailureKind::Session.into());
-            };
-            let flow = this.flow().await;
-            match flow.totp(challenge, code).await {
-                Ok(step) => this.after_sign_in(step).await,
-                Err(retry) => {
-                    let Retry { state, error } = *retry;
-                    this.with(|s| s.totp = Some(state));
-                    Err(failure(&error))
-                }
-            }
-        })
+        self.spawn(cx, self.sign_ins.verify_totp(code))
     }
 
     fn look_up(&self, address: &str, cx: &mut App) -> StepTask {
-        self.begin(address.to_owned(), None, Resume::LookUp, cx)
+        if self.blocked() {
+            return refused();
+        }
+        self.spawn(cx, self.sign_ins.look_up(address))
     }
 
     fn registrations(&self, address: &str, cx: &mut App) -> gpui::Task<Option<Registrations>> {
         if self.blocked() {
             return gpui::Task::ready(None);
         }
-        let (this, address) = (self.clone(), address.to_owned());
-        let task = spawn_tokio(cx, async move {
-            let flow = this.flow().await;
-            let target = flow.target(&address).ok()?;
-            let info = flow.server_info(&target).await.ok()?;
-            Some(registrations_of(&info))
-        });
+        let task = spawn_tokio(cx, self.sign_ins.registrations(address.to_owned()));
         cx.background_executor()
             .spawn(async move { task.await.ok().flatten() })
     }
@@ -1284,12 +289,15 @@ impl ConnectBackend for ClientConnect {
             password,
             invite,
         } = form;
-        let step = Resume::Register(Registration {
-            username: username.clone(),
+        if self.blocked() {
+            return refused();
+        }
+        let registration = Registration {
+            username,
             password,
             invite,
-        });
-        self.begin(address, Some(username), step, cx)
+        };
+        self.spawn(cx, self.sign_ins.register(address, registration))
     }
 
     fn recover(&self, form: RecoverForm, cx: &mut App) -> StepTask {
@@ -1299,65 +307,30 @@ impl ConnectBackend for ClientConnect {
             secret,
             new_password,
         } = form;
-        let step = Resume::Recover {
-            username: username.clone(),
-            secret,
-            new_password,
-        };
-        self.begin(address, Some(username), step, cx)
+        if self.blocked() {
+            return refused();
+        }
+        let step = (self.sign_ins).recover(address, username, secret, new_password);
+        self.spawn(cx, step)
     }
 
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
-        let this = self.current();
-        self.spawn(cx, async move {
-            // Only the certificate the user saw is pinned.
-            let cert = this.with(|s| s.cert.take_if(|c| c.fingerprint() == fingerprint.as_ref()));
-            let Some(cert) = cert else {
-                this.with(|s| *s = Pending::default());
-                return Err(FailureKind::Certificate.into());
-            };
-            if let Err(e) = this.flow().await.trust(&cert) {
-                this.with(|s| *s = Pending::default());
-                return Err(failure(&e));
-            }
-            match this.with(|s| s.resume.take()) {
-                Some(step) => this.resume(step).await,
-                None => Err(FailureKind::Certificate.into()),
-            }
-        })
+        self.spawn(cx, self.sign_ins.trust_certificate(fingerprint.to_string()))
     }
 
     fn retry_connect(&self, cx: &mut App) -> StepTask {
-        let this = self.current();
-        self.spawn(cx, async move {
-            match this.with(|s| (s.signed.take(), s.resume.take())) {
-                (Some(signed), _) => this.connect(signed).await,
-                (None, Some(step)) => this.resume(step).await,
-                (None, None) => Err(FailureKind::Session.into()),
-            }
-        })
+        self.spawn(cx, self.sign_ins.retry_connect())
     }
 
     fn abandon(&self) {
-        let attempt = self.newest();
-        if attempt.idle() {
-            *attempt.lock() = Pending::default();
-        }
+        self.sign_ins.abandon();
     }
 
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
-        let this = self.current();
+        let let_go = self.sign_ins.let_go();
         Box::new(move |cx| {
-            if !this.attempt.idle() {
-                return;
-            }
-            let left = this.with(std::mem::take);
-            // A sign-in that waited to connect: the server ends its session.
-            if let (Some(target), Some(signed)) = (left.target, left.signed) {
-                spawn_tokio(cx, async move {
-                    this.flow().await.end_session(&target, signed).await;
-                })
-                .detach();
+            if let Some(end) = let_go() {
+                spawn_tokio(cx, end).detach();
             }
         })
     }
@@ -1374,42 +347,8 @@ impl ConnectBackend for ClientConnect {
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(key, hash, cx);
         }
-        let sessions: Vec<SessionId> = {
-            let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-            let (gone, kept) = std::mem::take(&mut *live)
-                .into_iter()
-                .partition(|l: &Live| l.key == key);
-            *live = kept;
-            gone.into_iter().map(|l| l.session).collect()
-        };
-        let this = self.clone();
         let name = server.shown_name().to_owned();
-        let removal = async move {
-            let mut whole = true;
-            for session in sessions {
-                let report = this.client.teardown(session, TeardownKind::Forget).await;
-                if report.cleanup_failed || report.logout_failed {
-                    tracing::warn!(?report, "a removed server was not signed out of in full");
-                    whole = false;
-                }
-            }
-            let mut accounts = server.accounts.clone();
-            for u in server.remembered.iter().chain(&server.unremoved) {
-                if !accounts.contains(u) {
-                    accounts.push(*u);
-                }
-            }
-            if !accounts.is_empty() {
-                let flow = this.flow().await;
-                if !flow.forget_accounts(&server.key, &accounts).await {
-                    tracing::warn!("a removed server's keychain entries were not all deleted");
-                    whole = false;
-                }
-            }
-            let note = (!whole).then_some(SignInNote::ServerNotCleared);
-            note.into_iter().collect()
-        };
-        show_notes(name, removal, cx);
+        show_notes(name, self.sign_ins.forget_server(server), cx);
     }
 
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
@@ -1417,7 +356,7 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn account_deleted(&self) -> bool {
-        self.deleted.load(Ordering::SeqCst)
+        self.sign_ins.account_deleted()
     }
 
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
@@ -1484,7 +423,9 @@ impl ConnectBackend for ClientConnect {
     fn check_health(&self, address: &str, cx: &mut App) -> gpui::Task<ServerHealth> {
         let (this, address) = (self.clone(), address.to_owned());
         let asked = address.clone();
-        let task = spawn_tokio(cx, async move { this.flow().await.health(&address).await });
+        let task = spawn_tokio(cx, async move {
+            this.sign_ins.flow().await.health(&address).await
+        });
         let (this, address) = (self.clone(), asked);
         cx.spawn(async move |cx| {
             let (health, info) = task.await.unwrap_or((ServerHealth::Unreachable, None));
@@ -1493,13 +434,6 @@ impl ConnectBackend for ClientConnect {
             }
             health
         })
-    }
-}
-
-fn registrations_of(info: &ServerInfo) -> Registrations {
-    Registrations {
-        mode: info.registration_mode,
-        retention_days: info.retention.map(|r| r.messages_days),
     }
 }
 
@@ -1557,7 +491,16 @@ mod tests {
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
 
+    use owncord_client::flow::StepFuture;
+    use owncord_client::types::ServerInfo;
+    use owncord_client::{
+        ClientError, ClientHandle, Connected, FlowError, RegisterStep, Retry, SavedPassword,
+        ServerHealth, SignInFlow, SignInStep, SignedIn, Target, TotpChallenge,
+    };
+
     use super::*;
+
+    type StepResult = Result<BackendStep, StepFailure>;
 
     /// Every saved file that did not load is named on the sign-in screen:
     /// unreadable voice peer pins with a notice that leaves sign-in on.
@@ -2037,14 +980,7 @@ mod tests {
     }
 
     fn nothing_pending(b: &ClientConnect) -> bool {
-        b.current().with(|s| {
-            s.target.is_none()
-                && s.resume.is_none()
-                && s.totp.is_none()
-                && s.signed.is_none()
-                && s.cert.is_none()
-                && matches!(s.keep, Keep::Nothing)
-        })
+        b.sign_ins.newest_attempt().nothing_pending()
     }
 
     /// The code was accepted but the session did not start: the result
@@ -2195,13 +1131,11 @@ mod tests {
 
         let target = s.steps.target("chat.example").unwrap();
         let signed = cx.foreground_executor().block_test(FakeSteps::signed());
-        b.current().with(|p| {
-            p.target = Some(target);
-            p.signed = Some(SignedIn {
-                recovery_codes_remaining: Some(2),
-                ..signed
-            });
-        });
+        let signed = SignedIn {
+            recovery_codes_remaining: Some(2),
+            ..signed
+        };
+        b.sign_ins.newest_attempt().hold_signed_in(target, signed);
         assert_eq!(
             notes(cx, &|cx| b.retry_connect(cx)),
             [SignInNote::RecoveryCodesLeft(2)]
@@ -2361,7 +1295,7 @@ mod tests {
             Err(FailureKind::Session.into())
         );
         assert!(
-            s.backend.current().with(|p| p.resume.is_none()),
+            !s.backend.sign_ins.newest_attempt().step_pending(),
             "cleared on failure"
         );
         let b = s.backend.clone();
@@ -2370,7 +1304,7 @@ mod tests {
             Ok(BackendStep::Certificate(_))
         ));
         assert!(
-            s.backend.current().with(|p| p.resume.is_some()),
+            s.backend.sign_ins.newest_attempt().step_pending(),
             "kept to resume"
         );
     }
@@ -2451,28 +1385,31 @@ mod tests {
     #[gpui::test]
     fn a_newer_attempt_does_not_share_state_with_the_older(cx: &mut TestAppContext) {
         let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
-        let older = s.backend.fresh();
-        older.with(|p| p.saved_from = UserId::new(1));
-        let newer = s.backend.fresh();
-        newer.with(|p| p.saved_from = UserId::new(2));
-        assert_eq!(older.with(|p| p.saved_from), UserId::new(1));
-        assert_eq!(s.backend.current().with(|p| p.saved_from), UserId::new(2));
+        let older = s.backend.sign_ins.new_attempt();
+        older.set_saved_from(UserId::new(1));
+        let newer = s.backend.sign_ins.new_attempt();
+        newer.set_saved_from(UserId::new(2));
+        assert_eq!(older.saved_from(), UserId::new(1));
+        assert_eq!(
+            s.backend.sign_ins.newest_attempt().saved_from(),
+            UserId::new(2)
+        );
         s.backend.abandon();
-        assert_eq!(older.with(|p| p.saved_from), UserId::new(1));
+        assert_eq!(older.saved_from(), UserId::new(1));
     }
 
     #[gpui::test]
     fn a_step_that_still_runs_keeps_its_state(cx: &mut TestAppContext) {
         let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
-        let attempt = s.backend.fresh();
-        attempt.with(|p| p.saved_from = UserId::new(1));
-        let running = Running::start(s.backend.newest());
+        let attempt = s.backend.sign_ins.new_attempt();
+        attempt.set_saved_from(UserId::new(1));
+        let running = s.backend.sign_ins.hold_step();
         s.backend.abandon();
         cx.update(|cx| (s.backend.letting_go())(cx));
-        assert_eq!(attempt.with(|p| p.saved_from), UserId::new(1));
+        assert_eq!(attempt.saved_from(), UserId::new(1));
         drop(running);
         s.backend.abandon();
-        assert_eq!(attempt.with(|p| p.saved_from), None);
+        assert_eq!(attempt.saved_from(), None);
     }
 
     /// A sign-in that waits to connect when its screen goes ends its session.
@@ -2535,7 +1472,7 @@ mod tests {
         }
         assert_eq!(*s.steps.forgotten.lock().unwrap(), [(key, vec![7])]);
         assert!(s.backend.saved_servers().is_empty());
-        assert!(s.backend.live.lock().unwrap().is_empty());
+        assert!(s.backend.client.live_sign_ins() == 0);
     }
 
     /// Log out forgets this account's saved password and Auto connect
@@ -2562,7 +1499,7 @@ mod tests {
         assert_eq!(saved[0].key, key);
         assert_eq!(saved[0].remembered, None);
         assert!(!saved[0].auto_login);
-        assert!(s.backend.live.lock().unwrap().is_empty());
+        assert!(s.backend.client.live_sign_ins() == 0);
         // The server stays in the list; a second press finds nothing.
         s.backend
             .profiles
@@ -2597,7 +1534,7 @@ mod tests {
         let saved = s.backend.saved_servers();
         assert_eq!(saved[0].remembered, UserId::new(9));
         assert!(saved[0].auto_login);
-        assert!(s.backend.live.lock().unwrap().is_empty());
+        assert!(s.backend.client.live_sign_ins() == 0);
         cx.run_until_parked();
     }
 
@@ -2953,14 +1890,14 @@ mod tests {
         sign_in(cx);
         cx.update(|cx| s.backend.close_server(session, cx));
         cx.run_until_parked();
-        assert!(s.backend.live.lock().unwrap().is_empty());
+        assert!(s.backend.client.live_sign_ins() == 0);
         assert_eq!(s.backend.saved_servers()[0].remembered, UserId::new(7));
         assert_eq!(kept(&s), [((key, 7), "password".to_owned())]);
 
         sign_in(cx);
         cx.update(|cx| s.backend.remove_server(session, cx));
         cx.run_until_parked();
-        assert!(s.backend.live.lock().unwrap().is_empty());
+        assert!(s.backend.client.live_sign_ins() == 0);
         assert!(s.backend.saved_servers().is_empty());
     }
 
