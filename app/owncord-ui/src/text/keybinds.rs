@@ -20,6 +20,24 @@ keys! {
     /// Keybinds row, and the title of the list it opens.
     KeybindsShowShortcuts = "Keyboard shortcuts";
     /// Keybinds row.
+    KeybindsNextUnread = "Previous / next unread channel";
+    /// Keybinds row.
+    KeybindsMarkChannelRead = "Mark the channel as read";
+    /// When the key works.
+    KeybindsMarkChannelReadNote = "When nothing is open that Esc closes.";
+    /// Keybinds row.
+    KeybindsMarkServerRead = "Mark the whole server as read";
+    /// Keybinds row.
+    KeybindsAttachFiles = "Attach files";
+    /// Keybinds row.
+    KeybindsEmoji = "Emoji picker";
+    /// Keybinds row.
+    KeybindsBold = "Bold";
+    /// Keybinds row.
+    KeybindsItalic = "Italic";
+    /// Keybinds row.
+    KeybindsUnderline = "Underline";
+    /// Keybinds row.
     KeybindsScrollChat = "Scroll the messages";
     /// Keybinds row.
     KeybindsNextChannel = "Previous / next channel";

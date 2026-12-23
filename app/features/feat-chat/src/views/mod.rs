@@ -70,6 +70,7 @@ pub mod search_suggest;
 mod server_buttons;
 pub(crate) mod server_menu;
 pub mod shell;
+mod shortcuts;
 pub mod status_menu;
 pub(crate) mod sticker;
 pub mod sticker_picker;
