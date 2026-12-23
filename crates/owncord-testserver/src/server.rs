@@ -116,6 +116,9 @@ pub struct Script {
     pub auth_ok_patch: Option<Value>,
     /// Replace these keys of the next `ready`s, one entry each.
     pub ready_patches: VecDeque<Value>,
+    /// The patches above are wrong on purpose: patched frames go out without
+    /// the check against the real server's shapes.
+    pub patches_are_wrong: bool,
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
@@ -752,7 +755,17 @@ impl FakeServer {
     }
 
     /// Sends raw text to the connections of one device token.
+    ///
+    /// # Panics
+    ///
+    /// When it is a frame in a shape the real server does not send.
     pub fn inject_to(&self, token: &str, text: &str) {
+        check_text(text);
+        self.inject_wrong_to(token, text);
+    }
+
+    /// [`FakeServer::inject_to`] for a frame that is wrong on purpose.
+    pub fn inject_wrong_to(&self, token: &str, text: &str) {
         let mut st = self.lock();
         let ids: Vec<u64> = st
             .conns
@@ -761,7 +774,7 @@ impl FakeServer {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            st.push(id, text.to_owned());
+            st.send_text(id, text.to_owned());
         }
         drop(st);
         self.touched();
@@ -782,7 +795,17 @@ impl FakeServer {
     }
 
     /// Sends raw text to every authenticated connection.
+    ///
+    /// # Panics
+    ///
+    /// When it is a frame in a shape the real server does not send.
     pub fn inject(&self, text: &str) {
+        check_text(text);
+        self.inject_wrong(text);
+    }
+
+    /// [`FakeServer::inject`] for a frame that is wrong on purpose.
+    pub fn inject_wrong(&self, text: &str) {
         let mut st = self.lock();
         let ids: Vec<u64> = st
             .conns
@@ -791,7 +814,7 @@ impl FakeServer {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            st.push(id, text.to_owned());
+            st.send_text(id, text.to_owned());
         }
         drop(st);
         self.touched();
@@ -799,8 +822,18 @@ impl FakeServer {
 
     /// Broadcasts a sequenced frame of any type to every authenticated
     /// connection (stored in the ring).
+    ///
+    /// # Panics
+    ///
+    /// When the payload is in a shape the real server does not send.
     pub fn broadcast(&self, kind: &str, payload: Value) {
         self.lock().broadcast(kind, payload, None);
+        self.touched();
+    }
+
+    /// [`FakeServer::broadcast`] for a payload that is wrong on purpose.
+    pub fn broadcast_wrong(&self, kind: &str, payload: Value) {
+        self.lock().store_and_send(kind, payload, None);
         self.touched();
     }
 
@@ -1037,8 +1070,40 @@ impl FakeServer {
     }
 }
 
+/// Panics on a frame in a shape the real server does not send.
+fn check(kind: &str, payload: &Value) {
+    let foreign = Shapes::foreign(kind, payload);
+    assert!(
+        foreign.is_empty(),
+        "the real server does not send this {kind}: {foreign:?}"
+    );
+}
+
+/// [`check`] for the text of a whole frame. Text that is no frame at all
+/// is wrong on purpose.
+fn check_text(text: &str) {
+    if let Ok(f) = serde_json::from_str::<Value>(text)
+        && let Some(kind) = f["type"].as_str()
+    {
+        check(kind, &f["payload"]);
+    }
+}
+
 impl State {
     fn push(&mut self, conn: u64, text: String) {
+        check_text(&text);
+        self.send_text(conn, text);
+    }
+
+    fn push_patched(&mut self, conn: u64, text: String, wrong_on_purpose: bool) {
+        if wrong_on_purpose {
+            self.send_text(conn, text);
+        } else {
+            self.push(conn, text);
+        }
+    }
+
+    fn send_text(&mut self, conn: u64, text: String) {
         let Some(c) = self.conns.get_mut(&conn) else {
             return;
         };
@@ -1069,7 +1134,7 @@ impl State {
         };
         c.cseq += if skip { 2 } else { 1 };
         let cseq = c.cseq;
-        self.push(
+        self.send_text(
             conn,
             frame(kind, payload.clone(), Some(seq), Some(cseq), None),
         );
@@ -1078,6 +1143,11 @@ impl State {
     /// Sequences, stores and sends a frame; `channel` limits live delivery
     /// to connections focused on it.
     fn broadcast(&mut self, kind: &str, payload: Value, channel: Option<i64>) {
+        check(kind, &payload);
+        self.store_and_send(kind, payload, channel);
+    }
+
+    fn store_and_send(&mut self, kind: &str, payload: Value, channel: Option<i64>) {
         self.seq += 1;
         let seq = self.seq;
         if self.ring.len() >= RING {
@@ -1347,8 +1417,9 @@ impl State {
         user["status"] = json!(status);
         let source = if replay { "buffer" } else { "none" };
         let patch = self.script.auth_ok_patch.take();
+        let wrong = patch.is_some() && self.script.patches_are_wrong;
         let ok = patched(rows::auth_ok(&user, source), patch);
-        self.push(conn, frame("auth_ok", ok, None, None, None));
+        self.push_patched(conn, frame("auth_ok", ok, None, None, None), wrong);
         if replay {
             let mut missed: Vec<(u64, String, Value)> = self
                 .ring
@@ -1370,8 +1441,9 @@ impl State {
             if let Some(user) = viewer {
                 self.ready_pins(user, &mut ready);
             }
+            let wrong = patch.is_some() && self.script.patches_are_wrong;
             let ready = patched(ready, patch);
-            self.push(conn, frame("ready", ready, None, None, None));
+            self.push_patched(conn, frame("ready", ready, None, None, None), wrong);
         }
     }
 
@@ -1476,6 +1548,13 @@ impl State {
             .entry(channel)
             .or_default()
             .insert(mid, msg.clone());
+        // Only history says how large a picture is.
+        for file in msg["attachments"].as_array_mut().into_iter().flatten() {
+            if let Some(file) = file.as_object_mut() {
+                file.remove("width");
+                file.remove("height");
+            }
+        }
         if let Some(c) = &cmid {
             self.receipts
                 .insert((account.id, c.clone()), (mid, ts.clone()));
