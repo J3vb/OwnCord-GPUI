@@ -86,6 +86,9 @@ struct Setup {
     key: Option<SecretString>,
     qr: Option<QrCode>,
     codes: SecretString,
+    /// The confirm got no answer: two-factor may be on, and these codes
+    /// are the only way back in without the app.
+    unconfirmed: bool,
 }
 
 /// The open form.
@@ -312,6 +315,7 @@ impl AccountPage {
             // The backup codes are on screen while the server turns
             // two-factor on.
             Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
+            Some(Form::TotpSetup(setup)) if setup.unconfirmed => Hold::Secret,
             Some(Form::Codes(_) | Form::KitSecret(_)) => Hold::Secret,
             _ => Hold::Free,
         }
@@ -340,6 +344,7 @@ impl AccountPage {
         let (kind, text) = match self.form.take() {
             Some(Form::Codes(text)) => (SecretKind::Codes, text),
             Some(Form::KitSecret(text)) => (SecretKind::Kit, text),
+            Some(Form::TotpSetup(setup)) if setup.unconfirmed => (SecretKind::Codes, setup.codes),
             other => {
                 self.form = other;
                 return;
@@ -808,6 +813,9 @@ impl AccountPage {
             self.finish(Row::TwoFactor, Key::AccountTwoFactorChanged, cx);
             self.load(Part::TwoFactor, window, cx);
         } else if e == AccountError::Unconfirmed {
+            if let Some(Form::TotpSetup(setup)) = &mut self.form {
+                setup.unconfirmed = true;
+            }
             let (line, part) = match self.form {
                 Some(Form::Password) => (Key::AccountPasswordUnconfirmed, None),
                 Some(Form::TotpSetup(_)) => {
@@ -1166,6 +1174,7 @@ impl Setup {
             key: setup_key(uri).map(SecretString::from),
             qr: QrCode::new(uri),
             codes: lines(&setup.backup_codes),
+            unconfirmed: false,
             uri: setup.uri,
         }
     }

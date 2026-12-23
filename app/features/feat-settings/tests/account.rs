@@ -564,7 +564,7 @@ fn a_change_with_no_answer_is_not_called_a_failure(cx: &mut TestAppContext) {
     p.click("account-send");
     assert!(p.drawn("account-problem"));
     assert!(p.drawn("account-secret"), "the codes stay to be saved");
-    assert_eq!(p.hold(), Hold::Free);
+    assert_eq!(p.hold(), Hold::Secret, "leaving asks first");
 }
 
 #[gpui::test]

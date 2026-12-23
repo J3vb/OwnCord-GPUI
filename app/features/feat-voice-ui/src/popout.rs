@@ -545,8 +545,6 @@ impl Render for PopOut {
 struct CallWindow {
     view: Entity<CallView>,
     actions: Rc<dyn CallActions>,
-    /// Keys reach this window before anything in it has been clicked.
-    focus: FocusHandle,
     title: gpui::SharedString,
     _subscriptions: [Subscription; 2],
 }
@@ -565,13 +563,14 @@ impl CallWindow {
         let named = cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
             this.name_window(voice.read(cx).channel_name().as_deref(), window);
         });
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let keys = let_keys_go(&actions, window, cx);
+        let view = cx.new(|cx| CallView::new(models, Rc::clone(&actions), preview, at, window, cx));
+        // Keys reach the call before anything in it has been clicked.
+        window.focus(&view.read(cx).keys(), cx);
         let mut this = Self {
-            focus,
-            _subscriptions: [named, let_keys_go(&actions, window, cx)],
-            actions: Rc::clone(&actions),
-            view: cx.new(|cx| CallView::new(models, actions, preview, at, window, cx)),
+            _subscriptions: [named, keys],
+            actions,
+            view,
             title: Default::default(),
         };
         let name = voice.read(cx).channel_name();
@@ -594,7 +593,6 @@ impl Render for CallWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = div()
             .debug_selector(|| "call-window".into())
-            .track_focus(&self.focus)
             .size_full()
             .bg(Theme::of(cx).colors.bg_primary)
             .child(self.view.clone());

@@ -264,6 +264,11 @@ impl CallView {
         cx.notify();
     }
 
+    /// Where the view takes its keys.
+    pub(crate) fn keys(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// A click on the tile of `source`: it goes on the stage; a video that
     /// waits starts, a second click shows it over the whole screen.
     pub(crate) fn click_tile(
