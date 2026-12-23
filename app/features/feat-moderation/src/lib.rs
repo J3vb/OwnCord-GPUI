@@ -1,31 +1,45 @@
-//! `feat-moderation` (L5): the moderation of a server: the window that reports
-//! a message or a file to the server's moderators, and the bar with the
-//! warnings the user got and the join alarm (`docs/design/UI-119.md`).
+//! `feat-moderation` (L5): the moderation of a server: the Moderation Center
+//! (`docs/design/UI-116.md`) with the reports and appeals, the window that
+//! reports a message or a file, and the bar with the warnings the user got
+//! and the join alarm (`docs/design/UI-119.md`).
 //!
 //! Never: imports another feature; decides who may do what (the server does,
 //! and the screen only leaves out what it would refuse).
 
+mod act_dialog;
+mod appeal_view;
+pub mod appeals;
+pub mod center;
 pub mod member;
 mod member_menu;
 mod nickname_dialog;
 mod notices;
+mod page;
 mod parts;
+pub mod queue;
 mod report_dialog;
+mod report_view;
+pub mod reports;
+pub mod words;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, Task};
 use owncord_client::account::BoxFuture;
-use owncord_client::moderation::ModerationError;
+use owncord_client::moderation::{ModerationApi, ModerationError};
 use owncord_client::standing::StandingApi;
 use owncord_client::types::SessionId;
 
+pub use act_dialog::ActDialog;
+pub use center::{Closed, ModerationCenter, Tab};
 pub use member::{Member, MemberActions};
 pub use member_menu::{member_items, role_items};
 pub use nickname_dialog::NicknameDialog;
 pub use notices::{NoticeActions, Notices};
+pub use page::CenterPage;
 pub use report_dialog::ReportDialog;
+pub use reports::ActRights;
 
 /// What the user's own side of moderation asks of the app.
 pub trait StandingActions: 'static {
@@ -36,6 +50,15 @@ pub trait StandingActions: 'static {
     /// Runs `work` where the client's calls may run; dropping the task stops
     /// it.
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
+}
+
+/// What the Moderation Center asks of the app.
+pub trait ModerationActions: StandingActions {
+    /// The moderation calls of `session`; `None` when it is not signed in.
+    fn api(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn ModerationApi>>;
+
+    /// The user's rights on `session` that decide which actions show.
+    fn rights(&self, session: SessionId, cx: &App) -> ActRights;
 }
 
 /// Makes `call` and brings its answer to the UI thread.

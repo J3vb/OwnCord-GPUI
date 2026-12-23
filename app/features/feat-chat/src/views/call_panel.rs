@@ -366,7 +366,8 @@ pub(super) fn panel_shows(
         return false;
     }
     let popup = nav.open_dm() == Some(channel) && !super::direct::DirectDock::narrow(window);
-    (popup || nav.main_channel() == Some(channel)) && m.direct.read(cx).is_dm(session, channel)
+    (popup || nav.main_channel_shown() == Some(channel))
+        && m.direct.read(cx).is_dm(session, channel)
 }
 
 /// What a line about the call says, and its colour.

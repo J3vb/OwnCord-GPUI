@@ -76,6 +76,8 @@ keys! {
     ServerSettings = "Server Settings";
     /// The button under the server's name that opens the audit log (UI-150).
     ServerAuditLog = "Audit Log";
+    /// The button under the server's name that opens the Moderation Center.
+    ServerModeration = "Moderation Center";
     /// Server tab menu (UI-49).
     ServerMarkRead = "Mark as read";
     /// Server tab menu.

@@ -44,6 +44,23 @@ pub(super) fn row(
             }),
         );
     }
+    if rights.has(Right::MODERATE_MEMBERS) {
+        let navigator = shell.models.read(cx).navigator.clone();
+        buttons.push(
+            Button::icon(
+                "server-moderation",
+                IconName::Shield,
+                Text::new(Key::ServerModeration),
+            )
+            .selected(navigator.read(cx).moderation_open())
+            .on_click(move |_, cx| {
+                navigator.update(cx, |n, cx| {
+                    n.toggle_moderation();
+                    cx.notify();
+                });
+            }),
+        );
+    }
     if buttons.is_empty() {
         return None;
     }

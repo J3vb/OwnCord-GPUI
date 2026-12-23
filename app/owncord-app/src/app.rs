@@ -17,7 +17,7 @@ use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
 use owncord_client::{ClientHandle, PersistRoot, Persistence, SettingGroup, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::{Layout, NotifyLevels, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, MainContent, NotifyLevels, TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -414,7 +414,10 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    let content = crate::forums::content(models, client, chat.clone(), cx);
+    let content = crate::forums::content(models, client, chat.clone(), cx).with(
+        MainContent::Moderation,
+        crate::moderation::center(client, models),
+    );
     feat_chat::register_with_content(
         &mut registry,
         models.clone(),

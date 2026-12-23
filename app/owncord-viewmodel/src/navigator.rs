@@ -92,6 +92,8 @@ pub struct Navigator {
     thread: Option<ChannelId>,
     /// The open pop-out and the channel it was opened for.
     popout: Option<(Popout, ChannelId)>,
+    /// The Moderation Center stands in place of the chat.
+    moderation: bool,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
     /// The popup's size per session and the Direct panel's tab.
@@ -160,6 +162,7 @@ impl Default for Navigator {
             members: true,
             thread: None,
             popout: None,
+            moderation: false,
             dm_tabs: HashMap::new(),
             dm_view: DmView::default(),
             open_dm: None,
@@ -250,6 +253,11 @@ impl Navigator {
         }
     }
 
+    /// The main pane's channel, unless the Moderation Center covers it.
+    pub fn main_channel_shown(&self) -> Option<ChannelId> {
+        self.main_channel().filter(|_| !self.moderation)
+    }
+
     /// Where the main pane of `session` has been, the latest first.
     #[must_use]
     pub fn recent(&self, session: SessionId) -> &[ChannelId] {
@@ -279,7 +287,7 @@ impl Navigator {
     pub fn open_channel(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let next = Route::Channel { session, channel };
         if self.main == next {
-            return false;
+            return self.close_moderation();
         }
         if self.session() != Some(session) {
             self.visit = self.visit.wrapping_add(1);
@@ -592,9 +600,10 @@ impl Navigator {
     }
 
     fn show_popup(&mut self, channel: ChannelId) -> bool {
-        // A DM the main pane shows already is not shown twice.
+        // A DM the main pane shows already is not shown twice; it comes back
+        // from behind the Moderation Center.
         if self.main_channel() == Some(channel) {
-            return false;
+            return self.close_moderation();
         }
         let changed = self.open_dm != Some(channel) || self.direct_open;
         if self.open_dm != Some(channel) {
@@ -702,6 +711,34 @@ impl Navigator {
     fn leave_channel(&mut self) {
         self.popout = None;
         self.thread = None;
+        self.moderation = false;
+    }
+
+    /// Whether the Moderation Center of the shown session is open. It closes
+    /// when the main pane goes anywhere.
+    pub fn moderation_open(&self) -> bool {
+        self.moderation
+    }
+
+    /// Opens the Moderation Center in place of the chat, or closes it (its
+    /// button). Returns whether anything changed.
+    pub fn toggle_moderation(&mut self) -> bool {
+        if self.moderation {
+            return self.close_moderation();
+        }
+        if self.session().is_none() {
+            return false;
+        }
+        self.leave_channel();
+        // The chat is gone until its view says where it opened again.
+        self.main_at_bottom = false;
+        self.moderation = true;
+        true
+    }
+
+    /// Back to the chat. Returns whether the center was open.
+    pub fn close_moderation(&mut self) -> bool {
+        std::mem::take(&mut self.moderation)
     }
 
     /// Opens `popout` for the main pane's channel in place of another one,
@@ -805,7 +842,7 @@ impl Navigator {
         VisiblePanes {
             session_id: self.session(),
             visit: self.visit,
-            main_channel: self.main_channel().filter(|_| !self.chat_hidden),
+            main_channel: self.main_channel_shown().filter(|_| !self.chat_hidden),
             thread: self.thread_panel(),
             open_dm: self.open_dm,
             window_focused: self.window_focused,
@@ -918,6 +955,37 @@ mod tests {
         n.toggle_direct();
         n.open_channel(s(2), c(1));
         assert!(!n.direct_open());
+    }
+
+    #[test]
+    fn the_moderation_center_reads_nothing_and_closes_on_any_move() {
+        let mut n = Navigator::new();
+        assert!(!n.toggle_moderation(), "no server");
+        n.open_channel(s(1), c(1));
+        n.set_main_at_bottom(true);
+        n.open_thread(c(9));
+        assert!(n.toggle_moderation() && n.moderation_open());
+        assert_eq!(n.thread_panel(), None);
+        let seen = n.visible_panes();
+        assert_eq!((seen.main_channel, seen.main_at_bottom), (None, false));
+        assert_eq!(n.main_channel(), Some(c(1)), "to come back to");
+        assert!(n.toggle_moderation(), "a second press closes it");
+        assert_eq!(n.visible_panes().main_channel, Some(c(1)));
+        for go in [
+            |n: &mut Navigator| n.open_channel(s(1), c(1)),
+            |n: &mut Navigator| n.open_channel(s(1), c(2)),
+            |n: &mut Navigator| n.open_server(s(2)),
+            |n: &mut Navigator| n.show_connect(),
+        ] {
+            n.open_channel(s(1), c(1));
+            n.toggle_moderation();
+            assert!(go(&mut n) && !n.moderation_open());
+        }
+        // A DM the center covers comes back instead of a popup of it.
+        n.open_channel(s(1), c(1));
+        n.toggle_moderation();
+        assert!(n.open_dm_popup(c(1)) && !n.moderation_open());
+        assert_eq!(n.open_dm(), None);
     }
 
     #[test]
