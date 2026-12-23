@@ -41,7 +41,9 @@ pub use people::{
     person_menu, profile_panel, set_people_chat,
 };
 pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
-pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
+pub use pictures::{
+    Pictures, follow_reconnects, forget_left_pictures, init_pictures, set_pictures_in_view,
+};
 pub use recording::{init_recording, recording_input};
 pub use support::{SupportDesk, init_support};
 pub use themes::{ThemeDesk, init_themes};

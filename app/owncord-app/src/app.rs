@@ -124,6 +124,7 @@ pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
 ///
 /// When the runtime or the client cannot start.
 pub fn run(mut config: RunConfig) -> Result<(), StartError> {
+    owncord_client::platform::give_large_blocks_back();
     let instance = config.instance.take();
     let slot = RuntimeSlot::build()?;
     let wake = Arc::new(Wake::new());
@@ -210,6 +211,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let models = build_models(&handle, cx);
         owncord_services::follow_reconnects(&models, cx);
+        owncord_services::forget_left_pictures(&models, cx);
         owncord_services::gifs::follow_sessions(&models, cx);
         let times = models.read(cx).times.clone();
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);

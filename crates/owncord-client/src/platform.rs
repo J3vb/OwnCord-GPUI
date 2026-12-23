@@ -22,7 +22,8 @@ pub use owncord_platform::instance::{
 };
 pub use owncord_platform::player;
 pub use owncord_platform::process::{
-    ErrorFile, can_open_files, memory_mib, show_message, start_again, terminate_requested,
+    ErrorFile, can_open_files, give_large_blocks_back, memory_mib, show_message, start_again,
+    terminate_requested,
 };
 pub use owncord_platform::region::region;
 pub use owncord_platform::scheme::Registration;

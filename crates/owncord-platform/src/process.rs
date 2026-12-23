@@ -40,6 +40,28 @@ fn memory_bytes() -> Option<u64> {
         .flatten()
 }
 
+/// From which size glibc takes a block straight from the system, and gives it
+/// back as soon as it is freed: its own first value.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LARGE_BLOCK: libc::c_int = 128 * 1024;
+
+/// Makes freed pictures and other large blocks leave this process at once.
+/// Left alone, glibc raises the limit to the largest block freed so far, and
+/// after one large photo every picture comes from heaps that hardly shrink
+/// (G-722). Returns whether the system took it; elsewhere there is nothing
+/// to do.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn give_large_blocks_back() -> bool {
+    // SAFETY: mallopt takes two numbers and locks glibc's own state.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE_BLOCK) == 1 }
+}
+
+/// See the Linux one.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn give_large_blocks_back() -> bool {
+    true
+}
+
 /// Where standard error goes when no terminal shows it: a file, and the one
 /// before it. A small file with only its owner's access.
 #[derive(Debug, Clone)]
@@ -273,6 +295,22 @@ mod tests {
     fn the_memory_in_use_is_a_sane_number() {
         let mib = memory_mib().unwrap();
         assert!((1..100_000).contains(&mib), "{mib}");
+    }
+
+    /// After one large block was freed, a smaller one still comes straight
+    /// from the system, so that it can go back.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_large_block_that_was_freed_changes_nothing_for_the_next() {
+        // SAFETY: mallinfo2 only reads glibc's own numbers.
+        let mapped = || unsafe { libc::mallinfo2() }.hblkhd;
+        assert!(give_large_blocks_back());
+        drop(std::hint::black_box(vec![1_u8; 24 << 20]));
+        let before = mapped();
+        let picture = std::hint::black_box(vec![1_u8; 12 << 20]);
+        assert!(mapped() >= before + (11 << 20));
+        drop(picture);
+        assert!(mapped() < before + (6 << 20));
     }
 
     #[cfg(target_os = "linux")]
