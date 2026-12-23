@@ -315,6 +315,10 @@ pub struct VoiceWatching {
     pub music_id: Option<UserId>,
 }
 
+impl ServerPayload for VoiceWatching {
+    const TYPE: ServerMsgType = ServerMsgType::VoiceWatching;
+}
+
 /// `voice_roster` (server to client, direct, unsequenced): the other members
 /// on a join or a resume while in voice; applied as every state, then every
 /// key, then every watch set.

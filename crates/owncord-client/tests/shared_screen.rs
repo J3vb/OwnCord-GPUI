@@ -326,3 +326,55 @@ async fn the_screen_is_back_after_a_lost_call_only() {
     assert_eq!(asked(&engine, other), []);
     h.shutdown().await;
 }
+
+/// The engine hears whether somebody watches this user's screen, for a
+/// share and when that changes; the status has all who watch and listen.
+#[tokio::test(start_paused = true)]
+async fn the_engine_knows_whether_somebody_watches() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (_, call) = held(&server, &h).await;
+    let watched = || {
+        let of = |d| match d {
+            VoiceDirective::ScreenWatched { owner, watched } if owner == call => Some(watched),
+            _ => None,
+        };
+        let all = engine.take_directives().into_iter();
+        all.filter_map(of).collect::<Vec<_>>()
+    };
+    let frame = async |kind: &str, payload: Value| {
+        server.inject_to(A, &json!({"type": kind, "payload": payload}).to_string());
+        settle().await;
+    };
+    for user in [2, 3] {
+        let row = json!({"channel_id": 10, "user_id": user, "username": "b", "muted": false,
+            "deafened": false, "camera": false, "screenshare": false,
+            "server_muted": false, "server_deafened": false});
+        frame("voice_state", row).await;
+    }
+    assert_eq!(watched(), [false; 0], "nothing is shared");
+    h.share_screen(Some(SHARE), false);
+    assert_eq!(watched(), [false]);
+    frame("voice_watching", json!({"user_id": 2, "user_ids": [3]})).await;
+    assert_eq!(watched(), [false; 0], "somebody else's");
+    frame("voice_watching", json!({"user_id": 3, "user_ids": [2, 7]})).await;
+    frame(
+        "voice_watching",
+        json!({"user_id": 2, "user_ids": [7], "music_id": 3}),
+    )
+    .await;
+    assert_eq!(watched(), [true]);
+    let status = h.call_status().borrow().clone();
+    let CallStatus::Held { media, .. } = status else {
+        panic!("no call");
+    };
+    let sets: Vec<_> = media.watching.iter().map(|w| w.user_id.get()).collect();
+    assert_eq!(sets, [2, 3]);
+    assert_eq!(media.watching[0].music_id, UserId::new(3));
+    frame("voice_leave", json!({"channel_id": 10, "user_id": 2})).await;
+    assert_eq!(watched(), [false; 0]);
+    frame("voice_watching", json!({"user_id": 3, "user_ids": [2]})).await;
+    assert_eq!(watched(), [false]);
+    h.shutdown().await;
+}
