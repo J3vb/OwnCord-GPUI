@@ -42,7 +42,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 pub use file::{
-    UploadData, UploadFile, are_files, files_of_uri_list, has_preview, is_spoiler_name,
+    UploadData, UploadFile, are_files, files_of_uri_list, has_preview, is_spoiler_name, plain_name,
 };
 use file::{refused_extension, toggled_spoiler_name, trusted_for_ms};
 pub use post::PostFiles;
