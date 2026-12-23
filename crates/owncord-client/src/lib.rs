@@ -16,6 +16,7 @@ pub mod admin_panel;
 pub mod alert_queue;
 pub mod calls;
 mod channel_error;
+pub mod channel_media;
 pub mod client;
 pub mod clips;
 pub mod connection_test;

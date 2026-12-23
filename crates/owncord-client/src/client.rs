@@ -1222,6 +1222,17 @@ impl ClientHandle {
         ))
     }
 
+    /// The calls about the files in `session`'s channels; `None` as for
+    /// [`Self::account`].
+    pub fn channel_media(&self, session: SessionId) -> Option<crate::channel_media::ChannelMedia> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::channel_media::ChannelMedia::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+        ))
+    }
+
     /// Opens the account's kept unsent text, waiting at most
     /// [`ClientTimings::identity`] for the keychain; without it the session
     /// runs and keeps nothing.

@@ -10,6 +10,7 @@
 mod account;
 mod actions;
 mod calls;
+mod channel_media;
 mod channels;
 mod chat;
 mod connection;
@@ -46,6 +47,9 @@ pub use actions::{
 pub use calls::{
     CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, VoiceChannelSession,
     VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceRoomWarning, VoiceStatusSet,
+};
+pub use channel_media::{
+    ChannelMediaItem, ChannelMediaMonth, ChannelMediaMonths, ChannelMediaPage, ChannelMediaUser,
 };
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
