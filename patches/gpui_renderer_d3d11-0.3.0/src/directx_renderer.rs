@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: native views (patches/README.md).
 use std::{
     ops::Range,
     slice,
@@ -128,6 +129,9 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    /// Erases what lies over a native view: a straight underline that replaces
+    /// the pixels under it with transparent ones.
+    native_views: PipelineState<Underline>,
 }
 
 struct DirectXGlobalElements {
@@ -236,6 +240,12 @@ impl D3D11Renderer {
             height: 1,
             skip_draws: false,
         })
+    }
+
+    /// Whether the window is presented through DirectComposition, which native
+    /// views need.
+    pub fn uses_direct_composition(&self) -> bool {
+        self.direct_composition.is_some()
     }
 
     /// Returns the atlas used to store sprites for this renderer.
@@ -487,8 +497,9 @@ impl D3D11Renderer {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
-                // Native views are only composited on macOS.
-                PrimitiveBatch::NativeViews(_) => Ok(()),
+                PrimitiveBatch::NativeViews(range) => {
+                    self.draw_native_views(range.start, range.len())
+                }
             }
             .with_context(|| {
                 format!(
@@ -682,6 +693,27 @@ impl D3D11Renderer {
             )?;
         }
 
+        if !scene.native_views.is_empty() {
+            let openings: Vec<_> = scene
+                .native_views
+                .iter()
+                .map(|native_view| Underline {
+                    order: native_view.order,
+                    pad: 0,
+                    bounds: native_view.bounds,
+                    content_mask: native_view.content_mask,
+                    color: gpui::transparent_black(),
+                    thickness: native_view.bounds.size.height,
+                    wavy: false.into(),
+                })
+                .collect();
+            self.pipelines.native_views.update_buffer(
+                &devices.device,
+                &devices.device_context,
+                &openings,
+            )?;
+        }
+
         if !scene.quads.is_empty() {
             self.pipelines.quad_pipeline.update_buffer(
                 &devices.device,
@@ -812,6 +844,22 @@ impl D3D11Renderer {
         }
         let devices = self.devices.as_ref().context("devices missing")?;
         self.pipelines.underline_pipeline.draw_range(
+            &devices.device_context,
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            start as u32,
+            len as u32,
+        )
+    }
+
+    fn draw_native_views(&mut self, start: usize, len: usize) -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let devices = self.devices.as_ref().context("devices missing")?;
+        self.pipelines.native_views.draw_range(
             &devices.device_context,
             self.globals
                 .batch_params_buffer
@@ -1062,6 +1110,13 @@ impl DirectXRenderPipelines {
             16,
             create_blend_state(device)?,
         )?;
+        let native_views = PipelineState::new(
+            device,
+            "native_view_pipeline",
+            ShaderModule::Underline,
+            1,
+            create_opaque_blend_state(device)?,
+        )?;
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
 
         Ok(Self {
@@ -1075,6 +1130,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            native_views,
         })
     }
 }
@@ -1082,7 +1138,9 @@ impl DirectXRenderPipelines {
 impl DirectComposition {
     pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
         let comp_device = get_comp_device(dxgi_device)?;
-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+        // Topmost, so that a second target of the window can lie behind it and
+        // show native views.
+        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
 
         Ok(Self {

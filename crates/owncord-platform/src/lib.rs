@@ -27,6 +27,7 @@ pub mod instance;
 pub mod keychain;
 pub mod notify;
 pub mod perms;
+pub mod player;
 pub mod process;
 pub mod region;
 pub mod scheme;

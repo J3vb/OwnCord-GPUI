@@ -1,7 +1,9 @@
-# YouTube probe
+# YouTube player probe
 
-Throwaway. Loads one video through YouTube's own embedded player in the system
-web view and measures the memory of the whole process tree before, while and
-after the web view exists. Run it with `scripts/run.ps1` (Windows) or
-`scripts/run.sh` (Linux, needs WebKitGTK 4.1 and Xvfb), or through the
-"YouTube probe" workflow; the numbers land in `dist/`.
+Throwaway. Shows the client's YouTube player (`crates/owncord-platform/src/player`)
+in a GPUI window through the patched native views (D-455), on Windows. It walks
+through the states the client needs: at rest, under a menu, scrolled half out,
+scrolled out, back, and closed. `scripts/run.ps1` photographs each state, points
+and clicks at the player, and samples the private memory of the process tree.
+
+YouTube asks build machines to sign in, so playback itself is measured by hand.

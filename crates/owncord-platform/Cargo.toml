@@ -50,6 +50,9 @@ windows-registry = "=0.6.1"
 # The Windows tray (tray/windows.rs); Linux uses ksni directly (G-263).
 tray-icon = { version = "=0.28.0", default-features = false }
 windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+# YouTube's player (player/windows.rs, D-455): the bindings of WebView2, at the
+# version our patched gpui_platform_windows uses.
+webview2-com = "=0.39.1"
 # What the `implement` macro of `windows` expands to (camera/windows.rs).
 windows-core = "=0.62.2"
 windows-sys = { version = "0.61.2", features = [

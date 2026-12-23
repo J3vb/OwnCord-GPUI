@@ -1,7 +1,7 @@
-# YouTube probe. Throwaway: loads one YouTube video through YouTube's own
-# embedded player in the system web view (WebView2 on Windows, WebKitGTK on
-# Linux) and measures what the web view costs in memory while it is open and
-# after it closes. CI: .github/workflows/youtube-probe.yml.
+# YouTube player probe. Throwaway: shows the client's player
+# (crates/owncord-platform/src/player) in a GPUI window through the patched
+# native views, scrolls it, covers it with a menu and closes it, for a script
+# to photograph and measure. CI: .github/workflows/youtube-probe.yml.
 #
 # Standalone package with its own lockfile; excluded from the workspace.
 [package]
@@ -12,6 +12,14 @@ publish = false
 
 [workspace]
 
-[dependencies]
-tao = "=0.38.0"
-wry = "=0.58.2"
+[target.'cfg(windows)'.dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+owncord-platform = { path = "../../crates/owncord-platform" }
+raw-window-handle = "=0.6.2"
+
+[patch.crates-io]
+gpui = { path = "../../patches/gpui-0.3.0" }
+gpui_platform_linux = { path = "../../patches/gpui_platform_linux-0.3.0" }
+gpui_platform_windows = { path = "../../patches/gpui_platform_windows-0.3.0" }
+gpui_renderer_d3d11 = { path = "../../patches/gpui_renderer_d3d11-0.3.0" }
