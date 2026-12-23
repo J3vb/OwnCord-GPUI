@@ -163,6 +163,11 @@ impl Conversation {
         let line = self.visit.line();
         if line != old_line {
             p.line.set(line);
+            rows.update(cx, |w, cx| {
+                if w.set_new_line(line) {
+                    cx.notify();
+                }
+            });
             p.list.update(cx, |l, cx| {
                 for id in [old_line, line].into_iter().flatten() {
                     l.remeasure_key(MessageKey::Server(id), cx);

@@ -136,6 +136,7 @@ impl DirectDock {
             m.times.clone(),
         );
         let levels = m.notify_levels.clone();
+        let blocks = m.blocks.clone();
         let calls = m.calls.clone();
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
@@ -149,6 +150,10 @@ impl DirectDock {
                 this.sync(window, cx);
             }),
             cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
+            cx.observe_in(&blocks, window, |this, _, window, cx| {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }),
             // The message box and the Requests tab say when the server is
             // away.
             cx.observe_in(&servers, window, |this, _, window, cx| {

@@ -2,6 +2,7 @@
 
 mod age_gate;
 pub(crate) mod autocomplete;
+mod blocked_run;
 pub(crate) mod cached;
 pub mod call;
 pub mod call_card;

@@ -609,6 +609,8 @@ pub enum ReplyQuote {
         /// Its first line.
         text: Option<UserText>,
     },
+    /// The original's author is blocked: its words are not shown.
+    Blocked,
     /// The original is deleted or not loaded.
     Deleted,
 }
@@ -716,6 +718,11 @@ impl RenderOnce for ReplyLine {
                     .children(AuthorTag::of(&byline, "reply-author-tag"))
                     .child(text.min_w_0())
             }
+            ReplyQuote::Blocked => line.child(
+                div()
+                    .italic()
+                    .child(Text::new(Key::BlockedMessage).resolve()),
+            ),
             ReplyQuote::Deleted => {
                 line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
             }

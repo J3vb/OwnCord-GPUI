@@ -105,6 +105,14 @@ keys! {
     RelYears = "{n} years";
     /// A reply whose original is gone or not loaded (UI-26).
     ReplyDeleted = "Original message was deleted";
+    /// The line of one blocked person's message (UI-85).
+    BlockedRunOne = "1 blocked message";
+    /// The line of several in a row: "{count} blocked messages".
+    BlockedRunMany = "{count} blocked messages";
+    /// Shows the messages under the line.
+    BlockedRunShow = "Show";
+    /// Folds them again.
+    BlockedRunHide = "Hide";
     /// A reply to a message with attachments and no text, "Attachment" (UI-26).
     ReplyAttachment = "Attachment";
     /// The hover bar's Reply.
