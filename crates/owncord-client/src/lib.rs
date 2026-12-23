@@ -14,6 +14,7 @@
 pub mod account;
 pub mod alert_queue;
 pub mod calls;
+pub mod channel_media;
 pub mod client;
 pub mod clips;
 pub mod connection_test;
