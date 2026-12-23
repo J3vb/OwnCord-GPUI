@@ -14,6 +14,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use common::{Fake, bounds, click, open, open_tab, session};
+use feat_settings::bad_ending::BadEnding;
 use feat_settings::diagnostics::LOOK;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::connection_test::{StageDetail, StageResult, StageStatus, TestStage};
@@ -229,4 +230,20 @@ fn the_page_tells_how_the_last_run_ended_and_saves_a_report(cx: &mut TestAppCont
     vcx.simulate_new_path_selection(|_| None);
     click(&mut vcx, "help-save");
     assert_eq!(asked.get(), TestStage::ALL.len());
+}
+
+#[gpui::test]
+fn the_card_shows_for_a_bad_ending_until_it_is_closed(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    desk(&mut vcx, last_run(Ending::Unknown));
+    let build = move |_: &mut _, cx: &mut gpui::App| BadEnding::start(models, cx);
+    let mut card = open_window(cx, size(px(800.), px(600.)), build).2;
+    assert!(!shows(&mut card, "bad-ending"), "a power cut is no news");
+    card.update(|_, cx| {
+        let desk = SupportDesk::get(cx).unwrap();
+        desk.update(cx, |d, cx| d.found(last_run(Ending::Froze), cx));
+    });
+    assert!(shows(&mut card, "bad-ending"));
+    click(&mut card, "bad-ending-dismiss");
+    assert!(!shows(&mut card, "bad-ending"));
 }

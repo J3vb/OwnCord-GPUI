@@ -155,6 +155,11 @@ keys! {
     LastRunFroze = "OwnCord stopped responding";
     /// The system ended the last run to get memory back.
     LastRunMemory = "Your computer ran out of memory and closed OwnCord";
+    /// When that was, and what the user can do.
+    LastRunNotice =
+        "{time}. A report can help find out why. It stays on your PC until you share it.";
+    /// Closes the notice.
+    LastRunDismiss = "Dismiss";
     /// The line in the settings.
     LastRunLine = "{what} · {time}";
     /// Something was copied.

@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew};
+use feat_settings::{
+    KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew, bad_ending::BadEnding,
+};
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
@@ -310,6 +312,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             )
             .into(),
             KeptSecret::install(cx).into(),
+            BadEnding::start(models.clone(), cx).into(),
         ];
         let quitting = connect.clone();
         if hidden {

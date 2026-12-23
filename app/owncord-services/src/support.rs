@@ -1,6 +1,6 @@
 //! How the last run ended and the report the user saves (UI-129, D-354):
-//! asks the system about a run that did not come to its end, and writes the
-//! report where the user wants it. Nothing is sent.
+//! asks the system about a run that did not come to its end, holds the notice
+//! about it, and writes the report where the user wants it. Nothing is sent.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -19,10 +19,12 @@ use crate::downloads::write;
 /// connection test. The last run is the desk's to add.
 pub type Collect = Rc<dyn Fn(&[StageResult]) -> ReportParts>;
 
-/// The report and the last run, for every window.
+/// The report and the notice, for every window.
 pub struct SupportDesk {
     collect: Collect,
     last: Option<LastRun>,
+    /// The user closed the notice, or saved a report.
+    told: bool,
     saving: bool,
     _look: Task<()>,
 }
@@ -50,6 +52,7 @@ pub fn init_support(collect: Collect, left: Option<LeftRun>, cx: &mut App) {
         SupportDesk {
             collect,
             last: None,
+            told: false,
             saving: false,
             _look: look,
         }
@@ -77,10 +80,22 @@ impl SupportDesk {
         self.last.as_ref().filter(known)
     }
 
+    /// [`Self::bad_ending`] until the user closed the notice.
+    #[must_use]
+    pub fn notice(&self) -> Option<&LastRun> {
+        self.bad_ending().filter(|_| !self.told)
+    }
+
     /// A report is being made.
     #[must_use]
     pub fn saving(&self) -> bool {
         self.saving
+    }
+
+    /// The user closed the notice.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.told = true;
+        cx.notify();
     }
 
     /// Asks where to save a report and writes it there.
@@ -94,7 +109,7 @@ impl SupportDesk {
         parts.last_run.clone_from(&self.last);
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&report_name()));
         cx.spawn(async move |this, cx| {
-            match chosen.await {
+            let saved = match chosen.await {
                 Ok(Ok(Some(dest))) => {
                     let made = cx.background_executor().spawn(async move { build(&parts) });
                     let saved = match made.await {
@@ -107,15 +122,18 @@ impl SupportDesk {
                         (ToastKind::Error, Key::HelpSaveFailed)
                     };
                     cx.update(|cx| Toast::new(kind, Text::new(says)).show(cx));
+                    saved
                 }
                 Ok(Err(_)) => {
                     let says = Text::new(Key::SaveUnavailable);
                     cx.update(|cx| Toast::new(ToastKind::Error, says).show(cx));
+                    false
                 }
-                Ok(Ok(None)) | Err(_) => {}
-            }
+                Ok(Ok(None)) | Err(_) => false,
+            };
             this.update(cx, |this, cx| {
                 this.saving = false;
+                this.told |= saved;
                 cx.notify();
             })
             .ok();
