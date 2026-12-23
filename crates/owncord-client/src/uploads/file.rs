@@ -147,11 +147,21 @@ pub fn is_spoiler_name(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty())
 }
 
+/// `name` without its spoiler mark, as people read it.
+pub fn plain_name(name: &str) -> &str {
+    if is_spoiler_name(name) {
+        name.strip_prefix(SPOILER_PREFIX).unwrap_or(name)
+    } else {
+        name
+    }
+}
+
 /// `name` with the mark added, or taken off once.
 pub(super) fn toggled_spoiler_name(name: &str) -> String {
-    match name.strip_prefix(SPOILER_PREFIX) {
-        Some(rest) if !rest.is_empty() => rest.to_owned(),
-        _ => format!("{SPOILER_PREFIX}{name}"),
+    if is_spoiler_name(name) {
+        plain_name(name).to_owned()
+    } else {
+        format!("{SPOILER_PREFIX}{name}")
     }
 }
 
@@ -218,6 +228,8 @@ mod tests {
         assert_eq!(toggled_spoiler_name("SPOILER_SPOILER_a"), "SPOILER_a");
         assert_eq!(toggled_spoiler_name("SPOILER_"), "SPOILER_SPOILER_");
         assert!(is_spoiler_name("SPOILER_a.png"));
+        assert_eq!(plain_name("SPOILER_SPOILER_a"), "SPOILER_a");
+        assert_eq!(plain_name("SPOILER_"), "SPOILER_");
         assert!(!is_spoiler_name("SPOILER_") && !is_spoiler_name("spoiler_a"));
     }
 

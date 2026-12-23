@@ -3,7 +3,9 @@
 //! clip's card adds a player row: play or pause, the time, a seek bar and
 //! a mute toggle. A video shows as a 16:9 poster with a round play button
 //! that opens it in the system's player (O-05, D-157) and a name and size
-//! label; there is no decoder for a real frame before phase 4.
+//! label; there is no decoder for a real frame before phase 4. A video
+//! marked as a spoiler stays under a cover until the reader clicks it; the
+//! card of any other marked file says so (D-492).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,25 +13,29 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, canvas, div, px, relative,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, canvas, div, px, relative,
 };
-use owncord_client::downloads::clean_file_name;
+use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
+use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
 use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
+use super::pictures::{Reveal, spoiler_cover};
 use owncord_services::clips::{ClipView, Clips};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
+/// `cover` gives what reveals the n-th file while it is a covered spoiler.
 pub(crate) fn cards(
     session: SessionId,
     row: usize,
     attachments: &Arc<[Attachment]>,
+    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let files: Vec<&Attachment> = attachments
@@ -41,10 +47,12 @@ pub(crate) fn cards(
     }
     let mut out = div().flex().flex_col().gap(px(4.)).mt(px(4.));
     for (ix, a) in files.into_iter().enumerate() {
-        out = out.child(if is_video(a) {
-            poster(session, a, (row, ix), cx)
-        } else {
+        out = out.child(if !is_video(a) {
             card(session, a, (row, ix), cx)
+        } else if let Some(reveal) = cover(ix, a) {
+            covered_poster((row, ix), reveal, cx)
+        } else {
+            poster(session, a, (row, ix), cx)
         });
     }
     Some(out.into_any_element())
@@ -59,6 +67,10 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
             .arg("percent", d.percent().unwrap_or(0).to_string())
             .resolve(),
         Some(Download::Failed(why)) => failure_text(*why).resolve(),
+        None if is_spoiler_name(&a.filename) => {
+            let mark = Text::new(Key::PictureSpoiler).resolve();
+            format!("{} · {mark}", size_text(a.size)).into()
+        }
         None => size_text(a.size).into(),
     };
     let failed = matches!(state, Some(Download::Failed(_)));
@@ -92,7 +104,7 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
                         .hover(|s| s.underline())
                         .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
                         .on_click(move |_, _, cx| Downloads::save(session, &on_name, cx))
-                        .child(UserText::new(clean_file_name(&a.filename)).0),
+                        .child(UserText::new(shown_file_name(&a.filename)).0),
                 )
                 .child(
                     div()
@@ -125,6 +137,30 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
         .into_any_element()
 }
 
+/// The 16:9 box of a video.
+fn poster_box(cx: &App) -> Div {
+    let t = *Theme::of(cx);
+    div()
+        .relative()
+        .w_full()
+        .max_w(px(MAX_WIDTH))
+        .aspect_ratio(16. / 9.)
+        .bg(t.colors.bg_tertiary)
+        .border_1()
+        .border_color(t.colors.border)
+        .rounded(t.radius.md)
+        .overflow_hidden()
+}
+
+/// The cover over a video marked as a spoiler, its name included.
+fn covered_poster((row, ix): (usize, usize), reveal: Reveal, cx: &App) -> AnyElement {
+    let id = ElementId::NamedInteger(format!("video-spoiler-{ix}").into(), row as u64);
+    let cover = poster_box(cx)
+        .id(id)
+        .debug_selector(move || format!("video-spoiler-{row}-{ix}"));
+    spoiler_cover(cover, reveal, cx)
+}
+
 /// A video's poster: the play button opens it in the system's player
 /// (downloading it into the account's cache first), a button at the top
 /// right saves it.
@@ -155,7 +191,7 @@ fn poster(
         _ => icon(IconName::Play).size(px(24.)).into_any_element(),
     };
     let label: SharedString =
-        format!("{} · {}", clean_file_name(&a.filename), size_text(a.size)).into();
+        format!("{} · {}", shown_file_name(&a.filename), size_text(a.size)).into();
     let failed = match &state {
         Some(Download::Failed(why)) if saving => Some(failure_text(*why)),
         Some(Download::Failed(_)) => Some(Text::new(Key::VideoFailed)),
@@ -163,17 +199,8 @@ fn poster(
     };
     let on_play = a.clone();
     let on_save = a.clone();
-    div()
+    poster_box(cx)
         .debug_selector(move || format!("video-poster-{row}-{ix}"))
-        .relative()
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-        .aspect_ratio(16. / 9.)
-        .bg(c.bg_tertiary)
-        .border_1()
-        .border_color(c.border)
-        .rounded(t.radius.md)
-        .overflow_hidden()
         .child(
             div()
                 .absolute()

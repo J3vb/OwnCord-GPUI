@@ -15,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::downloads::clean_file_name;
+use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
     ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
@@ -794,7 +794,7 @@ fn starter_view(
                     .truncate()
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(UserText::new(clean_file_name(&a.filename)).0)
+                    .child(UserText::new(shown_file_name(&a.filename)).0)
             });
             d.child(
                 div()

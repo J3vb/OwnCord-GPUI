@@ -201,6 +201,7 @@ fn picture(
                 target: Target::External(Arc::clone(&target)),
                 scale,
                 gif,
+                name: None,
             },
             cx,
         ))
