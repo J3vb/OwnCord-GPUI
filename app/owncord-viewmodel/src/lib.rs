@@ -42,6 +42,7 @@ pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod profile;
+pub mod rank;
 pub mod requests;
 pub mod rights;
 pub mod room_info;
