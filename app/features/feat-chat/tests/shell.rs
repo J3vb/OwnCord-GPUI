@@ -1266,6 +1266,8 @@ mod clips;
 mod composer;
 #[path = "shell/content.rs"]
 mod content;
+#[path = "shell/create_channel.rs"]
+mod create_channel;
 #[path = "shell/edit_room.rs"]
 mod edit_room;
 #[path = "shell/editing.rs"]

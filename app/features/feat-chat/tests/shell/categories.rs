@@ -66,6 +66,7 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
         labels(&items[plain..]),
         [
             "",
+            "Create Channel",
             "Create Category",
             "Rename Category",
             "Move Category Up",
@@ -74,7 +75,7 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
         ]
     );
     let enabled =
-        |items: &[MenuItem]| [&items[plain + 3], &items[plain + 4]].map(MenuItem::is_enabled);
+        |items: &[MenuItem]| [&items[plain + 4], &items[plain + 5]].map(MenuItem::is_enabled);
     assert_eq!(enabled(&items), [false, true]);
     assert_eq!(enabled(&menu(&shell, &mut vcx, 9)), [true, true]);
     assert_eq!(enabled(&menu(&shell, &mut vcx, 2)), [true, false]);

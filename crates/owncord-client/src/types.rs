@@ -30,6 +30,7 @@ pub use owncord_core::{
 };
 pub use owncord_core::{
     CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,
+    NewChannel,
 };
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,

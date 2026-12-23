@@ -137,6 +137,16 @@ fn link_cards_come_from_ready_and_survive_the_next_auth_ok() {
 }
 
 #[test]
+fn forums_come_from_ready_and_survive_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    assert!(!s.policies().forums);
+    assert_eq!(s.apply_forums(true).len(), 1);
+    assert!(s.apply_forums(true).is_empty(), "unchanged: no delta");
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(s.policies().forums);
+}
+
+#[test]
 fn threads_come_from_ready_and_survive_the_next_auth_ok() {
     let mut s = ServerState::new();
     s.apply_auth_ok(&auth_ok(json!({})));

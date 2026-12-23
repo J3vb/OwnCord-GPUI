@@ -134,6 +134,7 @@ impl ServerState {
             // Only `ready` says; a reconnect keeps the last answer until then.
             link_cards: self.policies.link_cards,
             threads: self.policies.threads,
+            forums: self.policies.forums,
             sidebar_pins: self.policies.sidebar_pins,
             new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
         };
@@ -155,6 +156,13 @@ impl ServerState {
     pub fn apply_threads(&mut self, on: bool) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
         p.threads = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.forums`: whether the server has forums.
+    pub fn apply_forums(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.forums = on;
         self.set_policies(p)
     }
 

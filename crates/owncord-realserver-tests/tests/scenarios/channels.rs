@@ -2,7 +2,9 @@
 //! and what a manager changes.
 
 use owncord_client::ChannelError;
-use owncord_client::types::{ChannelCategory, ChannelChanges, ChannelOp, ChannelPlace};
+use owncord_client::types::{
+    ChannelCategory, ChannelChanges, ChannelKind, ChannelOp, ChannelPlace, NewChannel,
+};
 use owncord_proto::{CategoryId, ChannelId};
 use serde_json::json;
 
@@ -170,6 +172,66 @@ async fn a_manager_moves_a_channel() {
         for d in [&mut owner, &mut alice] {
             seen(d, "the new place", |d| at(d) == (want, position)).await;
         }
+    }
+    owner.shutdown().await;
+    alice.shutdown().await;
+}
+
+/// Channels are made in a category and without one, and deleted, by who may;
+/// a name can be there once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_manager_makes_and_deletes_a_channel() {
+    let world = World::start().await;
+    let (mut owner, _) = world.device("owner").await;
+    let (mut alice, _) = world.device("alice").await;
+    let (h, sid) = (owner.h(), owner.sid());
+    let general = |d: &Device| {
+        let mut all = d.view.channels.iter();
+        all.find(|c| c.id == world.seeded.general).cloned()
+    };
+    seen(&mut owner, "the channels", |d| general(d).is_some()).await;
+    let category = general(&owner).unwrap().category_id;
+    let new = |name: &str, kind| NewChannel {
+        name: name.to_owned(),
+        kind,
+        topic: "What for".to_owned(),
+        category,
+        position: 40,
+    };
+    let make = |new| ChannelOp::CreateChannel(new);
+    let text = new("made-here", ChannelKind::Text);
+    let ask = make(text.clone());
+    let refused = alice.h().manage_channels(alice.sid(), ask).await;
+    assert_eq!(refused, Err(ChannelError::Forbidden));
+    let mut voice = new("Made voice", ChannelKind::Voice);
+    voice.category = None;
+    for new in [&text, &voice] {
+        h.manage_channels(sid, make(new.clone())).await.unwrap();
+        for d in [&mut owner, &mut alice] {
+            seen(d, "the new channel", |d| {
+                (d.view.channels.iter()).any(|c| {
+                    let place = (c.category_id, c.position);
+                    *c.name == *new.name && c.kind == new.kind && place == (new.category, 40)
+                })
+            })
+            .await;
+        }
+    }
+    let again = h.manage_channels(sid, make(text.clone())).await;
+    assert_eq!(again, Err(ChannelError::NameTaken));
+
+    let made = |d: &Device| {
+        let mut all = d.view.channels.iter();
+        all.find(|c| *c.name == *text.name).map(|c| c.id)
+    };
+    let channel = made(&owner).unwrap();
+    let delete = ChannelOp::DeleteChannel { channel };
+    let refused = alice.h().manage_channels(alice.sid(), delete.clone()).await;
+    assert_eq!(refused, Err(ChannelError::Forbidden));
+    h.manage_channels(sid, delete).await.unwrap();
+    for d in [&mut owner, &mut alice] {
+        seen(d, "the channel gone", |d| made(d).is_none()).await;
     }
     owner.shutdown().await;
     alice.shutdown().await;

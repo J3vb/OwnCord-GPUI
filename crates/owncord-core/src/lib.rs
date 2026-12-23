@@ -55,7 +55,7 @@ pub use blocks::{BlockRead, BlockState};
 pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use channels_api::{
     ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace, ChannelsSource,
-    NoChannels, RestChannels,
+    NewChannel, NoChannels, RestChannels,
 };
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,

@@ -926,7 +926,9 @@ impl DomainState {
             out.push(DeltaKind::ChannelRemoved { channel: id });
         }
         self.channels = next;
-        if changed {
+        // An empty list is told too: that is how a server without channels
+        // is known from one whose list is still to come.
+        if changed || channels.is_empty() {
             out.push(DeltaKind::ChannelTreeChanged {
                 channels: self.channel_tree(),
             });
@@ -2986,6 +2988,17 @@ mod tests {
         }
         let w = WindowKey(ChannelId::new(5).unwrap());
         assert_eq!(s.window(w).unwrap().rows().count(), RESIDENT_ROWS);
+    }
+
+    /// A server without channels says so, or its list would seem to be on
+    /// its way for ever.
+    #[test]
+    fn a_ready_without_channels_tells_the_empty_tree() {
+        let out = state().apply_ready(&[], Capabilities::default(), &[], None);
+        let told = out.iter().any(
+            |d| matches!(d, DeltaKind::ChannelTreeChanged { channels } if channels.is_empty()),
+        );
+        assert!(told, "{out:?}");
     }
 
     #[test]
