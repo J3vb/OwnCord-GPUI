@@ -88,7 +88,10 @@ fn an_ended_session_shows_its_page_and_comes_back(cx: &mut TestAppContext) {
         );
         assert!(vcx.debug_bounds("toggle-members").is_none());
         press_enter(&mut vcx);
-        assert_eq!(sent.25.borrow_mut().pop().as_deref(), Some("close 3"));
+        assert_eq!(
+            sent.server_calls.borrow_mut().pop().as_deref(),
+            Some("close 3")
+        );
         let back = ComeBack {
             server: key.clone(),
             user: Some(user),
@@ -98,7 +101,10 @@ fn an_ended_session_shows_its_page_and_comes_back(cx: &mut TestAppContext) {
 
     click(&mut vcx, "ended-main");
     click(&mut vcx, "ended-close");
-    assert_eq!(sent.25.borrow().as_slice(), ["close 3", "close 3"]);
+    assert_eq!(
+        sent.server_calls.borrow().as_slice(),
+        ["close 3", "close 3"]
+    );
     assert_eq!(come_back(&models, &mut vcx), None, "only closed");
 }
 
@@ -112,11 +118,17 @@ fn a_ban_removes_the_server_only_after_asking(cx: &mut TestAppContext) {
     click(&mut vcx, "ended-remove");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert!(sent.25.borrow().is_empty(), "Escape keeps the server");
+    assert!(
+        sent.server_calls.borrow().is_empty(),
+        "Escape keeps the server"
+    );
     click(&mut vcx, "ended-remove");
     click(&mut vcx, "remove-server-confirm");
     click(&mut vcx, "ended-main");
-    assert_eq!(sent.25.borrow().as_slice(), ["remove 3", "close 3"]);
+    assert_eq!(
+        sent.server_calls.borrow().as_slice(),
+        ["remove 3", "close 3"]
+    );
     assert_eq!(come_back(&models, &mut vcx), None);
 }
 
@@ -158,7 +170,11 @@ fn what_stands_still_waits_until_it_is_uncovered(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     press_enter(&mut vcx);
-    assert_eq!(sent.25.borrow().as_slice(), ["close 3"], "the page has it");
+    assert_eq!(
+        sent.server_calls.borrow().as_slice(),
+        ["close 3"],
+        "the page has it"
+    );
 }
 
 /// A changed certificate is asked about over the server. It came up by
@@ -176,7 +192,7 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("space escape");
     vcx.run_until_parked();
     assert!(card(&mut vcx).is_some(), "no key answers it");
-    assert!(sent.25.borrow().is_empty());
+    assert!(sent.server_calls.borrow().is_empty());
     vcx.update(|w, cx| {
         shown.update(cx, |c, cx| {
             c.accept(w, cx);
@@ -184,10 +200,13 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
         });
     });
     vcx.run_until_parked();
-    assert!(sent.25.borrow().is_empty(), "the box was not ticked yet");
+    assert!(
+        sent.server_calls.borrow().is_empty(),
+        "the box was not ticked yet"
+    );
     vcx.update(|w, cx| shown.update(cx, |c, cx| c.accept(w, cx)));
     vcx.run_until_parked();
-    assert_eq!(sent.25.borrow().as_slice(), ["trust 3 BB"]);
+    assert_eq!(sent.server_calls.borrow().as_slice(), ["trust 3 BB"]);
     assert!(card(&mut vcx).is_none());
     vcx.simulate_input("hi");
     assert_eq!(
@@ -214,5 +233,8 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
     vcx.update(|w, cx| shown.update(cx, |c, cx| c.reject(w, cx)));
     vcx.run_until_parked();
     assert!(card(&mut vcx).is_none());
-    assert_eq!(sent.25.borrow().as_slice(), ["trust 3 BB", "close 3"]);
+    assert_eq!(
+        sent.server_calls.borrow().as_slice(),
+        ["trust 3 BB", "close 3"]
+    );
 }

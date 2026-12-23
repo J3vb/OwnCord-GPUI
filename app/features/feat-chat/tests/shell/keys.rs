@@ -139,7 +139,7 @@ fn the_arrow_keys_pick_an_emoji(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
     assert_eq!(
-        sent.7.borrow().last().unwrap().2,
+        sent.actions.borrow().last().unwrap().2,
         react("\u{1F44E}", owncord_client::types::ReactionAction::Add)
     );
 }

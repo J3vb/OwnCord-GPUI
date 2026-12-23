@@ -52,9 +52,9 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(labels(&menu(&mut vcx, 10)), ["Lounge", "Pin to Top"]);
-    sent.28.set(Some(ActionOutcome::Done));
+    sent.sidebar_pin_outcome.set(Some(ActionOutcome::Done));
     choose(&mut vcx, &items, &["Pin to Top"]);
-    assert_eq!(sent.27.borrow().as_slice(), [(ch(3), true)]);
+    assert_eq!(sent.sidebar_pins.borrow().as_slice(), [(ch(3), true)]);
     assert!(
         vcx.debug_bounds("category-pinned").is_none(),
         "not before the list"
@@ -70,7 +70,7 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
     right_click(&mut vcx, "channel-10");
     vcx.simulate_keystrokes("down enter");
     vcx.run_until_parked();
-    assert_eq!(sent.27.borrow().last(), Some(&(ch(10), false)));
+    assert_eq!(sent.sidebar_pins.borrow().last(), Some(&(ch(10), false)));
     assert!(vcx.update(|_, cx| owncord_ui::toast::shown(cx)).is_empty());
 }
 
@@ -96,7 +96,7 @@ fn the_pinned_group_works_as_a_category(cx: &mut TestAppContext) {
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 3, 2, 0, cx));
     let menu = shell.read_with(&vcx, |s, cx| s.category_menu(&GroupKey::Pinned, cx));
     choose(&mut vcx, &menu, &["Mark Category as Read"]);
-    assert_eq!(sent.22.borrow().as_slice(), [vec![ch(3)]]);
+    assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(3)]]);
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 3, 0, 0, cx));
     click(&mut vcx, "category-pinned");
     assert!(vcx.debug_bounds("channel-3").is_none());
@@ -115,7 +115,7 @@ fn a_channel_pin_that_failed_says_so(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     pin(&mut vcx, &models, 50, &[2]);
     let mut try_menu = |id, entry, outcome| {
-        sent.28.set(outcome);
+        sent.sidebar_pin_outcome.set(outcome);
         let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(id), cx));
         choose(&mut vcx, &items, &[entry]);
         let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));

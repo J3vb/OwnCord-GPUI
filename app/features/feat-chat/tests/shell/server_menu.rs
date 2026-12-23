@@ -60,7 +60,7 @@ fn pick_in_add_menu(vcx: &mut VisualTestContext, row: usize) {
 fn the_add_menu_opens_saved_servers_and_new_ones(cx: &mut TestAppContext) {
     let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let shown = shown_key(&models, &mut vcx);
-    sent.26
+    sent.saved_servers
         .borrow_mut()
         .extend([saved(&shown, "Friends"), saved("home:8443", "Home")]);
     pick_in_add_menu(&mut vcx, 1);
@@ -78,7 +78,10 @@ fn the_add_menu_opens_saved_servers_and_new_ones(cx: &mut TestAppContext) {
         wish(&models, &mut vcx),
         (Some(OnConnect::AddServer), Route::Connect)
     );
-    assert!(sent.25.borrow().is_empty(), "nobody is signed out");
+    assert!(
+        sent.server_calls.borrow().is_empty(),
+        "nobody is signed out"
+    );
 }
 
 /// The join dialog says when a text is no invite, and hands a link on.
@@ -138,7 +141,7 @@ fn the_server_name_opens_the_server_menu(cx: &mut TestAppContext) {
     };
     assert_eq!(pick_first(true), None);
     let read = format!("read {}", session().get());
-    assert_eq!(sent.25.borrow().as_slice(), [read]);
+    assert_eq!(sent.server_calls.borrow().as_slice(), [read]);
     assert_eq!(pick_first(false), Some(SettingsTab::Notifications));
 }
 
@@ -157,19 +160,24 @@ fn the_tab_menu_acts_on_its_own_server(cx: &mut TestAppContext) {
         });
     });
     vcx.run_until_parked();
-    sent.26.borrow_mut().push(saved("club:8443", "Book club"));
+    sent.saved_servers
+        .borrow_mut()
+        .push(saved("club:8443", "Book club"));
     let tab = "server-tab-1";
     pick_in_tab_menu(&mut vcx, tab, 1);
     pick_in_tab_menu(&mut vcx, tab, 2);
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("https://club:8443"));
     pick_in_tab_menu(&mut vcx, tab, 3);
-    assert_eq!(sent.25.borrow().as_slice(), ["read 100", "close 100"]);
+    assert_eq!(
+        sent.server_calls.borrow().as_slice(),
+        ["read 100", "close 100"]
+    );
 
     pick_in_tab_menu(&mut vcx, tab, 4);
-    assert!(sent.6.borrow().is_empty(), "asks first");
+    assert!(sent.log_outs.borrow().is_empty(), "asks first");
     click(&mut vcx, "log-out-confirm");
-    assert_eq!(sent.6.borrow().as_slice(), [other]);
+    assert_eq!(sent.log_outs.borrow().as_slice(), [other]);
 
     // The server goes away under the question: the dialog goes with it.
     pick_in_tab_menu(&mut vcx, tab, 5);
@@ -183,7 +191,7 @@ fn the_tab_menu_acts_on_its_own_server(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("remove-server-confirm").is_none());
-    assert_eq!(sent.25.borrow().len(), 2);
+    assert_eq!(sent.server_calls.borrow().len(), 2);
     let active = vcx.read_entity(&shell, |s, cx| s.own_presence(cx).session);
     assert_eq!(active, Some(session()));
 }

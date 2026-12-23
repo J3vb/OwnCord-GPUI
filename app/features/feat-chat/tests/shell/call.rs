@@ -142,12 +142,12 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     let chat = bounds(&mut o.vcx, "call-chat-beside");
     assert!(call.right() <= chat.left());
     assert_eq!(chat.size.width, px(320.));
-    assert!(o.sent.5.borrow().is_empty(), "no other join");
+    assert!(o.sent.voice.borrow().is_empty(), "no other join");
 
     o.vcx.simulate_input("hi all");
     o.vcx.simulate_keystrokes("enter");
     assert_eq!(
-        o.sent.0.borrow().as_slice(),
+        o.sent.sends.borrow().as_slice(),
         [(session(), ch(fixtures::LOUNGE), "hi all".to_owned())]
     );
     click(&mut o.vcx, "voice-camera");

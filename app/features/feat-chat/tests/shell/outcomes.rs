@@ -41,7 +41,7 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, wide());
     let message = row_id(9);
     let mut said = |outcome, action| {
-        sent.15.set(Some(outcome));
+        sent.thread_outcome.set(Some(outcome));
         vcx.update(|_, cx| {
             shell.update(cx, |s, cx| match action {
                 "pin" => s.set_pinned(ch(fixtures::GENERAL), message, true, cx),
@@ -98,7 +98,7 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
     assert!(
-        sent.7.borrow().is_empty(),
+        sent.actions.borrow().is_empty(),
         "a greyed out button does nothing"
     );
 
@@ -107,7 +107,7 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     hover(&mut vcx, "message-row-8");
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
-    assert_eq!(sent.7.borrow().len(), 1);
+    assert_eq!(sent.actions.borrow().len(), 1);
 }
 
 /// While timed out, and in a channel that takes no reactions, the reaction
@@ -211,7 +211,7 @@ fn the_thread_panel_reads_its_starter(cx: &mut TestAppContext) {
 
     let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[1]).clone();
     row.key = owncord_client::types::MessageKey::Server(far);
-    sent.10.borrow_mut().push(Arc::new(row));
+    sent.pins.borrow_mut().push(Arc::new(row));
     connection(&models, &mut vcx, true);
     assert!(vcx.debug_bounds("thread-starter").is_some());
     assert!(vcx.debug_bounds("thread-starter-unavailable").is_none());
