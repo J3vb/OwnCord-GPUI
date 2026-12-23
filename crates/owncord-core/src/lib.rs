@@ -54,7 +54,8 @@ pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use blocks::{BlockRead, BlockState};
 pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use channels_api::{
-    ChannelCategory, ChannelOp, ChannelPlace, ChannelsSource, NoChannels, RestChannels,
+    ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace, ChannelsSource,
+    NoChannels, RestChannels,
 };
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,

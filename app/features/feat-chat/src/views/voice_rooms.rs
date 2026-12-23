@@ -307,6 +307,9 @@ pub(super) fn row_marks(
     if let Some(timer) = shell.rooms.timers.get(&row.id) {
         view = view.trailing(timer.clone().into_any_element());
     }
+    if row.voice.join_to_create || row.voice.temporary {
+        view = room_mark(row.voice.join_to_create, view, cx);
+    }
     if info.afk {
         view = view.hint(Text::new(Key::RoomAfkHint).resolve()).trailing(
             icon(IconName::MicOff)
@@ -316,6 +319,35 @@ pub(super) fn row_marks(
         );
     }
     view
+}
+
+/// "Create" on a channel that makes a room for whoever joins, or "Temp" on
+/// such a room (UI-114).
+fn room_mark(makes_rooms: bool, view: ChannelRowView, cx: &App) -> ChannelRowView {
+    let t = Theme::of(cx);
+    let (color, mark, hint) = if makes_rooms {
+        let green = t.colors.text_positive;
+        (green, Key::RoomCreateMark, Key::RoomCreateHint)
+    } else {
+        let muted = t.colors.text_muted;
+        (muted, Key::RoomTempMark, Key::RoomTempHint)
+    };
+    let mark = div()
+        .debug_selector(move || match makes_rooms {
+            true => "room-create-mark".into(),
+            false => "room-temp-mark".into(),
+        })
+        .flex_none()
+        .px(px(7.))
+        .border_1()
+        .border_color(color)
+        .rounded_full()
+        .text_size(t.text.xs)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(Text::new(mark).resolve());
+    view.hint(Text::new(hint).resolve())
+        .trailing(mark.into_any_element())
 }
 
 /// The status line under voice channel `row`, or what offers to write one.
