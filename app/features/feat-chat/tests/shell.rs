@@ -977,7 +977,9 @@ fn with_pictures(
             Some(owncord_client::ExternalChoice::Auto),
         )
         .unwrap();
-    vcx.update(|_, cx| feat_chat::init_external_content(profiles, cx));
+    vcx.update(|_, cx| {
+        feat_chat::init_external_content(owncord_client::Consent::over(profiles), cx)
+    });
     let mut texts = vec!["hello"; 12];
     texts.push(text);
     let rows = fixtures::messages_with(fixtures::GENERAL, &texts);

@@ -104,7 +104,7 @@ fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
 /// The members of `session` but the viewer, in name order. Nobody while
 /// the member list belongs to another session.
 pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person> {
-    let members = m.members.read(cx);
+    let members = m.shown_members().read(cx);
     if members.session() != Some(session) {
         return Vec::new();
     }
@@ -115,7 +115,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         .filter(|dm| !dm.row.is_group)
         .and_then(|dm| dm.row.peers.first())
         .map(|p| p.id);
-    let tree = m.tree.read(cx);
+    let tree = m.shown_tree().read(cx);
     let places = tree.voice_places();
     let mine = me.and_then(|me| places.get(&me));
     let voice = |user: UserId| {

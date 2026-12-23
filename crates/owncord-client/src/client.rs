@@ -14,6 +14,11 @@
 //! same sections (its lock is taken under the registry's, never the
 //! reverse).
 
+mod dms;
+mod messages;
+mod profile;
+mod voice;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -54,9 +59,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
 use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
+use crate::consent::Consent;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
 use crate::flow::Live;
+use crate::flow::server_of;
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -411,6 +418,8 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The DM calls being started, that have not rung yet.
     calling: Mutex<std::collections::HashSet<(SessionId, ChannelId)>>,
+    /// What may be fetched from other sites.
+    consent: Arc<Consent>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The diagnostic event log; in memory and off until the app sets one.
@@ -546,6 +555,7 @@ impl Client {
             teardown_done: Notify::new(),
             calling: Mutex::default(),
             peer_pins: Mutex::new(None),
+            consent: Arc::default(),
             peer_volumes: Mutex::default(),
             events: Arc::clone(&events),
             servers,
@@ -1230,6 +1240,12 @@ impl ClientHandle {
         Some(IdentityLoad { source, key })
     }
 
+    /// What may be fetched from other sites; the views ask and record the
+    /// user's answers here, and the media fetches check it (EXT-1).
+    pub fn consent(&self) -> Arc<Consent> {
+        Arc::clone(&self.inner.consent)
+    }
+
     /// The peer pin store every session's calls use (the app opens it at
     /// start). Sessions connected before it is set get no call security.
     pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
@@ -1279,313 +1295,6 @@ impl ClientHandle {
     /// Publishes what the user sees (section 4.7). Latest value wins.
     pub fn navigate(&self, panes: VisiblePanes) {
         self.inner.panes.send_replace(panes);
-    }
-
-    /// Sends a chat message through the session's outbox.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn send_message(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        content: String,
-    ) -> Result<SendTicket, ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .send_message(channel, content)?)
-    }
-
-    /// Sends a chat message replying to `to` (the reply bar's target).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn send_reply(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        content: String,
-        to: ReplyTo,
-    ) -> Result<SendTicket, ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .send_reply(channel, content, Some(to))?)
-    }
-
-    /// Keeps `draft` as the text left in the message box of `channel`,
-    /// across restarts too; an empty one drops it. Written behind.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`].
-    pub fn keep_draft(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        draft: SavedDraft,
-    ) -> Result<(), ClientError> {
-        let reg = lock(&self.inner.registry);
-        let entry = reg.sessions.get(&session).ok_or(ClientError::NoSession)?;
-        if let Some(unsent) = &entry.unsent {
-            unsent.set_draft(channel, draft);
-        }
-        Ok(())
-    }
-
-    /// The drafts kept for the account of `session`.
-    pub fn drafts(&self, session: SessionId) -> Vec<(ChannelId, SavedDraft)> {
-        lock(&self.inner.registry)
-            .sessions
-            .get(&session)
-            .and_then(|e| e.unsent.as_ref())
-            .map(UnsentStore::drafts)
-            .unwrap_or_default()
-    }
-
-    /// Sends the failed message `id` again under the same id. Its row turns
-    /// pending at once; while offline it waits for the connection.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn retry_message(
-        &self,
-        session: SessionId,
-        id: ClientMessageId,
-    ) -> Result<(), ClientError> {
-        let (reply, _) = oneshot::channel();
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::Retry { id, reply })?)
-    }
-
-    /// Drops the failed message `id`; its row goes.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn discard_message(
-        &self,
-        session: SessionId,
-        id: ClientMessageId,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::Discard { id })?)
-    }
-
-    /// The viewer types in `channel`: the others see it, at most one signal
-    /// per channel every 3 s. Nothing is sent while offline.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn typing(&self, session: SessionId, channel: ChannelId) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::Typing { channel })?)
-    }
-
-    /// Reads `session`'s message requests again after a read that failed;
-    /// the deltas say how it went.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn read_requests(&self, session: SessionId) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::ReadRequests)?)
-    }
-
-    /// Marks `channels` as read without opening them (channels, DMs or
-    /// threads); asked for while offline, the marks go out once connected.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn mark_read(
-        &self,
-        session: SessionId,
-        channels: Vec<ChannelId>,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::MarkRead { channels })?)
-    }
-
-    /// Edits, deletes, reacts to or pins `message` in `channel`. The
-    /// receiver answers once the server applied or refused it (see
-    /// [`owncord_core::actions`]); a reaction shows at once.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn message_action(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        message: MessageId,
-        action: MessageAction,
-    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?.command(SessionCommand::Act {
-            request: new_request_id(),
-            channel,
-            message,
-            action,
-            reply,
-        })?;
-        Ok(rx)
-    }
-
-    /// Creates, changes, deletes or follows a thread. The receiver answers
-    /// once the server applied or refused it; the thread itself arrives as
-    /// `DeltaKind::ThreadsChanged` (on a refused create because the
-    /// message already has a thread, that thread is read and arrives too).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn thread_action(
-        &self,
-        session: SessionId,
-        action: ThreadAction,
-    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::ThreadAct {
-                request: new_request_id(),
-                action,
-                reply,
-            })?;
-        Ok(rx)
-    }
-
-    /// Pins or unpins a channel or DM in the viewer's sidebar. The receiver
-    /// answers once the server applied or refused it; the new list arrives
-    /// as `DeltaKind::SidebarPinsChanged`, before that answer.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn set_sidebar_pin(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        pinned: bool,
-    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::SetSidebarPin {
-                request: new_request_id(),
-                channel,
-                pinned,
-                reply,
-            })?;
-        Ok(rx)
-    }
-
-    /// Reads a page of `channel`'s threads (open or archived, newest
-    /// activity first); they also join the known set.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_threads(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        query: ThreadQuery,
-    ) -> Result<ThreadsReceiver, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::LoadThreads {
-                channel,
-                query,
-                reply,
-            })?;
-        Ok(rx)
-    }
-
-    /// Reads `thread` alone, so it joins the known threads. The answer says
-    /// whether it did, or why not.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_thread(
-        &self,
-        session: SessionId,
-        thread: ChannelId,
-    ) -> Result<oneshot::Receiver<owncord_core::JumpLanding>, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::LoadThread { thread, reply })?;
-        Ok(rx)
-    }
-
-    /// Reads the pins of `channel`, most recently pinned first.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_pins(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-    ) -> Result<PinsReply, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::LoadPins { channel, reply })?;
-        Ok(rx)
-    }
-
-    /// Reads `message` of `channel` alone (a thread's starter).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_message(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        message: MessageId,
-    ) -> Result<MessageReply, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::LoadMessage {
-                channel,
-                message,
-                reply,
-            })?;
-        Ok(rx)
-    }
-
-    /// Reads who reacted to `message` with `emoji`, oldest first, at most
-    /// 100 (the reaction tooltip, UI-27).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_reaction_users(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        message: MessageId,
-        emoji: &str,
-    ) -> Result<ReactionUsersReply, ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.session_handle(session)?
-            .command(SessionCommand::LoadReactionUsers {
-                channel,
-                message,
-                emoji: emoji.to_owned(),
-                reply,
-            })?;
-        Ok(rx)
     }
 
     /// Whether the server answers a sign of life on `session`'s live
@@ -1695,748 +1404,6 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .command(SessionCommand::ResumeAfterCert)?)
-    }
-
-    /// Marks every channel of `session`'s server as read; DMs keep their
-    /// counters. The server hears it a few channels a second.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn mark_server_read(&self, session: SessionId) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::MarkServerRead)?)
-    }
-
-    /// Opens (or creates) the 1:1 DM with `user` in `session`. Answers once
-    /// the session's DM list holds it (a `DmsChanged` delta went out first).
-    ///
-    /// # Errors
-    ///
-    /// [`DmError`]: the session is gone or busy, or the server refused.
-    pub async fn open_dm(&self, session: SessionId, user: UserId) -> Result<ChannelId, DmError> {
-        let rx = self
-            .session_handle(session)?
-            .open_dm(user)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => Ok(result?),
-            Err(_) => Err(DmError::Client(ClientError::NoSession)),
-        }
-    }
-
-    /// Closes a 1:1 DM or leaves a group in `session`. The DM leaves the
-    /// list when the server confirms.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::open_dm`].
-    pub async fn close_dm(&self, session: SessionId, channel: ChannelId) -> Result<(), DmError> {
-        let rx = self
-            .session_handle(session)?
-            .close_dm(channel)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => Ok(result?),
-            Err(_) => Err(DmError::Client(ClientError::NoSession)),
-        }
-    }
-
-    /// Creates a group DM of the viewer and 2 to 9 `recipients` in `session`
-    /// (`name` may be `""`). Answers the new group once the DM list holds
-    /// it (a `DmsChanged` delta went out first).
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::open_dm`], and [`DmError::Rejected`] for a count or name
-    /// the server refuses.
-    pub async fn create_group_dm(
-        &self,
-        session: SessionId,
-        recipients: Vec<UserId>,
-        name: String,
-    ) -> Result<ChannelId, DmError> {
-        self.group_dm(session, GroupDmOp::Create { recipients, name })
-            .await
-    }
-
-    /// Sets or (with `""`) clears a group's name. Any member may.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::create_group_dm`].
-    pub async fn rename_group_dm(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        name: String,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::Rename { channel, name })
-            .await
-            .map(drop)
-    }
-
-    /// Adds people to a group (up to 10 members in all).
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::create_group_dm`]; [`DmError::Full`] when the group would
-    /// pass 10 members.
-    pub async fn add_group_members(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        users: Vec<UserId>,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::AddMembers { channel, users })
-            .await
-            .map(drop)
-    }
-
-    /// Removes a member from a group. Owner only ([`DmError::Refused`]
-    /// otherwise); to leave, use [`Client::close_dm`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::create_group_dm`].
-    pub async fn remove_group_member(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        user: UserId,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::RemoveMember { channel, user })
-            .await
-            .map(drop)
-    }
-
-    /// Hands a group to another member. Owner only.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::remove_group_member`].
-    pub async fn transfer_group_owner(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        user: UserId,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::TransferOwner { channel, user })
-            .await
-            .map(drop)
-    }
-
-    /// Removes a group's icon. Any member may.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::create_group_dm`].
-    pub async fn remove_group_icon(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::RemoveIcon { channel })
-            .await
-            .map(drop)
-    }
-
-    /// Accepts a waiting message request in `session`: the sender is
-    /// trusted and the conversation opens. Answers the DM once the
-    /// session's DM list holds it (the request left the list first, in the
-    /// same group of deltas).
-    ///
-    /// # Errors
-    ///
-    /// [`DmError::Stale`] when the request is no longer waiting (the list
-    /// is read again); otherwise as [`Client::open_dm`], including when the
-    /// accept went through but the DM list could not be read after it (the
-    /// request has left; the DM arrives with its frame or the next `ready`).
-    pub async fn accept_dm_request(
-        &self,
-        session: SessionId,
-        request: DmRequestId,
-    ) -> Result<ChannelId, DmError> {
-        self.decide_dm_request(session, request, RequestDecision::Accept)
-            .await?
-            .ok_or(DmError::Failed)
-    }
-
-    /// Ignores a waiting message request: it leaves the inbox and nothing
-    /// else changes. The sender cannot tell.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::accept_dm_request`].
-    pub async fn ignore_dm_request(
-        &self,
-        session: SessionId,
-        request: DmRequestId,
-    ) -> Result<(), DmError> {
-        self.decide_dm_request(session, request, RequestDecision::Ignore)
-            .await
-            .map(drop)
-    }
-
-    /// Deletes a waiting message request (the same as ignore for the
-    /// server; the held message stays in the channel).
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::accept_dm_request`].
-    pub async fn delete_dm_request(
-        &self,
-        session: SessionId,
-        request: DmRequestId,
-    ) -> Result<(), DmError> {
-        self.decide_dm_request(session, request, RequestDecision::Delete)
-            .await
-            .map(drop)
-    }
-
-    /// Blocks the sender of a waiting message request and drops the
-    /// request. The session reads its block list again after it, so a block
-    /// that failed half way is seen there, not guessed here.
-    ///
-    /// # Errors
-    ///
-    /// As [`Client::accept_dm_request`].
-    pub async fn block_dm_request(
-        &self,
-        session: SessionId,
-        request: DmRequestId,
-    ) -> Result<(), DmError> {
-        self.decide_dm_request(session, request, RequestDecision::Block)
-            .await
-            .map(drop)
-    }
-
-    async fn decide_dm_request(
-        &self,
-        session: SessionId,
-        request: DmRequestId,
-        decision: RequestDecision,
-    ) -> Result<Option<ChannelId>, DmError> {
-        let rx = self
-            .session_handle(session)?
-            .decide_request(request, decision)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => result.map_err(DmError::from_request),
-            Err(_) => Err(DmError::Client(ClientError::NoSession)),
-        }
-    }
-
-    async fn group_dm(&self, session: SessionId, op: GroupDmOp) -> Result<ChannelId, DmError> {
-        let rx = self
-            .session_handle(session)?
-            .group_dm(op)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => Ok(result?),
-            Err(_) => Err(DmError::Client(ClientError::NoSession)),
-        }
-    }
-
-    /// Saves the signed-in user's display name, about text and banner
-    /// colour in `session` over REST. A field left `None` stays as it is;
-    /// an empty string clears it. Every field is checked first
-    /// ([`owncord_text::profile_input`]) and the whole save is refused,
-    /// with no request, when any is wrong. The username sent is the
-    /// user's own, never changed. Answers when the server has; the new
-    /// values reach the member row through its `user_update`.
-    ///
-    /// # Errors
-    ///
-    /// [`ProfileEditError`]: a field is invalid, the session is gone or
-    /// busy or has no member row for the user yet, or the server refused.
-    pub async fn update_profile(
-        &self,
-        session: SessionId,
-        changes: ProfileChanges,
-    ) -> Result<(), ProfileEditError> {
-        let changes = check_profile(changes)?;
-        if changes.is_empty() {
-            return Ok(());
-        }
-        let rx = self
-            .session_handle(session)?
-            .update_profile(changes)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => Ok(result?),
-            Err(_) => Err(ProfileEditError::Client(ClientError::NoSession)),
-        }
-    }
-
-    /// One privacy call on `session`'s server.
-    async fn privacy_call(
-        &self,
-        session: SessionId,
-        call: PrivacyCall,
-    ) -> Result<PrivacyReply, PrivacyError> {
-        let rx = self
-            .session_handle(session)?
-            .privacy(call)
-            .map_err(ClientError::from)?;
-        match rx.await {
-            Ok(result) => Ok(result?),
-            Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
-        }
-    }
-
-    /// Reads the signed-in user's direct message switches from the server
-    /// of `session` (`GET /users/me/privacy`). The server owns the values;
-    /// nothing is cached here.
-    ///
-    /// # Errors
-    ///
-    /// [`PrivacyError`].
-    pub async fn dm_privacy(&self, session: SessionId) -> Result<DmPrivacy, PrivacyError> {
-        match self
-            .privacy_call(session, PrivacyCall::GetDmPrivacy)
-            .await?
-        {
-            PrivacyReply::DmPrivacy(v) => Ok(v),
-            _ => Err(PrivacyError::Failed),
-        }
-    }
-
-    /// Replaces both direct message switches (`PUT /users/me/privacy`) and
-    /// returns the values the server stored. Ten saves a minute.
-    ///
-    /// # Errors
-    ///
-    /// [`PrivacyError`].
-    pub async fn set_dm_privacy(
-        &self,
-        session: SessionId,
-        value: DmPrivacy,
-    ) -> Result<DmPrivacy, PrivacyError> {
-        match self
-            .privacy_call(session, PrivacyCall::SetDmPrivacy(value))
-            .await?
-        {
-            PrivacyReply::DmPrivacy(v) => Ok(v),
-            _ => Err(PrivacyError::Failed),
-        }
-    }
-
-    /// The users the signed-in user has blocked (`GET /blocks`), in the
-    /// server's order. Names come from the member list.
-    ///
-    /// # Errors
-    ///
-    /// [`PrivacyError`].
-    pub async fn blocked_users(&self, session: SessionId) -> Result<Vec<UserId>, PrivacyError> {
-        match self.privacy_call(session, PrivacyCall::ListBlocks).await? {
-            PrivacyReply::Blocks(v) => Ok(v),
-            _ => Err(PrivacyError::Failed),
-        }
-    }
-
-    /// Blocks `user` (`PUT /blocks/{id}`). Blocking someone already blocked
-    /// succeeds. When this answers, the session's block list
-    /// ([`owncord_core::DeltaKind::BlocksChanged`]) holds them.
-    ///
-    /// # Errors
-    ///
-    /// [`PrivacyError`].
-    pub async fn block(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
-        self.privacy_call(session, PrivacyCall::Block(user))
-            .await
-            .map(|_| ())
-    }
-
-    /// Unblocks `user` (`DELETE /blocks/{id}`). Unblocking someone who is
-    /// not blocked succeeds.
-    ///
-    /// # Errors
-    ///
-    /// [`PrivacyError`].
-    pub async fn unblock(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
-        self.privacy_call(session, PrivacyCall::Unblock(user))
-            .await
-            .map(|_| ())
-    }
-
-    /// Reads one page of older history into `window` (section 4.8).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_older(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::LoadOlder { window })?)
-    }
-
-    /// Reads one page of newer history into a `window` that is detached
-    /// from the live tail.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn load_newer(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::LoadNewer { window })?)
-    }
-
-    /// The reader is at the live edge of `window`: loaded history is trimmed
-    /// back to the live size.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn release_history(
-        &self,
-        session: SessionId,
-        window: WindowKey,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::ReleaseHistory { window })?)
-    }
-
-    /// Shows the newest messages of `window`: a detached window is replaced
-    /// by the newest page.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn jump_to_present(
-        &self,
-        session: SessionId,
-        window: WindowKey,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::JumpToPresent { window })?)
-    }
-
-    /// The reader saw `channel` up to `message` while scrolling through its
-    /// unread messages: it is read that far. Reaching the end needs no call,
-    /// the panes ([`navigate`](Self::navigate)) say so.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn mark_seen(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        message: owncord_proto::MessageId,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::Seen { channel, message })?)
-    }
-
-    /// Searches `session`'s server for messages: one page of hits. The
-    /// request runs outside the session (no deltas); a session that ends
-    /// meanwhile still answers.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] at once; the future fails with a
-    /// [`SearchFailure`]. A request refused as a bad query while it named
-    /// a time zone is sent once more without the zone.
-    pub fn search(
-        &self,
-        session: SessionId,
-        request: SearchRequest,
-    ) -> Result<
-        impl Future<Output = Result<owncord_proto::payloads::SearchPage, SearchFailure>>
-        + Send
-        + 'static,
-        ClientError,
-    > {
-        let source = lock(&self.inner.registry)
-            .sessions
-            .get(&session)
-            .map(|e| Arc::clone(&e.search))
-            .ok_or(ClientError::NoSession)?;
-        Ok(async move {
-            let first = source.search(request.clone()).await;
-            // A system time zone the server does not know is a 400 for
-            // every search: ask once more without it (UTC day bounds).
-            let reply = match first {
-                Err(e)
-                    if SearchFailure::from(&e) == SearchFailure::BadQuery
-                        && request.tz.is_some() =>
-                {
-                    source
-                        .search(SearchRequest {
-                            tz: None,
-                            ..request
-                        })
-                        .await
-                }
-                other => other,
-            };
-            reply.map_err(|e| SearchFailure::from(&e))
-        })
-    }
-
-    /// Shows `window` around `message` (search hits, replies, pins): the
-    /// answer is a `DeltaKind::JumpTarget` after the window's rows. Send it
-    /// after (or with) the [`navigate`](Self::navigate) that shows the
-    /// window; a window not open yet takes the jump when it opens.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn jump_to_message(
-        &self,
-        session: SessionId,
-        window: WindowKey,
-        message: owncord_proto::MessageId,
-    ) -> Result<(), ClientError> {
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::JumpToMessage { window, message })?)
-    }
-
-    /// Joins voice because the user clicked (`user_initiated: true`).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`], [`ClientError::Busy`],
-    /// [`ClientError::VoiceNotReady`] while the voice identity key loads, or
-    /// [`ClientError::VoiceKey`] when its last load failed (another one is
-    /// then started).
-    pub fn join_voice(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-    ) -> Result<RequestId, ClientError> {
-        self.join(session, channel, None)
-    }
-
-    /// [`ClientHandle::join_voice`] with the channel's password: the answer
-    /// to a [`VoiceNotice::JoinRefused`] for a missing or wrong one.
-    ///
-    /// # Errors
-    ///
-    /// As [`ClientHandle::join_voice`].
-    pub fn join_voice_with_password(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        password: SecretString,
-    ) -> Result<RequestId, ClientError> {
-        self.join(session, channel, Some(password))
-    }
-
-    fn join(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-        password: Option<SecretString>,
-    ) -> Result<RequestId, ClientError> {
-        match self.inner.voice.join(session, channel, password) {
-            Err(ClientError::VoiceNotReady) => Err(self
-                .retry_identity(session)
-                .map_or(ClientError::VoiceNotReady, ClientError::VoiceKey)),
-            joined => joined,
-        }
-    }
-
-    /// When the voice identity key failed to load, loads it again (one load
-    /// at a time) and says what the last one ran into.
-    fn retry_identity(&self, session: SessionId) -> Option<IdentityError> {
-        let source = Arc::clone(
-            lock(&self.inner.registry)
-                .sessions
-                .get(&session)?
-                .identity
-                .as_ref()?,
-        );
-        let failed = {
-            let mut load = lock(&source.load);
-            let failed = load.failed?;
-            if std::mem::replace(&mut load.running, true) {
-                return Some(failed);
-            }
-            failed
-        };
-        let (voice, stop) = (Arc::clone(&self.inner.voice), self.inner.root.clone());
-        self.inner.runtime.spawn(async move {
-            // Cancel safety: `cancelled` loses nothing, and a load dropped
-            // at shutdown is made again at the next start.
-            tokio::select! {
-                () = stop.cancelled() => {}
-                result = source.load() => source.set(&voice, session, result),
-            }
-        });
-        Some(failed)
-    }
-
-    /// Sets the voice identity and pins `session`'s calls use; joins are
-    /// refused with [`ClientError::VoiceNotReady`] until it is set.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`], or [`ClientError::VoiceIdentity`] when
-    /// the key does not parse, differs from the key the session sent in
-    /// `auth`, or `security.me` is not the session's user.
-    pub fn set_voice_security(
-        &self,
-        session: SessionId,
-        security: CallSecurity,
-    ) -> Result<(), ClientError> {
-        self.inner.voice.set_security(session, security)
-    }
-
-    /// Leaves the call if it is held on `session`.
-    pub fn leave_voice(&self, session: SessionId) {
-        let _ = self.inner.voice.leave(session);
-    }
-
-    /// Mutes or unmutes the microphone of the held call and of every later
-    /// call.
-    pub fn set_voice_muted(&self, muted: bool) {
-        self.inner.voice.set_muted(muted);
-    }
-
-    /// Deafens or undeafens the held call and every later call.
-    pub fn set_voice_deafened(&self, deafened: bool) {
-        self.inner.voice.set_deafened(deafened);
-    }
-
-    /// Volumes were imported into the store of [`Self::set_peer_volumes`]:
-    /// the held call plays at them at once.
-    pub fn peer_volumes_imported(&self) {
-        self.inner.voice.volumes_imported();
-    }
-
-    /// Turns the camera on or off in the held call; nothing without one.
-    /// Every other call starts with it off.
-    pub fn set_voice_camera(&self, on: bool) {
-        self.inner.voice.set_camera(on);
-    }
-
-    /// Tells the server whose shared screens the user watches in the held
-    /// call; all of them each time. Every call starts with nobody.
-    pub fn set_voice_watching(&self, users: Vec<UserId>) {
-        self.inner.voice.set_watching(users);
-    }
-
-    /// Where the screen opens views on the cameras and shared screens of a
-    /// call, and on this computer's camera.
-    pub fn video(&self) -> owncord_voice_api::VideoViews {
-        self.inner.engine.video()
-    }
-
-    /// Sets the playback volume of `user` on `session`'s server, for the
-    /// held call and every later call on that server; a mute on this
-    /// device ends with it.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`].
-    pub fn set_peer_volume(
-        &self,
-        session: SessionId,
-        user: UserId,
-        volume: PeerVolume,
-    ) -> Result<(), ClientError> {
-        self.inner
-            .voice
-            .set_peer_sound(session, user, |_| volume.into())
-    }
-
-    /// Mutes `user` on this device only, or plays them again at the volume
-    /// they had (the default one when that was 0).
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`].
-    pub fn set_peer_muted(
-        &self,
-        session: SessionId,
-        user: UserId,
-        muted: bool,
-    ) -> Result<(), ClientError> {
-        self.inner.voice.set_peer_sound(session, user, |s| {
-            let silent = !muted && s.volume.percent() == 0;
-            let volume = if silent {
-                PeerVolume::DEFAULT
-            } else {
-                s.volume
-            };
-            PeerSound { volume, muted }
-        })
-    }
-
-    /// How this device plays `user` on `session`'s server.
-    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
-        self.inner.voice.peer_sound(session, user)
-    }
-
-    /// The keys trusted for `user` on `session`'s server, newest first;
-    /// `None` when they cannot be read.
-    pub fn trusted_keys(&self, session: SessionId, user: UserId) -> Option<Vec<TrustedKey>> {
-        voice_trust::trusted_keys(&*self.inner.voice.pins(session)?, user)
-    }
-
-    /// Trusts exactly `key` for `user`, whose safety number the user was
-    /// shown and compared. A call held on `session` uses it at once; the
-    /// future ends when the file is written.
-    pub fn confirm_peer_key(
-        &self,
-        session: SessionId,
-        user: UserId,
-        key: &str,
-    ) -> impl Future<Output = KeyChange> + Send + 'static {
-        let change = match self.inner.voice.pins(session) {
-            Some(pins) => voice_trust::confirm(&*pins, user, key),
-            None => KeyChange::Failed,
-        };
-        if change == KeyChange::Done {
-            self.inner.voice.pins_changed(session, user);
-        }
-        self.pins_saved(change)
-    }
-
-    /// Forgets an older key of `user`; the one they use in the call now and
-    /// their only one stay ([`KeyChange::Kept`]). The future ends when the
-    /// file is written.
-    pub fn forget_peer_key(
-        &self,
-        session: SessionId,
-        user: UserId,
-        key: &str,
-    ) -> impl Future<Output = KeyChange> + Send + 'static {
-        let in_call = self.inner.voice.key_in_call(session, user);
-        let change = match self.inner.voice.pins(session) {
-            Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
-            None => KeyChange::Failed,
-        };
-        // What is known here of the call can be behind the engine: when it
-        // was the key in use after all, the call takes it as a new one.
-        if change == KeyChange::Done {
-            self.inner.voice.pins_changed(session, user);
-        }
-        self.pins_saved(change)
-    }
-
-    /// `change` once it is on disk.
-    fn pins_saved(&self, change: KeyChange) -> impl Future<Output = KeyChange> + Send + 'static {
-        let store = lock(&self.inner.peer_pins).clone();
-        async move {
-            match store.filter(|_| change == KeyChange::Done) {
-                Some(store) if store.flush().await.is_err() => KeyChange::NotSaved,
-                _ => change,
-            }
-        }
-    }
-
-    /// What the user has to be told about voice; `None` when taken before.
-    pub fn take_voice_notices(&self) -> Option<mpsc::Receiver<VoiceNotice>> {
-        self.inner.voice.take_notices()
     }
 
     /// The UI pump applied the `SessionEnded` barrier of `session`.
@@ -2753,6 +1720,24 @@ struct SessionMedia {
     inner: std::sync::Weak<Inner>,
 }
 
+impl SessionMedia {
+    /// The broker for a fetch of `url`, only while the user's consent
+    /// (EXT-1) for `session`'s server covers it.
+    fn broker_for(&self, session: SessionId, url: &str) -> Result<Arc<Broker>, Failure> {
+        let inner = self.inner.upgrade().ok_or(Failure::Unavailable)?;
+        let server = lock(&inner.registry)
+            .sessions
+            .get(&session)
+            .map(|e| server_of(&e.profile).to_owned());
+        // A session that is gone is refused by the broker itself.
+        if server.is_some_and(|key| !inner.consent.allowed(&key, url)) {
+            tracing::warn!("a fetch from another site without consent was refused");
+            return Err(Failure::Unavailable);
+        }
+        Ok(Arc::clone(&inner.broker))
+    }
+}
+
 impl crate::images::MediaFetch for SessionMedia {
     fn fetch(
         &self,
@@ -2784,9 +1769,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             broker.image(&partition(session), ImageRef::Url(&url)).await
         })
     }
@@ -2796,9 +1781,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<crate::images::SitePreview, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             let p = broker.preview(&partition(session), &url).await?;
             let image_size = p
                 .image_width
@@ -2833,9 +1818,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             let part = partition(session);
             let handle = broker
                 .preview(&part, &url)
@@ -3054,6 +2039,7 @@ mod tests {
         let h = client.handle();
         let fetch = h.media_fetch();
         let url: Arc<str> = Arc::from("https://127.0.0.1/cat.png");
+        h.consent().admit("fake/device-a", &url);
         let unknown = SessionId::new(99).unwrap();
         assert_eq!(
             fetch.external(unknown, Arc::clone(&url)).await,
@@ -3092,6 +2078,20 @@ mod tests {
             fetch.preview(sid, Arc::clone(&url)).await,
             Err(Failure::BlockedDestination),
             "previews go through the same partition"
+        );
+        let other: Arc<str> = Arc::from("https://127.0.0.1/dog.png");
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&other)).await,
+            Err(Failure::Unavailable),
+            "not let through: refused before the broker sees it"
+        );
+        assert_eq!(
+            fetch.preview(sid, Arc::clone(&other)).await,
+            Err(Failure::Unavailable)
+        );
+        assert_eq!(
+            fetch.preview_image(sid, other).await,
+            Err(Failure::Unavailable)
         );
         fetch.forget_external();
         assert_eq!(

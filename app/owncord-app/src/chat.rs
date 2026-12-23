@@ -18,6 +18,7 @@ use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
     SendTicket, SettingGroup,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
@@ -37,6 +38,15 @@ fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
 
+/// The one answer for a command that was not queued: the log gets why, and
+/// a full queue is said.
+fn not_queued(what: &str, error: ClientError, cx: &mut App) {
+    tracing::warn!(error = %error, "{what} not queued");
+    if error == ClientError::Busy {
+        failed(Key::ComposerBusy, cx);
+    }
+}
+
 /// What to say about a join that was not sent.
 fn join_error(error: &ClientError) -> Key {
     match error {
@@ -51,14 +61,15 @@ fn join_error(error: &ClientError) -> Key {
 fn action_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done | ActionOutcome::Unconfirmed) => None,
-        Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))) => {
-            Some(Key::VoiceActionForbidden)
-        }
-        Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => Some(Key::ErrorRateLimited),
-        Some(ActionOutcome::Refused(Some(WsErrorCode::ChannelFull))) => Some(Key::VoiceChannelFull),
-        Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent) | None => {
-            Some(Key::VoiceActionFailed)
-        }
+        Some(ActionOutcome::Refused(code)) => Some(refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::VoiceActionForbidden),
+                (WsErrorCode::ChannelFull, Key::VoiceChannelFull),
+            ],
+            Key::VoiceActionFailed,
+        )),
+        Some(ActionOutcome::NotSent) | None => Some(Key::VoiceActionFailed),
     }
 }
 
@@ -259,14 +270,14 @@ impl ChatActions for ClientChat {
     fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.retry_message(session, id) {
-            tracing::warn!(error = %e, "retry not queued");
+            not_queued("retry", e, cx);
         }
     }
 
     fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.discard_message(session, id) {
-            tracing::warn!(error = %e, "delete of a failed message not queued");
+            not_queued("delete of a failed message", e, cx);
         }
     }
 
@@ -292,7 +303,7 @@ impl ChatActions for ClientChat {
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.mark_read(session, channels) {
-            tracing::warn!(error = %e, "channels not marked as read");
+            not_queued("mark as read", e, cx);
         }
     }
 
@@ -551,9 +562,9 @@ impl ChatActions for ClientChat {
         }
     }
 
-    fn decline_call(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+    fn decline_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = (self.0).call_action(session, CallAction::Decline { channel }) {
-            tracing::warn!(error = %e, "call decline not sent");
+            not_queued("call decline", e, cx);
         }
     }
 
@@ -670,10 +681,10 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Err(e) = self.0.set_presence(session, status, custom_status) {
-            tracing::warn!(error = %e, "status change not queued");
+            not_queued("status change", e, cx);
         }
     }
 
@@ -685,9 +696,9 @@ impl ChatActions for ClientChat {
         self.1.saved_servers()
     }
 
-    fn mark_server_read(&self, session: SessionId, _cx: &mut App) {
+    fn mark_server_read(&self, session: SessionId, cx: &mut App) {
         if let Err(e) = self.0.mark_server_read(session) {
-            tracing::warn!(error = %e, "server not marked as read");
+            not_queued("mark server as read", e, cx);
         }
     }
 

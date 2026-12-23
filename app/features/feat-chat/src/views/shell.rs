@@ -140,12 +140,15 @@ pub struct ServerShell {
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
-    /// The pins panel's list (UI-29), while it is open.
+    /// The pinned messages in their pop-out (UI-29), while it is open.
     pub(crate) pins: Option<super::pins::PinsList>,
     /// The thread whose pinned messages are open, and their list (UI-76).
     pub(crate) thread_pins_of: Option<ChannelId>,
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
+    pub(crate) popout_focus: FocusHandle,
+    /// Where the buttons that open a pop-out were at the last frame.
+    pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// Where the press that last closed the picker was.
@@ -239,8 +242,8 @@ impl ServerShell {
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
-            m.tree.clone(),
-            m.members.clone(),
+            m.shown_tree().clone(),
+            m.shown_members().clone(),
             m.navigator.clone(),
             m.activity.clone(),
             m.direct.clone(),
@@ -544,6 +547,8 @@ impl ServerShell {
             thread_pins_of: None,
             thread_pins: None,
             pins_ticket: 0,
+            popout_focus: cx.focus_handle(),
+            popout_buttons: Rc::default(),
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
@@ -709,7 +714,7 @@ impl ServerShell {
     /// session and swaps the message window when the channel changes.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let (navigator, tree) = (m.navigator.clone(), m.shown_tree().clone());
         if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
             // The view moves on by itself; say why.
             let why = match gone {
@@ -743,11 +748,8 @@ impl ServerShell {
         {
             self.search_panel = None;
         }
-        // Pins or a thread opened over the results take their place.
-        let nav = navigator.read(cx);
-        if self.search_panel.is_some()
-            && (nav.pins_channel().is_some() || nav.thread_panel().is_some())
-        {
+        // A thread opened over the results takes their place.
+        if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
         let target = session.zip(channel);
@@ -1011,7 +1013,7 @@ impl ServerShell {
         let Some(channel) = self.open_channel() else {
             return;
         };
-        let tree = self.models.read(cx).tree.clone();
+        let tree = self.models.read(cx).shown_tree().clone();
         let dm = self.open_dm_title(cx);
         let row = tree.read(cx).channel(channel);
         let voice = row.is_some_and(|c| c.kind == ChannelKind::Voice);
@@ -1124,7 +1126,11 @@ impl ServerShell {
                 .is_some_and(|server| layout.folded(server, key))
         };
         let pins = m.sidebar_pins.read(cx);
-        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, pins, folded) {
+        if let Some(next) = m
+            .shown_tree()
+            .read(cx)
+            .step_text_channel(from, step, pins, folded)
+        {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1172,8 +1178,8 @@ impl ServerShell {
         if !shown.contains(&Some(channel)) {
             let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
             let main = parent.unwrap_or(channel);
-            let seen =
-                m.tree.read(cx).channel(main).is_some() || m.direct.read(cx).is_dm(session, main);
+            let seen = m.shown_tree().read(cx).channel(main).is_some()
+                || m.direct.read(cx).is_dm(session, main);
             if !seen {
                 return;
             }
@@ -1244,6 +1250,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_popout(cx);
         // With the results open the toggle shows the member list instead,
         // also one that was hidden before the search.
         if self.search_panel.is_some() {
@@ -1254,8 +1261,7 @@ impl ServerShell {
             } else {
                 let navigator = self.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {
-                    if n.side_panel().is_none() {
-                        n.toggle_side_panel();
+                    if n.show_members(true) {
                         cx.notify();
                     }
                 });
@@ -1266,8 +1272,7 @@ impl ServerShell {
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
-            if self.members_overlay {
-                self.close_pins(cx);
+            if self.members_overlay && Self::fold(window) == Fold::Narrow {
                 self.close_thread(cx);
             }
             cx.notify();
@@ -1275,7 +1280,7 @@ impl ServerShell {
         }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            n.toggle_side_panel();
+            n.toggle_members();
             cx.notify();
         });
         cx.notify();
@@ -1310,6 +1315,7 @@ impl ServerShell {
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
             || (self.voice_panel.update(cx, |p, cx| p.close_card(cx)) && sidebar)
+            || self.close_popout(cx)
         {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
@@ -1333,7 +1339,7 @@ impl ServerShell {
         } else if self.message_box.read(cx).replying().is_some() {
             self.message_box.update(cx, |b, cx| b.cancel_reply(cx));
             cx.stop_propagation();
-        } else if self.close_thread_pins(cx) || self.close_pins(cx) || self.close_thread(cx) {
+        } else if self.close_thread_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();
         } else if let Some(open) = &self.open
             && open.pane.clone().update(cx, Conversation::escape)
@@ -1341,6 +1347,11 @@ impl ServerShell {
             // Nothing left to close: back to the newest message.
             cx.stop_propagation();
         }
+    }
+
+    /// Whether the member list has a column of its own at `fold`.
+    pub(super) fn members_docked(fold: Fold, open: bool) -> bool {
+        fold == Fold::Wide && open
     }
 
     /// The fold for `window`'s width now.
@@ -1359,8 +1370,7 @@ impl Render for ServerShell {
             let navigator = self.models.read(cx).navigator.clone();
             cx.defer(move |cx| {
                 navigator.update(cx, |n, cx| {
-                    if n.side_panel().is_none() {
-                        n.toggle_side_panel();
+                    if n.show_members(true) {
                         cx.notify();
                     }
                 });
@@ -1370,36 +1380,22 @@ impl Render for ServerShell {
             self.sidebar_overlay = false;
         }
         let scale = window.scale_factor();
-        let side_panel = self
-            .models
-            .read(cx)
-            .navigator
-            .read(cx)
-            .side_panel()
-            .is_some();
+        let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
-        // One panel at a time on the right: the search results, else the
-        // pins or a thread, else the members.
-        let right_panel = if searching {
-            None
-        } else {
-            super::pins::pins_panel(self, scale, cx).or_else(|| {
-                self.thread_panel.read(cx).thread().map(|_| {
-                    div()
-                        .relative()
-                        .h_full()
-                        .flex_none()
-                        .child(self.thread_panel.clone())
-                        .children(super::pins::thread_pins(self, scale, cx))
-                        .into_any_element()
-                })
-            })
-        };
+        // The search results take the place of the thread and the members.
+        let thread = (!searching && self.thread_panel.read(cx).thread().is_some()).then(|| {
+            div()
+                .relative()
+                .h_full()
+                .flex_none()
+                .child(self.thread_panel.clone())
+                .children(super::pins::thread_pins(self, scale, cx))
+        });
+        let popout = super::pins::pins_popout(self, window, cx);
         let search_in_layout = fold == Fold::Wide && searching;
-        let members_in_layout =
-            fold == Fold::Wide && side_panel && !searching && right_panel.is_none();
-        let (pins_docked, pins_over) = match right_panel {
-            Some(p) if fold == Fold::Wide => (Some(p), None),
+        let members_in_layout = Self::members_docked(fold, members) && !searching;
+        let (thread_docked, thread_over) = match thread {
+            Some(p) if fold != Fold::Narrow => (Some(p), None),
             p => (None, p),
         };
         let overlay = |d: gpui::Div| {
@@ -1461,17 +1457,17 @@ impl Render for ServerShell {
                         ))
                     })
                     .child(super::messages::main_pane(self, window, cx))
+                    .children(thread_docked)
                     .when(members_in_layout, |d| {
                         d.child(CachedColumn::column(
                             &self.member_pane,
                             t.layout.member_list_width,
                         ))
                     })
-                    .children(pins_docked)
-                    .when_some(pins_over, |d, p| {
+                    .when_some(thread_over, |d, p| {
                         d.child(
                             overlay(div())
-                                .debug_selector(|| "pins-overlay".into())
+                                .debug_selector(|| "thread-overlay".into())
                                 .right(t.space.s2)
                                 .child(p),
                         )
@@ -1508,7 +1504,8 @@ impl Render for ServerShell {
                                     t.layout.sidebar_width,
                                 )),
                         )
-                    }),
+                    })
+                    .children(popout),
             )
             .child(super::chrome::bottom_bar(self, fold, cx))
             .children(self.reaction_picker().cloned())

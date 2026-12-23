@@ -131,8 +131,8 @@ impl DirectDock {
             m.requests.clone(),
             m.sidebar_pins.clone(),
             m.activity.clone(),
-            m.members.clone(),
-            m.tree.clone(),
+            m.shown_members().clone(),
+            m.shown_tree().clone(),
             m.times.clone(),
         );
         let levels = m.notify_levels.clone();

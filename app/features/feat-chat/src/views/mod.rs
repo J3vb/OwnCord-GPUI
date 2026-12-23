@@ -49,6 +49,7 @@ pub(crate) mod picture_menu;
 pub(crate) mod pictures;
 pub mod ping;
 pub mod pins;
+mod popout;
 pub(crate) mod posting;
 pub mod reaction_picker;
 pub(crate) mod reactors;

@@ -1,0 +1,245 @@
+//! Calls: joining, the voice controls and the keys of the people in them.
+
+use super::*;
+
+impl ClientHandle {
+    /// Joins voice because the user clicked (`user_initiated: true`).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`], [`ClientError::Busy`],
+    /// [`ClientError::VoiceNotReady`] while the voice identity key loads, or
+    /// [`ClientError::VoiceKey`] when its last load failed (another one is
+    /// then started).
+    pub fn join_voice(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<RequestId, ClientError> {
+        self.join(session, channel, None)
+    }
+
+    /// [`ClientHandle::join_voice`] with the channel's password: the answer
+    /// to a [`VoiceNotice::JoinRefused`] for a missing or wrong one.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::join_voice`].
+    pub fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+    ) -> Result<RequestId, ClientError> {
+        self.join(session, channel, Some(password))
+    }
+
+    fn join(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: Option<SecretString>,
+    ) -> Result<RequestId, ClientError> {
+        match self.inner.voice.join(session, channel, password) {
+            Err(ClientError::VoiceNotReady) => Err(self
+                .retry_identity(session)
+                .map_or(ClientError::VoiceNotReady, ClientError::VoiceKey)),
+            joined => joined,
+        }
+    }
+
+    /// When the voice identity key failed to load, loads it again (one load
+    /// at a time) and says what the last one ran into.
+    fn retry_identity(&self, session: SessionId) -> Option<IdentityError> {
+        let source = Arc::clone(
+            lock(&self.inner.registry)
+                .sessions
+                .get(&session)?
+                .identity
+                .as_ref()?,
+        );
+        let failed = {
+            let mut load = lock(&source.load);
+            let failed = load.failed?;
+            if std::mem::replace(&mut load.running, true) {
+                return Some(failed);
+            }
+            failed
+        };
+        let (voice, stop) = (Arc::clone(&self.inner.voice), self.inner.root.clone());
+        self.inner.runtime.spawn(async move {
+            // Cancel safety: `cancelled` loses nothing, and a load dropped
+            // at shutdown is made again at the next start.
+            tokio::select! {
+                () = stop.cancelled() => {}
+                result = source.load() => source.set(&voice, session, result),
+            }
+        });
+        Some(failed)
+    }
+
+    /// Sets the voice identity and pins `session`'s calls use; joins are
+    /// refused with [`ClientError::VoiceNotReady`] until it is set.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`], or [`ClientError::VoiceIdentity`] when
+    /// the key does not parse, differs from the key the session sent in
+    /// `auth`, or `security.me` is not the session's user.
+    pub fn set_voice_security(
+        &self,
+        session: SessionId,
+        security: CallSecurity,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_security(session, security)
+    }
+
+    /// Leaves the call if it is held on `session`.
+    pub fn leave_voice(&self, session: SessionId) {
+        let _ = self.inner.voice.leave(session);
+    }
+
+    /// Mutes or unmutes the microphone of the held call and of every later
+    /// call.
+    pub fn set_voice_muted(&self, muted: bool) {
+        self.inner.voice.set_muted(muted);
+    }
+
+    /// Deafens or undeafens the held call and every later call.
+    pub fn set_voice_deafened(&self, deafened: bool) {
+        self.inner.voice.set_deafened(deafened);
+    }
+
+    /// Volumes were imported into the store of [`Self::set_peer_volumes`]:
+    /// the held call plays at them at once.
+    pub fn peer_volumes_imported(&self) {
+        self.inner.voice.volumes_imported();
+    }
+
+    /// Turns the camera on or off in the held call; nothing without one.
+    /// Every other call starts with it off.
+    pub fn set_voice_camera(&self, on: bool) {
+        self.inner.voice.set_camera(on);
+    }
+
+    /// Tells the server whose shared screens the user watches in the held
+    /// call; all of them each time. Every call starts with nobody.
+    pub fn set_voice_watching(&self, users: Vec<UserId>) {
+        self.inner.voice.set_watching(users);
+    }
+
+    /// Where the screen opens views on the cameras and shared screens of a
+    /// call, and on this computer's camera.
+    pub fn video(&self) -> owncord_voice_api::VideoViews {
+        self.inner.engine.video()
+    }
+
+    /// Sets the playback volume of `user` on `session`'s server, for the
+    /// held call and every later call on that server; a mute on this
+    /// device ends with it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_volume(
+        &self,
+        session: SessionId,
+        user: UserId,
+        volume: PeerVolume,
+    ) -> Result<(), ClientError> {
+        self.inner
+            .voice
+            .set_peer_sound(session, user, |_| volume.into())
+    }
+
+    /// Mutes `user` on this device only, or plays them again at the volume
+    /// they had (the default one when that was 0).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_muted(
+        &self,
+        session: SessionId,
+        user: UserId,
+        muted: bool,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_peer_sound(session, user, |s| {
+            let silent = !muted && s.volume.percent() == 0;
+            let volume = if silent {
+                PeerVolume::DEFAULT
+            } else {
+                s.volume
+            };
+            PeerSound { volume, muted }
+        })
+    }
+
+    /// How this device plays `user` on `session`'s server.
+    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
+        self.inner.voice.peer_sound(session, user)
+    }
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    pub fn trusted_keys(&self, session: SessionId, user: UserId) -> Option<Vec<TrustedKey>> {
+        voice_trust::trusted_keys(&*self.inner.voice.pins(session)?, user)
+    }
+
+    /// Trusts exactly `key` for `user`, whose safety number the user was
+    /// shown and compared. A call held on `session` uses it at once; the
+    /// future ends when the file is written.
+    pub fn confirm_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::confirm(&*pins, user, key),
+            None => KeyChange::Failed,
+        };
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// Forgets an older key of `user`; the one they use in the call now and
+    /// their only one stay ([`KeyChange::Kept`]). The future ends when the
+    /// file is written.
+    pub fn forget_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let in_call = self.inner.voice.key_in_call(session, user);
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
+            None => KeyChange::Failed,
+        };
+        // What is known here of the call can be behind the engine: when it
+        // was the key in use after all, the call takes it as a new one.
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// `change` once it is on disk.
+    fn pins_saved(&self, change: KeyChange) -> impl Future<Output = KeyChange> + Send + 'static {
+        let store = lock(&self.inner.peer_pins).clone();
+        async move {
+            match store.filter(|_| change == KeyChange::Done) {
+                Some(store) if store.flush().await.is_err() => KeyChange::NotSaved,
+                _ => change,
+            }
+        }
+    }
+
+    /// What the user has to be told about voice; `None` when taken before.
+    pub fn take_voice_notices(&self) -> Option<mpsc::Receiver<VoiceNotice>> {
+        self.inner.voice.take_notices()
+    }
+}

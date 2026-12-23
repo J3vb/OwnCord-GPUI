@@ -13,6 +13,7 @@ use owncord_client::notify::Level;
 use owncord_client::notify_choices::MUTE_LENGTHS;
 use owncord_client::platform::{DeepLink, LinkHost};
 use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, WsErrorCode};
+use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{GroupKey, NotifyLevels, ViewModels};
@@ -58,10 +59,14 @@ impl PinWords {
     fn failure(&self, pinning: bool, outcome: Option<ActionOutcome>) -> Option<Key> {
         Some(match outcome {
             Some(ActionOutcome::Done) => return None,
-            Some(ActionOutcome::Refused(Some(WsErrorCode::RateLimited))) => Key::ErrorRateLimited,
             // The only reason the server gives for a pin it understands: the
             // list is full.
-            Some(ActionOutcome::Refused(Some(WsErrorCode::BadRequest))) if pinning => self.full,
+            Some(ActionOutcome::Refused(code)) if pinning => refusal(
+                code,
+                &[(WsErrorCode::BadRequest, self.full)],
+                self.pin_failed,
+            ),
+            Some(ActionOutcome::Refused(code)) => refusal(code, &[], self.unpin_failed),
             _ if pinning => self.pin_failed,
             _ => self.unpin_failed,
         })
@@ -300,7 +305,7 @@ impl MenuSource {
     /// The menu of the category header `key`.
     pub(super) fn category(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
-        let groups = m.tree.read(cx).sidebar(m.sidebar_pins.read(cx));
+        let groups = m.shown_tree().read(cx).sidebar(m.sidebar_pins.read(cx));
         let Some(server) = m.server_key(self.session, cx) else {
             return Vec::new();
         };

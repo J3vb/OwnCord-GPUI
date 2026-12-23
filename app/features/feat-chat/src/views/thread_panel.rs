@@ -1,5 +1,5 @@
-//! The thread panel (UI-31): a thread opens in the right panel while the
-//! channel stays readable. A header with the thread's name, Follow and
+//! The thread panel (UI-31): a thread opens in a column of its own between
+//! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: "<name> · N replies · last 5m ago".
@@ -55,7 +55,7 @@ struct OpenThread {
 
 type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
 
-/// The right panel's thread view.
+/// The view of the thread beside the chat.
 pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
@@ -127,8 +127,8 @@ impl ThreadPanel {
             m.navigator.clone(),
             m.servers.clone(),
             m.threads.clone(),
-            m.members.clone(),
-            m.tree.clone(),
+            m.shown_members().clone(),
+            m.shown_tree().clone(),
             m.times.clone(),
         );
         let subs = vec![
@@ -519,7 +519,7 @@ impl ThreadPanel {
             return ThreadRights::default();
         };
         let m = self.models.read(cx);
-        let parent = m.tree.read(cx).channel(row.parent).cloned();
+        let parent = m.shown_tree().read(cx).channel(row.parent).cloned();
         row.rights(parent.as_deref(), m.servers.read(cx).user(open.session))
     }
 
@@ -657,7 +657,7 @@ impl ThreadPanel {
 
     /// "in #general · Archived · Locked".
     fn place(&self, row: &ThreadRow, cx: &App) -> SharedString {
-        let tree = self.models.read(cx).tree.read(cx);
+        let tree = self.models.read(cx).shown_tree().read(cx);
         let parent = tree.channel(row.parent).map(|c| {
             Text::new(Key::ThreadIn)
                 .arg("channel", c.name.to_string())
@@ -716,8 +716,8 @@ fn starter_view(
             .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
     });
     // A forum post has no starter: its first message is in the list.
-    let forum =
-        (m.tree.read(cx).channel(thread.parent)).is_some_and(|c| c.kind == ChannelKind::Forum);
+    let forum = (m.shown_tree().read(cx).channel(thread.parent))
+        .is_some_and(|c| c.kind == ChannelKind::Forum);
     let deleted = !forum
         && match thread.starter {
             None => true,
@@ -1040,19 +1040,30 @@ pub(crate) fn thread_chip(
             .hover(move |s| s.bg(c.modifier_hover))
             .child(
                 icon(IconName::MessageSquare)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_link),
             )
             .child(
                 div()
+                    // The name keeps its room; the counts give way first.
+                    .flex_none()
+                    .max_w(gpui::relative(0.65))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
                     .child(UserText::new(thread.name.to_string()).0),
             )
-            .child(div().text_color(c.text_muted).child(detail))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c.text_muted)
+                    .child(detail),
+            )
             .child(
                 icon(IconName::ChevronRight)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_muted),
             )

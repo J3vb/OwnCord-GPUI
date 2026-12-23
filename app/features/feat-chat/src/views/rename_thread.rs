@@ -4,33 +4,37 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, SessionId, ThreadAction, ThreadRow,
     WsErrorCode, thread_name_is_valid,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind};
 
-use super::group_dialogs::{buttons, close_later, error_line, frame, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 
 /// Why a change to a thread did not go through; `None` when it did.
 pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done) => None,
-        Some(ActionOutcome::Refused(Some(code))) => Some(match code {
-            WsErrorCode::Forbidden => Key::ThreadEditForbidden,
-            WsErrorCode::NotFound => Key::ThreadEditGone,
-            WsErrorCode::BadRequest => Key::ThreadCreateBadRequest,
-            _ => Key::ThreadEditFailed,
-        }),
+        Some(ActionOutcome::Refused(code)) => Some(refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::ThreadEditForbidden),
+                (WsErrorCode::NotFound, Key::ThreadEditGone),
+                (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
+            ],
+            Key::ThreadEditFailed,
+        )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
         Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
-        Some(ActionOutcome::Refused(None)) | None => Some(Key::ThreadEditFailed),
+        None => Some(Key::ThreadEditFailed),
     }
 }
 
@@ -50,7 +54,6 @@ pub(crate) struct RenameThreadDialog {
     chat: Rc<dyn ChatActions>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     session: SessionId,
     thread: ChannelId,
     field: TextField,
@@ -86,7 +89,6 @@ impl RenameThreadDialog {
                 chat,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 session,
                 thread,
                 field,
@@ -95,9 +97,8 @@ impl RenameThreadDialog {
                 _field_events: sub,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.field.focus(window, cx);
         });
         dialog
@@ -141,7 +142,7 @@ impl RenameThreadDialog {
     fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
         self.busy = false;
         match edit_error(outcome) {
-            None => close_later(&self.host, self.window, self.back.clone(), cx),
+            None => close_later(&self.host, cx.entity_id(), self.window, cx),
             Some(key) => {
                 self.error = Some(Text::new(key));
                 cx.notify();
@@ -155,7 +156,7 @@ impl Render for RenameThreadDialog {
         let t = *Theme::of(cx);
         let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());
         let host = self.host.clone();
-        let (window, back) = (self.window, self.back.clone());
+        let window = self.window;
         frame(&t, Text::new(Key::ThreadRename))
             .debug_selector(|| "rename-thread".into())
             .child(
@@ -181,7 +182,7 @@ impl Render for RenameThreadDialog {
                 true,
                 self.busy,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |window, cx| {
                     drop(save.update(cx, |d, cx| d.submit(window, cx)));

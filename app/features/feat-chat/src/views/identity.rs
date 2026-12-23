@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -25,9 +25,9 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 
-use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 
 fn look(kind: ShieldKind, t: &ThemeTokens) -> (IconName, Hsla, Key) {
     let c = t.colors;
@@ -114,7 +114,6 @@ impl ServerShell {
                 chat,
                 host,
                 window: handle,
-                back: None,
                 session,
                 user,
                 name,
@@ -128,8 +127,7 @@ impl ServerShell {
             dialog.load(cx);
             dialog
         });
-        let back = present(&self.overlay, &dialog, window, cx);
-        dialog.update(cx, |d, _| d.back = back);
+        present(&self.overlay, &dialog, window, cx);
     }
 }
 
@@ -138,7 +136,6 @@ pub(crate) struct IdentityDialog {
     chat: Rc<dyn ChatActions>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     session: SessionId,
     user: UserId,
     name: SharedString,
@@ -224,7 +221,7 @@ impl IdentityDialog {
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        close_later(&self.host, self.window, self.back.clone(), cx);
+        close_later(&self.host, cx.entity_id(), self.window, cx);
     }
 
     fn busy_with(&self, key: &str) -> bool {

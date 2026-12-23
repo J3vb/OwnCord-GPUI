@@ -108,8 +108,9 @@ fn only_changed_entities_are_notified(cx: &mut TestAppContext) {
     let win_notes = Rc::new(Cell::new(0));
     let (t, w) = (Rc::clone(&tree_notes), Rc::clone(&win_notes));
     let _subs = cx.update(|cx| {
-        let (tree, win) =
-            models.update(cx, |m, cx| (m.tree.clone(), m.window(WindowKey(ch(1)), cx)));
+        let (tree, win) = models.update(cx, |m, cx| {
+            (m.shown_tree().clone(), m.window(WindowKey(ch(1)), cx))
+        });
         (
             cx.observe(&tree, move |_, _| t.set(t.get() + 1)),
             cx.observe(&win, move |_, _| w.set(w.get() + 1)),
@@ -152,7 +153,7 @@ fn only_changed_entities_are_notified(cx: &mut TestAppContext) {
     assert!(late.dropped);
     cx.update(|cx| {
         let m = models.read(cx);
-        assert!(m.tree.read(cx).groups().is_empty());
+        assert!(m.shown_tree().read(cx).groups().is_empty());
         assert_eq!(m.navigator.read(cx).main(), Route::Connect);
     });
 }
@@ -177,7 +178,10 @@ fn the_pump_applies_pushed_groups(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let win = models.update(cx, |m, cx| m.window(WindowKey(ch(2)), cx));
         assert_eq!(win.read(cx).len(), 2);
-        assert_eq!(models.read(cx).tree.read(cx).text_channels().len(), 2);
+        assert_eq!(
+            models.read(cx).shown_tree().read(cx).text_channels().len(),
+            2
+        );
     });
 }
 
@@ -334,7 +338,7 @@ fn tabs_and_the_member_list_come_back_at_the_next_start(cx: &mut TestAppContext)
                 for id in [40, 41, 42] {
                     n.open_dm_popup(ch(id));
                 }
-                n.toggle_side_panel();
+                n.toggle_members();
                 cx.notify();
             });
             m.recent_emoji.update(cx, |r, cx| {
@@ -390,7 +394,7 @@ fn after_turn_sees_the_applied_groups(cx: &mut TestAppContext) {
             wake,
             move |cx| {
                 log.borrow_mut()
-                    .push(watched.read(cx).tree.read(cx).text_channels().len())
+                    .push(watched.read(cx).shown_tree().read(cx).text_channels().len())
             },
             cx,
         )
@@ -436,7 +440,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
         cx.update(|cx| {
             models
                 .read(cx)
-                .tree
+                .shown_tree()
                 .read(cx)
                 .voice_participants(ch(2))
                 .iter()
@@ -545,7 +549,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
         cx.update(|cx| {
             models
                 .read(cx)
-                .tree
+                .shown_tree()
                 .read(cx)
                 .voice_participants(ch(2))
                 .iter()
@@ -644,7 +648,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
     let notes = Rc::new(Cell::new(0));
     let n = Rc::clone(&notes);
     let _sub = cx.update(|cx| {
-        let tree = models.read(cx).tree.clone();
+        let tree = models.read(cx).shown_tree().clone();
         cx.observe(&tree, move |_, _| n.set(n.get() + 1))
     });
     let owner = VoiceOwner {
@@ -784,7 +788,11 @@ fn sidebar_pins_reach_their_own_entity_only(cx: &mut TestAppContext) {
     let woken = Rc::new(RefCell::new(Vec::new()));
     let _subs = cx.update(|cx| {
         let m = models.read(cx);
-        let (pins, direct, tree) = (m.sidebar_pins.clone(), m.direct.clone(), m.tree.clone());
+        let (pins, direct, tree) = (
+            m.sidebar_pins.clone(),
+            m.direct.clone(),
+            m.shown_tree().clone(),
+        );
         let (a, b, c) = (Rc::clone(&woken), Rc::clone(&woken), Rc::clone(&woken));
         [
             cx.observe(&pins, move |_, _| a.borrow_mut().push("pins")),
@@ -843,7 +851,10 @@ fn two_servers_with_the_same_channel_ids_stay_apart(cx: &mut TestAppContext) {
     let name = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let m = models.read(cx);
-            m.tree.read(cx).channel(ch(1)).map(|c| c.name.to_string())
+            m.shown_tree()
+                .read(cx)
+                .channel(ch(1))
+                .map(|c| c.name.to_string())
         })
     };
     let rows = |cx: &mut TestAppContext| {
@@ -912,7 +923,10 @@ fn a_server_keeps_its_channels_while_another_one_signs_in_again(cx: &mut TestApp
     let name = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let m = models.read(cx);
-            m.tree.read(cx).channel(ch(1)).map(|c| c.name.to_string())
+            m.shown_tree()
+                .read(cx)
+                .channel(ch(1))
+                .map(|c| c.name.to_string())
         })
     };
     cx.update(|cx| {
@@ -1014,7 +1028,7 @@ fn calls_and_voice_sessions_follow_their_server(cx: &mut TestAppContext) {
     };
     let status = |cx: &mut TestAppContext| {
         cx.update(|cx| {
-            let tree = models.read(cx).tree.read(cx);
+            let tree = models.read(cx).shown_tree().read(cx);
             tree.voice_room(ch(2)).map(|r| r.status.to_string())
         })
     };
@@ -1063,4 +1077,81 @@ fn calls_and_voice_sessions_follow_their_server(cx: &mut TestAppContext) {
     assert_eq!(view(a, cx), DmCallView::None, "no such DM there");
     apply(cx, b, vec![DeltaKind::SessionEnded]);
     cx.update(|cx| assert!(models.read(cx).calls.read(cx).incoming().is_none()));
+}
+
+/// A call on a server that is not shown names its people from that server's
+/// member list, not from the shown one's, and follows a rename there.
+#[gpui::test]
+fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
+    use owncord_client::types::{MemberRow, PresenceRow, UserStatus};
+    let (a, b) = (sid(2), sid(3));
+    let nine = UserId::new(9).unwrap();
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, s: SessionId, kind: DeltaKind| {
+        let group = DeltaGroup::new(s, Rev(2), vec![kind]);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    };
+    let members = |name: &str| DeltaKind::MembersSnapshot {
+        members: Arc::from(vec![(
+            Arc::new(MemberRow::new(nine, name)),
+            Arc::new(PresenceRow::new(UserStatus::Online)),
+        )]),
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |l, _| {
+                l.signed_in("a:1", "a:1", a);
+                l.signed_in("b:1", "b:1", b);
+            });
+            m.apply_group(tree(a), cx);
+            m.apply_group(tree(b), cx);
+        });
+    });
+    apply(cx, a, members("ann"));
+    apply(cx, b, members("bea"));
+    show(&models, cx, b);
+    let owner = VoiceOwner {
+        session_id: a,
+        channel: ch(2),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([4; 16]),
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.set_call_status(
+                CallStatus::Held {
+                    owner,
+                    media: CallMedia::default(),
+                    moved: false,
+                },
+                std::time::Instant::now(),
+                cx,
+            );
+        });
+    });
+    apply(
+        cx,
+        a,
+        DeltaKind::VoiceRosterChanged {
+            roster: Arc::from(vec![in_voice(9, 2)]),
+            resyncs: 0,
+        },
+    );
+    let name = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let grid = models.read(cx).call_grid.read(cx);
+            grid.person(nine).map(|p| p.name.to_string())
+        })
+    };
+    let username = cx.update(|cx| models.read(cx).username(a, nine, cx));
+    assert_eq!(username.as_deref(), Some("ann"));
+    assert_eq!(name(cx).as_deref(), Some("ann"));
+    apply(
+        cx,
+        a,
+        DeltaKind::MemberChanged {
+            row: Arc::new(MemberRow::new(nine, "anna")),
+        },
+    );
+    assert_eq!(name(cx).as_deref(), Some("anna"));
 }

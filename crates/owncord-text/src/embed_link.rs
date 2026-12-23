@@ -71,6 +71,18 @@ const YOUTUBE_HOSTS: [&str; 6] = [
     "youtube-nocookie.com",
 ];
 
+/// Where a video card takes its still from (`mqdefault.jpg`, 320 x 180).
+#[must_use]
+pub fn youtube_still(id: &str) -> String {
+    format!("https://img.youtube.com/vi/{id}/mqdefault.jpg")
+}
+
+/// The oEmbed document a video card takes its title from.
+#[must_use]
+pub fn youtube_oembed(id: &str) -> String {
+    format!("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json")
+}
+
 /// The YouTube video `url` names, or `None`. The id is 1 to 20 of
 /// `[A-Za-z0-9_-]`; a YouTube link whose id is anything else gets no video
 /// card (the current client shows the bare link then).

@@ -39,12 +39,12 @@ use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
 use super::files::failure_text;
 use super::gif;
-use super::group_dialogs::present;
 use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
 use crate::downloads::{Download, Downloads};
 use crate::{ExternalContent, Pictures};
+use owncord_ui::dialog::present;
 
 /// Whether the platform's clipboard takes images from GPUI: on Linux its
 /// X11 and Wayland clipboards write text only (G-455).
@@ -131,12 +131,8 @@ impl Opener {
         };
         let author = SharedString::from(row.author_name.to_string());
         let viewer = cx.new(|cx| ImageViewer::new(self, &host, author, list, at, window, cx));
-        let back = present(&host, &viewer, window, cx);
-        let focus = viewer.update(cx, |v, _| {
-            v.back = back;
-            v.focus.clone()
-        });
-        window.focus(&focus, cx);
+        present(&host, &viewer, window, cx);
+        window.focus(&viewer.read(cx).focus.clone(), cx);
         shell.update(cx, |s, _| s.viewer = Some(viewer.downgrade()));
     }
 
@@ -439,7 +435,6 @@ pub(crate) struct ImageViewer {
     asked: Option<usize>,
     /// The stage's bounds at the last frame, for the wheel's pointer.
     stage: Rc<Cell<Bounds<Pixels>>>,
-    back: Option<FocusHandle>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -483,7 +478,6 @@ impl ImageViewer {
             held_for: ((1, 1), 0),
             asked: None,
             stage: Rc::default(),
-            back: None,
             focus: cx.focus_handle(),
             _subscriptions: subs,
         }
@@ -521,10 +515,7 @@ impl ImageViewer {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = cx.entity_id();
         if let Some(host) = self.host.upgrade() {
-            host.update(cx, |h, cx| h.close_view(id, cx));
-        }
-        if let Some(f) = &self.back {
-            window.focus(f, cx);
+            host.update(cx, |h, cx| h.close(id, window, cx));
         }
     }
 

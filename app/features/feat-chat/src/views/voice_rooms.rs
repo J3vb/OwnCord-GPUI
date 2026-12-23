@@ -136,14 +136,14 @@ impl ServerShell {
     fn room_info(&self, session: SessionId, row: &ChannelRow, cx: &App) -> VoiceChannelInfo {
         let m = self.models.read(cx);
         let in_it = call_channel(m.voice.read(cx).status()) == Some((session, row.id));
-        voice_channel_info(m.tree.read(cx), row, in_it, self.live(session, cx))
+        voice_channel_info(m.shown_tree().read(cx), row, in_it, self.live(session, cx))
     }
 
     /// Follows the tree and the call: a timer for each room that has one,
     /// and an open status field closes once the user left the channel.
     pub(crate) fn sync_rooms(&mut self, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let tree = m.tree.read(cx);
+        let tree = m.shown_tree().read(cx);
         let started: Vec<(ChannelId, i64)> = (tree.groups().iter())
             .flat_map(|g| &g.channels)
             .filter(|c| !tree.voice_participants(c.id).is_empty())
@@ -189,7 +189,7 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let m = self.models.read(cx);
-        let Some(row) = m.tree.read(cx).channel(channel).cloned() else {
+        let Some(row) = m.shown_tree().read(cx).channel(channel).cloned() else {
             return;
         };
         let info = self.room_info(session, &row, cx);
@@ -222,7 +222,12 @@ impl ServerShell {
             return;
         };
         let status = custom_status_text(&e.field.value(cx));
-        let row = self.models.read(cx).tree.read(cx).channel(e.channel);
+        let row = self
+            .models
+            .read(cx)
+            .shown_tree()
+            .read(cx)
+            .channel(e.channel);
         let info = row.map(|row| self.room_info(e.session, row, cx));
         if info.is_some_and(|i| i.can_set_status && *i.status != *status) {
             let channel = e.channel;
@@ -262,7 +267,7 @@ impl ServerShell {
 
     fn may_drag(&self, d: Dragged, cx: &App) -> bool {
         let m = self.models.read(cx);
-        let tree = m.tree.read(cx);
+        let tree = m.shown_tree().read(cx);
         let me = (m.servers.read(cx).entry(d.session)).and_then(|e| e.user);
         tree.session() == Some(d.session)
             && can_drag(tree, d.from, d.user, me, self.live(d.session, cx))
@@ -397,7 +402,7 @@ pub(super) fn status_line(
 }
 
 fn name_of(shell: &ServerShell, session: SessionId, user: UserId, cx: &App) -> Option<String> {
-    let members = shell.models.read(cx).members.read(cx);
+    let members = shell.models.read(cx).shown_members().read(cx);
     (members.members().iter())
         .filter(|_| members.session() == Some(session))
         .find(|m| m.user == user && !m.name.is_empty())

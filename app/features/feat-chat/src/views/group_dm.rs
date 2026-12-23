@@ -78,7 +78,7 @@ pub(crate) fn group_view(
     }
     let servers = m.servers.read(cx);
     let me = servers.user(session);
-    let list = m.members.read(cx);
+    let list = m.shown_members().read(cx);
     // The member list is fresher than the DM row's copy of a person.
     let live = |user: UserId| {
         (list.session() == Some(session))

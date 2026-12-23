@@ -164,7 +164,7 @@ impl Render for AppShell {
         self.give_back_focus(window, cx);
         let m = self.models.read(cx);
         let kind = m.navigator.read(cx).main().kind();
-        if kind == RouteKind::Server && !m.tree.read(cx).groups().is_empty() {
+        if kind == RouteKind::Server && !m.shown_tree().read(cx).groups().is_empty() {
             metrics::channel_list_drawn();
         }
         let settings_open = m.navigator.read(cx).settings().is_some();

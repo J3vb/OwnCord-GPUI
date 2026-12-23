@@ -56,24 +56,13 @@ impl Route {
     }
 }
 
-/// What the right panel shows (members by default).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidePanel {
-    /// The member list.
-    #[default]
-    Members,
-    /// The pinned messages of the channel the panel was opened for
-    /// (UI-29). It closes when the main pane leaves that channel.
-    Pins {
-        /// The channel.
-        channel: ChannelId,
-    },
-    /// A thread of the main pane's channel (UI-31). It closes when the
-    /// main pane leaves that channel.
-    Thread {
-        /// The thread.
-        thread: ChannelId,
-    },
+/// A pop-out of the main pane's channel (UI-79): it floats over the chat and
+/// the member list. One is open at a time, and it closes when the main pane
+/// leaves the channel it was opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Popout {
+    /// The channel's pinned messages (UI-29).
+    Pins,
 }
 
 /// A conversation that went away while the user looked at it.
@@ -90,14 +79,17 @@ pub enum GonePlace {
 /// How many places [`Navigator::recent`] keeps.
 const RECENT: usize = 8;
 
-/// Navigation state. Not a route: the side panel and DM popups are fields
+/// Navigation state. Not a route: the panels and DM popups are fields
 /// of their own (section 10.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Navigator {
     main: Route,
-    side_panel: Option<SidePanel>,
-    /// What the pins or thread panel covers, shown again when it closes.
-    under_pins: Option<SidePanel>,
+    /// The member list shows.
+    members: bool,
+    /// The thread beside the chat (UI-31), one of the main pane's channel.
+    thread: Option<ChannelId>,
+    /// The open pop-out and the channel it was opened for.
+    popout: Option<(Popout, ChannelId)>,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
     /// The popup's size per session and the Direct panel's tab.
@@ -163,8 +155,9 @@ impl Default for Navigator {
     fn default() -> Self {
         Self {
             main: Route::Connect,
-            side_panel: Some(SidePanel::Members),
-            under_pins: None,
+            members: true,
+            thread: None,
+            popout: None,
             dm_tabs: HashMap::new(),
             dm_view: DmView::default(),
             open_dm: None,
@@ -199,11 +192,6 @@ impl Navigator {
     /// The main route.
     pub fn main(&self) -> Route {
         self.main
-    }
-
-    /// The right panel, `None` when hidden.
-    pub fn side_panel(&self) -> Option<SidePanel> {
-        self.side_panel
     }
 
     /// The open DM tabs of the shown session, newest first.
@@ -278,7 +266,7 @@ impl Navigator {
         self.visit = self.visit.wrapping_add(1);
         self.close_dm_surfaces();
         self.main = Route::Server { session };
-        self.close_cover();
+        self.leave_channel();
         self.main_at_bottom = true;
         true
     }
@@ -310,7 +298,7 @@ impl Navigator {
         }
         self.main = next;
         self.chat_hidden = false;
-        self.close_cover();
+        self.leave_channel();
         self.main_at_bottom = false;
         true
     }
@@ -339,7 +327,7 @@ impl Navigator {
             None => {
                 self.last_main.remove(&session);
                 self.main = Route::Server { session };
-                self.close_cover();
+                self.leave_channel();
                 true
             }
         }
@@ -387,7 +375,7 @@ impl Navigator {
         }
         if shown && self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
-            self.close_cover();
+            self.leave_channel();
             self.main_at_bottom = true;
             changed = true;
         }
@@ -511,7 +499,7 @@ impl Navigator {
         }
         self.settings = None;
         self.main = Route::Connect;
-        self.close_cover();
+        self.leave_channel();
         self.close_dm_surfaces();
         true
     }
@@ -645,108 +633,78 @@ impl Navigator {
         changed
     }
 
-    /// Whether the member list shows, or would without the pins or thread
-    /// that cover it.
+    /// Whether the member list shows.
     pub fn members_open(&self) -> bool {
-        [self.side_panel, self.under_pins].contains(&Some(SidePanel::Members))
+        self.members
     }
 
-    /// Shows or hides the member list as the last run left it.
-    pub fn restore_members(&mut self, open: bool) -> bool {
-        let changed = self.members_open() != open;
-        if changed {
-            self.toggle_side_panel();
-        }
+    /// Shows or hides the member list. Returns whether anything changed.
+    pub fn show_members(&mut self, open: bool) -> bool {
+        let changed = self.members != open;
+        self.members = open;
         changed
     }
 
-    /// Shows or hides the right panel (the top bar's member toggle). Over
-    /// the pins panel it shows the members.
-    pub fn toggle_side_panel(&mut self) {
-        self.under_pins = None;
-        self.side_panel = match self.side_panel {
-            Some(SidePanel::Members) => None,
-            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. }) | None => {
-                Some(SidePanel::Members)
-            }
-        };
+    /// Shows or hides the member list (the top bar's member toggle).
+    pub fn toggle_members(&mut self) {
+        self.members = !self.members;
     }
 
-    /// Opens the pinned messages of the main pane's channel in the right
-    /// panel, or closes them (the pin button). Closing shows again what
-    /// they covered. Returns whether anything changed.
-    pub fn toggle_pins(&mut self) -> bool {
-        if matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
-            return self.close_pins();
-        }
-        let Some(channel) = self.main_channel() else {
-            return false;
-        };
-        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
-            self.under_pins = self.side_panel;
-        }
-        self.side_panel = Some(SidePanel::Pins { channel });
-        true
-    }
-
-    /// Opens `thread` in the right panel in place of what it shows.
-    /// Returns whether anything changed.
+    /// Opens `thread` beside the chat, in place of the one there; an open
+    /// pop-out closes. Returns whether anything changed.
     pub fn open_thread(&mut self, thread: ChannelId) -> bool {
-        if self.thread_panel() == Some(thread) || self.main_channel().is_none() {
+        if self.main_channel().is_none() {
             return false;
         }
-        if !matches!(
-            self.side_panel,
-            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. })
-        ) {
-            self.under_pins = self.side_panel;
+        let closed = self.close_popout();
+        if self.thread == Some(thread) {
+            return closed;
         }
-        self.side_panel = Some(SidePanel::Thread { thread });
+        self.thread = Some(thread);
         self.thread_at_bottom = true;
         true
     }
 
-    /// The thread the right panel shows, if it shows one.
+    /// The thread open beside the chat.
     pub fn thread_panel(&self) -> Option<ChannelId> {
-        match self.side_panel {
-            Some(SidePanel::Thread { thread }) => Some(thread),
-            _ => None,
-        }
+        self.thread
     }
 
-    /// Closes the thread panel (its close button, Escape, the thread
-    /// deleted). Returns whether it was open.
+    /// Closes the thread (its close button, Escape, the thread deleted).
+    /// Returns whether one was open.
     pub fn close_thread(&mut self) -> bool {
-        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
-            return false;
+        self.thread.take().is_some()
+    }
+
+    /// Closes what belongs to the main pane's channel, which it leaves.
+    fn leave_channel(&mut self) {
+        self.popout = None;
+        self.thread = None;
+    }
+
+    /// Opens `popout` for the main pane's channel in place of another one,
+    /// or closes it when it is open (its button). Returns whether anything
+    /// changed.
+    pub fn toggle_popout(&mut self, popout: Popout) -> bool {
+        if self.popout.is_some_and(|(p, _)| p == popout) {
+            return self.close_popout();
         }
-        self.side_panel = self.under_pins.take();
+        let Some(channel) = self.main_channel() else {
+            return false;
+        };
+        self.popout = Some((popout, channel));
         true
     }
 
-    /// Closes the pins or thread panel (the main pane left its channel).
-    fn close_cover(&mut self) {
-        if !self.close_pins() {
-            self.close_thread();
-        }
+    /// The channel `popout` shows, while it is open.
+    pub fn popout_channel(&self, popout: Popout) -> Option<ChannelId> {
+        self.popout.filter(|(p, _)| *p == popout).map(|(_, c)| c)
     }
 
-    /// The channel whose pins the right panel shows, if it shows them.
-    pub fn pins_channel(&self) -> Option<ChannelId> {
-        match self.side_panel {
-            Some(SidePanel::Pins { channel }) => Some(channel),
-            _ => None,
-        }
-    }
-
-    /// Closes the pins panel (Escape, its close button, leaving its
-    /// channel). Returns whether it was open.
-    pub fn close_pins(&mut self) -> bool {
-        if !matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
-            return false;
-        }
-        self.side_panel = self.under_pins.take();
-        true
+    /// Closes the open pop-out (Escape, its close button, a press beside
+    /// it). Returns whether one was open.
+    pub fn close_popout(&mut self) -> bool {
+        self.popout.take().is_some()
     }
 
     /// The size the user gave the DM popup of the shown session, in whole
@@ -923,8 +881,8 @@ mod tests {
         assert!(n.direct_open());
         // Panels do not change what core derives.
         let before = n.visible_panes();
-        n.toggle_side_panel();
-        assert_eq!(n.side_panel(), None);
+        n.toggle_members();
+        assert!(!n.members_open());
         assert_eq!(n.visible_panes(), before);
         assert!(n.show_connect());
         assert!(!n.direct_open());
@@ -941,63 +899,46 @@ mod tests {
     }
 
     #[test]
-    fn the_pins_panel_covers_the_members_and_closes_with_its_channel() {
-        let s = SessionId::new(1).unwrap();
-        let (a, b) = (ChannelId::new(1).unwrap(), ChannelId::new(2).unwrap());
+    fn a_popout_leaves_the_members_and_closes_with_its_channel() {
         let mut n = Navigator::new();
-        assert!(!n.toggle_pins(), "no channel open");
-        n.open_channel(s, a);
-        assert!(n.toggle_pins());
-        assert_eq!(n.pins_channel(), Some(a));
-        assert!(n.toggle_pins(), "a second press closes it");
-        assert_eq!(
-            n.side_panel(),
-            Some(SidePanel::Members),
-            "the members are back"
-        );
+        assert!(!n.toggle_popout(Popout::Pins), "no channel open");
+        n.open_channel(s(1), c(1));
+        assert!(n.toggle_popout(Popout::Pins));
+        assert_eq!(n.popout_channel(Popout::Pins), Some(c(1)));
+        assert!(n.members_open(), "it floats over them");
+        assert!(n.toggle_popout(Popout::Pins), "a second press closes it");
+        assert_eq!(n.popout_channel(Popout::Pins), None);
 
-        // Opened with the right panel hidden, it closes to nothing; leaving
-        // its channel closes it.
-        n.toggle_side_panel();
-        n.toggle_pins();
-        n.open_channel(s, b);
-        assert_eq!(n.pins_channel(), None);
-        assert_eq!(n.side_panel(), None);
-
-        // The member toggle over the pins shows the members.
-        n.toggle_pins();
-        n.toggle_side_panel();
-        assert_eq!(n.side_panel(), Some(SidePanel::Members));
-        assert!(!n.close_pins());
+        n.toggle_popout(Popout::Pins);
+        n.open_channel(s(1), c(2));
+        assert!(!n.close_popout(), "its channel was left");
     }
 
     #[test]
-    fn a_thread_covers_the_panel_publishes_its_slot_and_closes_with_its_channel() {
-        let s = SessionId::new(1).unwrap();
-        let (a, b, t) = (
-            ChannelId::new(1).unwrap(),
-            ChannelId::new(2).unwrap(),
-            ChannelId::new(50).unwrap(),
-        );
+    fn a_thread_stands_beside_the_members_and_closes_with_its_channel() {
         let mut n = Navigator::new();
-        assert!(!n.open_thread(t), "no channel open");
-        n.open_channel(s, a);
-        assert!(n.open_thread(t));
-        assert!(!n.open_thread(t), "already open");
-        assert_eq!(n.thread_panel(), Some(t));
-        assert_eq!(n.visible_panes().thread, Some(t));
-        // The pins over a thread close back to the members.
-        assert!(n.toggle_pins());
-        assert!(n.toggle_pins());
-        assert_eq!(n.side_panel(), Some(SidePanel::Members));
-        n.open_thread(t);
-        assert!(n.close_thread());
-        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert!(!n.open_thread(c(50)), "no channel open");
+        n.open_channel(s(1), c(1));
+        assert!(n.open_thread(c(50)));
+        assert!(!n.open_thread(c(50)), "already open");
+        assert_eq!(n.thread_panel(), Some(c(50)));
+        assert_eq!(n.visible_panes().thread, Some(c(50)));
+        assert!(n.members_open());
+        n.toggle_members();
+        assert_eq!(n.thread_panel(), Some(c(50)), "each has its own place");
+
+        // A pop-out floats over the thread; opening a thread closes it.
+        n.toggle_popout(Popout::Pins);
+        assert_eq!(n.thread_panel(), Some(c(50)));
+        assert!(n.open_thread(c(50)));
+        assert_eq!(n.popout_channel(Popout::Pins), None);
+
+        assert!(n.close_thread() && !n.close_thread());
         assert_eq!(n.visible_panes().thread, None);
-        n.open_thread(t);
-        n.open_channel(s, b);
+        n.open_thread(c(50));
+        n.open_channel(s(1), c(2));
         assert_eq!(n.thread_panel(), None);
-        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert!(!n.members_open(), "as the user left it");
     }
 
     #[test]

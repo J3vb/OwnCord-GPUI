@@ -6,10 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, div,
 };
 
+use crate::dialog::frame;
 use crate::kit::{Button, ButtonKind};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
@@ -130,21 +131,7 @@ impl Render for ConfirmDialog {
             format!("{}-confirm", self.id),
         );
         let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
-        div()
-            .w(px(440.))
-            .p(t.space.s6)
-            .rounded(t.radius.lg)
-            .bg(t.colors.bg_primary)
-            .border_1()
-            .border_color(t.colors.border)
-            .child(
-                div()
-                    .mb(t.space.s3)
-                    .text_size(t.text.xl)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.header_primary)
-                    .child(self.title.resolve()),
-            )
+        frame(&t, self.title.clone())
             .children(self.lines.iter().map(|line| {
                 div()
                     .mb(t.space.s2)

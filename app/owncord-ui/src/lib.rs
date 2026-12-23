@@ -15,6 +15,8 @@ pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod destinations;
+pub mod dialog;
+pub mod errors;
 pub mod import_card;
 pub mod kit;
 pub mod logo;

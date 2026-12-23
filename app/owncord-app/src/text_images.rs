@@ -53,6 +53,7 @@ fn kinds(store: &SettingsStore) -> EmbedKinds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_client::Consent;
     use owncord_client::{ExternalChoice, ProfileStore, SettingValue};
 
     /// A switch turned off hides its embeds and takes the consent back; the
@@ -68,7 +69,7 @@ mod tests {
             .set(registry::EMBEDS, SettingValue::Bool(false))
             .unwrap();
         cx.update(|cx| {
-            feat_chat::init_external_content(Arc::clone(&profiles), cx);
+            feat_chat::init_external_content(Consent::over(Arc::clone(&profiles)), cx);
             follow(Arc::clone(&store), WeakEntity::new_invalid(), cx);
             assert!(!feat_chat::shown_embeds(cx).videos);
         });

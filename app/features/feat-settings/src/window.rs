@@ -148,7 +148,7 @@ impl SettingsWindow {
         let navigator = models.read(cx).navigator.clone();
         let (members, servers) = {
             let m = models.read(cx);
-            (m.members.clone(), m.servers.clone())
+            (m.shown_members().clone(), m.servers.clone())
         };
         let profile = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
@@ -1375,10 +1375,10 @@ impl SettingsWindow {
                     section(
                         Key::SettingsDevices,
                         [
-                            row(Key::SettingsInputDevice, None, input, cx),
-                            row(Key::SettingsInputVolume, None, input_volume, cx),
-                            row(Key::SettingsOutputDevice, None, output, cx),
-                            row(Key::SettingsOutputVolume, None, output_volume, cx),
+                            pages::INPUT_DEVICE.row(input, cx),
+                            pages::INPUT_VOLUME.row(input_volume, cx),
+                            pages::OUTPUT_DEVICE.row(output, cx),
+                            pages::OUTPUT_VOLUME.row(output_volume, cx),
                         ],
                         cx,
                     )

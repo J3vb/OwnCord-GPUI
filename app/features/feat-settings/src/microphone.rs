@@ -24,8 +24,29 @@ use owncord_client::{MicWatch, SettingValue};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use crate::pages::{ON_OFF, SetSegment, row, section, segments};
+use crate::pages::{ON_OFF, SetSegment, Setting, section, segments};
 use crate::{KeysNow, SettingsActions};
+
+pub(crate) const INPUT_MODE: Setting = Setting::noted(
+    registry::INPUT_MODE,
+    Key::MicInputMode,
+    Key::MicInputModeDesc,
+);
+pub(crate) const AUTOMATIC: Setting = Setting::new(registry::AUTO_SENSITIVITY, Key::MicSensitivity);
+pub(crate) const SENSITIVITY: Setting = Setting::noted(
+    registry::SENSITIVITY,
+    Key::MicSensitivity,
+    Key::MicSensitivityDesc,
+);
+pub(crate) const NOISE: Setting = Setting::noted(
+    registry::NOISE_SUPPRESSION,
+    Key::MicNoise,
+    Key::MicNoiseDesc,
+);
+pub(crate) const ECHO: Setting =
+    Setting::noted(registry::ECHO_CANCELLATION, Key::MicEcho, Key::MicEchoDesc);
+pub(crate) const GAIN: Setting =
+    Setting::noted(registry::AUTO_GAIN, Key::MicAutoGain, Key::MicAutoGainDesc);
 
 /// How often the bar reads the level.
 const TICK: Duration = Duration::from_millis(50);
@@ -530,7 +551,6 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let note = |key| Some(Text::new(key).resolve());
         // Only a key that works takes the sensitivity's place.
         let by_key = talk && problem.is_none();
         let bar = self.level_bar(
@@ -542,7 +562,7 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let input = row(Key::MicInputMode, note(Key::MicInputModeDesc), input, cx);
+        let input = INPUT_MODE.row(input, cx);
         let t = *Theme::of(cx);
         let problem = problem.map(|why| {
             div()
@@ -557,7 +577,7 @@ impl Render for MicrophoneSettings {
             (vec![input, bar], None)
         } else {
             let first = std::iter::once(input).chain(problem).collect();
-            let sensitivity = row(Key::MicSensitivity, note(Key::MicSensitivityDesc), mode, cx);
+            let sensitivity = SENSITIVITY.row(mode, cx);
             (first, Some([sensitivity, bar]))
         };
         div()
@@ -565,11 +585,7 @@ impl Render for MicrophoneSettings {
             .children(second.map(|rows| section(Key::MicSensitivityHeading, rows, cx)))
             .child(section(
                 Key::MicProcessingHeading,
-                [
-                    row(Key::MicNoise, note(Key::MicNoiseDesc), noise, cx),
-                    row(Key::MicEcho, note(Key::MicEchoDesc), echo, cx),
-                    row(Key::MicAutoGain, note(Key::MicAutoGainDesc), gain, cx),
-                ],
+                [NOISE.row(noise, cx), ECHO.row(echo, cx), GAIN.row(gain, cx)],
                 cx,
             ))
     }

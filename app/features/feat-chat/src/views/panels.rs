@@ -43,11 +43,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .active()
         .map(|e| SharedString::from(e.name.to_string()))
         .unwrap_or_default();
-    let tree = m.tree.read(cx);
+    let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
     let open = shell.open_channel();
-    let members = m.members.read(cx);
+    let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())
         .then(|| online_count(members.groups()));
@@ -379,8 +379,8 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let in_voice = m.tree.read(cx).voice_users();
-    let rows = shell.member_rows.element(&m.members, in_voice, cx);
+    let in_voice = m.shown_tree().read(cx).voice_users();
+    let rows = shell.member_rows.element(m.shown_members(), in_voice, cx);
     let list = div()
         .id("member-list")
         .debug_selector(|| "member-rows".into())

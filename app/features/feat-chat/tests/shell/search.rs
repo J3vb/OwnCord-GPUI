@@ -25,10 +25,10 @@ fn hit_ids(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<i64>
     })
 }
 
-/// The right side holds one panel: a search replaces the pins, and pins
-/// opened over the results replace the search.
+/// A search closes the pins; pins opened later float over the results, which
+/// stay.
 #[gpui::test]
-fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
+fn the_pins_float_over_the_results(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     click(&mut vcx, "toggle-pins");
     bounds(&mut vcx, "pins-panel");
@@ -39,14 +39,9 @@ fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
 
     click(&mut vcx, "toggle-pins");
     bounds(&mut vcx, "pins-panel");
-    assert!(vcx.debug_bounds("search-panel").is_none());
-    assert!(!vcx.read_entity(&shell, |s, _| s.search_panel_open()));
-
     vcx.simulate_keystrokes("escape");
-    assert!(
-        vcx.debug_bounds("member-list").is_some(),
-        "members are back"
-    );
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
 }
 
 /// The member toggle over the results shows the member list at once: as an
