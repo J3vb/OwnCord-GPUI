@@ -274,12 +274,14 @@ impl Render for VolumeMenu {
             )
             .child(div().my(t.space.s1).h(px(1.)).bg(c.border))
             .child(
-                row(IconName::Volume2, Key::VolumeReset)
-                    .id("volume-reset")
-                    .debug_selector(|| "volume-reset".into())
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
+                owncord_ui::pressable(
+                    row(IconName::Volume2, Key::VolumeReset).id("volume-reset"),
+                    cx,
+                )
+                .debug_selector(|| "volume-reset".into())
+                .cursor_pointer()
+                .hover(move |s| s.bg(c.bg_hover))
+                .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
             )
             .child(row(IconName::VolumeX, Key::VolumeMuteForMe).child(
                 div().debug_selector(|| "volume-mute".into()).child(

@@ -49,6 +49,7 @@ use crate::privacy_page::PrivacyPage;
 use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
+use crate::standing::Standing;
 use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
 
@@ -110,6 +111,7 @@ pub struct SettingsWindow {
     notifications: Entity<NotificationsPage>,
     /// Privacy & safety.
     privacy: Entity<PrivacyPage>,
+    standing: Entity<Standing>,
     /// Advanced.
     pub(crate) advanced: AdvancedState,
     /// The page's scroll, back at the top when another tab shows.
@@ -166,6 +168,8 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             AccountPage::new(models, actions, scroll.clone(), window, cx)
         });
+        let standing =
+            cx.new(|cx| Standing::new(models.clone(), Rc::clone(&actions), overlay.clone(), cx));
         let uploads = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             UploadsPage::new(models, actions, overlay.clone(), window, cx)
@@ -179,6 +183,7 @@ impl SettingsWindow {
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let mut subs = vec![
             cx.observe(&uploads, |_, _, cx| cx.notify()),
+            cx.observe(&standing, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
             cx.observe(&profile, |_, _, cx| cx.notify()),
             cx.observe(&privacy, |_, _, cx| cx.notify()),
@@ -331,6 +336,7 @@ impl SettingsWindow {
             scrolled: None,
             account,
             uploads,
+            standing,
             diagnostics,
             voice_keys,
             uploads_sort_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -584,6 +590,10 @@ impl SettingsWindow {
             .then(|| self.active_session_id(cx))
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
+        let standing = (self.shown_tab(cx) == Some(SettingsTab::PrivacySafety))
+            .then(|| self.active_session_id(cx))
+            .flatten();
+        self.standing.update(cx, |s, cx| s.show(standing, cx));
         let files = (self.shown_tab(cx) == Some(SettingsTab::MyUploads))
             .then(|| self.active_session_id(cx))
             .flatten();
@@ -1058,8 +1068,7 @@ impl SettingsWindow {
             .child(div().my(px(8.)).h(px(1.)).bg(c.border))
             .when(signed_in, |d| {
                 d.child(
-                    div()
-                        .id("settings-log-out")
+                    owncord_ui::pressable(div().id("settings-log-out"), cx)
                         .debug_selector(|| "settings-log-out".into())
                         .min_h(px(28.))
                         .px(px(8.))
@@ -1366,7 +1375,11 @@ impl SettingsWindow {
 
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
-            SettingsTab::PrivacySafety => self.privacy.update(cx, |p, cx| p.sections(window, cx)),
+            SettingsTab::PrivacySafety => {
+                let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
+                page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                page
+            }
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),

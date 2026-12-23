@@ -906,8 +906,7 @@ fn failed_note(again: &MessageListEvent, cx: &mut Context<MessageList>) -> [AnyE
             .text_color(c.text_muted)
             .child(Text::new(Key::MessagesLoadFailed).resolve())
             .into_any_element(),
-        div()
-            .id("messages-retry")
+        crate::pressable(div().id("messages-retry"), cx)
             .debug_selector(|| "messages-retry".into())
             .px(px(16.))
             .py(px(4.))

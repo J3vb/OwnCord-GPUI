@@ -18,6 +18,7 @@ pub mod call_keys;
 pub mod chat;
 pub mod connect_backend;
 pub mod failure;
+mod forums;
 pub mod graphics;
 pub mod health;
 pub mod idle;

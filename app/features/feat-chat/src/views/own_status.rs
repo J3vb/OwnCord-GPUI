@@ -515,8 +515,7 @@ fn status_entry(
             .text_color(c.text_muted)
             .child(text)
     };
-    let row = div()
-        .id(SharedString::from(format!("status-{name}")))
+    let row = owncord_ui::pressable(div().id(SharedString::from(format!("status-{name}"))), cx)
         .debug_selector(move || format!("status-{name}"))
         .flex_1()
         .min_w_0()
@@ -578,8 +577,7 @@ fn status_entry(
     });
     let times = open.then(|| {
         div().children(TIMES.map(|(id, key, ms)| {
-            div()
-                .id(SharedString::from(format!("status-for-{id}")))
+            owncord_ui::pressable(div().id(SharedString::from(format!("status-for-{id}"))), cx)
                 .debug_selector(move || format!("status-for-{id}"))
                 .pl(px(26.))
                 .pr(t.space.s2)
@@ -606,8 +604,7 @@ fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let action = |id: &'static str, key: Key| {
-        div()
-            .id(id)
+        owncord_ui::pressable(div().id(id), cx)
             .debug_selector(move || id.into())
             .px(t.space.s2)
             .py(px(6.))

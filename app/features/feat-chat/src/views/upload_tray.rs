@@ -595,15 +595,17 @@ impl UploadTray {
         };
         let remove = file.map(|id| {
             let desk = desk.clone();
-            div()
-                .id(SharedString::from(self.name("upload-error-remove")))
-                .debug_selector(selector("upload-error-remove"))
-                .flex_none()
-                .text_color(c.text_link)
-                .underline()
-                .cursor_pointer()
-                .on_click(move |_, _, _| desk.actions.remove(at.session, id))
-                .child(Text::new(Key::AttachRemoveFile).resolve())
+            owncord_ui::pressable(
+                div().id(SharedString::from(self.name("upload-error-remove"))),
+                cx,
+            )
+            .debug_selector(selector("upload-error-remove"))
+            .flex_none()
+            .text_color(c.text_link)
+            .underline()
+            .cursor_pointer()
+            .on_click(move |_, _, _| desk.actions.remove(at.session, id))
+            .child(Text::new(Key::AttachRemoveFile).resolve())
         });
         let dismiss = (!stands).then(|| {
             let desk = desk.clone();
@@ -751,8 +753,7 @@ impl UploadTray {
                     .filter(|why| why.can_retry() && gate.refused.is_none())
                     .map(|_| {
                         let (actions, file) = (Arc::clone(&desk.actions), file.id);
-                        div()
-                            .id(id("retry"))
+                        owncord_ui::pressable(div().id(id("retry")), cx)
                             .debug_selector(selector("retry"))
                             .absolute()
                             .size_full()
@@ -770,8 +771,7 @@ impl UploadTray {
             );
         let toggle = matches!(kind, FileKind::Image | FileKind::Video).then(|| {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            div()
-                .id(id("spoiler"))
+            owncord_ui::pressable(div().id(id("spoiler")), cx)
                 .debug_selector(selector("spoiler"))
                 .absolute()
                 .top(px(4.))
@@ -794,8 +794,7 @@ impl UploadTray {
         });
         let remove = {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            div()
-                .id(id("remove"))
+            owncord_ui::pressable(div().id(id("remove")), cx)
                 .debug_selector(selector("remove"))
                 .absolute()
                 .top(px(-8.))

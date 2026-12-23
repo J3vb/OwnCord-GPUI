@@ -424,7 +424,9 @@ pub(super) fn status_line(
         .tooltip(owncord_ui::kit::tooltip(tip))
         .when(info.can_set_status, |d| {
             let me = me.clone();
-            d.cursor_pointer()
+            let key = ("voice-room-status", channel.get().unsigned_abs());
+            (shell.channel_rows.row(key, cx).on(d, cx))
+                .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(move |_, window, cx| {
                     me.update(cx, |this, cx| {

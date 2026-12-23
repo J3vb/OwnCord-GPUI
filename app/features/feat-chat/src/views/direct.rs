@@ -86,6 +86,8 @@ pub struct DirectDock {
     pub(super) resize_focus: [FocusHandle; 3],
     /// The tab row's focus: one Tab stop, and the arrow keys pick the tab.
     tabs_focus: FocusHandle,
+    /// The keyboard on the rows of the Chats tab.
+    pub(super) chat_rows: owncord_ui::RowFocus,
     /// The tab the keys act on; the first one until an arrow moved.
     key_tab: Option<ChannelId>,
     /// A drag of a handle, and the size it has reached so far.
@@ -136,6 +138,7 @@ impl DirectDock {
             m.times.clone(),
         );
         let levels = m.notify_levels.clone();
+        let blocks = m.blocks.clone();
         let calls = m.calls.clone();
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
@@ -149,6 +152,10 @@ impl DirectDock {
                 this.sync(window, cx);
             }),
             cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
+            cx.observe_in(&blocks, window, |this, _, window, cx| {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }),
             // The message box and the Requests tab say when the server is
             // away.
             cx.observe_in(&servers, window, |this, _, window, cx| {
@@ -236,6 +243,7 @@ impl DirectDock {
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             tabs_focus: cx.focus_handle().tab_stop(true),
+            chat_rows: owncord_ui::RowFocus::default(),
             key_tab: None,
             drag: None,
             live_size: None,

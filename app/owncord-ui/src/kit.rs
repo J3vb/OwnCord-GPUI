@@ -106,12 +106,16 @@ gpui_kit::assets::icon_assets!(
         ServerCog,
         Plus,
         Link,
+        UserPlus,
         CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
         ZoomOut,
         LayoutGrid,
+        List,
+        Columns2,
+        GalleryVertical,
         Tag,
         Maximize,
         Minimize,
@@ -1085,6 +1089,13 @@ impl Button {
     #[must_use]
     pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
         self.inner = self.inner.track_focus(handle);
+        self
+    }
+
+    /// Writes the label in `color` (a quiet button that ends something).
+    #[must_use]
+    pub fn label_color(mut self, color: gpui::Hsla) -> Self {
+        self.inner = self.inner.text_color(color);
         self
     }
 

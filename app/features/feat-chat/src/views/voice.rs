@@ -151,8 +151,7 @@ impl VoicePanelView {
         let ping = self.models.read(cx).voice.read(cx).ping();
         let color = ping.map_or(t.colors.green, |p| quality_look(p.quality, cx).0);
         let (at, hover) = (Rc::clone(&self.ping_at), t.colors.bg_hover);
-        div()
-            .id("voice-ping")
+        owncord_ui::pressable(div().id("voice-ping"), cx)
             .debug_selector(|| "voice-ping".into())
             .relative()
             .flex_none()
@@ -304,8 +303,7 @@ impl VoicePanelView {
                     .child(format_call_timer(panel.elapsed)),
             )
             .child(
-                div()
-                    .id("voice-strip-leave")
+                owncord_ui::pressable(div().id("voice-strip-leave"), cx)
                     .debug_selector(|| "voice-strip-leave".into())
                     .flex_none()
                     .size(px(28.))

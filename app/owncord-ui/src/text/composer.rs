@@ -13,6 +13,10 @@ keys! {
     PostAnnouncementOnly = "Only moderators can post in announcement channels";
     /// "You don't have permission to send messages here".
     PostNotAllowed = "You don't have permission to send messages here";
+    /// A 1:1 DM with someone the viewer blocked.
+    PostBlockedByMe = "You've blocked this user. Unblock to write.";
+    /// A 1:1 DM the server refuses, without saying why.
+    PostDmRefused = "You can't message this user right now.";
     /// Not sent: slow mode.
     SendFailSlowMode = "Slow mode: wait before sending again";
     /// Not sent: too many at once.

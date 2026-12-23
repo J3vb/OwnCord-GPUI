@@ -1183,6 +1183,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/blocked.rs"]
+mod blocked;
 #[path = "direct/chats.rs"]
 mod chats;
 #[path = "direct/groups.rs"]

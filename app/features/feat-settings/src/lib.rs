@@ -10,6 +10,7 @@ pub mod accessibility;
 pub mod account;
 pub mod actions;
 pub mod advanced;
+mod appeal_dialog;
 pub mod appearance;
 pub mod camera;
 mod controls;
@@ -30,6 +31,7 @@ pub mod search;
 mod share;
 pub mod shortcut_list;
 pub mod sign_in_notice;
+pub mod standing;
 pub mod text_images;
 pub mod update_bar;
 pub mod update_checks;
@@ -52,6 +54,7 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
+use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
@@ -193,6 +196,10 @@ pub trait SettingsActions: 'static {
 
     /// The calls about the files of the user signed in on `session`.
     fn my_uploads(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn UploadsApi>>;
+
+    /// The calls about the user's own standing on `session`'s server;
+    /// `None` when they are not signed in there.
+    fn standing(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn StandingApi>>;
 
     /// The picture file `id` of `session` for a box of `size` physical
     /// pixels; `None` while it loads or when it cannot be shown.

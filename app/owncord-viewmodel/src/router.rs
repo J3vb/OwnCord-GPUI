@@ -736,6 +736,17 @@ impl ViewModels {
         &self.tz
     }
 
+    /// Tells the open windows whose messages fold away; adds the ones that
+    /// changed to `touched`.
+    fn fold_blocked(&self, session: SessionId, touched: &mut Vec<WindowKey>, cx: &mut App) {
+        let users = self.blocks.read(cx).users(session).to_vec();
+        for (key, w) in &self.windows {
+            if w.update(cx, |w, _| w.set_blocked(&users)) && !touched.contains(key) {
+                touched.push(*key);
+            }
+        }
+    }
+
     /// Every open window measures its rows again: something every row
     /// draws by changed outside the deltas (the choice for content from
     /// other sites, UI-21).
@@ -756,9 +767,18 @@ impl ViewModels {
     /// The window entity for `key`, created empty on first use.
     pub fn window(&mut self, key: WindowKey, cx: &mut App) -> Entity<MessageWindow> {
         let tz = self.tz.clone();
+        let blocked = self
+            .held
+            .map_or_else(Vec::new, |s| self.blocks.read(cx).users(s).to_vec());
         self.windows
             .entry(key)
-            .or_insert_with(|| cx.new(|_| MessageWindow::new(key, tz)))
+            .or_insert_with(|| {
+                cx.new(|_| {
+                    let mut w = MessageWindow::new(key, tz);
+                    w.set_blocked(&blocked);
+                    w
+                })
+            })
             .clone()
     }
 
@@ -1003,6 +1023,9 @@ impl ViewModels {
                 }
                 DeltaKind::BlocksChanged { .. } => {
                     out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
+                    if holds {
+                        self.fold_blocked(session, &mut touched, cx);
+                    }
                 }
                 kind => {
                     if let Some(key) = kind.window().filter(|_| holds) {

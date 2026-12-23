@@ -24,6 +24,8 @@ use owncord_client::types::{
     MessageRow, Rev, SessionId, UserId, WindowKey,
 };
 
+use crate::blocked_runs::Folds;
+
 /// Rows closer than this (and by the same author) form one group.
 pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
 
@@ -71,6 +73,10 @@ pub struct WindowRow {
     /// The row is the first of its local day in the window: a day divider
     /// goes above it (it then also starts a group).
     pub starts_day: bool,
+    /// The author is blocked, so the row folds away with its neighbours.
+    pub(crate) blocked: bool,
+    /// The row is the first of its run of folded rows.
+    pub(crate) starts_run: bool,
     ms: Option<i64>,
 }
 
@@ -80,12 +86,12 @@ pub struct MessageWindow {
     key: WindowKey,
     session: Option<SessionId>,
     tz: TimeZone,
-    rows: Vec<WindowRow>,
+    pub(crate) rows: Vec<WindowRow>,
     stale: bool,
     older: HistoryEdge,
     newer: HistoryEdge,
     rev: Rev,
-    changes: Vec<ListChange>,
+    pub(crate) changes: Vec<ListChange>,
     /// An answered jump the list has not scrolled to yet.
     jump: Option<JumpTo>,
     /// The message a jump landed on, marked until the view clears it.
@@ -93,6 +99,8 @@ pub struct MessageWindow {
     /// Messages deleted while the window was open (a row can also leave
     /// because history was released, which is no deletion).
     deleted: HashSet<MessageId>,
+    /// Whose messages fold away.
+    pub(crate) folds: Folds,
 }
 
 pub(crate) fn parse_ms(ts: &str) -> Option<i64> {
@@ -147,6 +155,7 @@ impl MessageWindow {
             jump: None,
             highlight: None,
             deleted: HashSet::new(),
+            folds: Folds::default(),
         }
     }
 
@@ -264,10 +273,12 @@ impl MessageWindow {
             .and_then(|m| Timestamp::from_millisecond(m).ok())
             .map(|t| self.tz.to_datetime(t));
         WindowRow {
+            blocked: self.folds.takes(&row),
             row,
             local_time,
             starts_group: true,
             starts_day: true,
+            starts_run: false,
             ms,
         }
     }
@@ -291,15 +302,26 @@ impl MessageWindow {
             (None, Some(row)) => (row.local_time.is_some(), true),
             _ => return,
         };
+        let run = self.opens_run(i, day);
         if let Some(r) = self.rows.get_mut(i)
-            && (r.starts_group != starts || r.starts_day != day)
+            && (r.starts_group != starts || r.starts_day != day || r.starts_run != run)
         {
             r.starts_group = starts;
             r.starts_day = day;
+            r.starts_run = run;
             if record {
                 self.changes.push(ListChange::Changed { range: i..i + 1 });
             }
         }
+    }
+
+    /// Recomputes the presentation data of every row, all in place.
+    pub(crate) fn regroup_all(&mut self) {
+        for i in 0..self.rows.len() {
+            self.regroup(i, false);
+        }
+        self.settle_folds();
+        self.redraw_all();
     }
 
     /// Drops unloaded rows: one ranged splice per contiguous run, so a trim
@@ -409,11 +431,20 @@ impl MessageWindow {
     /// Applies one delta. Returns whether the window changed. Deltas for
     /// other windows are ignored; a delta of a new session starts over.
     pub fn apply(&mut self, delta: &Delta) -> bool {
+        let changed = self.apply_kind(delta);
+        if changed {
+            self.settle_folds();
+        }
+        changed
+    }
+
+    fn apply_kind(&mut self, delta: &Delta) -> bool {
         if matches!(delta.kind, DeltaKind::SessionEnded) {
             if self.session != Some(delta.session_id) {
                 return false;
             }
             self.session = None;
+            self.folds = Folds::default();
             self.stale = false;
             self.jump = None;
             self.highlight = None;
@@ -427,6 +458,7 @@ impl MessageWindow {
         }
         if self.session != Some(delta.session_id) {
             self.session = Some(delta.session_id);
+            self.folds.shown.clear();
             self.jump = None;
             self.highlight = None;
             self.older = HistoryEdge::Loading;
@@ -527,6 +559,9 @@ impl MessageWindow {
                     landing: *landing,
                 });
                 self.highlight = (*landing == JumpLanding::Found).then_some(*message);
+                if let Some(message) = self.highlight {
+                    self.unfold(message);
+                }
                 true
             }
             _ => false,

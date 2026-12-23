@@ -173,3 +173,17 @@ fn one_popout_is_open_at_a_time(cx: &mut TestAppContext) {
     click(&mut vcx, "toggle-threads");
     assert!(vcx.debug_bounds("threads-panel").is_none());
 }
+
+/// The threads of the list are rows for the keyboard.
+#[gpui::test]
+fn a_thread_opens_from_the_list_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads_on(&models, &mut vcx, 2);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    let threads = [(51, "Bug night", false), (50, "Map vote", false)];
+    answers(&sent, [page(&threads, "")]);
+    click(&mut vcx, "toggle-threads");
+    row_keys::tab_to(&shell, &mut vcx, "popout");
+    row_keys::press(&mut vcx, "down enter");
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+}

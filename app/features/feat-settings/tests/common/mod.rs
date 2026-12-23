@@ -11,11 +11,13 @@
 
 mod fake_account;
 mod fake_keys;
+mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
 
 pub use fake_account::FakeAccount;
 pub use fake_keys::FakeKeys;
+pub use fake_standing::FakeStanding;
 pub use fake_uploads::FakeUploads;
 
 use std::cell::RefCell;
@@ -35,6 +37,7 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
+use owncord_client::standing::StandingApi;
 use owncord_client::types::{
     DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId, UserStatus,
 };
@@ -77,6 +80,7 @@ pub struct Fake {
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
     pub uploads: Arc<FakeUploads>,
+    pub standing: Arc<FakeStanding>,
     pub log: Arc<LogRing>,
     pub no_folder: std::cell::Cell<bool>,
     /// The connection tests asked for: the server, and with a microphone.
@@ -270,6 +274,10 @@ impl SettingsActions for Actions {
     fn my_uploads(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
         Some(Arc::clone(&self.0.uploads) as Arc<dyn UploadsApi>)
     }
+
+    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        Some(Arc::clone(&self.0.standing) as Arc<dyn StandingApi>)
+    }
     fn picture(&self, _: SessionId, _: &str, _: (u32, u32), _: &App) -> Option<Arc<RenderImage>> {
         None
     }
@@ -354,6 +362,7 @@ pub fn fake() -> Fake {
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
         uploads: Arc::default(),
+        standing: Arc::default(),
         log: Arc::default(),
         no_folder: std::cell::Cell::default(),
         tests: RefCell::default(),

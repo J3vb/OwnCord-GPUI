@@ -2,11 +2,11 @@
 //! voice panel slot) and the right member list.
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
+use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId};
 use owncord_services::{Person, Spot, member_picture, opens_profile};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
@@ -61,6 +61,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let viewer = shell.own_presence(cx).user;
 
     let mut rows = Vec::new();
+    let keys = &shell.channel_rows;
+    keys.begin();
     let pins = m.sidebar_pins.read(cx);
     let may_pin = session.is_some_and(|s| pins.supported(s));
     let manages = session.is_some_and(|s| m.rights(s, cx).has(Right::MANAGE_CHANNELS));
@@ -101,7 +103,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             )
             .active(open == Some(id))
             .unread(unread, mentions)
-            .muted(muted);
+            .muted(muted)
+            .focus(keys.row(row_key(id), cx));
             if ch.nsfw {
                 row = row.trailing(super::age_gate::mark(id, cx));
             }
@@ -166,6 +169,10 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     let spot = Spot("participant", p.user.get());
                     member_picture(shell.models.read(cx), s, p.user, spot, cx)
                 }));
+                if session.is_some() {
+                    let key = ("participant", p.user.get().unsigned_abs());
+                    row = row.focus(keys.row(key, cx));
+                }
                 if p.camera || p.live || p.music {
                     let (me, user) = (shell_weak.clone(), p.user);
                     row = row.on_click(move |_, cx| {
@@ -218,6 +225,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         }
     }
 
+    keys.end(open.map(row_key).as_ref());
+
     let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
     let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
     div()
@@ -247,6 +256,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(keys.scroll())
+                .on_key_down(cx.listener(|this, ev, window, cx| {
+                    if this.channel_rows.on_key(ev, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
                 .pb(t.space.s2)
                 .children(rows),
         )
@@ -263,6 +278,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             )
         }))
         .child(shell.voice_panel.clone())
+}
+
+/// Names a channel's row among the rows the keyboard goes through.
+fn row_key(channel: ChannelId) -> ElementId {
+    ("channel", channel.get().unsigned_abs()).into()
 }
 
 /// How many members are not offline.
@@ -388,8 +408,8 @@ fn category_row(
     let hover = Theme::of(cx).colors.text_normal;
     let name = SharedString::from(format!("category-{id}"));
     let selector = name.to_string();
-    let el = div()
-        .id(name)
+    let focus = shell.channel_rows.row(name.clone(), cx);
+    let el = (focus.on(div().id(name), cx))
         .debug_selector(move || selector)
         .cursor_pointer()
         .hover(move |s| s.text_color(hover))

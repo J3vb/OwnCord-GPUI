@@ -8,8 +8,8 @@
 //! `sidebar/threadMenu.ts`.
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, ThreadAction};
 use owncord_ui::components::{ChannelGlyph, ChannelRowView};
@@ -39,6 +39,7 @@ pub(super) fn rows(
     let threads = m.threads.read(cx).followed(session, parent);
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
     let all = shell.all_threads.contains(&parent);
+    let keys = &shell.channel_rows;
     let shown = if all { threads.len() } else { MAX_ROWS };
     let mut out: Vec<AnyElement> = threads
         .iter()
@@ -54,6 +55,7 @@ pub(super) fn rows(
             .active(open == Some(id))
             .unread(unread > 0 && !muted, mentions)
             .muted(muted)
+            .focus(keys.row(("followed-thread", id.get().unsigned_abs()), cx))
             .on_click(move |_, cx| {
                 drop(me.update(cx, |s, cx| s.open_followed(parent, id, cx)));
             });
@@ -75,9 +77,9 @@ pub(super) fn rows(
             let rest = threads.len().saturating_sub(MAX_ROWS);
             Text::new(Key::ThreadMoreFollowed).arg("n", rest.to_string())
         };
+        let more = ElementId::from(("more-threads", parent.get().unsigned_abs()));
         out.push(
-            div()
-                .id(("more-threads", parent.get().unsigned_abs()))
+            (keys.row(more.clone(), cx).on(div().id(more), cx))
                 .debug_selector(move || format!("more-threads-{parent}"))
                 .ml(px(66.))
                 .py(px(3.))
