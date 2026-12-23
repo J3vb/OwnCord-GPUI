@@ -43,12 +43,56 @@ keys! {
     ChannelMoveDown = "Move Down";
     /// The server did not take a channel's new place.
     ChannelMoveFailed = "Failed to move channel";
+    /// The menu entry and the "+" that open the dialog.
+    ChannelCreateMenu = "Create Channel";
+    /// The dialog's title and its button (UI-109).
+    ChannelCreate = "Create channel";
+    /// Beside the title: `{group}`.
+    ChannelCreateIn = "in {group}";
+    /// A card, and what the type is for.
+    ChannelTypeText = "Text";
+    /// Text.
+    ChannelTypeTextHint = "Chat, images and links";
+    /// A card.
+    ChannelTypeVoice = "Voice";
+    /// Voice.
+    ChannelTypeVoiceHint = "Talk, camera and screen share";
+    /// A card.
+    ChannelTypeAnnouncement = "Announcement";
+    /// Announcement.
+    ChannelTypeAnnouncementHint = "Only some roles can post";
+    /// A card.
+    ChannelTypeForum = "Forum";
+    /// Forum.
+    ChannelTypeForumHint = "Posts, each with its own replies";
     /// A field.
     ChannelName = "Name";
+    /// The empty name of a text channel.
+    ChannelNameText = "general";
+    /// The empty name of a voice channel.
+    ChannelNameVoice = "lounge";
     /// Nothing was typed.
     ChannelNameRequired = "Channel name is required";
     /// The server refused the name.
     ChannelNameTaken = "A channel with that name already exists";
+    /// A field that may stay empty.
+    ChannelTopicOptional = "Topic (optional)";
+    /// The empty topic.
+    ChannelTopicPlaceholder = "What is this channel about?";
+    /// A field.
+    ChannelCategory = "Category";
+    /// Its first choice.
+    ChannelNoCategory = "No category";
+    /// The channel list beside the form.
+    ChannelPreview = "Preview in tree";
+    /// The mark of the new row there.
+    ChannelPreviewNew = "NEW";
+    /// The new row before it has a name.
+    ChannelPreviewUnnamed = "new-channel";
+    /// Under the preview.
+    ChannelPreviewLands = "Lands last in its group. Drag it in the tree to move it.";
+    /// The server did not make it.
+    ChannelCreateFailed = "Failed to create channel";
     /// A setting of a voice channel, and what it does.
     ChannelUserLimit = "User limit";
     /// User limit.
@@ -71,4 +115,15 @@ keys! {
     RoomEditTitle = "Edit Your Room";
     /// The server did not take the change.
     RoomUpdateFailed = "Could not update the room";
+    /// The menu entry, the question's title and its button.
+    ChannelDelete = "Delete Channel";
+    /// The question: `{channel}`.
+    ChannelDeleteWarning =
+        "Delete {channel} for everyone? This can't be undone and all its messages are deleted. To keep them, archive the channel in the admin panel instead.";
+    /// The server did not remove it.
+    ChannelDeleteFailed = "Failed to delete channel";
+    /// A server without a channel (UI-113).
+    ChannelsEmpty = "No channels yet";
+    /// Under it, for someone who cannot make one.
+    ChannelsEmptyHint = "Ask a moderator to create a channel";
 }

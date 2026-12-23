@@ -134,6 +134,7 @@ impl RenderOnce for AuthorTag {
 pub struct CategoryHeader {
     label: SharedString,
     folded: bool,
+    action: Option<AnyElement>,
 }
 
 impl CategoryHeader {
@@ -142,6 +143,7 @@ impl CategoryHeader {
         Self {
             label: name.0,
             folded: false,
+            action: None,
         }
     }
 
@@ -150,6 +152,7 @@ impl CategoryHeader {
         Self {
             label: text.resolve(),
             folded: false,
+            action: None,
         }
     }
 
@@ -157,6 +160,13 @@ impl CategoryHeader {
     #[must_use]
     pub fn folded(mut self, folded: bool) -> Self {
         self.folded = folded;
+        self
+    }
+
+    /// Adds a button at the right end, shown with the pointer on the header.
+    #[must_use]
+    pub fn action(mut self, button: AnyElement) -> Self {
+        self.action = Some(button);
         self
     }
 }
@@ -183,7 +193,22 @@ impl RenderOnce for CategoryHeader {
                 })
                 .size(px(12.)),
             )
-            .child(div().min_w_0().truncate().child(self.label.to_uppercase()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.label.to_uppercase()),
+            )
+            .when(self.action.is_some(), |d| d.group("category-header"))
+            .children(self.action.map(|a| {
+                let shown = |s: gpui::StyleRefinement| s.visible();
+                div()
+                    .flex_none()
+                    .invisible()
+                    .group_hover("category-header", shown)
+                    .child(a)
+            }))
     }
 }
 

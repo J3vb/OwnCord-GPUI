@@ -220,6 +220,10 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
 
     keys.end(open.map(row_key).as_ref());
 
+    let empty = session.filter(|_| groups.is_empty()).map(|s| {
+        let source = manages.then(|| shell.menu_source(s));
+        super::create_channel::no_channels(source, cx)
+    });
     let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
     let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
     div()
@@ -256,7 +260,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     }
                 }))
                 .pb(t.space.s2)
-                .children(rows),
+                .children(rows)
+                .children(empty),
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
@@ -398,6 +403,12 @@ fn category_row(
     };
     let (menu, key) = (shell.menu_source(session), group.key.clone());
     let (click, on) = (menu.clone(), key.clone());
+    let rights = shell.models.read(cx).rights(session, cx);
+    let header = if rights.has(Right::MANAGE_CHANNELS) && key != GroupKey::Pinned {
+        header.action(super::create_channel::plus(&menu, &key, &id))
+    } else {
+        header
+    };
     let hover = Theme::of(cx).colors.text_normal;
     let name = SharedString::from(format!("category-{id}"));
     let selector = name.to_string();

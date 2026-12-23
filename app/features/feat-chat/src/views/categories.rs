@@ -36,6 +36,7 @@ fn refusal(op: &ChannelOp, error: ChannelError) -> Key {
         (_, ChannelOp::CreateCategory { .. }) => Key::CategoryCreateFailed,
         (_, ChannelOp::RenameCategory { .. }) => Key::CategoryRenameFailed,
         (_, ChannelOp::DeleteCategory { .. }) => Key::CategoryDeleteFailed,
+        (_, ChannelOp::DeleteChannel { .. }) => Key::ChannelDeleteFailed,
         _ => Key::CategoryOrderFailed,
     }
 }
@@ -87,6 +88,7 @@ impl MenuSource {
         let session = self.session;
         let mut items = vec![
             MenuItem::separator(),
+            self.create_channel_item(Some(key)),
             create_item(&self.overlay, &self.chat, session),
         ];
         // Only a category of the server's list: the voice group is none.

@@ -1,0 +1,123 @@
+//! Making and deleting a channel (UI-109), and the server without channels
+//! (UI-113).
+
+use super::categories::{LIST, cat, categories};
+use super::server_buttons::hold;
+use super::*;
+use owncord_client::ChannelError;
+use owncord_client::types::{ChannelKind, ChannelOp, DeltaKind, NewChannel};
+use owncord_viewmodel::Right;
+
+fn shown(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+    vcx.debug_bounds(name).is_some()
+}
+
+fn made(sent: &Sent) -> Vec<NewChannel> {
+    let ops = sent.managed.take().into_iter();
+    ops.map(|op| match op {
+        ChannelOp::CreateChannel(new) => new,
+        other => panic!("{other:?}"),
+    })
+    .collect()
+}
+
+/// The "+" of a category opens the dialog on it without folding it; the
+/// preview puts the new row where the channel lands, and a refusal keeps
+/// what was typed.
+#[gpui::test]
+fn the_plus_makes_a_channel_in_its_category(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    categories(&models, &mut vcx, 70, LIST);
+    assert!(!shown(&mut vcx, "create-channel-cat:1"), "no right to");
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    let header = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:1");
+    assert!(shown(&mut vcx, "channel-preview-new"));
+    assert!(shown(&mut vcx, "channel-2"), "not folded");
+
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(shown(&mut vcx, "create-channel-error"), "no name");
+    assert!(sent.managed.borrow().is_empty());
+    vcx.simulate_input(" plans ");
+    assert!(!shown(&mut vcx, "create-channel-error"));
+    (sent.manage_answers.borrow_mut()).push_back(Err(ChannelError::NameTaken));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(shown(&mut vcx, "create-channel-error"), "taken");
+    click(&mut vcx, "channel-type-voice");
+    click(&mut vcx, "create-channel-confirm");
+    assert!(!shown(&mut vcx, "channel-preview"), "done");
+    let asked = made(&sent);
+    let got: Vec<_> = (asked.iter())
+        .map(|n| (n.name.as_str(), n.kind, n.category))
+        .collect();
+    let want = |kind| ("plans", kind, Some(cat(1)));
+    assert_eq!(got, [want(ChannelKind::Text), want(ChannelKind::Voice)]);
+}
+
+/// A category that is deleted while the dialog is open is not asked for.
+#[gpui::test]
+fn a_deleted_category_leaves_the_new_channel(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    categories(&models, &mut vcx, 71, LIST);
+    let header = bounds(&mut vcx, "category-cat:9").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:9");
+    vcx.simulate_input("plans");
+    categories(&models, &mut vcx, 72, &[LIST[0], LIST[2]]);
+    click(&mut vcx, "create-channel-confirm");
+    assert_eq!(made(&sent)[0].category, None);
+}
+
+/// A server without channels says so. Who may make one gets the button; the
+/// list comes back with the first channel.
+#[gpui::test]
+fn a_server_without_channels_offers_the_first(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(!shown(&mut vcx, "no-channels"));
+    let none = DeltaKind::ChannelTreeChanged {
+        channels: Vec::new().into(),
+    };
+    apply(&models, &mut vcx, 70, none);
+    assert!(shown(&mut vcx, "no-channels"));
+    assert!(!shown(&mut vcx, "create-first-channel"));
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    click(&mut vcx, "create-first-channel");
+    vcx.simulate_input("general");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let asked = made(&sent);
+    assert_eq!((asked.len(), asked[0].category), (1, None));
+    let channels = fixtures::channels();
+    let channels = channels.to_vec().into();
+    apply(
+        &models,
+        &mut vcx,
+        72,
+        DeltaKind::ChannelTreeChanged { channels },
+    );
+    assert!(!shown(&mut vcx, "no-channels"));
+}
+
+/// Deleting asks first, and only who manages the channels is offered it.
+#[gpui::test]
+fn deleting_a_channel_asks_first(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu =
+        |vcx: &mut VisualTestContext, id| shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
+    let offered = |items: &[_]| labels(items).contains(&"Delete Channel".into());
+    assert!(!offered(&menu(&mut vcx, 2)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    assert!(offered(&menu(&mut vcx, 10)), "a voice channel too");
+    let items = menu(&mut vcx, 2);
+    choose(&mut vcx, &items, &["Delete Channel"]);
+    click(&mut vcx, "delete-channel-cancel");
+    assert!(sent.managed.borrow().is_empty());
+    choose(&mut vcx, &items, &["Delete Channel"]);
+    click(&mut vcx, "delete-channel-confirm");
+    let channel = ch(2);
+    assert_eq!(sent.managed.take(), [ChannelOp::DeleteChannel { channel }]);
+}

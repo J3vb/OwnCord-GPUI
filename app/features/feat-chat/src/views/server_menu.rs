@@ -160,6 +160,7 @@ pub(super) fn server_items(
     {
         let shell = shell.read(cx);
         items.push(MenuItem::separator());
+        items.push(shell.menu_source(session).create_channel_item(None));
         items.push(create_item(&shell.overlay, &shell.chat, session));
     }
     if rights.has(Right::VIEW_AUDIT_LOG) {

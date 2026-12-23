@@ -20,10 +20,12 @@ use owncord_client::types::{
 
 use crate::sidebar_pins::SidebarPins;
 
+mod drafts;
 mod moves;
 #[cfg(test)]
 mod moves_tests;
 
+pub use drafts::ChannelDraft;
 pub use moves::ChannelSpot;
 
 /// What a group is keyed by (stable across renames).

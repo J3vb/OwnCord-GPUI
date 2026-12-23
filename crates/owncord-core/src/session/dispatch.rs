@@ -398,6 +398,7 @@ impl Task {
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
                 d.extend(server.apply_threads(r.capabilities.threads));
+                d.extend(server.apply_forums(r.capabilities.forums));
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);

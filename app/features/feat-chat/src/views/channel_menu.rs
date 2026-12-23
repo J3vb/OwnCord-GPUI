@@ -269,6 +269,7 @@ impl MenuSource {
         let pin = self.pin(channel, &CHANNEL_PIN, cx);
         let mut manage = self.channel_steps(channel, cx);
         manage.extend(self.edit_room_item(channel, cx));
+        manage.extend(self.delete_channel_item(channel, cx));
         let invite = self.invite_item(cx);
         if voice && !badge && pin.is_none() && manage.is_empty() && invite.is_none() {
             return Vec::new();

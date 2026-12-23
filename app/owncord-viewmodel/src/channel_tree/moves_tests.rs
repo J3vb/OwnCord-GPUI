@@ -15,7 +15,7 @@ fn ch(id: i64) -> ChannelId {
     ChannelId::new(id).unwrap()
 }
 
-fn cat(id: i64) -> CategoryId {
+pub(super) fn cat(id: i64) -> CategoryId {
     CategoryId::new(id).unwrap()
 }
 
@@ -45,7 +45,7 @@ fn rows() -> Vec<Arc<ChannelRow>> {
     ]
 }
 
-fn tree() -> ChannelTree {
+pub(super) fn tree() -> ChannelTree {
     let mut t = ChannelTree::new();
     channels(&mut t, rows());
     t

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use owncord_proto::payloads::ChannelKind;
 use owncord_proto::{CategoryId, ChannelId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -51,6 +52,8 @@ pub enum ChannelOp {
         /// The channels that move.
         places: Vec<ChannelPlace>,
     },
+    /// A new channel.
+    CreateChannel(NewChannel),
     /// Other settings for a channel.
     EditChannel {
         /// The channel.
@@ -68,6 +71,26 @@ pub enum ChannelOp {
         /// Most people in it; 0 for no limit.
         max_users: Option<u32>,
     },
+    /// Removes a channel with everything in it.
+    DeleteChannel {
+        /// The channel.
+        channel: ChannelId,
+    },
+}
+
+/// A channel to make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewChannel {
+    /// Its name.
+    pub name: String,
+    /// Its type.
+    pub kind: ChannelKind,
+    /// Its topic; empty for none.
+    pub topic: String,
+    /// Its category.
+    pub category: Option<CategoryId>,
+    /// Its sort position.
+    pub position: i64,
 }
 
 /// The settings of a channel that change; `None` keeps one as it is.
@@ -141,6 +164,16 @@ impl ChannelChanges {
         put("text_chat", chat.map(|v| json!(v)));
         put("password", self.password.as_ref().map(|v| json!(v.0)));
         body
+    }
+}
+
+/// The type as the server reads it.
+fn kind_name(kind: ChannelKind) -> &'static str {
+    match kind {
+        ChannelKind::Text | ChannelKind::Unknown => "text",
+        ChannelKind::Voice => "voice",
+        ChannelKind::Announcement => "announcement",
+        ChannelKind::Forum => "forum",
     }
 }
 
@@ -289,6 +322,18 @@ impl ChannelsSource for RestChannels {
                     t.put_json(&path, &json!({ "ids": ids }), token, cap)
                         .await?
                 }
+                ChannelOp::CreateChannel(new) => {
+                    let mut body = json!({
+                        "name": new.name,
+                        "type": kind_name(new.kind),
+                        "category_id": new.category.map_or(0, CategoryId::get),
+                        "position": new.position,
+                    });
+                    if !new.topic.is_empty() {
+                        body["topic"] = json!(new.topic);
+                    }
+                    t.post_json(MANAGE, &body, token, cap).await?
+                }
                 ChannelOp::EditChannel { channel, changes } => {
                     let path = format!("{MANAGE}/{channel}");
                     let body = changes.body();
@@ -315,6 +360,10 @@ impl ChannelsSource for RestChannels {
                     };
                     t.patch_json(&path, &json!(changes.body()), token, cap)
                         .await?
+                }
+                ChannelOp::DeleteChannel { channel } => {
+                    let path = format!("{MANAGE}/{channel}");
+                    t.delete(&path, token, cap).await?
                 }
                 ChannelOp::MoveChannels { places } => {
                     let _turn = this.moving.lock().await;
