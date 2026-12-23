@@ -444,6 +444,7 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
                     .get("client_message_id")
                     .and_then(Value::as_str)
                     .map(|s| owncord_proto::ClientMessageId::parse(s).unwrap()),
+                sticker_id: p.get("sticker_id").and_then(Value::as_i64),
             };
             ClientFrame::new(id, &send).to_json().unwrap()
         }

@@ -1186,6 +1186,17 @@ impl ClientHandle {
         ))
     }
 
+    /// GIF search and the saved GIFs of `session`'s account; `None` as for
+    /// [`Self::account`].
+    pub fn gifs(&self, session: SessionId) -> Option<crate::gifs::Gifs> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::gifs::Gifs::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+        ))
+    }
+
     /// Opens the account's kept unsent text, waiting at most
     /// [`ClientTimings::identity`] for the keychain; without it the session
     /// runs and keeps nothing.

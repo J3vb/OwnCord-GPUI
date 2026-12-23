@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::payloads::{Attachment, ChatSend, message_too_long};
+use owncord_proto::payloads::{Attachment, ChatSend, MessageSticker, message_too_long};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::time::Instant;
 
@@ -169,6 +169,9 @@ struct Entry {
     reply: Option<ReplyTo>,
     /// Its files: placeholders while `held`, then the uploads.
     files: Arc<[Attachment]>,
+    /// The sticker of a sticker message; `content` is then what the server
+    /// will call it, and is not sent.
+    sticker: Option<MessageSticker>,
     /// When the server may forget the uploads (server-corrected Unix ms).
     files_until: Option<u64>,
     /// Waits for its uploads: nothing is written.
@@ -231,6 +234,8 @@ pub enum Ack {
         reply: Option<MessageId>,
         /// The files it named.
         files: Arc<[Attachment]>,
+        /// The sticker it is.
+        sticker: Option<MessageSticker>,
     },
     /// Already acknowledged (a duplicate ack); nothing to do.
     AlreadyAcked,
@@ -299,6 +304,7 @@ impl Outbox {
                 content: s.content,
                 reply: s.reply,
                 files: Arc::default(),
+                sticker: None,
                 files_until: None,
                 held: false,
                 state: EntryState::Failed(FailReason::Recovered),
@@ -316,7 +322,8 @@ impl Outbox {
     }
 
     /// A message with files is left out: the next run has no files to send
-    /// with it, and Retry would send it without them.
+    /// with it, and Retry would send it without them. So is a sticker, which
+    /// is one click to send again.
     fn keep(&self) {
         let Some(sink) = &self.kept else {
             return;
@@ -324,7 +331,7 @@ impl Outbox {
         sink.save(
             self.entries
                 .iter()
-                .filter(|e| e.files.is_empty())
+                .filter(|e| e.files.is_empty() && e.sticker.is_none())
                 .map(|e| StoredSend {
                     id: e.id,
                     channel: e.channel,
@@ -395,7 +402,44 @@ impl Outbox {
         if content.trim().is_empty() {
             return Err(OutboxError::Empty);
         }
-        self.push(channel, content, reply, Arc::default(), millis, random)
+        self.push(
+            channel,
+            content,
+            reply,
+            Arc::default(),
+            None,
+            millis,
+            random,
+        )
+    }
+
+    /// Adds a sticker message. Its row reads as the server's will.
+    ///
+    /// # Errors
+    ///
+    /// As [`Outbox::enqueue`]; [`OutboxError::Empty`] for a deleted sticker.
+    pub fn enqueue_sticker(
+        &mut self,
+        channel: ChannelId,
+        sticker: MessageSticker,
+        reply: Option<ReplyTo>,
+        millis: u64,
+        random: [u8; 16],
+    ) -> Result<ClientMessageId, OutboxError> {
+        if sticker.id.is_none() {
+            return Err(OutboxError::Empty);
+        }
+        let content = format!("[Sticker: {}]", sticker.name);
+        let files = Arc::default();
+        self.push(
+            channel,
+            &content,
+            reply,
+            files,
+            Some(sticker),
+            millis,
+            random,
+        )
     }
 
     /// Adds a message with files, held until [`Outbox::release`]. Its text
@@ -416,15 +460,17 @@ impl Outbox {
         if files.is_empty() {
             return Err(OutboxError::Empty);
         }
-        self.push(channel, content, reply, files, millis, random)
+        self.push(channel, content, reply, files, None, millis, random)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the fields of one entry")]
     fn push(
         &mut self,
         channel: ChannelId,
         content: &str,
         reply: Option<ReplyTo>,
         files: Arc<[Attachment]>,
+        sticker: Option<MessageSticker>,
         millis: u64,
         random: [u8; 16],
     ) -> Result<ClientMessageId, OutboxError> {
@@ -438,6 +484,7 @@ impl Outbox {
             reply,
             held: !files.is_empty(),
             files,
+            sticker,
             files_until: None,
             state: EntryState::Pending,
             request: None,
@@ -553,11 +600,15 @@ impl Outbox {
         self.last_in.insert(e.channel, now);
         Some(ChatSend {
             channel_id: e.channel,
-            content: e.content.to_string(),
+            content: match e.sticker {
+                Some(_) => String::new(),
+                None => e.content.to_string(),
+            },
             reply_to: e.reply.map(|r| r.id),
             reply_ping: e.reply.is_some_and(|r| r.ping),
             attachments: e.files.iter().map(|f| f.id.clone()).collect(),
             client_message_id: Some(e.id),
+            sticker_id: e.sticker.as_ref().and_then(|s| s.id),
         })
     }
 
@@ -671,6 +722,7 @@ impl Outbox {
             rich: e.rich,
             reply: e.reply.map(|r| r.id),
             files: e.files,
+            sticker: e.sticker,
         }
     }
 
@@ -900,7 +952,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         thread: None,
         group_event: None,
         call: None,
-        sticker: None,
+        sticker: e.sticker.clone(),
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),
@@ -946,6 +998,47 @@ mod tests {
             Ack::Reconciled { .. }
         ));
         assert_eq!(o.acknowledge(Some(b), Some(req(2)), m2), Ack::AlreadyAcked);
+    }
+
+    #[test]
+    fn a_sticker_goes_out_by_its_id_and_is_not_kept_for_the_next_run() {
+        struct Kept(std::sync::Mutex<Vec<StoredSend>>);
+        impl UnsentSink for Kept {
+            fn save(&self, sends: Vec<StoredSend>) {
+                *self.0.lock().unwrap() = sends;
+            }
+        }
+        let sink = Arc::new(Kept(std::sync::Mutex::default()));
+        let mut o = Outbox::new();
+        o.restore(Unsent {
+            seed: Vec::new(),
+            sink: Arc::clone(&sink) as _,
+        });
+        let wave = MessageSticker {
+            id: Some(3),
+            name: "Wave".into(),
+        };
+        let id = o
+            .enqueue_sticker(ch(), wave.clone(), None, NOW_MS, [1; 16])
+            .unwrap();
+        o.enqueue(ch(), "hi", NOW_MS, [2; 16]).unwrap();
+        assert_eq!(sink.0.lock().unwrap().len(), 1, "only the text is kept");
+
+        let me = UserId::new(1).unwrap();
+        let row = o.echo_row(id, me, &"alice".into()).unwrap();
+        assert_eq!(row.sticker.as_ref(), Some(&wave));
+        assert_eq!(&*row.content, "[Sticker: Wave]");
+
+        let frame = o.frame_for(id, req(1), Instant::now()).unwrap();
+        assert_eq!(frame.sticker_id, Some(3));
+        assert!(frame.content.is_empty());
+        assert_eq!(frame.client_message_id, Some(id));
+
+        let gone = MessageSticker { id: None, ..wave };
+        assert_eq!(
+            o.enqueue_sticker(ch(), gone, None, NOW_MS, [3; 16]),
+            Err(OutboxError::Empty)
+        );
     }
 
     #[test]
