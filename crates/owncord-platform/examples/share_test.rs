@@ -403,6 +403,16 @@ fn summary(taken: &Taken) -> String {
             },
         );
     }
+    if taken.hung {
+        out += "  IT HUNG\n";
+    }
+    if let Some(end) = &taken.end {
+        let _ = writeln!(out, "  IT STOPPED: {end}");
+    }
+    if taken.pictures.is_empty() {
+        out += "  no pictures\n";
+        return out;
+    }
     let fresh: Vec<_> = taken.pictures.iter().filter(|p| !p.repeat).collect();
     let seconds = taken.each_second(|p| usize::from(!p.repeat));
     let mut before = 0;
@@ -448,12 +458,6 @@ fn summary(taken: &Taken) -> String {
             "  processor: {whole:.1}% of one core, {:.2}% of all {cores}",
             whole / cores as f64
         );
-    }
-    if taken.hung {
-        out += "  IT HUNG\n";
-    }
-    if let Some(end) = &taken.end {
-        let _ = writeln!(out, "  IT STOPPED: {end}");
     }
     out
 }

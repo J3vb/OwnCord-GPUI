@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED;
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
@@ -75,7 +76,15 @@ fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(
     if monitor.is_none() {
         return Err(ScreenProblem::Gone);
     }
-    let gpu = Gpu::new(monitor, request.priority).map_err(failed("graphics card"))?;
+    let gpu = Gpu::new(monitor, request.priority).map_err(|e| {
+        // A card, or Windows' stand-in for one, that makes no video.
+        let problem = if e.code() == DXGI_ERROR_UNSUPPORTED {
+            ScreenProblem::NoEncoder
+        } else {
+            ScreenProblem::Failed
+        };
+        noted("graphics card", problem)(e)
+    })?;
     let gpu = Arc::new(gpu);
     Session::new(request, &gpu, link)?
         .run(link, sink)

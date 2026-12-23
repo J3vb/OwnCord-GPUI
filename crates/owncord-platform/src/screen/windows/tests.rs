@@ -7,7 +7,10 @@ use std::sync::mpsc::sync_channel;
 
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
+use super::capture::{Capture, Grab};
+use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want, vendor_id};
+use super::gpu::Gpu;
 use super::*;
 use crate::media_foundation::Started as Running;
 use crate::screen::{Bell, Encoded, Method, Shape, Share};
@@ -112,6 +115,48 @@ fn a_share_runs_or_says_why_not() {
             assert!(matches!(events.first(), Some(Event::Started(_))));
         }
         last => assert!(matches!(last, Some(Event::Ended(_))), "{last:?}"),
+    }
+}
+
+/// Waits for the first picture.
+fn first(mut newest: impl FnMut() -> Result<Option<Grab>, ScreenProblem>, link: &Link) -> Grab {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if let Some(grab) = newest().unwrap() {
+            return grab;
+        }
+        link.bell.wait(Duration::from_millis(100));
+    }
+    panic!("no picture within ten seconds");
+}
+
+#[test]
+fn both_ways_to_capture_give_the_whole_screen() {
+    let _com = Com::start();
+    let Some(screen) = monitors().into_iter().next() else {
+        return;
+    };
+    let Ok(gpu) = Gpu::without_video(Some(screen.handle)).map(Arc::new) else {
+        return;
+    };
+    let link = link();
+    let source = SourceId::Screen {
+        monitor: number(screen.handle.0),
+    };
+    match Capture::start(&request(source), &gpu, &link) {
+        Ok(mut capture) => {
+            let grab = first(|| capture.newest(), &link);
+            assert_eq!(grab.content, screen.size);
+            assert!(grab.at.elapsed() < Duration::from_secs(20));
+        }
+        Err(problem) => eprintln!("no capture here: {problem}"),
+    }
+    match Duplication::start(&gpu, &link) {
+        Ok(mut duplication) => {
+            let grab = first(|| duplication.newest(), &link);
+            assert_eq!(grab.content, screen.size);
+        }
+        Err(problem) => eprintln!("no desktop duplication here: {problem}"),
     }
 }
 
