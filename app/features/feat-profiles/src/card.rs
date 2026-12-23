@@ -339,9 +339,18 @@ impl ProfileCard {
         );
         let p = &member.presence;
         let playing = match (&p.activity, &p.listening) {
-            (Some(game), _) => div()
-                .truncate()
-                .child(UserText::new(game.name.to_string()).0),
+            (Some(game), _) => {
+                let since = playing_for(game.started_at_ms, unix_ms()).resolve();
+                div()
+                    .flex()
+                    .gap_x(px(4.))
+                    .child(
+                        div()
+                            .truncate()
+                            .child(UserText::new(game.name.to_string()).0),
+                    )
+                    .child(muted(format!("\u{00B7} {since}").into()).flex_none())
+            }
             (None, Some(song)) => {
                 let song = UserText::new(song.title.to_string()).0;
                 let text = Text::new(Key::MemberListening).arg("song", song);
@@ -724,9 +733,39 @@ fn status_line(member: &Member, t: &ThemeTokens) -> Div {
         .child(Text::new(status_label(status)).resolve())
 }
 
+fn unix_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// How long a game runs. The clocks of two computers differ, so a start in
+/// the future counts as just now.
+fn playing_for(started_at_ms: i64, now_ms: i64) -> Text {
+    let minutes = now_ms.saturating_sub(started_at_ms) / 60_000;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match (hours, rest) {
+        _ if minutes < 1 => Text::new(Key::GameJustStarted),
+        (0, _) => Text::new(Key::GameForMinutes).arg("count", minutes.to_string()),
+        (_, 0) => Text::new(Key::GameForHours).arg("hours", hours.to_string()),
+        _ => Text::new(Key::GameForHoursMinutes)
+            .arg("hours", hours.to_string())
+            .arg("minutes", rest.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_says_how_long_it_runs() {
+        let after = |minutes: i64| playing_for(1_000, 1_000 + minutes * 60_000).resolve();
+        assert_eq!(after(-5), "just started");
+        assert_eq!(after(0), "just started");
+        assert_eq!(after(23), "for 23 min");
+        assert_eq!(after(120), "for 2 h");
+        assert_eq!(after(121), "for 2 h 1 min");
+    }
 
     /// The card stands beside what it is about, never over it, unless the
     /// window is too narrow for both.

@@ -227,7 +227,14 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 .collect();
         }
         SettingsTab::StreamerMode => &[Key::StreamerAuto],
-        SettingsTab::Advanced => &[Key::AdvancedGeneral],
+        SettingsTab::Advanced => {
+            let games = crate::your_games::TEXTS.iter().copied();
+            let notes = page_settings(tab).iter().filter_map(|s| s.note);
+            return std::iter::once(Key::AdvancedGeneral)
+                .chain(games)
+                .chain(notes)
+                .collect();
+        }
         SettingsTab::Logs => &[
             Key::DiagIntro,
             Key::DiagLimits,

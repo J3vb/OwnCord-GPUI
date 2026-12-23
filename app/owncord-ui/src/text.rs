@@ -47,6 +47,7 @@ mod connect;
 mod diagnostics;
 mod dms;
 mod forums;
+mod games;
 mod invites;
 mod keybinds;
 mod manage;

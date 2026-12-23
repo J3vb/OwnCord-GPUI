@@ -18,12 +18,13 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile,
-    PeerVolumeFile, WebStore, read_capped, read_web_store,
+    GamesFile, MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES,
+    NotifyChoicesFile, PeerVolumeFile, WebStore, read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
+use crate::games::{self, GameStore};
 use crate::notify_choices::{self, NotifyChoices};
 use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
@@ -89,6 +90,8 @@ pub struct Found {
     pub volumes: PeerVolumeFile,
     /// The sites whose links open without asking.
     pub trusted_sites: Vec<String>,
+    /// The user's games: added, hidden, renamed and seen.
+    pub games: GamesFile,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -107,6 +110,7 @@ impl Found {
             && self.notify.servers.is_empty()
             && self.volumes.servers.is_empty()
             && self.trusted_sites.is_empty()
+            && self.games == GamesFile::default()
     }
 }
 
@@ -297,6 +301,7 @@ impl ImportSource {
         );
         found.volumes =
             peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
+        found.games = games::from_current_client(&parsed);
         found.settings.extend(window);
         found.trusted_sites =
             trusted_sites::from_current_client(prefs.get(TRUSTED_SITES_KEY).map(String::as_str));
@@ -322,6 +327,7 @@ pub struct ImportTarget {
     notify: Arc<NotifyChoices>,
     volumes: Arc<PeerVolumeStore>,
     trusted_sites: Arc<TrustedSites>,
+    games: Arc<GameStore>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
@@ -354,6 +360,7 @@ impl ImportTarget {
             notify: Arc::clone(&persistence.notify_choices),
             volumes: Arc::clone(&persistence.peer_volumes),
             trusted_sites: Arc::clone(&persistence.trusted_sites),
+            games: Arc::clone(&persistence.games),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
@@ -450,6 +457,7 @@ impl ImportTarget {
         }
         // Not worth a word when they cannot be saved: the links ask again.
         report.settings += self.trusted_sites.import(&found.trusted_sites);
+        report.settings += self.games.import(&found.games);
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -751,6 +759,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.streamer_mode", flag("streamerMode")),
         ("app.streamer_on_share", flag("streamerModeAutoShare")),
         ("app.streamer_on_obs", flag("streamerModeAutoObs")),
+        ("app.share_game", flag("shareGameActivity")),
     ];
     candidates
         .into_iter()
@@ -1445,6 +1454,7 @@ mod tests {
             ("owncord:settings:unreadBadge", "\"yes\""),
             ("owncord:settings:developerMode", "true"),
             ("owncord:settings:streamerModeAutoObs", "false"),
+            ("owncord:settings:shareGameActivity", "false"),
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
@@ -1489,6 +1499,7 @@ mod tests {
                 ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
+                ("app.share_game", SettingValue::Bool(false)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);
