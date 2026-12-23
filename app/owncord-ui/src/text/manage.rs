@@ -93,14 +93,84 @@ keys! {
     ChannelPreviewLands = "Lands last in its group. Drag it in the tree to move it.";
     /// The server did not make it.
     ChannelCreateFailed = "Failed to create channel";
+    /// The menu entry that opens the settings of a channel (UI-110).
+    ChannelEdit = "Edit Channel";
+    /// A part of them, on the left.
+    ChannelPartGeneral = "General";
+    /// The part about its messages.
+    ChannelPartChat = "Chat";
+    /// The part of a voice channel.
+    ChannelPartVoice = "Voice";
+    /// The part of a forum.
+    ChannelPartForum = "Forum settings";
+    /// The window was to close with changes in that part.
+    ChannelForumUnsaved = "The forum settings are not saved. Close again to drop them.";
+    /// A setting, and what it does.
+    ChannelSlowMode = "Slow mode";
+    /// Slow mode.
+    ChannelSlowModeHint = "How long people wait between messages. Who manages messages does not wait.";
+    /// A choice of it.
+    ChannelSlowOff = "Off";
+    /// A choice: `{count}`.
+    ChannelSlowSeconds = "{count} seconds";
+    /// 60 seconds.
+    ChannelSlowMinute = "1 minute";
+    /// A choice: `{count}`.
+    ChannelSlowMinutes = "{count} minutes";
+    /// 3600 seconds.
+    ChannelSlowHour = "1 hour";
+    /// A choice: `{count}`.
+    ChannelSlowHours = "{count} hours";
+    /// A setting, and what it does.
+    ChannelNsfw = "Age-restricted";
+    /// Age-restricted.
+    ChannelNsfwHint = "People must agree once before they see it";
     /// A setting of a voice channel, and what it does.
     ChannelUserLimit = "User limit";
     /// User limit.
     ChannelUserLimitHint = "0 is no limit";
+    /// A setting of a voice channel, and what it does.
+    ChannelVideoLimit = "Video limit";
+    /// Video limit.
+    ChannelVideoLimitHint = "Cameras and shared screens at the same time, 0 is no limit";
     /// What was typed is no such number: `{max}`.
     ChannelLimitRange = "A limit is a number from 0 to {max}";
+    /// A setting of a voice channel, and what it does.
+    ChannelTextChat = "Text chat beside the call";
+    /// Its choice.
+    ChannelTextChatHint = "Off hides the chat. Old messages are kept.";
+    /// A choice of it.
+    ChannelTextChatFollow = "As the server";
+    /// A choice of it.
+    ChannelTextChatOn = "On";
+    /// A choice of it.
+    ChannelTextChatOff = "Off";
+    /// A setting of a voice channel, and what it does.
+    ChannelPasswordLabel = "Password";
+    /// It has none.
+    ChannelPasswordHint = "Asked before joining";
+    /// It has one.
+    ChannelPasswordIsSet = "Password is set";
+    /// While one is typed.
+    ChannelPasswordTyping = "People enter it the first time they join, then not again until it changes. Who manages channels is never asked.";
+    /// It goes with the next save.
+    ChannelPasswordGone = "The password will be removed when you save";
+    /// A button: type the first one.
+    ChannelPasswordSet = "Set password";
+    /// A button: type another.
+    ChannelPasswordChange = "Change";
+    /// A button.
+    ChannelPasswordRemove = "Remove";
+    /// A button: leave it as it is.
+    ChannelPasswordKeep = "Keep as it is";
+    /// A setting of a voice channel, and what it does.
+    ChannelJoinToCreate = "Join to create";
+    /// Join to create.
+    ChannelJoinToCreateHint = "Whoever joins gets a voice room of their own";
     /// The button.
     ChannelSave = "Save";
+    /// The server did not take the settings.
+    ChannelUpdateFailed = "Failed to update channel";
     /// The mark of a voice channel with "Join to create" (UI-114).
     RoomCreateMark = "Create";
     /// That mark on hover.

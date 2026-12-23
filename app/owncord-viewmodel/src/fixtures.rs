@@ -7,12 +7,12 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    AttemptId, Byline, CallMedia, CallStatus, CallsView, CameraState, CategoryId, ChannelId,
-    ChannelKind, ChannelRow, ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer,
-    DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt, MemberRow,
-    MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity, PeerTrust,
-    PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RoleId, RoleRow,
-    RowState, SearchHit, SearchPage, SearchUser, SessionId, SharedSound, SoundShareState,
+    AttemptId, Byline, CallMedia, CallStatus, CallsView, CameraState, CategoryId, CategoryRow,
+    ChannelId, ChannelKind, ChannelRow, ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind,
+    DmPeer, DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt,
+    MemberRow, MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity,
+    PeerTrust, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RoleId,
+    RoleRow, RowState, SearchHit, SearchPage, SearchUser, SessionId, SharedSound, SoundShareState,
     SoundSource, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner,
     VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, VoiceWatching, WindowKey,
 };
@@ -826,6 +826,45 @@ pub fn set_typing(
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
+    });
+}
+
+/// Lets the user manage the channels, and makes the sample's categories the
+/// server's.
+pub fn manage_channels(models: &Entity<ViewModels>, session: SessionId, cx: &mut App) {
+    let mut role = RoleRow::new(id(7, RoleId::new), "Helper", 7);
+    role.permissions = crate::Right::MANAGE_CHANNELS.bits();
+    let mut categories: Vec<Arc<CategoryRow>> = Vec::new();
+    for c in channels().iter() {
+        let (Some(own), Some(name)) = (c.category_id, &c.category) else {
+            continue;
+        };
+        if categories.iter().all(|had| had.id != own) {
+            categories.push(Arc::new(CategoryRow {
+                id: own,
+                name: Arc::clone(name),
+                position: c.category_position,
+            }));
+        }
+    }
+    models.update(cx, |m, cx| {
+        let Some(me) = m.servers.read(cx).user(session) else {
+            return;
+        };
+        let mut member = MemberRow::new(me, "owl");
+        member.role_ids = [role.id].into();
+        let rows = vec![
+            DeltaKind::RolesChanged {
+                roles: [Arc::new(role)].into(),
+            },
+            DeltaKind::MemberChanged {
+                row: Arc::new(member),
+            },
+            DeltaKind::CategoriesChanged {
+                categories: categories.into(),
+            },
+        ];
+        m.apply_group(DeltaGroup::new(session, Rev(90), rows), cx);
     });
 }
 
