@@ -1,6 +1,6 @@
 ; The Windows installer (D-364): for one user, without administrator rights.
 ;
-;   makensis -DVERSION=1.2.3 -DAPP_DIR=<folder> -DOUTFILE=<file> installer.nsi
+;   makensis -DVERSION=1.2.3 -DARCH=<x64 or arm64> -DAPP_DIR=<folder> -DOUTFILE=<file> installer.nsi
 ;
 ; APP_DIR holds owncord-native.exe, LICENSE.txt and third-party-notices.html.
 ;
@@ -111,6 +111,13 @@ Function .onInit
     SetErrorLevel 1
     Quit
   ${EndIf}
+!if "${ARCH}" == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "This OwnCord is for Windows on ARM. This PC needs the x64 one." /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+!endif
   SetRegView 64
   !insertmacro HasArgument "/UPDATE" $Update
   !insertmacro HasArgument "/P" $Passive

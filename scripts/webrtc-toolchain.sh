@@ -12,6 +12,7 @@ exec 3>&1 1>&2
 WEBRTC_TAG="webrtc-a6e4448"   # webrtc-sys-build 0.3.22 WEBRTC_TAG
 WEBRTC_SHA256_LINUX="f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa"
 WEBRTC_SHA256_WINDOWS="464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c"
+WEBRTC_SHA256_WINDOWS_ARM="c261d5a05b6f9ae0daca9dcfd2e55cf64ea34a013f452c14f923c71c9120c030"
 LLVM_KEY_FPR="6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"  # gitleaks:allow public LLVM signing-key fingerprint (G-052)
 CACHE="${OWNCORD_WEBRTC_CACHE:-$HOME/.cache/owncord-linux-webrtc}"
 mkdir -p "$CACHE"
@@ -50,7 +51,12 @@ emit() {
 
 case "$(uname -s)" in
   MINGW* | MSYS*)
-    fetch_webrtc win-x64 "$WEBRTC_SHA256_WINDOWS"
+    # What Rust builds for: this shell may be an x64 one on an ARM machine.
+    rust="$(rustc -vV)"
+    case "$rust" in
+      *"host: aarch64-"*) fetch_webrtc win-arm64 "$WEBRTC_SHA256_WINDOWS_ARM" ;;
+      *) fetch_webrtc win-x64 "$WEBRTC_SHA256_WINDOWS" ;;
+    esac
     emit "LK_CUSTOM_WEBRTC=$(cygpath -m "$DIR")"
     exit 0
     ;;

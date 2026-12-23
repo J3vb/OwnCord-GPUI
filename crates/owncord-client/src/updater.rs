@@ -42,6 +42,7 @@ pub use verdict::{Offer, ServerEpoch, Verdict};
 const CHANNEL: &str = "stable";
 /// What this app can replace itself with, as a manifest names it.
 const WINDOWS: &str = "windows-x86_64-nsis";
+const WINDOWS_ARM: &str = "windows-aarch64-nsis";
 const APPIMAGE: &str = "linux-x86_64-appimage";
 /// Where that channel's newest manifest is; its signature is beside it.
 const MANIFEST_URL: &str =
@@ -216,11 +217,11 @@ impl Updater {
     /// The target this install can replace itself with.
     fn target(&self) -> Option<&'static str> {
         match self.setup.install {
-            InstallKind::WindowsInstaller => Some(WINDOWS),
-            InstallKind::AppImage(_) => Some(APPIMAGE),
-            InstallKind::SystemPackage | InstallKind::Other => None,
+            InstallKind::WindowsInstaller if cfg!(target_arch = "x86_64") => Some(WINDOWS),
+            InstallKind::WindowsInstaller if cfg!(target_arch = "aarch64") => Some(WINDOWS_ARM),
+            InstallKind::AppImage(_) if cfg!(target_arch = "x86_64") => Some(APPIMAGE),
+            _ => None,
         }
-        .filter(|_| cfg!(target_arch = "x86_64"))
     }
 
     /// Asks the release channel what is newest. `servers` are the saved
