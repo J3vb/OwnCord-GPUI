@@ -51,6 +51,34 @@ keys! {
     GifPlay = "Play GIF";
     /// "Pause GIF".
     GifPause = "Pause GIF";
+    /// "Trending": the GIFs that are popular now, or a search.
+    GifTrending = "Trending";
+    /// "Favorites": the GIFs the user saved.
+    GifFavorites = "Favorites";
+    /// The Favorites tab without any.
+    GifFavoritesEmpty = "No favorites yet. Star a GIF to save it here.";
+    /// The star of a GIF that is not saved.
+    GifFavorite = "Add to favorites";
+    /// The star of a saved GIF.
+    GifUnfavorite = "Remove from favorites";
+    /// Notice: the star did not reach the server.
+    GifSaveFailed = "Couldn't update favorites";
+    /// Notice: the server keeps no more saved GIFs.
+    GifSavedFull = "You've reached the limit of saved GIFs. Remove one to add another.";
+    /// "Search Klipy" (the GIF search field).
+    GifSearch = "Search Klipy";
+    /// "Powered by Klipy", which the provider asks for.
+    GifAttribution = "Powered by Klipy";
+    /// Lets the GIF picker load from the provider's site.
+    GifLoad = "Load GIFs from Klipy";
+    /// "Loading..." (the GIF picker).
+    GifLoading = "Loading...";
+    /// A GIF search without a result.
+    GifNone = "No GIFs found";
+    /// The GIF search did not work.
+    GifFailed = "Couldn't load GIFs";
+    /// The server offers no GIFs.
+    GifDisabled = "GIFs are not enabled on this server";
     /// "Deleted sticker: Wave": a sticker the server no longer has.
     StickerDeleted = "Deleted sticker: {name}";
     /// "Sticker: Wave": a quote of a sticker message.

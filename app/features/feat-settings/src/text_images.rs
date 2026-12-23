@@ -12,7 +12,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text};
 use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
 
-const SWITCHES: [Setting; 4] = [
+const SWITCHES: [Setting; 5] = [
     Setting::noted(
         registry::LINK_PREVIEWS,
         Key::ImagesLinkPreview,
@@ -29,12 +29,22 @@ const SWITCHES: [Setting; 4] = [
         Key::ImagesAnimate,
         Key::ImagesAnimateDesc,
     ),
+    Setting::noted(
+        registry::SEND_GIFS_AT_ONCE,
+        Key::ImagesSendGifs,
+        Key::ImagesSendGifsDesc,
+    ),
 ];
 
 /// Which buttons a message box shows.
-const BUTTONS: [Setting; 2] = [
+const BUTTONS: [Setting; 3] = [
     Setting::new(registry::EMOJI_BUTTON, Key::ImagesEmojiButton),
     Setting::new(registry::STICKER_BUTTON, Key::ImagesStickerButton),
+    Setting::noted(
+        registry::GIF_BUTTON,
+        Key::ImagesGifButton,
+        Key::ImagesGifButtonDesc,
+    ),
 ];
 
 const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);
@@ -45,9 +55,11 @@ pub const SETTINGS: &[Setting] = &[
     SWITCHES[1],
     SWITCHES[2],
     SWITCHES[3],
+    SWITCHES[4],
     RESET,
     BUTTONS[0],
     BUTTONS[1],
+    BUTTONS[2],
 ];
 
 pub(crate) fn page(

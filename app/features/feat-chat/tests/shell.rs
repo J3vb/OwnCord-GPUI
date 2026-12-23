@@ -1188,6 +1188,8 @@ mod editing;
 mod emoji;
 #[path = "shell/external.rs"]
 mod external;
+#[path = "shell/gifs.rs"]
+mod gifs;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/jumps.rs"]

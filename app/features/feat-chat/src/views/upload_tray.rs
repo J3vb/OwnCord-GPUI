@@ -38,6 +38,7 @@ use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
+use owncord_services::GifDesk;
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
@@ -256,7 +257,8 @@ fn error(
 pub struct UploadTray {
     models: Entity<ViewModels>,
     pub(super) composer: ComposerEditor,
-    /// The view a sticker from the popup goes to.
+    /// Whose text, reply and GIF the files go with. Never read while
+    /// sending, which that view does.
     pub(super) message_box: WeakEntity<MessageBox>,
     /// Slow mode and the length limit (UI-52).
     ring: Entity<ComposerRing>,
@@ -312,10 +314,13 @@ impl UploadTray {
                     desk.clear_notice(at, cx);
                 }
             }),
-            // The message went.
+            // A GIF was picked or taken out, or the message went.
             cx.observe(message_box, |this, _, cx| this.follow_ready(cx)),
             cx.observe_global::<ChatBar>(|_, cx| cx.notify()),
         ];
+        if let Some(gifs) = GifDesk::get(cx) {
+            subs.push(cx.observe(&gifs.saved, |_, _, cx| cx.notify()));
+        }
         if let Some(desk) = UploadDesk::get(cx) {
             subs.push(cx.observe_in(&desk.board, window, |this, _, window, cx| {
                 this.follow_placeholder(window, cx);
@@ -996,7 +1001,7 @@ impl Render for UploadTray {
                 .child(self.ring.clone())
         });
         self.was_ready = self.ready(cx);
-        let buttons = self.bar_buttons(cx);
+        let buttons = self.bar_buttons(at.session, cx);
         let end = match buttons.len() {
             0 => 0.,
             n => BUTTON * n as f32 + BUTTONS_MARGIN,

@@ -45,6 +45,8 @@ keys! {
     KeybindsCloseOverlay = "Close overlay / cancel";
     /// Keybinds row.
     KeybindsEditLast = "Edit last message";
+    /// The key that opens the GIFs.
+    KeybindsGifPicker = "GIF picker";
     /// When the edit-last key works.
     KeybindsEditLastNote = "In an empty message box.";
     /// Keybinds row.

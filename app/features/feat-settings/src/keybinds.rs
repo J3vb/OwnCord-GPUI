@@ -164,6 +164,11 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 note: None,
                 keys: Keys::Fixed(&["ctrl-u"]),
             },
+            Shortcut {
+                label: Key::KeybindsGifPicker,
+                note: None,
+                keys: Keys::Bound(&["chat::OpenGifs"]),
+            },
         ],
     },
 ];

@@ -1,6 +1,6 @@
 //! `owncord-services` (L4): what the screens of every feature share and
 //! that fetches or saves: pictures (people's too), downloads, audio clips, YouTube videos,
-//! uploads, the consent for content from other sites, and opening someone's profile or
+//! uploads, GIFs to pick, the consent for content from other sites, and opening someone's profile or
 //! menu from any screen. The app starts each one once
 //! (`init_*`); features read them from GPUI.
 //!
@@ -11,6 +11,7 @@ pub mod avatars;
 pub mod clips;
 pub mod downloads;
 pub mod external;
+pub mod gifs;
 pub mod people;
 pub mod picture_upload;
 pub mod pictures;
@@ -23,6 +24,7 @@ pub use avatars::{
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
+pub use gifs::{GifDesk, init_gifs};
 pub use people::{
     People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat, person_menu,
     set_people_chat,

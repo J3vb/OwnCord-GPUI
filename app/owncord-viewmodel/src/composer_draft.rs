@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use owncord_client::gifs::Gif;
 use owncord_client::types::{ChannelId, MessageId, ReplyTo, SavedDraft, SessionId};
 
 use crate::autocomplete::PickedMention;
@@ -41,6 +42,17 @@ pub struct Draft {
     pub picks: Vec<PickedMention>,
     /// The message it replies to.
     pub reply: Option<DraftReply>,
+    /// The GIF that goes with it.
+    pub gif: Option<Gif>,
+}
+
+impl Draft {
+    /// Whether there is nothing to keep: no GIF, and no more than
+    /// whitespace.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.gif.is_none() && self.text.trim().is_empty()
+    }
 }
 
 impl From<String> for Draft {
@@ -62,6 +74,7 @@ impl From<SavedDraft> for Draft {
                 .map(|(text, token)| PickedMention { text, token })
                 .collect(),
             reply: d.reply.map(|(to, name)| DraftReply { to, name }),
+            gif: d.gif,
         }
     }
 }
@@ -72,6 +85,7 @@ impl From<Draft> for SavedDraft {
             text: d.text,
             mentions: d.picks.into_iter().map(|p| (p.text, p.token)).collect(),
             reply: d.reply.map(|r| (r.to, r.name)),
+            gif: d.gif,
         }
     }
 }
@@ -101,13 +115,9 @@ impl ComposerDrafts {
         self.drafts.get(&key).map_or("", |d| d.text.as_str())
     }
 
-    /// Parks `draft` as the draft of `key`; text that is only whitespace
-    /// removes the draft.
+    /// Parks `draft` as the draft of `key`; an empty one removes it.
     pub fn set(&mut self, key: DraftKey, draft: Draft) {
-        if draft.text.trim().is_empty()
-            || self.ended.contains(&key.session)
-            || self.removed.contains(&key)
-        {
+        if draft.is_empty() || self.ended.contains(&key.session) || self.removed.contains(&key) {
             self.drafts.remove(&key);
         } else {
             self.drafts.insert(key, draft);
@@ -210,15 +220,22 @@ mod tests {
                 },
                 name: "ann".into(),
             }),
+            gif: Gif::new("https://klipy.com/a.gif", "https://klipy.com/b.gif", ""),
         };
         let mut d = ComposerDrafts::new();
         d.set(key(1, 10), SavedDraft::from(draft.clone()).into());
         assert_eq!(d.take(key(1, 10)), draft);
-        let no_text = Draft {
+        let only_gif = Draft {
             text: " ".into(),
             ..draft
         };
-        d.set(key(1, 10), no_text);
+        d.set(key(1, 10), only_gif.clone());
+        assert_eq!(d.take(key(1, 10)), only_gif);
+        let nothing = Draft {
+            gif: None,
+            ..only_gif
+        };
+        d.set(key(1, 10), nothing);
         assert_eq!(d.take(key(1, 10)), Draft::default());
     }
 
