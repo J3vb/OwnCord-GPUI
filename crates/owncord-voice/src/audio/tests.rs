@@ -1028,9 +1028,15 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     assert!(started.elapsed() >= Duration::from_millis(3_750));
     let spk2 = |r: &Rig| r.opened.iter().filter(|(_, d)| d == "spk-2").count();
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS);
+    // The switch is reported just after the default has opened (G-720).
+    let mut told = None;
+    wait_until("the switch is reported", || {
+        told = events.try_recv().ok();
+        told.is_some()
+    });
     assert!(matches!(
-        events.try_recv(),
-        Ok(AudioEvent::Device {
+        told,
+        Some(AudioEvent::Device {
             report: DeviceReport {
                 kind: DeviceKind::AudioOutput,
                 status: DeviceStatus::Switched
