@@ -26,20 +26,6 @@ jobs:
         with:
           name: package-windows
           path: out
-  old:
-    runs-on: windows-2025
-    steps:
-      - shell: pwsh
-        run: |
-          gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n package-windows -D out
-          $setup = (Get-ChildItem out -Filter '*-setup.exe').FullName
-          foreach ($i in 1..2) {
-            $p = Start-Process $setup @('/S') -PassThru -Wait
-            Write-Host "exit code $($p.ExitCode)"
-            Get-ChildItem "$env:LOCALAPPDATA\Programs\OwnCordNative" -ErrorAction SilentlyContinue | Format-Table Name, Length
-          }
-          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List Message
-          Get-MpComputerStatus -ErrorAction SilentlyContinue | Format-List RealTimeProtectionEnabled
   windows:
     needs: installer
     runs-on: windows-2025
@@ -53,39 +39,3 @@ jobs:
           path: out
       - shell: pwsh
         run: packaging/windows/try.ps1 out
-  linux:
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ["ubuntu:22.04", "ubuntu:26.04"]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          gh run download "$RUN" -n package-linux -D out
-          timeout 600 docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} packaging/linux/try.sh out
-  arm:
-    runs-on: windows-11-arm
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-          rustc -vV; clang --version || true; cmake --version || true
-          curl -sSfL --retry 3 -o w.zip https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-arm64-release.zip
-          sha256sum w.zip; 7z x -y -bso0 -bsp0 w.zip; ls
-          sed -i 's/x86_64-pc-windows-msvc/aarch64-pc-windows-msvc/' .cargo/config.toml
-          export LK_CUSTOM_WEBRTC="$(cygpath -m "$PWD/win-arm64-release")"
-          cargo build --locked --release -p owncord-app --bin owncord-native
-          ls -l target/release/*.exe
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: program-windows-arm64
-          path: target/release/owncord-native.exe
