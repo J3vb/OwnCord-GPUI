@@ -1,0 +1,389 @@
+//! What a session tells the app and voice: connection state, voice signals and
+//! frames, counters and the exit.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use owncord_proto::payloads::{
+    VoiceCamera, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
+    VoiceWatch,
+};
+use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
+use owncord_transport::PendingCert;
+use secrecy::SecretString;
+
+use crate::error::TerminalReason;
+
+/// One connection attempt within a session (section 3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AttemptId(pub u64);
+
+/// The connection state the UI shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConnectionState {
+    /// Dialling.
+    Connecting {
+        /// The attempt.
+        attempt: AttemptId,
+    },
+    /// Connected and authenticated.
+    Connected {
+        /// The attempt.
+        attempt: AttemptId,
+        /// When an announced server restart (`server_restart`) drops the
+        /// connection; everything works until then.
+        restart_at: Option<std::time::Instant>,
+    },
+    /// Waiting before the next dial.
+    Reconnecting {
+        /// Failures counted so far.
+        failures: u32,
+        /// When the next dial starts (the "Retrying in 4 s" countdown).
+        retry_at: std::time::Instant,
+        /// Whether [`SessionCommand::NetworkUp`] (Retry now) dials at once:
+        /// `false` while waiting out an announced server restart.
+        can_retry_now: bool,
+    },
+    /// `SERVER_BUSY`: waiting silently.
+    ServerBusy,
+    /// The server answered, but this build could not read what it sent at
+    /// sign-in (`auth_ok` or `ready`), so there is nothing to show. Waiting
+    /// before the next dial, which asks for the full state again.
+    Unreadable {
+        /// When the next dial starts.
+        retry_at: std::time::Instant,
+    },
+    /// Paused until the user confirms the certificate (TLS-5).
+    Paused(PendingCert),
+    /// Ended for good.
+    Terminal(TerminalReason),
+    /// Torn down.
+    Closed,
+}
+
+/// Voice signalling from core to the client's voice orchestrator (section
+/// 9.2), ordered and lossless: when the queue is full the session sends a
+/// [`VoiceSignal::Resync`] with the whole roster once there is room again.
+#[non_exhaustive]
+pub enum VoiceSignal {
+    /// A full `ready` was applied.
+    Ready {
+        /// The signed-in user.
+        me: UserId,
+        /// Everyone in voice.
+        roster: Vec<VoiceStateRow>,
+        /// The previous socket dropped after a `server_restart`
+        /// announcement: the server no longer lists a call held here, and a
+        /// [`VoiceSignal::Resumed`] with `after_restart` follows.
+        after_restart: bool,
+        /// Every entry of the roster was read. When not, a call held here
+        /// that it does not list may still be the server's.
+        complete: bool,
+    },
+    /// The socket is authenticated again (after `ready` when there was a
+    /// full resync, otherwise after `auth_ok`).
+    Resumed {
+        /// The signed-in user.
+        me: UserId,
+        /// The previous socket dropped after a `server_restart`
+        /// announcement: a call held here rejoins with one ordinary
+        /// `voice_join`.
+        after_restart: bool,
+    },
+    /// `voice_token`.
+    Token {
+        /// The channel.
+        channel: ChannelId,
+        /// The envelope id, when the reply carried it.
+        request: Option<RequestId>,
+        /// Signalling URL as sent.
+        url: String,
+        /// Loopback-only direct URL.
+        direct_url: Option<String>,
+        /// The access token.
+        token: SecretString,
+        /// Initial E2EE role.
+        key_holder: bool,
+    },
+    /// `voice_state`.
+    State(VoiceStateRow),
+    /// `voice_leave` broadcast.
+    Left {
+        /// The channel.
+        channel: ChannelId,
+        /// The user.
+        user: UserId,
+    },
+    /// `voice_moved`.
+    Moved {
+        /// The new channel.
+        to: ChannelId,
+        /// The moderator who moved the user, when there was one.
+        by: Option<UserId>,
+        /// Moved to the AFK channel for being idle.
+        afk: bool,
+    },
+    /// `voice_disconnected`.
+    Disconnected {
+        /// The channel of the ended call.
+        channel: Option<ChannelId>,
+        /// "Call moved to another device".
+        moved_to_other_device: bool,
+    },
+    /// The outstanding `voice_join` failed: refused (`code`) or not sent or
+    /// unanswered because the socket was down (`code: None`).
+    JoinFailed {
+        /// The join's request id.
+        request: RequestId,
+        /// The refusal code.
+        code: Option<WsErrorCode>,
+    },
+    /// `voice_e2ee_announce` of a peer in this user's voice channel (live
+    /// or from `voice_roster`). Core keeps the latest per peer for
+    /// [`VoiceSignal::Resync`]. An announce without its own identity key
+    /// carries the member's published one.
+    Announce(Arc<VoiceE2eeAnnounceIn>),
+    /// `voice_e2ee_offer` relayed to this user.
+    Offer(VoiceE2eeOfferIn),
+    /// `voice_config`: the audio settings of a voice channel just joined.
+    Config {
+        /// The channel.
+        channel: ChannelId,
+        /// Bit rate to send the microphone with, bit/s.
+        bitrate: u32,
+        /// The server's name for that sound.
+        quality: VoiceQuality,
+    },
+    /// `voice_speaking`: the ring a member of this user's voice channel
+    /// reports for itself (`None`: no verdict). Dropped when the queue is
+    /// full: a lit ring is repeated every second.
+    Speaking {
+        /// The member.
+        user: UserId,
+        /// Lit, dark or no verdict.
+        speaking: Option<bool>,
+    },
+    /// The server refused the last [`VoiceFrame::Camera`].
+    CameraRefused {
+        /// Its request id.
+        request: RequestId,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+    },
+    /// The most this server lets a person send in video, in bit/s (`0`: no
+    /// limit). Sent once it is known and when it changes.
+    VideoCap(u64),
+    /// The queue overflowed: rebuild the call state from this roster.
+    Resync {
+        /// Everyone in voice.
+        roster: Vec<VoiceStateRow>,
+        /// The latest announce of each peer still in this user's channel,
+        /// identity keys filled in as for [`VoiceSignal::Announce`].
+        announces: Vec<Arc<VoiceE2eeAnnounceIn>>,
+        /// Signals a roster cannot rebuild (more than the parked limit)
+        /// were dropped too: the held call and an outstanding join are
+        /// reconciled against the roster.
+        lost: bool,
+    },
+}
+
+impl std::fmt::Debug for VoiceSignal {
+    /// Never prints the token or URLs (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ready {
+                me,
+                roster,
+                after_restart,
+                complete,
+            } => f
+                .debug_struct("Ready")
+                .field("me", me)
+                .field("roster", &roster.len())
+                .field("after_restart", after_restart)
+                .field("complete", complete)
+                .finish(),
+            Self::Resumed { me, after_restart } => f
+                .debug_struct("Resumed")
+                .field("me", me)
+                .field("after_restart", after_restart)
+                .finish(),
+            Self::Token {
+                channel,
+                request,
+                key_holder,
+                ..
+            } => f
+                .debug_struct("Token")
+                .field("channel", channel)
+                .field("request", request)
+                .field("key_holder", key_holder)
+                .finish_non_exhaustive(),
+            Self::State(row) => f.debug_tuple("State").field(row).finish(),
+            Self::Left { channel, user } => f
+                .debug_struct("Left")
+                .field("channel", channel)
+                .field("user", user)
+                .finish(),
+            Self::Moved { to, by, afk } => f
+                .debug_struct("Moved")
+                .field("to", to)
+                .field("by", by)
+                .field("afk", afk)
+                .finish(),
+            Self::Disconnected {
+                channel,
+                moved_to_other_device,
+            } => f
+                .debug_struct("Disconnected")
+                .field("channel", channel)
+                .field("moved_to_other_device", moved_to_other_device)
+                .finish(),
+            Self::JoinFailed { request, code } => f
+                .debug_struct("JoinFailed")
+                .field("request", request)
+                .field("code", code)
+                .finish(),
+            Self::Announce(a) => f
+                .debug_struct("Announce")
+                .field("user", &a.user_id)
+                .finish_non_exhaustive(),
+            Self::Offer(o) => f
+                .debug_struct("Offer")
+                .field("from", &o.from_user_id)
+                .finish_non_exhaustive(),
+            Self::Config {
+                channel,
+                bitrate,
+                quality,
+            } => f
+                .debug_struct("Config")
+                .field("channel", channel)
+                .field("bitrate", bitrate)
+                .field("quality", quality)
+                .finish(),
+            Self::Speaking { user, speaking } => f
+                .debug_struct("Speaking")
+                .field("user", user)
+                .field("speaking", speaking)
+                .finish(),
+            Self::CameraRefused { request, code } => f
+                .debug_struct("CameraRefused")
+                .field("request", request)
+                .field("code", code)
+                .finish(),
+            Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
+            Self::Resync {
+                roster,
+                announces,
+                lost,
+            } => f
+                .debug_struct("Resync")
+                .field("roster", &roster.len())
+                .field("announces", &announces.len())
+                .field("lost", lost)
+                .finish(),
+        }
+    }
+}
+
+impl VoiceSignal {
+    /// A [`VoiceSignal::Resync`] roster carries everything this signal
+    /// says, so it may be dropped when the queue is full.
+    pub(super) fn rebuilt_by_resync(&self) -> bool {
+        matches!(
+            self,
+            Self::State(_) | Self::Left { .. } | Self::Announce(_) | Self::Resync { .. }
+        )
+    }
+
+    /// Worth nothing late: dropped, with no resync, when the queue has no
+    /// room.
+    pub(super) fn is_passing(&self) -> bool {
+        matches!(self, Self::Speaking { .. })
+    }
+}
+
+/// Whether a `voice_leave` reached the socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveOutcome {
+    /// Written to the open socket (the writer wrote the frame).
+    Sent,
+    /// The socket is down: `leave_owed` is set and the leave is sent once
+    /// after the next `auth_ok`, before `ready` is applied (section 4.5
+    /// step 5). During teardown the caller records it on the profile.
+    Owed,
+}
+
+/// A client frame of the call held here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VoiceFrame {
+    /// `voice_e2ee_announce`.
+    Announce(VoiceE2eeAnnounceOut),
+    /// `voice_e2ee_offer`.
+    Offer(VoiceE2eeOfferOut),
+    /// `voice_speak`.
+    Speak(VoiceSpeak),
+    /// `voice_watch`.
+    Watch(VoiceWatch),
+    /// `voice_mute`: the user's own mute, so the others see it.
+    Mute(VoiceMute),
+    /// `voice_deafen`: the user's own deafen.
+    Deafen(VoiceDeafen),
+    /// `voice_camera`: the user's camera is on or off. A refusal comes back
+    /// as [`VoiceSignal::CameraRefused`] with `request`.
+    Camera {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// On or off.
+        camera: VoiceCamera,
+    },
+    /// `voice_token_refresh`: a fresh access token for the call.
+    RefreshToken(VoiceTokenRefresh),
+}
+
+/// Counters for diagnostics and tests.
+#[derive(Debug, Default)]
+pub struct SessionCounters {
+    /// Sequenced frames dropped as duplicates.
+    pub duplicates: AtomicU64,
+    /// Frames of a type this build does not know.
+    pub unknown_types: AtomicU64,
+    /// Known frames, and entries of `ready` and `channel_activity`, that
+    /// failed typed decode.
+    pub decode_failures: AtomicU64,
+    /// Attempts ended because the reducer queue was full.
+    pub reader_overflows: AtomicU64,
+    /// `cseq` gaps seen.
+    pub cseq_gaps: AtomicU64,
+    /// Voice signals replaced by a resync.
+    pub voice_dropped: AtomicU64,
+    /// Voice frames from the server outside its limits, dropped.
+    pub voice_frames_refused: AtomicU64,
+    /// Call frames not written: no open socket or a full writer queue.
+    pub voice_frames_unsent: AtomicU64,
+    /// Sequenced frames applied.
+    pub applied: AtomicU64,
+    /// Connection attempts started.
+    pub attempts: AtomicU64,
+    /// `auth` frames sent with `wake: true`.
+    pub wake_dials: AtomicU64,
+}
+
+pub(super) fn bump(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What the session left behind when it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionExit {
+    /// The terminal reason, if it ended for good.
+    pub terminal: Option<TerminalReason>,
+    /// A `voice_leave` is still owed (record it on the profile).
+    pub leave_owed: bool,
+    /// The task was aborted at the deadline instead of closing gracefully.
+    pub aborted: bool,
+}
