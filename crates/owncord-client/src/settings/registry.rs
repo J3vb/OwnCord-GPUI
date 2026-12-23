@@ -1,6 +1,8 @@
 //! The settings registry (section 10.6): every setting is declared once here,
-//! with its key, kind, default, scope, group, label id and search words. The
-//! store validates against it and the settings screens render from it.
+//! with its key, kind, default, group and search words. The store validates
+//! against it. The settings screens name each row's label beside the key
+//! (`feat-settings::pages::Setting`), and a test there fails when a key has
+//! no row.
 //!
 //! Keys are stable: they are the names in `settings.json` and what the
 //! one-time import from the current client maps onto. Never reuse a key for
@@ -85,15 +87,6 @@ pub enum SettingKind {
 /// Longest device id kept, in bytes.
 pub const MAX_DEVICE_ID_BYTES: usize = 512;
 
-/// Where a setting applies. Only global settings exist so far; per server,
-/// per (server, account) and per channel scopes join when their first
-/// setting does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingScope {
-    /// Everywhere in this app.
-    Global,
-}
-
 /// The key groups. Each group has one `watch` in the store, so a consumer
 /// wakes only for its own group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -148,19 +141,12 @@ pub struct SettingDef {
     pub key: &'static str,
     /// Which watch carries it.
     pub group: SettingGroup,
-    /// Where it applies.
-    pub scope: SettingScope,
     /// Valid values.
     pub kind: SettingKind,
     /// Value when the user has not changed it.
     pub default: SettingValue,
-    /// Id of its label in the UI string table.
-    pub label: &'static str,
-    /// Extra words the settings search matches (English; the label is
-    /// matched too).
+    /// Extra words the settings search matches (English), beside the label.
     pub keywords: &'static [&'static str],
-    /// `settings.json` version that introduced it.
-    pub since: u32,
 }
 
 impl SettingDef {
@@ -383,18 +369,14 @@ const fn def(
     group: SettingGroup,
     kind: SettingKind,
     default: SettingValue,
-    label: &'static str,
     keywords: &'static [&'static str],
 ) -> SettingDef {
     SettingDef {
         key,
         group,
-        scope: SettingScope::Global,
         kind,
         default,
-        label,
         keywords,
-        since: 1,
     }
 }
 
@@ -415,7 +397,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Choice(THEMES),
                 text("gunmetal"),
-                "settings.theme",
                 &["colour", "color", "dark", "light"],
             ),
             def(
@@ -423,7 +404,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Color,
                 text(""),
-                "settings.accent",
                 &["colour", "color", "highlight"],
             ),
             def(
@@ -431,7 +411,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Int { min: 12, max: 20 },
                 SettingValue::Int(16),
-                "settings.font_size",
                 &["text", "zoom", "scale"],
             ),
             def(
@@ -439,7 +418,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Level(ZOOM_LEVELS),
                 SettingValue::Int(DEFAULT_ZOOM),
-                "settings.zoom",
                 &["scale", "size", "bigger", "smaller"],
             ),
             def(
@@ -447,7 +425,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Choice(&["cosy", "compact", "log"]),
                 text("cosy"),
-                "settings.density",
                 &["compact", "spacing", "messages"],
             ),
             def(
@@ -455,7 +432,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Choice(&["auto", "12h", "24h"]),
                 text("auto"),
-                "settings.time_format",
                 &["clock", "hour"],
             ),
             def(
@@ -463,7 +439,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Choice(&["auto", "dmy", "mdy", "ymd"]),
                 text("auto"),
-                "settings.date_order",
                 &["date", "day", "month"],
             ),
             def(
@@ -471,7 +446,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.reduced_motion",
                 &["animation", "motion"],
             ),
             def(
@@ -479,7 +453,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sync_os_motion",
                 &["animation", "system"],
             ),
             def(
@@ -487,7 +460,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.high_contrast",
                 &["readable", "contrast"],
             ),
             def(
@@ -495,7 +467,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.large_font",
                 &["text", "bigger"],
             ),
             def(
@@ -503,7 +474,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.underline_links",
                 &["url", "link"],
             ),
             def(
@@ -511,7 +481,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Int { min: 0, max: 100 },
                 SettingValue::Int(100),
-                "settings.saturation",
                 &["colour", "color", "vivid"],
             ),
             def(
@@ -519,7 +488,6 @@ pub fn all() -> &'static [SettingDef] {
                 Appearance,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.role_colors",
                 &["colour", "names", "usernames"],
             ),
             def(
@@ -527,7 +495,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Device,
                 text(""),
-                "settings.input_device",
                 &["microphone", "mic"],
             ),
             def(
@@ -535,23 +502,14 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Device,
                 text(""),
-                "settings.output_device",
                 &["speakers", "headphones", "headset"],
             ),
-            def(
-                CAMERA_DEVICE,
-                Voice,
-                Device,
-                text(""),
-                "settings.camera_device",
-                &["webcam", "video"],
-            ),
+            def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
             def(
                 INPUT_VOLUME,
                 Voice,
                 Int { min: 0, max: 200 },
                 SettingValue::Int(100),
-                "settings.input_volume",
                 &["microphone", "gain"],
             ),
             def(
@@ -559,7 +517,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 0, max: 200 },
                 SettingValue::Int(100),
-                "settings.output_volume",
                 &["speakers", "loudness"],
             ),
             def(
@@ -567,7 +524,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.auto_sensitivity",
                 &["microphone", "gate", "threshold", "automatic"],
             ),
             def(
@@ -575,7 +531,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 0, max: 100 },
                 SettingValue::Int(50),
-                "settings.sensitivity",
                 &["microphone", "gate", "threshold"],
             ),
             def(
@@ -583,7 +538,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.echo_cancellation",
                 &["microphone", "feedback"],
             ),
             def(
@@ -591,7 +545,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.noise_suppression",
                 &["microphone", "background"],
             ),
             def(
@@ -599,7 +552,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.enhanced_suppression",
                 &["microphone", "noise", "keyboard", "pets"],
             ),
             def(
@@ -607,7 +559,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.auto_gain",
                 &["microphone", "volume", "automatic"],
             ),
             def(
@@ -615,7 +566,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Choice(&["low", "medium", "high", "source"]),
                 text("medium"),
-                "settings.camera_quality",
                 &[
                     "webcam",
                     "video",
@@ -631,7 +581,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Choice(&["auto", "vp8", "h264", "vp9"]),
                 text("auto"),
-                "settings.video_format",
                 &["codec", "encoder", "camera"],
             ),
             def(
@@ -639,7 +588,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.auto_play_cameras",
                 &["webcam", "video", "data"],
             ),
             def(
@@ -647,7 +595,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.mirror_camera",
                 &["webcam", "video", "flip"],
             ),
             def(
@@ -655,7 +602,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Device,
                 text(""),
-                "settings.graphics_card",
                 &["gpu", "video", "hardware"],
             ),
             def(
@@ -663,7 +609,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.call_people",
                 &["call", "participants"],
             ),
             def(
@@ -671,7 +616,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.call_self_camera",
                 &["call", "webcam", "own"],
             ),
             def(
@@ -679,7 +623,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.call_strip",
                 &["call", "participants"],
             ),
             def(
@@ -687,7 +630,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.call_chat",
                 &["call", "messages"],
             ),
             def(
@@ -698,7 +640,6 @@ pub fn all() -> &'static [SettingDef] {
                     max: 1200,
                 },
                 SettingValue::Int(320),
-                "settings.call_chat_width",
                 &["call", "messages"],
             ),
             def(
@@ -706,7 +647,6 @@ pub fn all() -> &'static [SettingDef] {
                 TextImages,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.link_previews",
                 &["website", "url", "card"],
             ),
             def(
@@ -714,7 +654,6 @@ pub fn all() -> &'static [SettingDef] {
                 TextImages,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.embeds",
                 &["video", "youtube"],
             ),
             def(
@@ -722,7 +661,6 @@ pub fn all() -> &'static [SettingDef] {
                 TextImages,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.inline_media",
                 &["pictures", "photos", "gif"],
             ),
             def(
@@ -730,7 +668,6 @@ pub fn all() -> &'static [SettingDef] {
                 TextImages,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.animate_gifs",
                 &["animation", "stickers", "motion", "autoplay"],
             ),
             def(
@@ -738,7 +675,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
                 text(VOICE_ACTIVITY),
-                "settings.input_mode",
                 &["push to talk", "ptt", "voice activity"],
             ),
             def(
@@ -746,7 +682,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 0, max: 255 },
                 SettingValue::Int(0),
-                "settings.push_to_talk_key",
                 &["ptt", "shortcut", "hotkey", "keybind"],
             ),
             def(
@@ -754,7 +689,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 0, max: 2000 },
                 SettingValue::Int(20),
-                "settings.push_to_talk_release",
                 &["ptt", "delay"],
             ),
             def(
@@ -762,7 +696,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 1, max: 255 },
                 SettingValue::Int(0x4D),
-                "settings.mute_key",
                 &["shortcut", "hotkey", "keybind"],
             ),
             def(
@@ -770,7 +703,6 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 1, max: 255 },
                 SettingValue::Int(0x44),
-                "settings.deafen_key",
                 &["shortcut", "hotkey", "keybind"],
             ),
             def(
@@ -778,39 +710,16 @@ pub fn all() -> &'static [SettingDef] {
                 Voice,
                 Int { min: 0, max: 255 },
                 SettingValue::Int(0),
-                "settings.disconnect_key",
                 &["shortcut", "hotkey", "hang up", "leave"],
             ),
-            def(
-                KEYS_BOUND,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
-                "settings.keys_bound",
-                &[],
-            ),
-            def(
-                SELF_MUTED,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
-                "settings.self_muted",
-                &[],
-            ),
-            def(
-                SELF_DEAFENED,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
-                "settings.self_deafened",
-                &[],
-            ),
+            def(KEYS_BOUND, Voice, Bool, SettingValue::Bool(false), &[]),
+            def(SELF_MUTED, Voice, Bool, SettingValue::Bool(false), &[]),
+            def(SELF_DEAFENED, Voice, Bool, SettingValue::Bool(false), &[]),
             def(
                 MUTED_BEFORE_DEAFEN,
                 Voice,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.muted_before_deafen",
                 &[],
             ),
             def(
@@ -818,7 +727,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.desktop_notifications",
                 &["popup", "toast"],
             ),
             def(
@@ -826,7 +734,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Choice(&["all", "mentions", "nothing"]),
                 text("mentions"),
-                "settings.notification_level",
                 &["alerts", "mentions", "quiet", "server"],
             ),
             def(
@@ -834,7 +741,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.flash_taskbar",
                 &["taskbar", "blink"],
             ),
             def(
@@ -842,7 +748,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.suppress_everyone",
                 &["@everyone", "@here", "mention"],
             ),
             def(
@@ -850,7 +755,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.unread_badge",
                 &["badge", "tray", "count"],
             ),
             def(
@@ -858,7 +762,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Int { min: 0, max: 100 },
                 SettingValue::Int(100),
-                "settings.sound_volume",
                 &["loudness"],
             ),
             def(
@@ -866,7 +769,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Choice(&["modern", "classic"]),
                 text("modern"),
-                "settings.sound_style",
                 &["modern", "classic", "tones"],
             ),
             def(
@@ -874,7 +776,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_message",
                 &["ping", "chime"],
             ),
             def(
@@ -882,7 +783,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_mention",
                 &["ping", "chime"],
             ),
             def(
@@ -890,7 +790,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_ring",
                 &["call", "ringtone", "phone"],
             ),
             def(
@@ -898,7 +797,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_ringback",
                 &["call", "calling", "phone"],
             ),
             def(
@@ -906,7 +804,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_join_leave",
                 &["voice", "call"],
             ),
             def(
@@ -914,7 +811,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_mute_deafen",
                 &["voice", "microphone"],
             ),
             def(
@@ -922,7 +818,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.sound_push_to_talk",
                 &["ptt", "voice", "microphone"],
             ),
             def(
@@ -930,7 +825,6 @@ pub fn all() -> &'static [SettingDef] {
                 Notifications,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.sound_connection",
                 &["voice", "call"],
             ),
             def(
@@ -938,7 +832,6 @@ pub fn all() -> &'static [SettingDef] {
                 Network,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.allow_plain_loopback",
                 &["developer", "http", "localhost"],
             ),
             def(
@@ -946,7 +839,6 @@ pub fn all() -> &'static [SettingDef] {
                 Logs,
                 Choice(&["debug", "info", "warn", "error"]),
                 text("info"),
-                "settings.log_min_level",
                 &["debug", "verbose", "troubleshoot"],
             ),
             def(
@@ -954,7 +846,6 @@ pub fn all() -> &'static [SettingDef] {
                 Logs,
                 Choice(&["all", "info", "warn", "error"]),
                 text("all"),
-                "settings.log_show",
                 &["filter", "errors", "warnings"],
             ),
             def(
@@ -962,7 +853,6 @@ pub fn all() -> &'static [SettingDef] {
                 Logs,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.event_log",
                 &["diagnostics", "record", "history"],
             ),
             def(
@@ -970,7 +860,6 @@ pub fn all() -> &'static [SettingDef] {
                 App,
                 Bool,
                 SettingValue::Bool(true),
-                "settings.close_to_tray",
                 &["minimize", "quit", "background"],
             ),
             def(
@@ -978,7 +867,6 @@ pub fn all() -> &'static [SettingDef] {
                 App,
                 Bool,
                 SettingValue::Bool(false),
-                "settings.developer_mode",
                 &["copy id", "debug"],
             ),
         ]
@@ -1021,11 +909,6 @@ mod tests {
                 "{}",
                 d.key
             );
-            assert!(
-                (1..=<owncord_persist::SettingsFile as owncord_persist::Document>::VERSION)
-                    .contains(&d.since)
-            );
-            assert!(d.label.starts_with("settings."), "{}", d.key);
         }
         for (i, g) in SettingGroup::ALL.iter().enumerate() {
             assert_eq!(g.index(), i);

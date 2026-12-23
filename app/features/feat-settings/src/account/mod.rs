@@ -33,6 +33,7 @@ use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
+use crate::pages::Setting;
 use crate::privacy::Load;
 use crate::{SettingsActions, ask};
 
@@ -42,21 +43,21 @@ const COPIED: Duration = Duration::from_millis(1500);
 const DONE: Duration = Duration::from_secs(3);
 
 /// The page's search labels.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[
-    ("", Key::ProfileHeading),
-    ("", Key::ProfileDisplayName),
-    ("", Key::ProfileAbout),
-    ("", Key::ProfileBannerColour),
-    ("", Key::UsernameLabel),
-    ("", Key::AccountTwoFactorTitle),
-    ("", Key::AccountCodesNew),
-    ("", Key::AccountKitTitle),
-    ("", Key::AccountPasswordTitle),
-    ("", Key::AccountSignedInTitle),
-    ("", Key::AccountSignedInAll),
-    ("", Key::AccountTokensTitle),
-    ("", Key::StatusShowMeAs),
-    ("", Key::AccountDeleteTitle),
+pub const SEARCH_LABELS: &[Setting] = &[
+    Setting::new("", Key::ProfileHeading),
+    Setting::new("", Key::ProfileDisplayName),
+    Setting::new("", Key::ProfileAbout),
+    Setting::new("", Key::ProfileBannerColour),
+    Setting::new("", Key::UsernameLabel),
+    Setting::new("", Key::AccountTwoFactorTitle),
+    Setting::new("", Key::AccountCodesNew),
+    Setting::new("", Key::AccountKitTitle),
+    Setting::new("", Key::AccountPasswordTitle),
+    Setting::new("", Key::AccountSignedInTitle),
+    Setting::new("", Key::AccountSignedInAll),
+    Setting::new("", Key::AccountTokensTitle),
+    Setting::new("", Key::StatusShowMeAs),
+    Setting::new("", Key::AccountDeleteTitle),
 ];
 
 /// The page's rows, each with one button that opens a form under it.
