@@ -71,7 +71,8 @@ impl ForumView {
                     .gap(t.space.s2)
                     .children(self.guidelines_button(choices, narrow, cx))
                     .child(self.sort_button(narrow, cx))
-                    .child(self.layout_buttons(choices.layout, cx)),
+                    .child(self.layout_buttons(choices.layout, cx))
+                    .children(self.new_post_button(under(TIGHT), cx)),
             )
             .into_any_element()
     }
@@ -155,6 +156,34 @@ impl ForumView {
                 d.on_click(cx.listener(move |v, _, _, cx| v.toggle_tag(id, cx)))
             })
             .into_any_element()
+    }
+
+    fn new_post_button(&self, tight: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.may_post(cx) {
+            return None;
+        }
+        let me = cx.entity().downgrade();
+        let c = Theme::of(cx).colors;
+        let label = Text::new(Key::ForumNewPost);
+        let button = if tight {
+            Button::icon("forum-new-post", IconName::Pencil, label)
+        } else {
+            Button::new("forum-new-post", ButtonKind::Primary, label).leading_icon(IconName::Pencil)
+        };
+        let button = button.small().on_click(move |window, cx| {
+            drop(me.update(cx, |v, cx| v.write_post(window, cx)));
+        });
+        Some(
+            div()
+                .debug_selector(|| "forum-new-post".into())
+                .when(tight, |d| {
+                    d.rounded(Theme::of(cx).radius.sm)
+                        .bg(c.accent)
+                        .text_color(c.on_accent)
+                })
+                .child(button)
+                .into_any_element(),
+        )
     }
 
     /// The forum's topic, without the space around it.

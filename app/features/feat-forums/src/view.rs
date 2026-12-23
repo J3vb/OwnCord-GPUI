@@ -12,13 +12,14 @@ use gpui::{
     px,
 };
 use owncord_client::types::{ChannelId, ChannelRow, ForumBoard, ForumSort, SessionId, TagId};
-use owncord_ui::{Theme, VirtualRows};
+use owncord_ui::{OverlayHost, Theme, VirtualRows};
 use owncord_viewmodel::{
     ForumFoot, ForumLayout, ForumPages, ForumPosts, Lost, MainContent, ViewModels,
 };
 
 use crate::ForumActions;
 use crate::names::Names;
+use crate::new_post::NewPostDialog;
 use crate::rows::{self, RowKey, Shape};
 
 /// How often "4 minutes ago" is written again.
@@ -28,6 +29,8 @@ const TICK: Duration = Duration::from_secs(30);
 pub struct ForumView {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) actions: Rc<dyn ForumActions>,
+    overlay: WeakEntity<OverlayHost>,
+    new_post: Option<WeakEntity<NewPostDialog>>,
     /// The forum shown; `None` while the main pane shows something else.
     pub(crate) place: Option<(SessionId, ChannelId)>,
     pub(crate) pages: ForumPages,
@@ -55,6 +58,7 @@ impl ForumView {
     pub fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn ForumActions>,
+        overlay: WeakEntity<OverlayHost>,
         cx: &mut Context<Self>,
     ) -> Self {
         let m = models.read(cx);
@@ -83,6 +87,8 @@ impl ForumView {
             names: Rc::new(Names::of(models.read(cx), cx)),
             models,
             actions,
+            overlay,
+            new_post: None,
             place: None,
             pages: ForumPages::new(),
             read: Task::ready(()),
@@ -120,6 +126,9 @@ impl ForumView {
         });
         let back = std::mem::replace(&mut self.offline, offline) && !offline;
         if place != self.place {
+            if let Some(d) = self.new_post() {
+                d.update(cx, |d, cx| d.close(cx));
+            }
             self.place = place;
             self.pages = ForumPages::new();
             self.rows = Rc::new(VirtualRows::new());
@@ -219,6 +228,28 @@ impl ForumView {
         });
     }
 
+    /// Whether the user may write a post here; the server decides in the end.
+    pub(crate) fn may_post(&self, cx: &App) -> bool {
+        self.channel(cx).is_some_and(|c| c.can_send != Some(false))
+    }
+
+    /// The New Post window, while it is open.
+    pub fn new_post(&self) -> Option<Entity<NewPostDialog>> {
+        self.new_post.as_ref()?.upgrade()
+    }
+
+    /// Opens New Post over the shell.
+    pub(crate) fn write_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(place), Some(host)) = (self.place, self.overlay.upgrade()) else {
+            return;
+        };
+        if self.new_post().is_none() {
+            let me = cx.entity().downgrade();
+            let dialog = NewPostDialog::open(self, me, place, &host, window, cx);
+            self.new_post = Some(dialog.downgrade());
+        }
+    }
+
     fn posts(&self, cx: &App) -> ForumPosts {
         let Some((session, forum)) = self.place else {
             return ForumPosts::default();
@@ -268,7 +299,7 @@ impl Render for ForumView {
             .children(self.guidelines(choices, cx))
             .when(columns, |d| d.child(rows::columns(cx)))
             .child(if empty {
-                rows::empty(!self.pages.tags().is_empty(), cx)
+                rows::empty(!self.pages.tags().is_empty(), self.may_post(cx), cx)
             } else {
                 div()
                     .flex_1()

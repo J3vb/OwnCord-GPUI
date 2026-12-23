@@ -8,6 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "forum/new_post.rs"]
+mod new_post;
 #[path = "forum/sample.rs"]
 mod sample;
 
@@ -187,6 +189,7 @@ fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
         "forum-more-tags",
         "forum-sort",
         "forum-feed",
+        "forum-new-post",
         "forum-post-70",
     ] {
         assert!(f.bounds(name).right() <= bar.right(), "{name}");

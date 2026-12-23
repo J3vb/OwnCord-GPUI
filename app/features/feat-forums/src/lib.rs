@@ -1,6 +1,6 @@
 //! `feat-forums` (L5): a forum channel in the main pane (`docs/design/
 //! UI-92.md`): its posts in four layouts, their order and tag filter, and
-//! the forum's guidelines. A post opens in
+//! the forum's guidelines; New Post (`docs/design/UI-93.md`). A post opens in
 //! the shell's thread column.
 //!
 //! The server shell shows the view in place of the chat (D-330); it does
@@ -11,6 +11,7 @@
 
 mod bar;
 mod names;
+mod new_post;
 mod post;
 mod rows;
 pub mod view;
@@ -20,11 +21,14 @@ use std::sync::Arc;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Task, Window};
 use owncord_client::settings::registry;
-use owncord_client::types::{ChannelId, SessionId, ThreadPage, ThreadQuery};
+use owncord_client::types::{ChannelId, NewPost, PostOutcome, SessionId, ThreadPage, ThreadQuery};
+use owncord_client::uploads::PostFiles;
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{ForumChoices, ForumLayout, ViewModels};
+use tokio::sync::mpsc;
 
+pub use new_post::NewPostDialog;
 pub use view::ForumView;
 
 /// What the forum view asks of the app.
@@ -41,6 +45,19 @@ pub trait ForumActions: 'static {
         query: ThreadQuery,
         cx: &mut App,
     ) -> Task<Option<ThreadPage>>;
+
+    /// Sends a post. The receiver says what became of it, and a late answer
+    /// after "no answer"; `None` when it could not be sent.
+    fn create_post(&self, session: SessionId, post: NewPost)
+    -> Option<mpsc::Receiver<PostOutcome>>;
+
+    /// The files of the post being written in `forum`: the draft of the
+    /// forum channel. `again` for a post that had no answer.
+    fn post_files(&self, session: SessionId, forum: ChannelId, again: bool) -> PostFiles;
+
+    /// Ends that draft. With `keep` its files stay on the server, except the
+    /// `skipped` ones.
+    fn end_post(&self, session: SessionId, forum: ChannelId, keep: bool, skipped: &[String]);
 }
 
 /// Builds the view, once per window.
@@ -50,9 +67,10 @@ pub type Build = Rc<dyn Fn(&Entity<OverlayHost>, &mut Window, &mut App) -> AnyVi
 pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn ForumActions>, cx: &mut App) -> Build {
     follow_choices(&actions.store(), models, cx);
     let models = models.clone();
-    Rc::new(move |_, _, cx| {
+    Rc::new(move |overlay, _, cx| {
         let (models, actions) = (models.clone(), Rc::clone(&actions));
-        cx.new(|cx| ForumView::new(models, actions, cx)).into()
+        cx.new(|cx| ForumView::new(models, actions, overlay.downgrade(), cx))
+            .into()
     })
 }
 
