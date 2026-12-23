@@ -23,10 +23,12 @@
 //! - `MEASURE_VIDEO=1`: with `MEASURE_CALL`, five people are in that call,
 //!   three with a camera and one with a shared screen, in the call view
 //!   with moving test pictures; `MEASURE_VIDEO=grid|stage` also plays the
-//!   shared screen, on the stage or not; `off` has the own camera off and
+//!   shared screen, on the stage or not; `nine` has nine tiles, five
+//!   cameras and four screens (B10); `off` has the own camera off and
 //!   `none` all of them. The camera preview shows pictures
 //!   too.
-//!   With the `bench` feature it prints `VIDEO frames=.. draw p50=.. p99=..`.
+//!   With the `bench` feature it prints `VIDEO frames=.. draw p50=.. p99=..`
+//!   and, on Linux, `VIDEO ui_thread_percent=..` of one core.
 //! - `MEASURE_MUSIC=1`: with `MEASURE_VIDEO`, somebody shares music that two
 //!   others hear; `own` has the user share too.
 //! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
@@ -146,10 +148,10 @@ fn video_call(started: &Started, session: SessionId, kind: &str, cx: &mut App) {
     } else {
         CameraState::On
     };
-    let (cameras, screens): (&[i64], &[i64]) = if kind == "none" {
-        (&[], &[])
-    } else {
-        (&[1, 2, 4], &[3])
+    let (cameras, screens): (&[i64], &[i64]) = match kind {
+        "none" => (&[], &[]),
+        "nine" => (&[1, 2, 3, 4, 5], &[2, 3, 4, 5]),
+        _ => (&[1, 2, 4], &[3]),
     };
     fixtures::lounge(&models, session, 5, cameras, screens, cx);
     fixtures::call_with_camera(&models, session, Duration::from_secs(12 * 60 + 41), own, cx);
@@ -166,17 +168,23 @@ fn video_call(started: &Started, session: SessionId, kind: &str, cx: &mut App) {
             height: 1080,
         },
     );
-    for (user, hue) in [(1, 20), (2, 120), (4, 230)] {
+    let people: &[(i64, u8)] = if kind == "nine" {
+        &[(1, 20), (2, 120), (3, 170), (4, 230), (5, 90)]
+    } else {
+        &[(1, 20), (2, 120), (4, 230)]
+    };
+    for &(user, hue) in people {
         if let Some(source) = source(user, VideoKind::Camera) {
             pictures.add(session, source, hd, hue);
         }
     }
     pictures.add_preview(hd, 60);
-    if let Some(screen) = source(3, VideoKind::Screen) {
+    let shown = if kind == "nine" { screens } else { &[3] };
+    for screen in shown.iter().filter_map(|n| source(*n, VideoKind::Screen)) {
         pictures.add(session, screen, wide, 180);
         let grid = models.read(cx).call_grid.clone();
         grid.update(cx, |g, cx| {
-            if kind == "grid" || kind == "stage" {
+            if matches!(kind, "grid" | "stage" | "nine") {
                 g.play(screen, true);
             }
             if kind == "stage" {
@@ -207,6 +215,10 @@ fn report_draws(cx: &mut App) {
         gpui::set_trace_enabled(true);
         let mut collector = gpui::FrameTimingCollector::new();
         let mut draws = Vec::new();
+        let (start, cpu) = (
+            std::time::Instant::now(),
+            owncord_bench::main_thread_ticks(),
+        );
         for _ in 0..100 {
             executor.timer(Duration::from_millis(100)).await;
             for e in collector.collect_unseen() {
@@ -216,6 +228,11 @@ fn report_draws(cx: &mut App) {
             }
         }
         gpui::set_trace_enabled(false);
+        if let (Some(before), Some(now)) = (cpu, owncord_bench::main_thread_ticks()) {
+            let whole = start.elapsed().as_millis().max(1);
+            let busy = u128::from(now.saturating_sub(before)) * 10;
+            println!("VIDEO ui_thread_percent={}", busy * 100 / whole);
+        }
         draws.sort_unstable();
         let at = |share: usize| draws.get(draws.len() * share / 100).copied();
         println!(

@@ -36,6 +36,7 @@ opens() { # <program>: whether it shows a window and keeps running
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends xvfb xdotool desktop-file-utils procps
 check "the .deb installs" apt-get install -y -qq --no-install-recommends "$out"/*.deb
+echo "installed: $(dpkg-query -W -f='${Installed-Size}' owncord-native | awk '{printf "%.1f", $1 / 1024}') MB"
 # What a desktop has and the package recommends.
 apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core libwayland-client0
 check "the menu entry is right" desktop-file-validate /usr/share/applications/com.owncord.native.desktop

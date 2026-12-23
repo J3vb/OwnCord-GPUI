@@ -66,6 +66,22 @@ struct FakeUploads {
 }
 
 impl FakeServer {
+    /// A picture of `width` x `height` by `author` that no connection hears
+    /// of: only a read of the channel returns it. Its bytes are the caller's
+    /// to serve.
+    pub fn post_picture_unheard(&self, channel: i64, author: i64, (width, height): (u32, u32)) {
+        let id = self.post_unheard(channel, author, "");
+        let file = format!("00000000-0000-4000-8000-{id:012x}");
+        let mut st = self.lock();
+        if let Some(msg) = st.messages.get_mut(&channel).and_then(|m| m.get_mut(&id)) {
+            msg["attachments"] = json!([{
+                "id": file, "filename": "photo.png", "size": 500_000,
+                "url": format!("/api/v1/files/{file}"), "mime": "image/png",
+                "width": width, "height": height,
+            }]);
+        }
+    }
+
     /// The upload routes of this server.
     pub fn uploads(&self) -> Arc<dyn UploadSource> {
         Arc::new(FakeUploads {

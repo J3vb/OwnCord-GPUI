@@ -968,8 +968,8 @@ Neutral, factual wording only: this repository is public.
 ### G-087 Headless Wayland with IBus needs GNOME Shell, which needs logind
 - Symptom: `gnome-shell --headless --wayland --virtual-monitor 1280x800` aborts at start-up in the agent container.
 - Cause: IBus reaches Wayland clients through GNOME Shell; Shell 46 calls `org.freedesktop.login1` while building its UI, and the container has no systemd-logind. Weston offers only text-input v1 (GPUI uses v3), and sway relays input-method v2, which IBus does not implement.
-- Fix: the Wayland pass uses sway headless with Fcitx5. Wayland with IBus stays a manual check on a GNOME desktop (or a CI runner with systemd, untried).
-- Date: 2026-12-16; Status: open.
+- Fix: the Wayland pass uses sway headless with Fcitx5. Wayland with IBus runs on KWin instead, which starts IBus itself and needs no logind: `kwin_wayland --x11-display :97 --width 1280 --height 800 --no-lockscreen --inputmethod <script>` inside Xvfb and `dbus-run-session`, where the script runs `/usr/libexec/ibus-ui-gtk3 --enable-wayland-im --exec-daemon --daemon-args "--xim --panel disable"`. Keys come from `xdotool` on the Xvfb. In a container run a copy of `kwin_wayland` (same name, another folder): the original has a file capability that is refused there. GNOME stays a manual check.
+- Date: 2026-12-16, KWin added 2026-12-23; Status: workaround.
 
 ### G-088 Headless sway shows no input-method popup, and has no pointer
 - Symptom: Fcitx5 composes and commits on Wayland, but no candidate window appears in `grim` screenshots; clicks cannot move focus.

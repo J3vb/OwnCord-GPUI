@@ -5,6 +5,68 @@ Newest first.
 
 ---
 
+## All budgets, before the first release (2026-12-23)
+
+The table of `docs/architecture.md` section 1, measured one by one. No
+machine here has a graphics card, so everything is drawn by the processor;
+the numbers of a reference PC with one are still to come.
+
+**Machines.** *Windows* and *Linux runner*: GitHub's `windows-2025` and
+`ubuntu-24.04`, 4 vCPU, the nightly run 51391771549 on `d48a15c`
+(`scripts/measure.ps1`, `scripts/measure.sh`, `scripts/measure-b3.sh`).
+*Container*: Ubuntu 24.04.5, 4 vCPU (Intel Xeon @ 2.30 GHz), Mesa lavapipe
+(software Vulkan), Xvfb 1920x1080 with openbox. All release builds, gpui 0.3.0.
+
+| ID | Target | Measured | Where | |
+| --- | --- | --- | --- | --- |
+| B1 Start to channel list | 500 ms | 132 ms; 202 ms | Windows; Linux runner | met |
+| B1c First frame | 150 ms | 98 ms; 121 ms | Windows; Linux runner | met |
+| B2 Idle, 1 server, 10 min | 150 MB | 46 MB; 249 MB | Windows; Linux runner | met on Windows, over the limit on Linux, see below |
+| B3 Idle, 5 servers | 260 MB, 20 MB each | 65 MB, 3 MB each; 267 MB, 4 MB each | Windows; Linux runner | met on Windows, over the target on Linux, see below |
+| B4 1,000 pictures | +120 MB, then +40 MB | +159 MB, then +12 MB | Container | over the target, under the limit of 250 MB |
+| B5 Scrolling, p99 | 12 ms | 4.6 ms | Container, 2026-12-17; gated in `Perf` | met |
+| B6 Key to glyph, p99 | 25 ms | 25.2 ms (p50 16.7 ms) | Container | on the target |
+| B7 Idle, frames drawn | 0 | 0; 0 | Windows; Linux runner | met |
+| B8 Added voice latency | 60 ms | not measured | | needs two PCs with sound |
+| B9 Video frame to the graphics card | 2 ms | not measured | | needs a graphics card |
+| B10 Nine moving tiles | 25% of a core | 14% | Container | met, see below |
+| B11 Back after a 5 s drop | 3 s | 24 ms with a signal, else p50 3.3 s and at most 7.0 s | Container | see below |
+| B12 Installed size | 40 MB | SIZES | `packages.yml` | SIZEVERDICT |
+| B13 100 changes at once | 1 ms | p99 0.51 ms (new), 0.74 ms (edited) | Container | met |
+
+**How, for the new ones.** `app/owncord-app/examples/budgets.rs`, with
+`BUDGET=pictures`, `typing`, `reconnect` or `batch`: the real app shell with a
+server in the same process. B10 is `measure.rs` with `MEASURE_VIDEO=nine`:
+five cameras and four shared screens of 1280x720.
+
+**Reading.**
+
+- *Linux memory (B2, B3).* These are over the limit there. 81 MB of the 249 MB
+  is the app's own memory; the rest is files mapped into it, for the most part
+  probably Mesa's software renderer, which a PC with a graphics card does not
+  use. Only such a PC can tell. The first start on a runner takes 8.3 s, while lavapipe compiles; the two
+  after it are in the table.
+- *B4.* It was +259 MB at most and +224 to +259 MB after leaving. Two causes,
+  both fixed: the pictures of a channel stayed until others took their place
+  (D-367), and on Linux freed pictures stayed in the process (G-722). The
+  159 MB are the picture cache (96 MB) and textures, which are in this
+  process's memory only because the processor draws.
+- *B6.* From the key event to the end of the frame that shows the letter, 500
+  letters. Drawing takes 2.6 ms (p99 4.2 ms); the rest is waiting for the next
+  frame at 60 Hz. Without a window manager the window counts as inactive and
+  GPUI draws it less often, which gives 33 and 57 ms: use one.
+- *B10.* The time on the UI thread. Decoding and scaling run on other threads
+  and the pictures are made by the test, so they are not in it.
+- *B11.* The wait between two tries grows from 1 to 30 seconds with chance in
+  it, so that a server that comes back is not hit by everyone at once. That
+  wait is the whole 3.3 s. Retry now, or the user coming back to the PC, ends
+  it: then the app is usable, with what was written meanwhile, in 24 ms (at
+  most 34 ms). Ten drops each, 61 s apart, no network in between.
+- *B13.* The new messages come in a channel that is read at its end, which
+  holds 500 messages.
+
+---
+
 ## B5: the call view with moving pictures (lane V1)
 
 ### Linux, headless (2026-12-22)
@@ -294,13 +356,33 @@ do not touch Windows): Microsoft Pinyin composed `ni'hao` and committed
 `にほんご` and committed `日本語`. Keys came from `SendInput` into a real
 desktop session (G-247). The job now judges each scenario and fails on a FAIL.
 
+### Linux, Wayland with IBus (2026-12-23)
+
+**Environment.** The same kind of container. KWin 5.27.11 (Wayland, in a
+window on Xvfb, drawn by its software painter) with IBus 1.5.29 as its input
+method and ibus-libpinyin 1.15.7; how: G-087. Keys: `xdotool key` into KWin's
+window. Probe: `probes/ime` on main `0db4236` with the patched crates, release
+build, single-line box. Judged by hand from the probe's log
+(`probes/ime/results/2026-12-23-kwin-ibus/`).
+
+| Scenario | Result |
+|---|---|
+| 1 `nihao` Space, send | PASS: `你好`; underlined text at the caret, candidate list directly below it |
+| 2 `zhongwen` then `2` | PASS: `中文名`, candidate 1 was `中文` |
+| 3 `women`, Backspace x3, `men`, Space | PASS: `我们` |
+| 4 `zhongguo`, Left x2, Space | PASS: `中国`; the caret moves inside the text (`2..2` to `1..1`) |
+| `nihao` then Esc, then Enter | **FAIL**, in IBus: it never says that the text is gone, so it stays and Enter sends it (G-723) |
+| Shift to English, `hi` | PASS |
+
+Not run: Japanese (Mozc refuses to run as root), the multi-line box, GNOME.
+The list showed the candidates of the first letter while the text in the box
+was already further; IBus draws it, the app does not.
+
 **Not automated here, and why.**
 
-- Wayland + IBus: IBus reaches Wayland clients only through GNOME Shell, and
-  `gnome-shell --headless` aborts in this container because there is no
-  systemd-logind (G-087). Weston has no text-input v3; sway's input-method v2
-  has no IBus frontend. A GitHub runner has systemd and may work; untried.
-- KDE Plasma Wayland: no headless path tried. Windows: see above.
+- Wayland + IBus on GNOME: `gnome-shell --headless` aborts in this container
+  because there is no systemd-logind (G-087). On KDE: done on 2026-12-23,
+  below. Windows: see above.
 - Emoji pickers (string 7): not scripted.
 - X11 runs had no window manager; a desktop with one can change focus and
   popup behaviour.
