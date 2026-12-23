@@ -203,7 +203,7 @@ fn peer_member<'a>(
     entry: &DmEntry,
     cx: &'a App,
 ) -> Option<&'a Member> {
-    let members = m.members.read(cx);
+    let members = m.shown_members().read(cx);
     let first = entry.row.peers.first()?;
     (members.session() == Some(session))
         .then(|| members.members().iter().find(|x| x.user == first.id))?

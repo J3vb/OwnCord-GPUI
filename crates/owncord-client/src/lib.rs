@@ -17,6 +17,7 @@ pub mod calls;
 pub mod client;
 pub mod clips;
 pub mod connection_test;
+pub mod consent;
 pub mod diagnostics;
 pub mod downloads;
 pub mod error;
@@ -57,6 +58,7 @@ pub use client::{
     PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
     VOICE_SIGNAL_QUEUE,
 };
+pub use consent::Consent;
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };

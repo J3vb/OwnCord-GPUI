@@ -168,7 +168,7 @@ impl MessageBox {
             return None;
         }
         let m = self.models.read(cx);
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         let rows: Vec<Arc<MemberRow>> = if before.contains('@') {
             members
                 .members()
@@ -216,7 +216,7 @@ impl MessageBox {
                 found.into_iter().map(Item::Mention).collect()
             }
             Trigger::Channel => {
-                let tree = m.tree.read(cx);
+                let tree = m.shown_tree().read(cx);
                 let channels: Vec<Arc<ChannelRow>> = tree
                     .groups()
                     .iter()
@@ -354,7 +354,7 @@ pub(super) fn autocomplete_list(
     let names = Rc::clone(&of.names.borrow());
     let t = Theme::of(cx);
     let c = t.colors;
-    let members = of.models.read(cx).members.read(cx);
+    let members = of.models.read(cx).shown_members().read(cx);
     let first = match list.token.trigger {
         Trigger::Mention if list.items.first().is_some_and(|i| !i.is_role_section()) => {
             if list.token.query.is_empty() {

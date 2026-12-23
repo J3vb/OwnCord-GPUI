@@ -87,10 +87,10 @@ pub enum InviteOutcome {
 pub struct ViewModels {
     /// The server list (top bar).
     pub servers: Entity<ServerList>,
-    /// The channel tree of the session shown.
-    pub tree: Entity<ChannelTree>,
-    /// The member list of the session shown.
-    pub members: Entity<MemberList>,
+    /// The channel tree of the session shown ([`ViewModels::shown_tree`]).
+    shown_tree: Entity<ChannelTree>,
+    /// The member list of the session shown ([`ViewModels::shown_members`]).
+    shown_members: Entity<MemberList>,
     /// Unread counters and typing, by session.
     pub activity: Entity<Activity>,
     /// The open DMs, by session.
@@ -186,8 +186,8 @@ impl ViewModels {
         // listed here.
         let Self {
             servers,
-            tree,
-            members,
+            shown_tree,
+            shown_members,
             activity,
             direct,
             requests,
@@ -219,7 +219,7 @@ impl ViewModels {
             floor: _,
             on_ended: _,
         } = m;
-        let (servers, tree, members) = (servers.clone(), tree.clone(), members.clone());
+        let (servers, tree, members) = (servers.clone(), shown_tree.clone(), shown_members.clone());
         let (activity, direct, requests) = (activity.clone(), direct.clone(), requests.clone());
         let (blocks, navigator, drafts) = (blocks.clone(), navigator.clone(), drafts.clone());
         let (voice, calls, call_grid) = (voice.clone(), calls.clone(), call_grid.clone());
@@ -258,8 +258,8 @@ impl ViewModels {
         let follow = cx.observe(&navigator, |m, _, cx| m.follow_navigator(cx));
         Self {
             servers: cx.new(|_| ServerList::new()),
-            tree: cx.new(|_| ChannelTree::new()),
-            members: cx.new(|_| MemberList::new()),
+            shown_tree: cx.new(|_| ChannelTree::new()),
+            shown_members: cx.new(|_| MemberList::new()),
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
             requests: cx.new(|_| DmRequests::new()),
@@ -301,7 +301,7 @@ impl ViewModels {
     /// The viewer's row in the member list on screen: the truth about their
     /// status (D-265).
     pub fn own_member<'a>(&self, cx: &'a App) -> Option<&'a Member> {
-        let members = self.members.read(cx);
+        let members = self.shown_members.read(cx);
         let session = members.session()?;
         let servers = self.servers.read(cx).entries();
         let me = servers.iter().find(|e| e.session == Some(session))?.user?;
@@ -536,17 +536,19 @@ impl ViewModels {
         self.windows.clear();
         let next = self.rest.remove(&session).unwrap_or_default();
         let before = Rest {
-            tree: self.tree.update(cx, |t, _| std::mem::replace(t, next.tree)),
+            tree: self
+                .shown_tree
+                .update(cx, |t, _| std::mem::replace(t, next.tree)),
             members: self
-                .members
+                .shown_members
                 .update(cx, |m, _| std::mem::replace(m, next.members)),
         };
         if let Some(held) = self.held.replace(session) {
             self.rest.insert(held, before);
         }
         self.refresh_voice(cx);
-        self.tree.update(cx, |_, cx| cx.notify());
-        self.members.update(cx, |m, cx| {
+        self.shown_tree.update(cx, |_, cx| cx.notify());
+        self.shown_members.update(cx, |m, cx| {
             m.regroup();
             cx.notify();
         });
@@ -565,10 +567,22 @@ impl ViewModels {
         self.held == Some(session)
     }
 
+    /// The channel tree of the session on screen. Code about a given
+    /// session (a call, a notification) uses [`ViewModels::tree_of`].
+    pub fn shown_tree(&self) -> &Entity<ChannelTree> {
+        &self.shown_tree
+    }
+
+    /// The member list of the session on screen. Code about a given
+    /// session uses [`ViewModels::members_of`].
+    pub fn shown_members(&self) -> &Entity<MemberList> {
+        &self.shown_members
+    }
+
     /// The channel tree of `session`, shown or not.
     pub fn tree_of<'a>(&'a self, session: SessionId, cx: &'a App) -> Option<&'a ChannelTree> {
         if self.held == Some(session) {
-            Some(self.tree.read(cx))
+            Some(self.shown_tree.read(cx))
         } else {
             self.rest.get(&session).map(|r| &r.tree)
         }
@@ -577,7 +591,7 @@ impl ViewModels {
     /// The member list of `session`, shown or not.
     pub fn members_of<'a>(&'a self, session: SessionId, cx: &'a App) -> Option<&'a MemberList> {
         if self.held == Some(session) {
-            Some(self.members.read(cx))
+            Some(self.shown_members.read(cx))
         } else {
             self.rest.get(&session).map(|r| &r.members)
         }
@@ -719,7 +733,7 @@ impl ViewModels {
                         _ => {}
                     }
                     if holds {
-                        out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
+                        out.tree |= self.shown_tree.update(cx, |t, _| t.apply(delta));
                     } else {
                         self.rest.entry(session).or_default().tree.apply(delta);
                     }
@@ -815,8 +829,8 @@ impl ViewModels {
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     if holds {
                         self.held = None;
-                        out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
-                        out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                        out.tree |= self.shown_tree.update(cx, |t, _| t.apply(delta));
+                        out.members |= self.shown_members.update(cx, |m, _| m.apply(delta));
                     }
                     self.rest.remove(&session);
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
@@ -836,16 +850,20 @@ impl ViewModels {
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
                     if holds {
-                        let changed = self.members.update(cx, |m, _| m.apply_later(delta));
+                        let changed = self.shown_members.update(cx, |m, _| m.apply_later(delta));
                         out.members |= changed;
                         voice |= changed;
                     } else {
                         // Regrouped when the server is shown.
-                        self.rest
+                        let changed = self
+                            .rest
                             .entry(session)
                             .or_default()
                             .members
                             .apply_later(delta);
+                        // The call view names these people.
+                        voice |= changed
+                            && (self.voice.read(cx).place()).is_some_and(|p| p.0 == session);
                     }
                 }
                 DeltaKind::UnreadChanged { .. }
@@ -897,10 +915,10 @@ impl ViewModels {
         }
         // The tree's observers index the names rows show, emoji included.
         if out.tree || emoji_set {
-            self.tree.update(cx, |_, cx| cx.notify());
+            self.shown_tree.update(cx, |_, cx| cx.notify());
         }
         if out.members {
-            self.members.update(cx, |m, cx| {
+            self.shown_members.update(cx, |m, cx| {
                 m.regroup();
                 cx.notify();
             });
@@ -987,12 +1005,12 @@ impl ViewModels {
     /// roster has nobody in voice. Returns whether the tree changed (the
     /// caller notifies).
     fn refresh_voice(&mut self, cx: &mut App) -> bool {
-        let Some(session) = self.tree.read(cx).session() else {
+        let Some(session) = self.shown_tree.read(cx).session() else {
             return false;
         };
         let people = match self.rosters.get(&session) {
             Some(roster) => {
-                let members = self.members.read(cx);
+                let members = self.shown_members.read(cx);
                 let known = members.session() == Some(session);
                 let name = |u: UserId| {
                     known
@@ -1014,7 +1032,7 @@ impl ViewModels {
             None => HashMap::new(),
         };
         let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
-        self.tree
+        self.shown_tree
             .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
@@ -1097,7 +1115,7 @@ impl ViewModels {
         // The rings and shields of the channel tree.
         let marks = |m: &Self, cx: &App| {
             let voice = m.voice.read(cx);
-            (m.tree.read(cx).session()).map(|s| (voice.speaking(s), voice.identity(s)))
+            (m.shown_tree.read(cx).session()).map(|s| (voice.speaking(s), voice.identity(s)))
         };
         let before = marks(self, cx);
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
@@ -1105,7 +1123,7 @@ impl ViewModels {
         }
         self.check_failed_ring(cx);
         if marks(self, cx) != before && self.refresh_voice(cx) {
-            self.tree.update(cx, |_, cx| cx.notify());
+            self.shown_tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
         self.refresh_call_grid(cx);
@@ -1132,8 +1150,7 @@ impl ViewModels {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
             let (controls, moderation) = (voice.controls(), voice.moderation());
-            let members = self.members.read(cx);
-            let members = (members.session() == Some(session)).then(|| members.members());
+            let members = self.members_of(session, cx).map(MemberList::members);
             let name = |u: UserId| members?.iter().find(|m| m.user == u);
             let roster = self.rosters.get(&session);
             let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
@@ -1345,10 +1362,9 @@ impl ViewModels {
     /// The username of `user` on `session`'s server: unique there, unlike
     /// a nickname, which can be anybody's.
     pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
-        let members = self.members.read(cx);
-        let member = (members.session() == Some(session))
-            .then(|| members.members().iter().find(|m| m.user == user))
-            .flatten()
+        let member = self
+            .members_of(session, cx)
+            .and_then(|l| l.members().iter().find(|m| m.user == user))
             .map(|m| Arc::clone(&m.row.username));
         member.or_else(|| {
             self.direct
@@ -1367,13 +1383,18 @@ impl ViewModels {
         let voice = self.voice.read(cx);
         let session = voice.place()?.0;
         let roster = self.rosters.get(&session)?;
-        room_info(self.tree.read(cx), roster, voice, self.me(session, cx))
+        room_info(
+            self.shown_tree.read(cx),
+            roster,
+            voice,
+            self.me(session, cx),
+        )
     }
 
     /// What the user may do to `user` in the voice channel they are in on
     /// the server whose tree shows.
     pub fn voice_moderation(&self, user: UserId, cx: &App) -> VoiceModeration {
-        let tree = self.tree.read(cx);
+        let tree = self.shown_tree.read(cx);
         tree.session()
             .and_then(|s| self.rosters.get(&s))
             .and_then(|r| r.row(user))

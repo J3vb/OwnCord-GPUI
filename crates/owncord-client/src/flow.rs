@@ -1053,6 +1053,11 @@ impl SignInFlow {
     }
 }
 
+/// The server key of the profile key `profile`.
+pub(crate) fn server_of(profile: &str) -> &str {
+    profile.rsplit_once('#').map_or(profile, |(key, _)| key)
+}
+
 /// The profile key: one live session per (server, account) (section 4.9).
 pub fn profile_key(server: &str, user: Option<UserId>) -> String {
     match user {

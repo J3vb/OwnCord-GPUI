@@ -388,8 +388,8 @@ impl ServerShell {
         let channel = hit.thread_parent_id.unwrap_or(hit.channel_id);
         let m = self.models.read(cx);
         // Deleted or hidden since the search ran.
-        if m.tree.read(cx).session() == Some(session)
-            && m.tree.read(cx).channel(channel).is_none()
+        if m.shown_tree().read(cx).session() == Some(session)
+            && m.shown_tree().read(cx).channel(channel).is_none()
             && !m.direct.read(cx).is_dm(session, channel)
         {
             Toast::new(ToastKind::Info, Text::new(Key::JumpChannelGone)).show(cx);
@@ -569,7 +569,7 @@ struct Author {
 
 /// The members among the authors of `hits`, by their names of now.
 fn authors(shell: &ServerShell, hits: &[SearchHit], cx: &App) -> HashMap<UserId, Author> {
-    let members = shell.models.read(cx).members.read(cx);
+    let members = shell.models.read(cx).shown_members().read(cx);
     let wrote: HashSet<UserId> = hits.iter().map(|h| h.user.id).collect();
     let mut map = HashMap::new();
     for g in members.groups() {
@@ -641,7 +641,15 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
     let scoped = panel.scope;
     let scope_target = scoped.or(open);
     let channel_name = scope_target
-        .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned())
+        .and_then(|id| {
+            shell
+                .models
+                .read(cx)
+                .shown_tree()
+                .read(cx)
+                .channel(id)
+                .cloned()
+        })
         .map(|ch| ch.name.to_string());
     // DMs are not in the channel tree, and take no "#".
     let scope_label = match channel_name {

@@ -211,3 +211,41 @@ fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// Closing the dialog under another one leaves the top one, and its way out
+/// then returns the focus to where the closed one would have.
+#[gpui::test]
+fn closing_from_under_passes_the_way_back_on(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let behind = vcx.update(|window, cx| {
+        let behind = cx.focus_handle();
+        window.focus(&behind, cx);
+        behind
+    });
+    let (first, second) = vcx.update(|window, cx| {
+        let first = cx.new(|cx| Stops::new(cx));
+        let second = cx.new(|cx| Stops::new(cx));
+        host.update(cx, |h, cx| {
+            h.push(first.clone().into(), None, window, cx);
+        });
+        window.focus(&first.read(cx).0[0].clone(), cx);
+        host.update(cx, |h, cx| {
+            let stays = Box::new(|_: &mut Window, _: &mut gpui::App| {});
+            h.push(second.clone().into(), Some(stays), window, cx);
+        });
+        (first, second)
+    });
+    vcx.run_until_parked();
+    let closed =
+        vcx.update(|window, cx| host.update(cx, |h, cx| h.close(first.entity_id(), window, cx)));
+    assert!(closed);
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+    assert!(
+        !vcx.update(|window, _| behind.is_focused(window)),
+        "the dialog on top keeps the keys"
+    );
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
+    assert!(vcx.update(|window, _| behind.is_focused(window)));
+    drop(second);
+}

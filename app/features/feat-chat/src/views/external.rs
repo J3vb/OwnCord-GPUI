@@ -20,11 +20,11 @@ use owncord_viewmodel::embeds::{LoadPress, load_press};
 use owncord_viewmodel::media_layout::{self, MAX_HEIGHT, MAX_WIDTH};
 
 use super::gif::{Place, player};
-use super::group_dialogs::{frame, help, present};
 use super::pictures::{Press, picture_box};
 use super::shell::ServerShell;
 use super::viewer::{Opener, Target};
 use crate::{ExternalContent, Pictures};
+use owncord_ui::dialog::{frame, help, present};
 
 /// One item from another site under a message: the Load button while it is
 /// concealed on the server `key`, else the picture.
@@ -202,7 +202,6 @@ pub(crate) struct ConsentDialog {
     models: WeakEntity<ViewModels>,
     key: Arc<str>,
     url: Arc<str>,
-    back: Option<FocusHandle>,
     cancel: FocusHandle,
 }
 
@@ -220,14 +219,10 @@ impl ConsentDialog {
             models: models.downgrade(),
             key,
             url,
-            back: None,
             cancel: cx.focus_handle(),
         });
-        let back = present(host, &dialog, window, cx);
-        let cancel = dialog.update(cx, |d, _| {
-            d.back = back;
-            d.cancel.clone()
-        });
+        present(host, &dialog, window, cx);
+        let cancel = dialog.update(cx, |d, _| d.cancel.clone());
         window.focus(&cancel, cx);
         dialog
     }
@@ -243,15 +238,12 @@ impl ConsentDialog {
         let Some(d) = me.upgrade() else {
             return;
         };
-        let (host, models, key, url, back) = {
+        let (host, models, key, url) = {
             let d = d.read(cx);
             let (key, url) = (Arc::clone(&d.key), Arc::clone(&d.url));
-            (d.host.clone(), d.models.clone(), key, url, d.back.clone())
+            (d.host.clone(), d.models.clone(), key, url)
         };
-        drop(host.update(cx, |o, cx| o.close_top(cx)));
-        if let Some(f) = &back {
-            window.focus(f, cx);
-        }
+        drop(host.update(cx, |o, cx| o.close(me.entity_id(), window, cx)));
         let Some(choice) = choice else {
             return;
         };

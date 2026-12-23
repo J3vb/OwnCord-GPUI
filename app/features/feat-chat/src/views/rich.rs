@@ -48,7 +48,7 @@ impl NameIndex {
     pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
         me(m, cx).hash(&mut h);
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         for member in members.members() {
             (member.user, &*member.name, &*member.row.username).hash(&mut h);
             (&member.row.role_ids, &*member.row.top_role).hash(&mut h);
@@ -56,10 +56,16 @@ impl NameIndex {
         for role in members.roles() {
             (role.id, &*role.name, role.color.as_deref(), role.position).hash(&mut h);
         }
-        for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
+        for c in m
+            .shown_tree()
+            .read(cx)
+            .groups()
+            .iter()
+            .flat_map(|g| &g.channels)
+        {
             (c.id, &*c.name).hash(&mut h);
         }
-        let session = m.tree.read(cx).session();
+        let session = m.shown_tree().read(cx).session();
         session.hash(&mut h);
         for e in session.map(|s| m.emoji(s)).unwrap_or_default() {
             (e.id, &*e.shortcode).hash(&mut h);
@@ -176,8 +182,8 @@ impl NameIndex {
     /// Indexes `m`.
     pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);
-        let members = m.members.read(cx);
-        let session = m.tree.read(cx).session();
+        let members = m.shown_members().read(cx);
+        let session = m.shown_tree().read(cx).session();
         let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
@@ -215,7 +221,13 @@ impl NameIndex {
                 .roles
                 .insert(role.id, (role.name.to_string().into(), color));
         }
-        for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
+        for c in m
+            .shown_tree()
+            .read(cx)
+            .groups()
+            .iter()
+            .flat_map(|g| &g.channels)
+        {
             index.channels.entry(c.name.to_lowercase()).or_insert(c.id);
             index
                 .channel_labels
@@ -232,7 +244,7 @@ fn signed_in<'a>(m: &ViewModels, cx: &'a App) -> impl Iterator<Item = &'a Arc<st
 }
 
 fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
-    m.tree
+    m.shown_tree()
         .read(cx)
         .session()
         .and_then(|s| m.servers.read(cx).user(s))

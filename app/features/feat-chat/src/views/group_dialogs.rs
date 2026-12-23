@@ -6,139 +6,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
-use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, ThemeTokens,
-};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
+
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 
 use super::group_dm::{MAX_GROUP_NAME_CHARS, collapse_spaces, group_error, group_view};
 use super::people_pick::{PeoplePick, PickEvent, candidates};
 use super::shell::ServerShell;
 use crate::{ChatActions, DmAction};
-
-/// Shows `view` on `host` as a dialog: Escape and a click on the scrim
-/// close it, and the focus goes back to what had it. Returns where the
-/// focus came from, for the dialog's own way out.
-pub(super) fn present<V: Render>(
-    host: &Entity<OverlayHost>,
-    view: &Entity<V>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<FocusHandle> {
-    let back = window.focused(cx);
-    let refocus = {
-        let back = back.clone();
-        move |window: &mut Window, cx: &mut App| {
-            if let Some(f) = &back {
-                window.focus(f, cx);
-            }
-        }
-    };
-    host.update(cx, |o, cx| {
-        o.push(view.clone().into(), Some(Box::new(refocus)), window, cx);
-    });
-    back
-}
-
-/// Closes the dialog on top of `host` the way the dialog's own button does,
-/// once the current update is over (the answer of a request comes from
-/// anywhere).
-pub(super) fn close_later(
-    host: &WeakEntity<OverlayHost>,
-    window: AnyWindowHandle,
-    back: Option<FocusHandle>,
-    cx: &mut App,
-) {
-    let host = host.clone();
-    cx.defer(move |cx| {
-        drop(window.update(cx, |_, window, cx| {
-            drop(host.update(cx, |o, cx| o.close_top(cx)));
-            if let Some(f) = &back {
-                window.focus(f, cx);
-            }
-        }));
-    });
-}
-
-/// The dialog's box: a title and the rows under it.
-pub(super) fn frame(t: &ThemeTokens, title: Text) -> gpui::Div {
-    div()
-        .w(px(440.))
-        .p(t.space.s6)
-        .rounded(t.radius.lg)
-        .bg(t.colors.bg_primary)
-        .border_1()
-        .border_color(t.colors.border)
-        .child(
-            div()
-                .mb(t.space.s3)
-                .text_size(t.text.xl)
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.colors.header_primary)
-                .child(title.resolve()),
-        )
-}
-
-/// A muted line of help.
-pub(super) fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
-    div()
-        .mb(t.space.s2)
-        .text_size(t.text.sm)
-        .text_color(t.colors.text_muted)
-        .child(text.resolve())
-}
-
-/// The refusal line, under the field.
-pub(super) fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
-    div()
-        .debug_selector(move || id.into())
-        .mt(t.space.s2)
-        .text_size(t.text.sm)
-        .text_color(t.colors.text_danger)
-        .child(text.resolve())
-}
-
-/// Cancel and the main button, right-aligned.
-pub(super) fn buttons(
-    t: &ThemeTokens,
-    id: &'static str,
-    confirm: Text,
-    enabled: bool,
-    busy: bool,
-    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
-    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
-) -> gpui::Div {
-    let (cancel_id, confirm_id) = (format!("{id}-cancel"), format!("{id}-confirm"));
-    let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
-    div()
-        .mt(t.space.s5)
-        .flex()
-        .justify_end()
-        .gap(t.space.s2)
-        .child(
-            div().debug_selector(move || cancel_sel.clone()).child(
-                Button::new(
-                    SharedString::from(cancel_id),
-                    ButtonKind::Secondary,
-                    Text::new(Key::Cancel),
-                )
-                .on_click(on_cancel),
-            ),
-        )
-        .child(
-            div().debug_selector(move || confirm_sel.clone()).child(
-                Button::new(SharedString::from(confirm_id), ButtonKind::Primary, confirm)
-                    .disabled(!enabled || busy)
-                    .loading(busy)
-                    .on_click(on_confirm),
-            ),
-        )
-}
 
 // ---- rename ------------------------------------------------------------
 
@@ -149,7 +30,6 @@ pub(crate) struct RenameDialog {
     chat: Rc<dyn ChatActions>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     session: SessionId,
     channel: ChannelId,
     field: TextField,
@@ -191,7 +71,6 @@ impl RenameDialog {
                 chat,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 session,
                 channel,
                 field,
@@ -200,9 +79,8 @@ impl RenameDialog {
                 _field_events: sub,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.field.focus(window, cx);
         });
         dialog
@@ -243,7 +121,7 @@ impl RenameDialog {
             .update(cx, |s, cx| s.group_is_open(session, channel, cx))
             .unwrap_or(false);
         if !there {
-            close_later(&self.host, self.window, self.back.clone(), cx);
+            close_later(&self.host, cx.entity_id(), self.window, cx);
             return;
         }
         self.busy = true;
@@ -265,7 +143,7 @@ impl RenameDialog {
     fn answered(&mut self, result: Result<(), owncord_client::DmError>, cx: &mut Context<Self>) {
         self.busy = false;
         match result {
-            Ok(()) => close_later(&self.host, self.window, self.back.clone(), cx),
+            Ok(()) => close_later(&self.host, cx.entity_id(), self.window, cx),
             Err(e) => {
                 self.error = Some(Text::new(group_error(e, super::group_dm::Op::Rename)));
                 cx.notify();
@@ -279,7 +157,7 @@ impl Render for RenameDialog {
         let t = *Theme::of(cx);
         let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());
         let host = self.host.clone();
-        let (window, back) = (self.window, self.back.clone());
+        let window = self.window;
         frame(&t, Text::new(Key::DmRenameGroup))
             .child(help(&t, Text::new(Key::DmRenameHint)))
             .child(
@@ -308,7 +186,7 @@ impl Render for RenameDialog {
                 true,
                 self.busy,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |window, cx| {
                     drop(save.update(cx, |d, cx| d.submit(window, cx)));
@@ -326,7 +204,6 @@ pub(crate) struct AddPeopleDialog {
     models: Entity<ViewModels>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     session: SessionId,
     channel: ChannelId,
     people: Entity<PeoplePick>,
@@ -381,7 +258,6 @@ impl AddPeopleDialog {
                 models,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 session,
                 channel,
                 people,
@@ -390,9 +266,8 @@ impl AddPeopleDialog {
                 _people_events: events,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.people.read(cx).search().focus(window, cx);
         });
         dialog
@@ -431,7 +306,7 @@ impl AddPeopleDialog {
         // full group.
         let users = self.people.read(cx).picked(cx);
         if users.is_empty() {
-            close_later(&self.host, self.window, self.back.clone(), cx);
+            close_later(&self.host, cx.entity_id(), self.window, cx);
             return;
         }
         if users.len() > view.slots_left {
@@ -461,7 +336,7 @@ impl AddPeopleDialog {
     fn answered(&mut self, result: Result<(), owncord_client::DmError>, cx: &mut Context<Self>) {
         self.set_busy(false, cx);
         match result {
-            Ok(()) => close_later(&self.host, self.window, self.back.clone(), cx),
+            Ok(()) => close_later(&self.host, cx.entity_id(), self.window, cx),
             Err(e) => {
                 self.error = Some(Text::new(group_error(e, super::group_dm::Op::Add)));
                 cx.notify();
@@ -478,7 +353,7 @@ impl Render for AddPeopleDialog {
         let any = !self.people.read(cx).picked(cx).is_empty();
         let me = cx.entity().downgrade();
         let (cancel, add) = (me.clone(), me);
-        let (host, window, back) = (self.host.clone(), self.window, self.back.clone());
+        let (host, window) = (self.host.clone(), self.window);
         frame(&t, Text::new(Key::PickerAddTitle))
             .child(help(
                 &t,
@@ -495,7 +370,7 @@ impl Render for AddPeopleDialog {
                 any,
                 self.busy,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |_, cx| {
                     drop(add.update(cx, |d, cx| d.submit(cx)));

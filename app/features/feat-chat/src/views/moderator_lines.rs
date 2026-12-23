@@ -6,6 +6,7 @@
 //! `Client/src/features/channels/sidebar/volumeMenu.ts`
 //! (`appendModerationSection`).
 
+use owncord_ui::dialog::popup;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -48,7 +49,7 @@ impl ModeratorLines {
         cx: &mut Context<Self>,
     ) -> Self {
         let m = models.read(cx);
-        let (tree, servers) = (m.tree.clone(), m.servers.clone());
+        let (tree, servers) = (m.shown_tree().clone(), m.servers.clone());
         Self {
             chat,
             session,
@@ -72,7 +73,7 @@ impl ModeratorLines {
     /// Where they are and what may be done to them now.
     fn offer(&self, cx: &App) -> Option<(VoiceStateRow, VoiceModeration)> {
         let m = self.models.read(cx);
-        if m.tree.read(cx).session() != Some(self.session) {
+        if m.shown_tree().read(cx).session() != Some(self.session) {
             return None;
         }
         let row = m.voice_row(self.session, self.user)?.clone();
@@ -160,7 +161,7 @@ impl ModeratorLines {
     ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let tree = self.models.read(cx).tree.read(cx);
+        let tree = self.models.read(cx).shown_tree().read(cx);
         let rows: Vec<_> = (to.iter())
             .map(|(id, name)| {
                 let id = *id;
@@ -201,19 +202,13 @@ impl ModeratorLines {
             })
             .collect();
         let bounds = Rc::clone(&self.list);
-        let list = div()
+        let list = popup(&t)
             .id("moderator-channels")
             .debug_selector(|| "moderator-channels".into())
-            .occlude()
             .w(px(190.))
             .max_h(px(320.))
             .overflow_y_scroll()
             .p(t.space.s1)
-            .rounded(t.radius.md)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-            .shadow_lg()
             .text_size(t.text.sm)
             .text_color(c.text_normal)
             .children(rows);

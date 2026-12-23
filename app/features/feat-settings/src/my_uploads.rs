@@ -351,7 +351,7 @@ impl UploadsPage {
                         let name = UserText::new(&*dm.title).0;
                         return Some(Text::new(Key::UploadsInDm).arg("name", name).resolve());
                     }
-                    let tree = m.tree.read(cx);
+                    let tree = m.shown_tree().read(cx);
                     let channel = tree
                         .channel(id)
                         .filter(|_| tree.session() == self.session)?;

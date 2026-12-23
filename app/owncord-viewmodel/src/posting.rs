@@ -16,7 +16,7 @@ impl ViewModels {
         now_ms: i64,
         cx: &App,
     ) -> Option<PostingLock> {
-        let tree = self.tree.read(cx);
+        let tree = self.tree_of(session, cx)?;
         if tree.session() != Some(session) {
             return None;
         }
@@ -35,9 +35,8 @@ impl ViewModels {
     /// at `now_ms`.
     pub fn timed_out_until(&self, session: SessionId, now_ms: i64, cx: &App) -> Option<i64> {
         let me = self.servers.read(cx).user(session);
-        let members = self.members.read(cx);
-        (members.timeouts().iter())
-            .find(|t| members.session() == Some(session) && Some(t.user) == me)
+        (self.members_of(session, cx)?.timeouts().iter())
+            .find(|t| Some(t.user) == me)
             .map(|t| t.expires_at_ms)
             .filter(|until| *until > now_ms)
     }

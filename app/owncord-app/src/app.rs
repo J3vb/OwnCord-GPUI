@@ -167,7 +167,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         feat_chat::init_pictures(handle.media_fetch(), cx);
         feat_chat::init_downloads(handle.file_saver(), cx);
         feat_chat::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
-        feat_chat::init_external_content(Arc::clone(&persistence.profiles), cx);
+        let consent = handle.consent();
+        consent.set_profiles(Arc::clone(&persistence.profiles));
+        feat_chat::init_external_content(consent, cx);
         feat_chat::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),
@@ -822,7 +824,10 @@ mod tests {
                 WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
             let window = models.update(cx, |m, cx| m.window(general, cx));
             assert_eq!(window.read(cx).len(), 5);
-            assert_eq!(models.read(cx).tree.read(cx).text_channels().len(), 4);
+            assert_eq!(
+                models.read(cx).shown_tree().read(cx).text_channels().len(),
+                4
+            );
         });
     }
 }

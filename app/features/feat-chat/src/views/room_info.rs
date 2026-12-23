@@ -34,7 +34,7 @@ impl RoomInfoView {
     /// The room of the call in `models`.
     pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
         let m = models.read(cx);
-        let (voice, tree, servers) = (m.voice.clone(), m.tree.clone(), m.servers.clone());
+        let (voice, tree, servers) = (m.voice.clone(), m.shown_tree().clone(), m.servers.clone());
         let watch = [
             cx.observe(&voice, |this, _, cx| this.look(cx)),
             cx.observe(&tree, |this, _, cx| this.look(cx)),

@@ -305,7 +305,7 @@ impl MenuSource {
     /// The menu of the category header `key`.
     pub(super) fn category(&self, key: &GroupKey, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
-        let groups = m.tree.read(cx).sidebar(m.sidebar_pins.read(cx));
+        let groups = m.shown_tree().read(cx).sidebar(m.sidebar_pins.read(cx));
         let Some(server) = m.server_key(self.session, cx) else {
             return Vec::new();
         };

@@ -364,7 +364,7 @@ pub(crate) fn kind_line(
             };
             return Some(SharedString::from(name.to_string()));
         }
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         (members.session() == Some(session))
             .then(|| members.members().iter().find(|x| x.user == user))
             .flatten()
@@ -414,7 +414,7 @@ fn kind_button(
         }
         Offer::Wave => {
             let message = row.server_id()?;
-            let may_send = m.tree.read(cx).channel(channel)?.can_send == Some(true);
+            let may_send = m.shown_tree().read(cx).channel(channel)?.can_send == Some(true);
             if !may_send {
                 return None;
             }
@@ -941,9 +941,9 @@ impl TypingLine {
         let m = models.read(cx);
         let (activity, members, navigator, tree) = (
             m.activity.clone(),
-            m.members.clone(),
+            m.shown_members().clone(),
             m.navigator.clone(),
-            m.tree.clone(),
+            m.shown_tree().clone(),
         );
         let subs = vec![
             cx.observe(&activity, |_, _, cx| cx.notify()),
@@ -1011,12 +1011,12 @@ impl TypingLine {
         let (session, channel) = (nav.session()?, channel?);
         // The members are those of the tree's session; another session's
         // typists would get the wrong names.
-        if m.tree.read(cx).session() != Some(session) {
+        if m.shown_tree().read(cx).session() != Some(session) {
             return None;
         }
         typing_text(
             m.activity.read(cx).typing(session, channel),
-            m.members.read(cx),
+            m.shown_members().read(cx),
         )
     }
 }
@@ -1063,7 +1063,7 @@ pub(crate) fn start_view(
         let is_dm = dm.is_some();
         let name = dm.map_or_else(
             || {
-                m.tree
+                m.shown_tree()
                     .read(cx)
                     .channel(channel)
                     .map(|ch| ch.name.to_string())
@@ -1180,9 +1180,15 @@ pub fn main_pane(
     let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
-    let channel = shell
-        .open_channel()
-        .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned());
+    let channel = shell.open_channel().and_then(|id| {
+        shell
+            .models
+            .read(cx)
+            .shown_tree()
+            .read(cx)
+            .channel(id)
+            .cloned()
+    });
     // A DM moved to the main pane is no channel of the tree.
     let dm = shell
         .dm_heading(cx)

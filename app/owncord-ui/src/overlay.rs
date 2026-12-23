@@ -36,6 +36,8 @@ pub type OnDismiss = Box<dyn FnOnce(&mut Window, &mut App)>;
 struct Overlay {
     view: AnyView,
     on_dismiss: Option<OnDismiss>,
+    /// What had the focus when it was shown.
+    back: Option<FocusHandle>,
 }
 
 /// The overlay stack of one window.
@@ -78,7 +80,12 @@ impl OverlayHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.stack.push(Overlay { view, on_dismiss });
+        let back = window.focused(cx);
+        self.stack.push(Overlay {
+            view,
+            on_dismiss,
+            back,
+        });
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -94,6 +101,32 @@ impl OverlayHost {
         if self.stack.pop().is_some() {
             cx.notify();
         }
+    }
+
+    /// Closes the overlay showing `view` without calling its dismiss
+    /// handler. From the top, the focus goes back to what had it; from
+    /// under another overlay, the one above now returns it there. Returns
+    /// whether it was shown.
+    pub fn close(
+        &mut self,
+        view: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(at) = self.stack.iter().position(|o| o.view.entity_id() == view) else {
+            return false;
+        };
+        let closed = self.stack.remove(at);
+        match self.stack.get_mut(at) {
+            Some(above) => above.back = closed.back,
+            None => {
+                if let Some(back) = &closed.back {
+                    window.focus(back, cx);
+                }
+            }
+        }
+        cx.notify();
+        true
     }
 
     /// Closes the overlay showing `view`, wherever it is in the stack,
@@ -123,9 +156,13 @@ impl OverlayHost {
         }
         if let Some(Overlay {
             on_dismiss: Some(f),
+            back,
             ..
         }) = self.stack.pop()
         {
+            if let Some(back) = &back {
+                window.focus(back, cx);
+            }
             cx.notify();
             // After this update, so the handler may update the host again.
             window.defer(cx, f);

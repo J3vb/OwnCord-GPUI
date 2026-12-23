@@ -7,11 +7,12 @@
 use std::collections::VecDeque;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
+    Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ExposeSecret as _, SecretString};
+use owncord_ui::dialog::modal;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
@@ -39,8 +40,11 @@ impl Global for Shelf {}
 
 /// The secrets still to be saved, the oldest one shown; draws nothing
 /// while there are none.
-#[derive(Default)]
 pub struct KeptSecret {
+    /// Holds the keys while a secret is shown, so none reach what is behind.
+    focus: FocusHandle,
+    /// What had the focus before the box took it.
+    back: Option<FocusHandle>,
     kept: VecDeque<Kept>,
     /// Asked for and not answered yet.
     coming: usize,
@@ -57,7 +61,16 @@ pub struct KeptSecret {
 impl KeptSecret {
     /// Installs the place [`keep`] puts secrets, for the app to draw.
     pub fn install(cx: &mut App) -> Entity<Self> {
-        let shelf = cx.new(|_| Self::default());
+        let shelf = cx.new(|cx| Self {
+            focus: cx.focus_handle(),
+            back: None,
+            kept: VecDeque::new(),
+            coming: 0,
+            page: None,
+            shown: false,
+            copied: false,
+            asked: false,
+        });
         cx.set_global(Shelf(shelf.clone()));
         let hide = shelf.downgrade();
         cx.on_window_closed(move |cx, _| {
@@ -154,10 +167,17 @@ pub(crate) fn code_box(name: &'static str, value: &str, cx: &App) -> AnyElement 
 }
 
 impl Render for KeptSecret {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(kept) = self.kept.front() else {
-            return div();
+            if let Some(back) = self.back.take() {
+                window.focus(&back, cx);
+            }
+            return div().into_any_element();
         };
+        if !self.focus.contains_focused(window, cx) {
+            self.back = window.focused(cx);
+            window.focus(&self.focus, cx);
+        }
         let t = *Theme::of(cx);
         let c = t.colors;
         let (title, save, copy) = match kept.kind {
@@ -185,75 +205,66 @@ impl Render for KeptSecret {
                 }),
             )
         };
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
+        let body = div()
+            .debug_selector(|| "kept-secret".into())
+            .w(px(460.))
+            .max_w_full()
+            .mx(px(16.))
+            .p(px(18.))
             .flex()
-            .items_center()
-            .justify_center()
-            .bg(c.bg_overlay)
+            .flex_col()
+            .gap(px(10.))
+            .rounded(t.radius.md)
+            .border_1()
+            .border_color(c.border_strong)
+            .bg(c.bg_secondary)
+            .text_size(t.text.sm)
+            .text_color(c.text_normal)
             .child(
                 div()
-                    .debug_selector(|| "kept-secret".into())
-                    .w(px(460.))
-                    .max_w_full()
-                    .mx(px(16.))
-                    .p(px(18.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .rounded(t.radius.md)
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .bg(c.bg_secondary)
-                    .text_size(t.text.sm)
-                    .text_color(c.text_normal)
-                    .child(
-                        div()
-                            .text_size(t.text.lg)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(Text::new(title).resolve()),
-                    )
-                    .child(div().text_color(c.text_muted).child(kept.whose.clone()))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_warning)
-                            .child(Text::new(save).resolve()),
-                    )
-                    .children(
-                        self.shown
-                            .then(|| code_box("kept-secret-text", kept.text.expose_secret(), cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(button(
-                                "kept-secret-copy",
-                                ButtonKind::Secondary,
-                                copy,
-                                Self::copy,
-                            ))
-                            .children((!self.shown).then(|| {
-                                button(
-                                    "kept-secret-show",
-                                    ButtonKind::Secondary,
-                                    Key::AccountSecretShow,
-                                    Self::show,
-                                )
-                            }))
-                            .children((self.shown || self.copied).then(|| {
-                                button(
-                                    "kept-secret-done",
-                                    ButtonKind::Primary,
-                                    Key::AccountSecurityDone,
-                                    Self::saved,
-                                )
-                            })),
-                    ),
+                    .text_size(t.text.lg)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(Text::new(title).resolve()),
             )
+            .child(div().text_color(c.text_muted).child(kept.whose.clone()))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.text_warning)
+                    .child(Text::new(save).resolve()),
+            )
+            .children(
+                self.shown
+                    .then(|| code_box("kept-secret-text", kept.text.expose_secret(), cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button(
+                        "kept-secret-copy",
+                        ButtonKind::Secondary,
+                        copy,
+                        Self::copy,
+                    ))
+                    .children((!self.shown).then(|| {
+                        button(
+                            "kept-secret-show",
+                            ButtonKind::Secondary,
+                            Key::AccountSecretShow,
+                            Self::show,
+                        )
+                    }))
+                    .children((self.shown || self.copied).then(|| {
+                        button(
+                            "kept-secret-done",
+                            ButtonKind::Primary,
+                            Key::AccountSecurityDone,
+                            Self::saved,
+                        )
+                    })),
+            );
+        modal(&t, "kept-secret-modal", &self.focus, body)
     }
 }

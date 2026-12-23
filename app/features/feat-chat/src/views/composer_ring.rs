@@ -93,7 +93,7 @@ fn too_long(over: i64) -> Text {
 impl ComposerRing {
     pub(crate) fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
         let m = models.read(cx);
-        let (activity, tree) = (m.activity.clone(), m.tree.clone());
+        let (activity, tree) = (m.activity.clone(), m.shown_tree().clone());
         let subs = vec![
             cx.observe(&activity, |this, _, cx| this.moved(cx)),
             cx.observe(&tree, |this, _, cx| this.moved(cx)),
@@ -165,7 +165,7 @@ impl ComposerRing {
     fn slow(&self, now: Instant, cx: &App) -> Option<(Duration, Duration)> {
         let (session, channel) = self.channel?;
         let m = self.models.read(cx);
-        let tree = m.tree.read(cx);
+        let tree = m.shown_tree().read(cx);
         if tree.session() != Some(session) {
             return None;
         }

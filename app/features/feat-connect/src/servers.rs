@@ -8,30 +8,10 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::ProfileError;
+use owncord_ui::dialog::{card, title};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
 
 use crate::view::ConnectView;
-
-fn card(cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .w(px(440.))
-        .p(t.space.s6)
-        .rounded(t.radius.lg)
-        .bg(t.colors.bg_primary)
-        .border_1()
-        .border_color(t.colors.border)
-}
-
-fn title(key: Key, cx: &App) -> impl IntoElement + use<> {
-    let t = Theme::of(cx);
-    div()
-        .mb(t.space.s3)
-        .text_size(t.text.xl)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.header_primary)
-        .child(Text::new(key).resolve())
-}
 
 pub(crate) fn label(key: Key, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
@@ -53,11 +33,12 @@ pub(crate) fn frame(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    card(cx)
+    let t = Theme::of(cx);
+    card(t)
         .max_h(window.viewport_size().height - px(48.))
         .flex()
         .flex_col()
-        .child(title(heading, cx))
+        .child(title(t, Text::new(heading)))
         .child(
             div()
                 .id("dialog-body")
@@ -192,8 +173,8 @@ impl Render for AddServerDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        card(cx)
-            .child(title(Key::ServersAdd, cx))
+        card(&t)
+            .child(title(&t, Text::new(Key::ServersAdd)))
             .child(label(Key::ServersAddNameLabel, cx))
             .child(self.name.render("add-server-name".into()))
             .child(label(Key::ServersAddHostLabel, cx))
@@ -273,8 +254,8 @@ impl Render for RemoveServerDialog {
         let t = *Theme::of(cx);
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let body = Text::new(Key::ServersRemoveBody).arg("name", self.name.clone());
-        card(cx)
-            .child(title(Key::ServersRemoveTitle, cx))
+        card(&t)
+            .child(title(&t, Text::new(Key::ServersRemoveTitle)))
             .child(
                 div()
                     .text_size(t.text.sm)
