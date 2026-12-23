@@ -451,7 +451,11 @@ fn resolve_run(
                     (
                         user_text(r.invite(host.as_ref()).to_string()),
                         Some(Chip::Invite),
-                        Some(RichAction::Invite(InviteInput { code, host })),
+                        Some(RichAction::Invite(InviteInput {
+                            code,
+                            host,
+                            cert: None,
+                        })),
                     )
                 }
                 // No server takes such a link: it reads as its text.

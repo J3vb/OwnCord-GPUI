@@ -257,6 +257,25 @@ async fn first_use_pauses_before_any_byte_then_confirm_connects() {
 }
 
 #[tokio::test]
+async fn an_invite_link_answers_the_first_use_of_the_server_it_names() {
+    let server = start_tls(login_ok()).await;
+    let pins = Arc::new(PinStore::new(None));
+    let t = transport(&server.addr.to_string(), &pins, AddrPolicy::default());
+    let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
+
+    pins.vouch(addr.key(), &fingerprint_hex(b"another certificate"));
+    let err = t.login(&login()).await.unwrap_err().error;
+    assert!(matches!(err, TransportError::PinRejected(_)), "{err:?}");
+    assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
+    assert_eq!(pins.pin(addr.key()), None);
+
+    let shown = fingerprint_hex(server.cert.as_ref());
+    pins.vouch(addr.key(), &shown);
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+    assert_eq!(pins.pin(addr.key()), Some(shown));
+}
+
+#[tokio::test]
 async fn pinned_certificate_is_trusted() {
     let server = start_tls(login_ok()).await;
     let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();

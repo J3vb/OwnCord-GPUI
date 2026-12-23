@@ -1033,8 +1033,9 @@ Requirements with stable IDs; PRs and tests cite them.
 - **TLS-3** Pin = SHA-256 of the leaf DER, lowercase colon-hex; key from the
   shared `owncord-parse` normalisation (port, case, IPv6 brackets).
 - **TLS-4** Only the user's confirmation of a certificate the client observed,
-  or the public-CA renewal rule for DNS names (never IP hosts), writes a pin.
-  Deciding never writes.
+  the public-CA renewal rule for DNS names (never IP hosts), or an invite link
+  the user opened or pasted that names the certificate of a server without a
+  pin (D-488), writes a pin. Deciding never writes.
 - **TLS-5** The confirmation API takes an opaque `PendingCert` from the failed
   handshake. First use shows host and full fingerprint; a change shows old and
   new, uses warning styling, defaults to Cancel and needs a deliberate second
