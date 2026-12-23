@@ -105,6 +105,17 @@ struct Feed {
     id: u64,
     /// Frames up to this number are over: the source went off after them.
     over: u64,
+    /// The newest frame that arrived.
+    newest: Option<Arrived>,
+}
+
+/// A frame of a source, whether a view draws it or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrived {
+    /// Its number, rising by one each frame while the source stays the same.
+    pub number: u64,
+    /// The size it was sent in, as it is looked at.
+    pub size: PictureSize,
 }
 
 #[derive(Debug, Default)]
@@ -291,6 +302,13 @@ impl VideoView {
         }
     }
 
+    /// The newest frame of its source, while pictures arrive.
+    pub fn arrived(&self) -> Option<Arrived> {
+        let state = self.shared.state();
+        let view = state.views.get(&self.id)?;
+        state.feeds.get(&view.key)?.newest
+    }
+
     /// Waits for a new picture or state. One that came since the last wait
     /// ends it at once.
     pub async fn changed(&self) {
@@ -379,7 +397,12 @@ impl VideoStage {
     fn start(&self, key: Key) -> VideoFeed {
         let mut state = self.0.state();
         let id = state.id();
-        state.feeds.insert(key, Feed { id, over: 0 });
+        let feed = Feed {
+            id,
+            over: 0,
+            newest: None,
+        };
+        state.feeds.insert(key, feed);
         state.refused.remove(&key);
         state.restart(key);
         drop(state);
@@ -481,9 +504,13 @@ impl VideoFeed {
 }
 
 impl VideoFeed {
-    /// Has the painting thread look for a new frame.
-    pub fn wake_painter(&self) {
-        self.shared.state().wake_painter();
+    /// A new frame is there: the painting thread looks for it.
+    pub fn arrived(&self, frame: Arrived) {
+        let mut state = self.shared.state();
+        if let Some(feed) = state.feeds.get_mut(&self.key).filter(|f| f.id == self.id) {
+            feed.newest = Some(frame);
+        }
+        state.wake_painter();
     }
 
     /// The views wait for a frame after `number` (the source is off for now),
@@ -492,6 +519,7 @@ impl VideoFeed {
         let mut state = self.shared.state();
         if let Some(feed) = state.feeds.get_mut(&self.key).filter(|f| f.id == self.id) {
             feed.over = number;
+            feed.newest = None;
             state.restart(self.key);
         }
     }

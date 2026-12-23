@@ -16,8 +16,8 @@ pub use owncord_platform::screen::{
     Event, Method, Output, Picture, Pixels, Request, ScreenProblem, Shape, Size, SourceId, Started,
 };
 use owncord_voice_api::{
-    PictureSize, ScreenShare, ScreenShareProblem, ScreenSource, ShareMode, ShareQuality,
-    ShareableScreen,
+    PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareMode,
+    ShareQuality, ShareableScreen,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -37,6 +37,28 @@ pub trait Screens: Send + Sync + 'static {
     ///
     /// Why there is no list.
     fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem>;
+
+    /// Small pictures of `sources`, as
+    /// [`VoiceEngine::screen_previews`](owncord_voice_api::VoiceEngine::screen_previews)
+    /// gives them.
+    ///
+    /// # Errors
+    ///
+    /// When there are none at all.
+    fn previews(
+        &self,
+        _sources: &[ScreenSource],
+        _at_least: PictureSize,
+        _each: &mut dyn FnMut(usize, ScreenPreview) -> bool,
+        _wanted: &dyn Fn() -> bool,
+    ) -> Result<(), ScreenProblem> {
+        Err(ScreenProblem::Unsupported)
+    }
+
+    /// Whether the user sees on their screen that those are taken.
+    fn previews_show(&self) -> bool {
+        false
+    }
 
     /// Starts a capture on a thread of its own; dropping what this gives
     /// ends it soon, without waiting.
@@ -62,6 +84,41 @@ pub struct SystemScreens;
 impl Screens for SystemScreens {
     fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {
         Ok(system::sources()?.into_iter().map(shareable).collect())
+    }
+
+    fn previews(
+        &self,
+        sources: &[ScreenSource],
+        at_least: PictureSize,
+        each: &mut dyn FnMut(usize, ScreenPreview) -> bool,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<(), ScreenProblem> {
+        // One this crate has no name for leaves its place empty.
+        let (places, ids): (Vec<_>, Vec<_>) = sources
+            .iter()
+            .enumerate()
+            .filter_map(|(place, source)| Some((place, source_id(*source)?)))
+            .unzip();
+        let at_least = Size {
+            width: at_least.width,
+            height: at_least.height,
+        };
+        let mut each = |index: usize, preview: system::Preview| {
+            let size = PictureSize {
+                width: preview.size.width,
+                height: preview.size.height,
+            };
+            let preview = ScreenPreview {
+                size,
+                bgra: preview.bgra,
+            };
+            places.get(index).is_none_or(|place| each(*place, preview))
+        };
+        system::previews(&ids, at_least, &mut each, wanted)
+    }
+
+    fn previews_show(&self) -> bool {
+        system::previews_show()
     }
 
     fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
@@ -155,19 +212,23 @@ fn shape(share: &ScreenShare) -> Shape {
     }
 }
 
+/// The source as the system names it; `None` for one that it cannot name.
+fn source_id(source: ScreenSource) -> Option<SourceId> {
+    match source {
+        ScreenSource::Screen { monitor } => Some(SourceId::Screen { monitor }),
+        ScreenSource::Window { window, process } => Some(SourceId::Window { window, process }),
+        _ => None,
+    }
+}
+
 /// What a share asks of the system; `None` for a source it cannot name.
 fn request(share: &ScreenShare, rests: bool) -> Option<Request> {
-    let source = match share.source {
-        ScreenSource::Screen { monitor } => SourceId::Screen { monitor },
-        ScreenSource::Window { window, process } => SourceId::Window { window, process },
-        _ => return None,
-    };
     let mut shape = shape(share);
     if rests {
         shape.fps = shape.fps.min(REST_FPS);
     }
     Some(Request {
-        source,
+        source: source_id(share.source)?,
         shape,
         output: Output::Pictures,
         cursor: share.cursor,

@@ -2,7 +2,6 @@
 //! it. The card's own encoder is tried by hand with `examples/share_test.rs`.
 
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::sync_channel;
 
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
@@ -13,16 +12,11 @@ use super::encoder::{Encoder, Input, Want, vendor_id};
 use super::gpu::Gpu;
 use super::*;
 use crate::media_foundation::Started as Running;
-use crate::screen::{Bell, Encoded, Event, Method, Output, Picture, Pixels, Shape, Share};
+use crate::screen::{Encoded, Event, Method, Output, Picture, Pixels, Shape, Share};
 use std::time::{Duration, Instant};
 
 fn link() -> Arc<Link> {
-    Arc::new(Link {
-        alive: AtomicU64::new(0),
-        made: Instant::now(),
-        bell: Bell::default(),
-        wishes: std::sync::Mutex::default(),
-    })
+    Arc::new(Link::new())
 }
 
 fn request(source: SourceId) -> Request {
@@ -202,7 +196,7 @@ fn both_ways_to_capture_give_the_whole_screen() {
     let source = SourceId::Screen {
         monitor: number(screen.handle.0),
     };
-    match Capture::start(&request(source), &gpu, &link) {
+    match Capture::start(&request(source), &gpu, &link, 1) {
         Ok(mut capture) => {
             let grab = first(|| capture.newest(), &link);
             assert_eq!(grab.content, screen.size);
@@ -272,4 +266,67 @@ fn an_encoder_gives_every_picture_back_and_a_keyframe_when_asked() {
         assert!(encoded.bytes.starts_with(&[0, 0, 0, 1]));
     }
     assert!(encoder.set_bitrate(250_000) || encoder.want.bitrate == 500_000);
+}
+
+#[test]
+fn every_screen_has_a_small_picture_and_a_closed_window_has_none() {
+    let screens = sources().unwrap();
+    let screens = screens.iter().map(|s| s.id);
+    let gone = SourceId::Window {
+        window: 1,
+        process: u32::MAX,
+    };
+    let ids: Vec<_> = std::iter::once(gone)
+        .chain(screens.filter(|id| matches!(id, SourceId::Screen { .. })))
+        .collect();
+    let place = Size {
+        width: 320,
+        height: 200,
+    };
+    let mut got = Vec::new();
+    // Not every test machine has a capture; one that has gives them all.
+    let works = captures(ids.get(1).copied());
+    let mut take = |index: usize, preview: crate::screen::Preview| {
+        let (width, height) = (preview.size.width as usize, preview.size.height as usize);
+        assert_eq!(preview.bgra.len(), width * height * 4);
+        assert!(preview.bgra.iter().skip(3).step_by(4).all(|a| *a == 255));
+        got.push((index, preview.size));
+        true
+    };
+    let result = crate::screen::previews(&ids, place, &mut take, &|| true);
+    println!("previews of {} screens: {result:?}, {got:?}", ids.len() - 1);
+    let mut places: Vec<_> = got.iter().map(|(index, _)| *index).collect();
+    places.sort_unstable();
+    if works {
+        assert_eq!(result, Ok(()));
+        assert_eq!(places, (1..ids.len()).collect::<Vec<_>>());
+    } else {
+        eprintln!("no capture here");
+        assert!(!places.contains(&0));
+    }
+
+    // Nobody wants them any more: none is waited for.
+    let mut none = |_, _| panic!("not wanted");
+    let result = crate::screen::previews(&ids, place, &mut none, &|| false);
+    assert!(result.is_ok() || !works);
+}
+
+/// Whether a capture of `screen` gives a picture on this machine.
+fn captures(screen: Option<SourceId>) -> bool {
+    let _com = Com::start();
+    let Some((source, gpu)) = screen.zip(Gpu::without_video(None).map(Arc::new).ok()) else {
+        return false;
+    };
+    let link = link();
+    let Ok(mut capture) = Capture::start(&request(source), &gpu, &link, 1) else {
+        return false;
+    };
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        link.bell.wait(Duration::from_millis(50));
+        if matches!(capture.newest(), Ok(Some(_))) {
+            return true;
+        }
+    }
+    false
 }

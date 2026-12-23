@@ -19,7 +19,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas,
     div, px,
 };
-use owncord_client::types::{CameraState, ChannelId, SessionId, UserId};
+use owncord_client::types::{
+    CameraState, ChannelId, ScreenShareState, SessionId, SoundShareState, UserId,
+};
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
@@ -33,7 +35,7 @@ use owncord_viewmodel::{
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::shield_mark;
 use super::shell::ServerShell;
-use super::voice::{UNBUILT_BUTTONS, UnbuiltButtons, phase_text, secured_chip, tone_color};
+use super::voice::{phase_text, secured_chip, tone_color};
 use crate::ChatActions;
 
 /// The panel's height before it was dragged.
@@ -106,6 +108,10 @@ struct Shown {
     buttons: VoiceButtons,
     /// The user's camera is on, or starting.
     camera: bool,
+    /// The user's screen is shared, or that starts.
+    sharing: bool,
+    /// The user shares music.
+    music: bool,
     connected: bool,
     /// The name of the call that joining this one leaves.
     leaves: Option<SharedString>,
@@ -346,6 +352,8 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
             .map(|a| a.since),
         buttons: super::chrome::voice_buttons(voice),
         camera: voice.camera() != CameraState::Off,
+        sharing: voice.screen() != ScreenShareState::Off,
+        music: voice.music() != SoundShareState::Off,
         connected: (server.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected),
         leaves,
         view,
@@ -637,11 +645,33 @@ impl CallPanel {
                     .into_any_element(),
             );
         }
-        if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
-            let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
-            let screen = IconName::Monitor;
-            let b = call_button("call-screen", screen, not_yet, Look::Off, size, cx);
-            out.push(b.into_any_element());
+        let screen = self.shell.upgrade().and_then(|s| s.read(cx).screen_press());
+        if let Some(press) = screen {
+            let (label, look) = if s.sharing {
+                (Key::ShareButtonOn, Look::Lit)
+            } else {
+                (Key::ShareButton, Look::Plain)
+            };
+            let label = Text::new(label).resolve();
+            out.push(
+                call_button("call-screen", IconName::Monitor, label, look, size, cx)
+                    .on_click(move |_, window, cx| press(window, cx))
+                    .into_any_element(),
+            );
+        }
+        let music = self.shell.upgrade().and_then(|s| s.read(cx).music_press());
+        if let Some(press) = music {
+            let (label, look) = if s.music {
+                (Key::MusicStop, Look::Lit)
+            } else {
+                (Key::MusicShare, Look::Plain)
+            };
+            let label = Text::new(label).resolve();
+            out.push(
+                call_button("call-music", IconName::Music, label, look, size, cx)
+                    .on_click(move |_, window, cx| press(window, cx))
+                    .into_any_element(),
+            );
         }
         let label = Text::new(Key::CallLeave).resolve();
         out.push(

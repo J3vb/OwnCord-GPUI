@@ -13,8 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, CameraState, ChannelId, EngineState, SessionId, UserId, VoiceError,
-    VoiceQuality, VoiceStateRow, WsErrorCode,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, ScreenShareState, SessionId,
+    SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow, VoiceWatching,
+    WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
@@ -369,6 +370,53 @@ impl VoiceCall {
         match &self.status {
             CallStatus::Held { media, .. } => media.camera,
             _ => CameraState::Off,
+        }
+    }
+
+    /// The user's own shared screen in the held call, or in the lost one
+    /// that is joined again.
+    pub fn screen(&self) -> ScreenShareState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.screen,
+            CallStatus::Joining { resumes, .. } if resumes.screen => ScreenShareState::Starting,
+            _ => ScreenShareState::Off,
+        }
+    }
+
+    /// The sound of it.
+    pub fn share_sound(&self) -> SoundShareState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.share_sound,
+            _ => SoundShareState::Off,
+        }
+    }
+
+    /// The music the user shares in the held call, or in the lost one that
+    /// is joined again.
+    pub fn music(&self) -> SoundShareState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.music,
+            CallStatus::Joining { resumes, .. } if resumes.music => SoundShareState::Starting,
+            _ => SoundShareState::Off,
+        }
+    }
+
+    /// The others who share music in the held call when it is `session`'s.
+    pub fn music_sharers(&self, session: SessionId) -> Vec<UserId> {
+        match &self.status {
+            CallStatus::Held { owner, media, .. } if owner.session_id == session => {
+                let music = (media.shared_sounds.iter()).filter(|s| s.sound == SharedSound::Music);
+                music.map(|s| s.user).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whose screens and music the others in the held call watch and hear.
+    pub fn others_watching(&self) -> Arc<[VoiceWatching]> {
+        match &self.status {
+            CallStatus::Held { media, .. } => Arc::clone(&media.watching),
+            _ => Arc::default(),
         }
     }
 
@@ -810,6 +858,7 @@ impl VoiceRoster {
                 speaking: speaking.contains(&r.user_id),
                 camera: r.camera,
                 live: r.screenshare,
+                music: false,
                 silence: silence(r),
                 shield: None,
             });
@@ -903,6 +952,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             t0,
         );
@@ -976,6 +1026,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             t0,
         );
@@ -987,6 +1038,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             t0 + Duration::from_secs(60),
         );
@@ -1014,6 +1066,7 @@ mod tests {
                 session: other,
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             at,
         );
@@ -1050,6 +1103,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             later,
         );
@@ -1126,6 +1180,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             t0,
         );
@@ -1291,6 +1346,7 @@ mod tests {
                 session: sid(),
                 channel: ch(10),
                 moved: false,
+                resumes: Default::default(),
             },
             t1,
         );

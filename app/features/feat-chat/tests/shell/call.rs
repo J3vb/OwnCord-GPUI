@@ -22,19 +22,54 @@ impl Render for Plain {
     }
 }
 
+/// The share picker draws itself over the window.
+struct Picker;
+
+impl Render for Picker {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, Styled as _};
+        gpui::div()
+            .absolute()
+            .inset_0()
+            .debug_selector(|| "the-picker".into())
+    }
+}
+
 #[derive(Default)]
 struct Pressed {
     camera: Cell<u32>,
+    screen: Cell<u32>,
+    music: Cell<u32>,
     width: Cell<Option<u32>>,
 }
 
 fn parts(pressed: &Rc<Pressed>) -> CallParts {
     let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
+    let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
     CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
         preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         camera: Rc::new(move |_, _| camera.camera.set(camera.camera.get() + 1)),
         camera_arrow: Rc::new(|| gpui::div().into_any_element()),
+        screen: Some(Rc::new(move |_, _| {
+            screen.screen.set(screen.screen.get() + 1);
+        })),
+        music: Rc::new(move |_, _| music.music.set(music.music.get() + 1)),
+        listening: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        picker: Rc::new(|_, cx| AnyView::from(cx.new(|_| Picker))),
+        mini: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        volumes: Rc::new(|_, user, _, cx| {
+            let name = if user.get() == 2 {
+                "volumes-of-2"
+            } else {
+                "volumes"
+            };
+            AnyView::from(cx.new(|_| Plain(name)))
+        }),
         keep_width: Rc::new(move |w, _| width.width.set(Some(w))),
     }
 }
@@ -152,6 +187,10 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     );
     click(&mut o.vcx, "voice-camera");
     assert_eq!(o.pressed.camera.get(), 1);
+    click(&mut o.vcx, "voice-screen");
+    assert_eq!(o.pressed.screen.get(), 1);
+    click(&mut o.vcx, "voice-music");
+    assert_eq!(o.pressed.music.get(), 1);
 }
 
 #[gpui::test]
@@ -240,6 +279,7 @@ fn the_pane_goes_where_the_call_goes(cx: &mut TestAppContext) {
         session: session(),
         channel: ch(11),
         moved: false,
+        resumes: Default::default(),
     });
     o.status(CallStatus::Held {
         owner,
@@ -291,7 +331,7 @@ fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
 /// then the call view takes the pane, with the conversation beside it.
 #[gpui::test]
 fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
-    use owncord_client::types::{UserId, VoiceStateRow};
+    use owncord_client::types::{SharedSound, SoundSource, UserId, VoiceStateRow};
     const DM: i64 = 60;
     let mut o = in_call(cx, size(px(1440.), px(800.)));
     let people = |o: &mut Open, camera: bool| {
@@ -332,9 +372,13 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
         fixtures::call_in(&o.models, session(), DM, std::time::Duration::ZERO, cx);
     });
     assert!(o.shown("call-camera") && !o.shown("the-call"));
-    let at = o.vcx.debug_bounds("call-camera").unwrap().center();
-    o.vcx.simulate_click(at, gpui::Modifiers::none());
-    assert_eq!(o.pressed.camera.get(), 1);
+    let picker = bounds(&mut o.vcx, "the-picker");
+    assert_eq!(picker.size, size(px(1440.), px(800.)), "over everything");
+    for name in ["call-camera", "call-screen"] {
+        let at = o.vcx.debug_bounds(name).unwrap().center();
+        o.vcx.simulate_click(at, gpui::Modifiers::none());
+    }
+    assert_eq!((o.pressed.camera.get(), o.pressed.screen.get()), (1, 1));
 
     // The switch for voice channels says nothing about conversations.
     o.chat_policy(false);
@@ -345,9 +389,97 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
 
     people(&mut o, false);
     assert!(!o.shown("the-call") && o.shown("call-camera"));
+    // Music is listened to in the call view, so it opens that too.
+    for (sounds, opens) in [(vec![2], true), (vec![], false)] {
+        let sounds = sounds.into_iter().map(|n| SoundSource {
+            user: UserId::new(n).unwrap(),
+            sound: SharedSound::Music,
+        });
+        let status = o.vcx.update(|_, cx| {
+            let status = o.models.read(cx).voice.read(cx).status().clone();
+            let CallStatus::Held {
+                owner,
+                mut media,
+                moved,
+            } = status
+            else {
+                panic!("no call");
+            };
+            media.shared_sounds = sounds.collect();
+            CallStatus::Held {
+                owner,
+                media,
+                moved,
+            }
+        });
+        o.status(status);
+        assert_eq!(o.shown("the-call"), opens);
+    }
     // The pane stays with the conversation after the call.
     people(&mut o, true);
     o.status(CallStatus::Idle);
     assert_eq!(o.main(), Some(ch(DM)));
     assert!(!o.shown("the-call") && o.shown("composer"));
+}
+
+/// The picker as `feat-voice-ui` draws it: in a modal of its own, with the
+/// focus. It counts the Escapes that reach it.
+struct Modal {
+    focus: gpui::FocusHandle,
+    escapes: Rc<Cell<u32>>,
+}
+
+impl Render for Modal {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::InteractiveElement as _;
+        let escapes = Rc::clone(&self.escapes);
+        let body = gpui::div().track_focus(&self.focus).on_key_down({
+            move |ev: &gpui::KeyDownEvent, _, _| {
+                if ev.keystroke.key == "escape" {
+                    escapes.set(escapes.get() + 1);
+                }
+            }
+        });
+        let t = owncord_ui::Theme::of(cx);
+        owncord_ui::dialog::modal(t, "the-modal", &self.focus, body)
+    }
+}
+
+/// The shell's shortcuts rest while a picker is open over it.
+#[gpui::test]
+fn a_picker_keeps_the_keys(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1280.), px(720.)));
+    let escapes = Rc::new(Cell::new(0));
+    let count = Rc::clone(&escapes);
+    o.vcx.update(|w, cx| {
+        let mut parts = parts(&o.pressed);
+        parts.picker = Rc::new(move |w, cx| {
+            let focus = cx.focus_handle();
+            w.focus(&focus, cx);
+            let escapes = Rc::clone(&count);
+            AnyView::from(cx.new(|_| Modal { focus, escapes }))
+        });
+        o.shell.update(cx, |s, cx| s.set_call(parts, w, cx));
+    });
+    o.vcx.run_until_parked();
+    let before = o.main();
+    o.vcx.simulate_keystrokes("ctrl-k alt-down ctrl-f escape");
+    assert_eq!(o.main(), before);
+    assert_eq!(escapes.get(), 1, "it still has the focus");
+}
+
+/// The volume menu of a person shows how loud what they share plays.
+#[gpui::test]
+fn the_volume_menu_has_the_volumes_of_what_a_person_shares(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1280.), px(720.)));
+    let row = bounds(&mut o.vcx, "participant-2").center();
+    o.vcx
+        .simulate_mouse_down(row, gpui::MouseButton::Right, gpui::Modifiers::default());
+    o.vcx
+        .simulate_mouse_up(row, gpui::MouseButton::Right, gpui::Modifiers::default());
+    assert!(o.shown("volume-menu") && o.shown("volumes-of-2"));
 }

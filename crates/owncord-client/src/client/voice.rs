@@ -150,6 +150,37 @@ impl ClientHandle {
         self.inner.engine.screens()
     }
 
+    /// Hands a small picture of each of `sources` that gives one to `each`,
+    /// with its place in the list, as they come: BGRA, as GPUI's
+    /// `RenderImage` takes it. It covers `at_least`, and is less than twice as
+    /// large. `each` says whether to go on, and so does `wanted` between two
+    /// pictures. Takes a few hundred milliseconds, so off the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// When this system gives no pictures at all.
+    pub fn screen_previews(
+        &self,
+        sources: &[ScreenSource],
+        at_least: PictureSize,
+        each: &mut dyn FnMut(usize, image::Frame) -> bool,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<(), ScreenShareProblem> {
+        let mut take = |place, ScreenPreview { size, bgra }| {
+            image::RgbaImage::from_raw(size.width, size.height, bgra)
+                .is_none_or(|pixels| each(place, image::Frame::new(pixels)))
+        };
+        self.inner
+            .engine
+            .screen_previews(sources, at_least, &mut take, wanted)
+    }
+
+    /// Whether the user sees on their screen that those are taken: then not
+    /// again and again.
+    pub fn screen_previews_show(&self) -> bool {
+        self.inner.engine.screen_previews_show()
+    }
+
     /// Tells the server whose shared screens the user watches in the held
     /// call; all of them each time. Every call starts with nobody.
     pub fn set_voice_watching(&self, users: Vec<UserId>) {

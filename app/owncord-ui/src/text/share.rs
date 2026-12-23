@@ -1,0 +1,125 @@
+//! Sharing a screen or window. Most texts are the current client's
+//! (J3vb/OwnCord `Client/src/i18n/voice.ts`, AGPL-3.0).
+
+keys! {
+    /// The share button.
+    ShareButton = "Share your screen";
+    /// The share button while a screen is shared.
+    ShareButtonOn = "You share your screen";
+    /// The share button's short name.
+    CallScreen = "Share";
+    /// The picker's title.
+    ShareTitle = "Choose what to share";
+    /// Who will see it.
+    ShareTo = "to {channel} \u{b7} {count} in the room";
+    /// A tab of the picker.
+    ShareScreens = "Screens ({count})";
+    /// A tab of the picker.
+    ShareWindows = "Windows ({count})";
+    /// A whole screen, counted from 1.
+    ShareScreen = "Screen {number}";
+    /// Until the list is there.
+    ShareLooking = "Looking for screens and windows\u{2026}";
+    /// An empty tab.
+    ShareNone = "Nothing to share here";
+    /// In place of the large picture.
+    ShareNoPicture = "No preview";
+    /// A way to share.
+    ShareCrisp = "Crisp text";
+    /// What it is for.
+    ShareCrispFor = "for text and apps";
+    /// A way to share.
+    ShareSmooth = "Smooth motion";
+    /// What it is for.
+    ShareSmoothFor = "for games and video";
+    /// A quality.
+    ShareLow = "Low";
+    /// A quality.
+    ShareMedium = "Medium";
+    /// A quality.
+    ShareHigh = "High";
+    /// A quality.
+    ShareSource = "Source";
+    /// What a quality is.
+    Share720 = "720p";
+    /// What a quality is.
+    Share720Slow = "720p, 5 fps";
+    /// What a quality is.
+    Share1080 = "1080p";
+    /// What a quality is.
+    ShareNative = "Native";
+    /// Pictures a second.
+    ShareFps = "{fps} fps";
+    /// Switch: the sound of what is shared goes along.
+    ShareItsSound = "Share its sound";
+    /// Where the first choices come from.
+    ShareDefaults = "Starts with your defaults from Settings";
+    /// Starts it.
+    ShareGoLive = "Go live";
+    /// Shares the picked source in place of the one before.
+    ShareSwitch = "Share this";
+    /// The card's title.
+    ShareCardWindow = "You're sharing a window";
+    /// The card's title.
+    ShareCardScreen = "You're sharing a screen";
+    /// On the user's own picture.
+    ShareWhatOthersSee = "What others see";
+    /// On it until the first picture.
+    ShareStarting = "Starting\u{2026}";
+    /// Hides that picture.
+    ShareHidePreview = "Hide preview";
+    /// Brings it back.
+    ShareShowPreview = "Show preview";
+    /// The sound goes along.
+    ShareSoundOn = "Sound on";
+    /// It does not.
+    ShareSoundOff = "Sound off";
+    /// Above the ways to share.
+    ShareModeHeading = "MODE";
+    /// Above the qualities.
+    ShareQualityHeading = "QUALITY";
+    /// Picks another source.
+    ShareChange = "Change";
+    /// Ends it.
+    ShareStop = "Stop sharing";
+    /// Why no screen is shared.
+    ShareUnsupported = "Your system can't share a screen from OwnCord";
+    /// Why no screen is shared.
+    ShareGone = "What you shared was closed";
+    /// Why no screen is shared.
+    ShareFailed = "Failed to start screen sharing";
+    /// Why no screen is shared.
+    ShareNotAllowed = "You don't have permission to share your screen here";
+    /// Why no screen is shared.
+    ShareNotSent = "Your screen could not be sent to the call";
+    /// The server did not take the share.
+    ShareRefused = "The server did not start your screen share";
+    /// The picture goes on without its sound.
+    ShareSoundFailed = "Couldn't share this sound. The picture is still shared.";
+    /// Settings section.
+    ShareHeading = "Screen share";
+    /// Its row.
+    ShareSetMode = "Stream mode";
+    /// Its note.
+    ShareSetModeDesc = "Crisp text for documents and apps, smooth motion for games and video";
+    /// Its row.
+    ShareSetQuality = "Stream quality";
+    /// Its note.
+    ShareSetQualityDesc = "Low and Medium are 720p, High is 1080p, Source is the full size";
+    /// Its row.
+    ShareSetFps = "Frame rate";
+    /// A choice in it.
+    ShareFps15 = "15 fps";
+    /// A choice in it.
+    ShareFps30 = "30 fps";
+    /// A choice in it.
+    ShareFps60 = "60 fps";
+    /// Its row.
+    ShareSetCursor = "Show my mouse pointer";
+    /// Its note.
+    ShareSetCursorDesc = "People who watch see where you point";
+    /// Its row.
+    ShareSetCopy = "Also send a small copy";
+    /// Its note.
+    ShareSetCopyDesc = "People on a slow connection get that one. Costs your PC some extra work.";
+}

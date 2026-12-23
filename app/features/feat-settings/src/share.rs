@@ -1,0 +1,65 @@
+//! The screen share part of Voice & video (UI-161): what the share picker
+//! starts with, and what goes along with the pictures.
+
+use gpui::{AnyElement, Context, Window};
+use owncord_client::settings::registry;
+use owncord_ui::Key;
+
+use crate::SettingsWindow;
+use crate::pages::{Setting, section};
+
+pub(crate) const MODE: Setting = Setting::noted(
+    registry::SHARE_MODE,
+    Key::ShareSetMode,
+    Key::ShareSetModeDesc,
+);
+pub(crate) const QUALITY: Setting = Setting::noted(
+    registry::SHARE_QUALITY,
+    Key::ShareSetQuality,
+    Key::ShareSetQualityDesc,
+);
+pub(crate) const FPS: Setting = Setting::new(registry::SHARE_FPS, Key::ShareSetFps);
+pub(crate) const CURSOR: Setting = Setting::noted(
+    registry::SHARE_CURSOR,
+    Key::ShareSetCursor,
+    Key::ShareSetCursorDesc,
+);
+pub(crate) const COPY: Setting = Setting::noted(
+    registry::SHARE_COPY,
+    Key::ShareSetCopy,
+    Key::ShareSetCopyDesc,
+);
+
+const MODES: &[(&str, Key)] = &[("detail", Key::ShareCrisp), ("motion", Key::ShareSmooth)];
+
+const QUALITIES: &[(&str, Key)] = &[
+    ("low", Key::ShareLow),
+    ("medium", Key::ShareMedium),
+    ("high", Key::ShareHigh),
+    ("source", Key::ShareSource),
+];
+
+const RATES: &[(&str, Key)] = &[
+    ("15", Key::ShareFps15),
+    ("30", Key::ShareFps30),
+    ("60", Key::ShareFps60),
+];
+
+impl SettingsWindow {
+    /// The Screen share section.
+    pub(crate) fn share_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let mode = self.choice(registry::SHARE_MODE, MODES, window, cx);
+        let quality = self.choice(registry::SHARE_QUALITY, QUALITIES, window, cx);
+        let rate = self.choice(registry::SHARE_FPS, RATES, window, cx);
+        let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
+        let copy = self.switch(registry::SHARE_COPY, window, cx);
+        let rows = [
+            MODE.row(mode, cx),
+            QUALITY.row(quality, cx),
+            FPS.row(rate, cx),
+            CURSOR.row(cursor, cx),
+            COPY.row(copy, cx),
+        ];
+        section(Key::ShareHeading, rows, cx)
+    }
+}

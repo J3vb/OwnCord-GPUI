@@ -54,17 +54,20 @@ mod media;
 mod members;
 mod messages;
 mod moderation;
+mod music;
 mod people;
 mod profile;
 mod search;
 mod servers;
 mod settings;
+mod share;
 mod shell;
 mod standing;
 mod updates;
 mod video;
 mod voice;
 mod voice_keys_trust;
+mod watching;
 
 /// UI text: a key and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]

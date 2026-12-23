@@ -262,6 +262,17 @@ pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `voice.camera_quality`.
 pub const CAMERA_QUALITY: &str = "voice.camera_quality";
+/// `voice.share_mode`: what matters most in a shared screen, `detail` or
+/// `motion`; the picker starts with it, as with the next three.
+pub const SHARE_MODE: &str = "voice.share_mode";
+/// `voice.share_quality`.
+pub const SHARE_QUALITY: &str = "voice.share_quality";
+/// `voice.share_fps`: pictures a second.
+pub const SHARE_FPS: &str = "voice.share_fps";
+/// `voice.share_cursor`: the mouse pointer is in the picture.
+pub const SHARE_CURSOR: &str = "voice.share_cursor";
+/// `voice.share_copy`: a smaller copy goes out beside a shared screen.
+pub const SHARE_COPY: &str = "voice.share_copy";
 /// `voice.video_format`: the format video is sent in; `auto` leaves it to
 /// the engine.
 pub const VIDEO_FORMAT: &str = "voice.video_format";
@@ -610,6 +621,41 @@ pub fn all() -> &'static [SettingDef] {
                     "1080p",
                     "4k",
                 ],
+            ),
+            def(
+                SHARE_MODE,
+                Voice,
+                Choice(&["detail", "motion"]),
+                text("detail"),
+                &["screen", "share", "stream", "text", "game"],
+            ),
+            def(
+                SHARE_QUALITY,
+                Voice,
+                Choice(&["low", "medium", "high", "source"]),
+                text("high"),
+                &["screen", "share", "stream", "resolution", "720p", "1080p"],
+            ),
+            def(
+                SHARE_FPS,
+                Voice,
+                Choice(&["15", "30", "60"]),
+                text("30"),
+                &["screen", "share", "stream", "smooth", "motion"],
+            ),
+            def(
+                SHARE_CURSOR,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                &["screen", "share", "stream", "mouse", "pointer"],
+            ),
+            def(
+                SHARE_COPY,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                &["screen", "share", "stream", "simulcast", "slow"],
             ),
             def(
                 VIDEO_FORMAT,

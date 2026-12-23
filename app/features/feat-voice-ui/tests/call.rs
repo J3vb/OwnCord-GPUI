@@ -8,8 +8,16 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "call/mini.rs"]
+mod mini;
+#[path = "call/music.rs"]
+mod music;
 #[path = "call/popout.rs"]
 mod popout;
+#[path = "call/share.rs"]
+mod share;
+#[path = "call/watching.rs"]
+mod watching;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use feat_voice_ui::call_view::CONTROLS_IDLE;
-use feat_voice_ui::{CallActions, CallUi};
+use feat_voice_ui::{CallActions, CallUi, EachPreview};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton,
     ParentElement as _, Pixels, Point, Render, Size, Styled as _, Task, TestAppContext,
@@ -29,8 +37,9 @@ use owncord_client::settings::registry;
 use owncord_client::test_support::{FakePictures, video_channel};
 use owncord_client::types::{
     CallMedia, CallStatus, CameraProblem, CameraState, ChannelId, DeviceId, DeviceInfo, DeviceKind,
-    EngineState, JoinAttempt, PictureSize, RequestId, SessionId, UserId, VideoKind, VideoSource,
-    VideoViews, VoiceOwner,
+    EngineState, JoinAttempt, PictureSize, RequestId, ScreenShare, ScreenShareProblem,
+    ScreenShareState, ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId,
+    SoundShareProblem, SoundSource, UserId, VideoKind, VideoSource, VideoViews, VoiceOwner,
 };
 use owncord_viewmodel::{CallGrid, TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -43,7 +52,10 @@ const HD: PictureSize = PictureSize {
 enum Asked {
     Key,
     Camera(bool),
+    Share(Option<ScreenShare>, bool),
     Watching(Vec<UserId>),
+    Music(Option<SoundAppId>),
+    Listen(Option<UserId>),
     Leave(SessionId),
     Dm(UserId),
     Control(VoiceControl),
@@ -55,9 +67,50 @@ struct Fake {
     views: VideoViews,
     store: Arc<SettingsStore>,
     asked: Rc<RefCell<Vec<Asked>>>,
+    screens: share::Screens,
+    music: music::Apps,
 }
 
 impl CallActions for Fake {
+    fn can_share_screens(&self) -> bool {
+        true
+    }
+    fn shareable_screens(
+        &self,
+        _: &mut App,
+    ) -> Task<Result<Vec<ShareableScreen>, ScreenShareProblem>> {
+        Task::ready(self.screens.list())
+    }
+    fn screen_previews(
+        &self,
+        sources: Vec<ScreenSource>,
+        at_least: PictureSize,
+        each: EachPreview,
+        cx: &mut App,
+    ) -> Task<()> {
+        self.screens.previews(sources, at_least, each, cx)
+    }
+    fn previews_show(&self) -> bool {
+        self.screens.show.get()
+    }
+    fn share_screen(&self, share: Option<ScreenShare>, sound: bool, _: &mut App) {
+        self.asked.borrow_mut().push(Asked::Share(share, sound));
+    }
+    fn sound_apps(&self, _: &mut App) -> Task<Result<Vec<SoundApp>, SoundShareProblem>> {
+        Task::ready(self.music.list())
+    }
+    fn share_music(&self, app: Option<SoundAppId>, _: &mut App) {
+        self.asked.borrow_mut().push(Asked::Music(app));
+    }
+    fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
+        self.asked.borrow_mut().push(Asked::Listen(user));
+    }
+    fn sound_volume(&self, _: SessionId, of: SoundSource, _: &App) -> u16 {
+        self.music.volume_of(of)
+    }
+    fn set_sound_volume(&self, _: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+        self.music.set_volume_of(of, percent);
+    }
     fn videos(&self) -> VideoViews {
         self.views.clone()
     }
@@ -111,16 +164,30 @@ impl CallActions for Fake {
 struct Host {
     view: AnyView,
     preview: AnyView,
+    listening: AnyView,
+    picker: AnyView,
+    mini: AnyView,
+    /// What a person's volume menu shows of what they share.
+    volumes: Option<AnyView>,
     /// The main pane shows something else.
     away: bool,
+    /// Something else has the whole window, as the settings do.
+    covered: bool,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .relative()
             .size_full()
             .flex()
-            .child(div().flex_none().w(px(200.)).child(self.preview.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(200.))
+                    .child(self.preview.clone())
+                    .child(self.listening.clone()),
+            )
             .child(
                 div()
                     .flex_1()
@@ -128,6 +195,9 @@ impl Render for Host {
                     .h_full()
                     .children((!self.away).then(|| self.view.clone())),
             )
+            .child(self.mini.clone())
+            .children((self.volumes.clone()).map(|v| div().absolute().w(px(260.)).child(v)))
+            .children((!self.covered).then(|| self.picker.clone()))
     }
 }
 
@@ -137,6 +207,8 @@ struct Call {
     ui: CallUi,
     store: Arc<SettingsStore>,
     asked: Rc<RefCell<Vec<Asked>>>,
+    screens: share::Screens,
+    music: music::Apps,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -180,10 +252,13 @@ impl Call {
         }
         let store = Arc::new(SettingsStore::new());
         let asked = Rc::new(RefCell::new(Vec::new()));
+        let (screens, music) = (share::Screens::default(), music::Apps::default());
         let fake = Fake {
             views,
             store: Arc::clone(&store),
             asked: Rc::clone(&asked),
+            screens: screens.clone(),
+            music: music.clone(),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -194,10 +269,18 @@ impl Call {
         let parts = ui.clone();
         let (host, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
             let (view, preview) = ((parts.view)(w, cx), (parts.preview)(w, cx));
+            let picker = (parts.picker)(w, cx);
+            let listening = (parts.listening)(w, cx);
+            let mini = (parts.mini)(w, cx);
             cx.new(|_| Host {
                 view,
                 preview,
+                listening,
+                picker,
+                mini,
+                volumes: None,
                 away: false,
+                covered: false,
             })
         });
         let mut call = Self {
@@ -206,6 +289,8 @@ impl Call {
             ui,
             store,
             asked,
+            screens,
+            music,
             pictures,
             vcx,
         };
@@ -291,6 +376,16 @@ impl Call {
     fn grid<R>(&mut self, f: impl FnOnce(&CallGrid) -> R) -> R {
         self.vcx
             .update(|_, cx| f(self.models.read(cx).call_grid.read(cx)))
+    }
+
+    fn with_stage(&mut self, on: Option<VideoSource>) {
+        self.vcx.update(|_, cx| {
+            let grid = self.models.read(cx).call_grid.clone();
+            grid.update(cx, |g, cx| {
+                g.set_stage(on);
+                cx.notify();
+            });
+        });
     }
 
     fn asked(&self) -> Vec<Asked> {

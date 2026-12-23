@@ -172,7 +172,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     let key = ("participant", p.user.get().unsigned_abs());
                     row = row.focus(keys.row(key, cx));
                 }
-                if p.camera || p.live {
+                if p.camera || p.live || p.music {
                     let (me, user) = (shell_weak.clone(), p.user);
                     row = row.on_click(move |_, cx| {
                         me.update(cx, |s, cx| s.click_participant(id, user, cx))
@@ -183,6 +183,13 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         session,
                         user: p.user,
                     }));
+                }
+                if p.music {
+                    row = row.mark(ParticipantMark {
+                        icon: IconName::Music,
+                        danger: false,
+                        tooltip: Some(Key::MusicMark),
+                    });
                 }
                 if let Some(silence) = p.silence {
                     row = row.mark(silence_mark(silence));

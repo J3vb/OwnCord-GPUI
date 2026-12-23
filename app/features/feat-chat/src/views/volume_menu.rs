@@ -1,7 +1,8 @@
 //! The volume menu of a person in voice (UI-57): how loud this device plays
 //! them, from 0 to 200 percent, and a mute for this device only. A right
 //! click on their row in the channel tree opens it where the pointer is.
-//! Both are saved per server and reach the running call at once.
+//! Both are saved per server and reach the running call at once. Under them
+//! is the volume of the screen and of the music they share.
 
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::dialog::popup;
@@ -9,10 +10,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnchoredPositionMode, AppContext as _, Context, DismissEvent, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored,
-    deferred, div, px, relative,
+    AnchoredPositionMode, AnyView, AppContext as _, Context, DismissEvent, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    anchored, deferred, div, px, relative,
 };
 use owncord_client::PeerSound;
 use owncord_client::types::{SessionId, UserId, UserStatus};
@@ -40,6 +41,8 @@ pub(crate) struct VolumeMenu {
     status: UserStatus,
     at: Point<Pixels>,
     slider: SliderField,
+    /// How loud the screen and the music they share play.
+    shared: Option<AnyView>,
     /// What a moderator can do to them (UI-64).
     lines: Entity<ModeratorLines>,
     focus: FocusHandle,
@@ -118,6 +121,7 @@ impl ServerShell {
         let models = self.models.clone();
         let volume = i64::from(chat.peer_sound(session, user, cx).volume.percent());
         let slider = SliderField::new(0, MAX_PERCENT, STEP, volume, cx);
+        let shared = self.shared_volumes(session, user, window, cx);
         let lines = {
             let chat = Rc::clone(&chat);
             cx.new(|cx| ModeratorLines::new(models, chat, session, user, cx))
@@ -141,6 +145,7 @@ impl ServerShell {
                 status,
                 at,
                 slider,
+                shared,
                 focus: cx.focus_handle(),
                 back,
                 _subscriptions: [moves, picked],
@@ -285,6 +290,7 @@ impl Render for VolumeMenu {
                     }),
                 ),
             ))
+            .children(self.shared.clone())
             .child(self.lines.clone());
         deferred(
             anchored()

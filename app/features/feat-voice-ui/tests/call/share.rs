@@ -1,0 +1,450 @@
+//! Sharing a screen or window: the picker (UI-156) and the card (UI-157).
+
+use std::cell::Cell;
+use std::collections::HashSet;
+
+use gpui::RenderImage;
+use owncord_client::images::picture_frame;
+use owncord_client::types::{Picture, Resumes, ShareMode, ShareQuality, SoundShareState};
+
+use super::*;
+
+/// Longer than a source is picked before its large picture is taken.
+const SETTLED: Duration = Duration::from_millis(200);
+const SCREEN: ScreenSource = ScreenSource::Screen { monitor: 1 };
+const GAME: ScreenSource = ScreenSource::Window {
+    window: 7,
+    process: 70,
+};
+const NOTES: ScreenSource = ScreenSource::Window {
+    window: 8,
+    process: 80,
+};
+
+/// The sources of one round of pictures, and the width asked for.
+type Taken = (Vec<ScreenSource>, u32);
+
+/// The screens and windows of the PC, and which pictures were asked for.
+#[derive(Clone)]
+pub(super) struct Screens {
+    sources: Rc<RefCell<Result<Vec<ShareableScreen>, ScreenShareProblem>>>,
+    /// Those that give no picture, as a minimised window.
+    dark: Rc<RefCell<HashSet<ScreenSource>>>,
+    taken: Rc<RefCell<Vec<Taken>>>,
+    /// The user sees that they are taken.
+    pub(super) show: Rc<Cell<bool>>,
+}
+
+impl Default for Screens {
+    fn default() -> Self {
+        let all = [
+            (SCREEN, "", 1),
+            (GAME, "Starfall", 0),
+            (NOTES, "notes.py", 0),
+        ];
+        let all = all.map(|(source, title, number)| ShareableScreen {
+            source,
+            title: title.into(),
+            number,
+            size: HD,
+            refresh: None,
+        });
+        Self {
+            sources: Rc::new(RefCell::new(Ok(all.into()))),
+            dark: Rc::default(),
+            taken: Rc::default(),
+            show: Rc::default(),
+        }
+    }
+}
+
+impl Screens {
+    pub(super) fn list(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
+        self.sources.borrow().clone()
+    }
+
+    pub(super) fn previews(
+        &self,
+        sources: Vec<ScreenSource>,
+        at_least: PictureSize,
+        each: EachPreview,
+        cx: &mut App,
+    ) -> Task<()> {
+        let taken = (sources.clone(), at_least.width);
+        self.taken.borrow_mut().push(taken);
+        let dark = Rc::clone(&self.dark);
+        cx.spawn(async move |cx| {
+            for source in sources {
+                if dark.borrow().contains(&source) {
+                    continue;
+                }
+                let size = PictureSize {
+                    width: 16,
+                    height: 9,
+                };
+                let bgra = vec![0; 16 * 9 * 4];
+                let frame = picture_frame(Picture { size, bgra }).unwrap();
+                let image = Arc::new(RenderImage::new(vec![frame]));
+                cx.update(|cx| each(source, image, cx));
+            }
+        })
+    }
+}
+
+fn share(source: ScreenSource, mode: ShareMode, quality: ShareQuality, fps: u32) -> ScreenShare {
+    ScreenShare {
+        source,
+        quality,
+        mode,
+        fps,
+        cursor: true,
+        copy: false,
+    }
+}
+
+impl Call {
+    fn off(cx: &mut TestAppContext) -> Self {
+        Self::open(cx, CameraState::Off, size(px(1200.), px(800.)))
+    }
+
+    /// What the engine says of the shared screen.
+    fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
+        self.vcx.update(|_, cx| {
+            let status = self.models.read(cx).voice.read(cx).status().clone();
+            let CallStatus::Held {
+                owner,
+                mut media,
+                moved,
+            } = status
+            else {
+                panic!("no call");
+            };
+            media.screen = screen;
+            media.share_sound = sound;
+            let status = CallStatus::Held {
+                owner,
+                media,
+                moved,
+            };
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.vcx.simulate_keystrokes(keys);
+        self.vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_window_is_picked_and_goes_live_as_chosen(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    assert!(c.shown("share-picker"));
+    assert_eq!(c.asked(), [], "nobody sees anything yet");
+    assert!(c.shown("share-source-0") && !c.shown("share-source-1"));
+
+    c.click("share-tab-windows");
+    c.click("share-source-1");
+    c.click("share-source-0");
+    // Smooth motion brings its own size and rate; one is changed after it.
+    c.click("share-mode-1");
+    c.click("share-quality-2");
+    c.click("share-sound");
+    c.click("share-go");
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
+    assert!(!c.shown("share-picker"));
+}
+
+#[gpui::test]
+fn the_settings_give_the_first_choices(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let text = |word: &str| SettingValue::Text(word.into());
+    c.store.set(registry::SHARE_MODE, text("motion")).unwrap();
+    c.store.set(registry::SHARE_FPS, text("15")).unwrap();
+    (c.store
+        .set(registry::SHARE_CURSOR, SettingValue::Bool(false)))
+    .unwrap();
+    c.store
+        .set(registry::SHARE_COPY, SettingValue::Bool(true))
+        .unwrap();
+    c.click("call-screen");
+    c.click("share-go");
+    let share = ScreenShare {
+        cursor: false,
+        copy: true,
+        ..share(SCREEN, ShareMode::Motion, ShareQuality::High, 15)
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(share), true)]);
+}
+
+#[gpui::test]
+fn the_picker_works_with_keys_alone(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("right down enter");
+    let notes = share(NOTES, ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+    // Each list remembers its own pick, and the ends meet.
+    c.click("call-screen");
+    c.keys("left up right up left enter");
+    assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+    c.click("call-screen");
+    c.keys("escape");
+    assert!(!c.shown("share-picker"));
+    c.click("call-screen");
+    c.click("share-cancel");
+    assert!(!c.shown("share-picker"));
+    assert_eq!(c.asked(), []);
+}
+
+/// The pictures stay fresh while the picker is open, and only then.
+#[gpui::test]
+fn pictures_are_taken_for_as_long_as_somebody_picks(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.screens.dark.borrow_mut().insert(NOTES);
+    c.click("call-screen");
+    c.pass(SETTLED);
+    let taken = |c: &Call| std::mem::take(&mut *c.screens.taken.borrow_mut());
+    let first = taken(&c);
+    assert!(
+        first.contains(&(vec![SCREEN, GAME, NOTES], 200)),
+        "{first:?}"
+    );
+    assert!(first.contains(&(vec![SCREEN], 760)), "{first:?}");
+    c.pass(Duration::from_secs(2));
+    assert_eq!(taken(&c).len(), 2, "one round more");
+    // Not of one that the user only passes.
+    c.click("share-tab-windows");
+    c.click("share-source-1");
+    c.pass(SETTLED);
+    assert_eq!(taken(&c), [(vec![NOTES], 760)]);
+    c.keys("escape");
+    c.pass(Duration::from_secs(10));
+    assert_eq!(taken(&c), []);
+}
+
+/// Edge case: the picker is open and nobody can see it.
+#[gpui::test]
+fn no_pictures_are_taken_behind_the_settings(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.pass(SETTLED);
+    let rounds = |c: &mut Call| {
+        c.screens.taken.borrow_mut().clear();
+        c.pass(Duration::from_secs(20));
+        c.screens.taken.borrow().len()
+    };
+    assert!(rounds(&mut c) > 0);
+    for covered in [true, false] {
+        c.host.update(&mut c.vcx, |h, cx| {
+            h.covered = covered;
+            cx.notify();
+        });
+        // What had begun ends.
+        c.pass(Duration::from_secs(4));
+        assert_eq!(rounds(&mut c) == 0, covered);
+    }
+}
+
+/// Before Windows 11 a frame shows around what a picture is taken of.
+#[gpui::test]
+fn pictures_that_show_are_taken_once(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.screens.show.set(true);
+    c.click("call-screen");
+    c.pass(Duration::from_secs(20));
+    let mut taken = c.screens.taken.borrow().clone();
+    taken.sort_by_key(|t| t.1);
+    assert_eq!(
+        taken,
+        [(vec![SCREEN, GAME, NOTES], 200), (vec![SCREEN], 760)]
+    );
+}
+
+/// The focus is never left on something that is gone: in the call's window
+/// the shortcuts would stop.
+#[gpui::test]
+fn the_focus_goes_back_when_the_card_and_the_picker_close(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("tile-camera-2");
+    let focused = |c: &mut Call| c.vcx.update(|w, cx| w.focused(cx));
+    let before = focused(&mut c);
+    assert!(before.is_some());
+    c.click("call-screen");
+    c.keys("enter");
+    assert_eq!(focused(&mut c), before);
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    c.click("call-screen");
+    assert_ne!(focused(&mut c), before);
+    c.keys("escape");
+    assert_eq!(focused(&mut c), before);
+    c.click("call-screen");
+    c.click("share-change");
+    c.keys("escape");
+    assert!(!c.shown("share-picker"));
+    assert_eq!(focused(&mut c), before);
+}
+
+#[gpui::test]
+fn the_calls_own_window_keeps_its_keys_and_takes_its_card_along(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    c.frames(2);
+    let press = |out: &mut VisualTestContext| {
+        out.run_until_parked();
+        let at = out.debug_bounds("call-screen").unwrap().center();
+        out.simulate_click(at, Modifiers::none());
+        out.run_until_parked();
+        out.debug_bounds("share-card").is_some()
+    };
+    assert!(press(&mut out));
+    c.asked();
+    out.simulate_keystrokes("escape ctrl-m");
+    assert_eq!(c.asked(), [Asked::Key]);
+    assert!(press(&mut out));
+    // The share ends by itself.
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    out.run_until_parked();
+    out.simulate_keystrokes("ctrl-m");
+    assert_eq!(c.asked(), [Asked::Key]);
+
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    assert!(press(&mut out));
+    // The system closes the window, not a button in it.
+    out.update(|w, _| w.remove_window());
+    assert!(c.out().is_none());
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    c.frames(2);
+    assert!(out.debug_bounds("share-card").is_none());
+}
+
+/// Edge case: the call was lost with the connection and is joined again.
+#[gpui::test]
+fn what_is_shared_can_stop_while_a_lost_call_comes_back(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let mut lost = |screen, music| {
+        c.vcx.update(|_, cx| {
+            let status = CallStatus::Joining {
+                session: session(),
+                channel: ChannelId::new(fixtures::LOUNGE).unwrap(),
+                moved: false,
+                resumes: Resumes { screen, music },
+            };
+            c.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        c.click("call-screen");
+        c.click("call-music");
+        assert!(!c.shown("share-picker") && !c.shown("music-picker"));
+        assert!(!c.shown("share-card"));
+        c.asked()
+    };
+    assert_eq!(
+        lost(true, true),
+        [Asked::Share(None, false), Asked::Music(None)]
+    );
+    assert_eq!(lost(false, false), []);
+}
+
+#[gpui::test]
+fn a_system_that_shares_nothing_says_why(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    *c.screens.sources.borrow_mut() = Err(ScreenShareProblem::Unsupported);
+    c.click("call-screen");
+    assert!(c.shown("share-empty"));
+    c.click("share-go");
+    c.keys("enter");
+    assert_eq!(c.asked(), []);
+}
+
+/// Edge case: the call ends, or becomes another one, under the picker.
+#[gpui::test]
+fn the_picker_goes_with_the_call_it_was_opened_for(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.hold(fixtures::GENERAL, 2);
+    assert!(!c.shown("share-picker"));
+    c.click("call-screen");
+    c.vcx.update(|_, cx| {
+        c.models.update(cx, |m, cx| {
+            m.set_call_status(CallStatus::Idle, std::time::Instant::now(), cx);
+        });
+    });
+    assert!(!c.shown("share-picker"));
+    assert_eq!(c.asked(), []);
+}
+
+#[gpui::test]
+fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("right enter");
+    let game = share(GAME, ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(game), true)]);
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    assert!(!c.shown("share-card"), "only when it is asked for");
+
+    c.click("call-screen");
+    assert!(c.shown("share-card") && !c.shown("share-picker"));
+    assert!(c.shown("share-preview"));
+    c.click("share-preview-toggle");
+    assert!(!c.shown("share-preview"));
+    c.click("share-card-mode-1");
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::Medium, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
+
+    // Another window goes on in the same way.
+    c.click("share-change");
+    assert!(c.shown("share-picker") && !c.shown("share-mode-0"));
+    assert!(!c.shown("share-card"));
+    c.click("share-source-1");
+    c.click("share-go");
+    let notes = ScreenShare {
+        source: NOTES,
+        ..motion
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+
+    c.click("call-screen");
+    c.click("share-stop");
+    assert_eq!(c.asked(), [Asked::Share(None, false)]);
+    assert!(!c.shown("share-card"));
+}
+
+#[gpui::test]
+fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    c.click("call-screen");
+    // The button closes it too, also when that click counts as one beside it.
+    c.click("call-screen");
+    assert!(!c.shown("share-card"));
+    c.click("call-screen");
+    c.keys("escape");
+    assert!(!c.shown("share-card"));
+    c.click("call-screen");
+    c.vcx
+        .simulate_click(point(px(1190.), px(10.)), Modifiers::none());
+    assert!(!c.shown("share-card"));
+    c.pass(Duration::from_millis(450));
+    c.click("call-screen");
+    assert!(c.shown("share-card"));
+    // The window that was shared is closed.
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    assert!(!c.shown("share-card"));
+    c.click("call-screen");
+    assert!(c.shown("share-picker"));
+}

@@ -10,28 +10,42 @@
 
 pub mod bar;
 pub mod call_view;
+mod focus;
+mod mini;
+pub mod music;
 pub mod popout;
 pub mod preview;
+pub mod share;
 pub mod surface;
 pub mod tile;
+mod volume;
+mod watching;
+mod zoom;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Entity, KeyBinding, KeyDownEvent, Task, Window,
-    actions,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, KeyBinding,
+    KeyDownEvent, ParentElement as _, Render, RenderImage, Styled as _, Task, Window, actions, div,
 };
 use owncord_client::settings::registry;
-use owncord_client::types::{CallStatus, CameraState, DeviceInfo, SessionId, UserId, VideoViews};
+use owncord_client::types::{
+    CallStatus, CameraState, DeviceInfo, PictureSize, ScreenShare, ScreenShareProblem,
+    ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
+    UserId, VideoViews,
+};
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::kit::Paste;
 use owncord_viewmodel::{CallViewChoices, ViewModels, VoiceControl};
 
 pub use call_view::CallView;
+pub use music::Music;
 pub use preview::{CameraCheck, CameraPreview, PreviewPlace};
+pub use share::ScreenShares;
 pub use surface::Surface;
+use volume::PersonVolumes;
 
 actions!(
     call,
@@ -47,6 +61,9 @@ actions!(
 /// The key context of the call view.
 pub const CALL_CONTEXT: &str = "CallView";
 
+/// Takes the small picture of a source.
+pub type EachPreview = Box<dyn Fn(ScreenSource, Arc<RenderImage>, &mut App)>;
+
 /// What the call view asks of the app.
 pub trait CallActions: 'static {
     /// The pictures of the call.
@@ -57,6 +74,50 @@ pub trait CallActions: 'static {
 
     /// The cameras the OS offers now (asked off the UI thread).
     fn cameras(&self, cx: &mut App) -> Task<Vec<DeviceInfo>>;
+
+    /// Whether this system can share its screens.
+    fn can_share_screens(&self) -> bool;
+
+    /// The screens and windows that can be shared now (asked off the UI
+    /// thread).
+    fn shareable_screens(
+        &self,
+        cx: &mut App,
+    ) -> Task<Result<Vec<ShareableScreen>, ScreenShareProblem>>;
+
+    /// Hands small pictures of `sources` to `each` as they come, none smaller
+    /// than `at_least` unless its source is; the task ends with the last one,
+    /// and dropping it ends that.
+    fn screen_previews(
+        &self,
+        sources: Vec<ScreenSource>,
+        at_least: PictureSize,
+        each: EachPreview,
+        cx: &mut App,
+    ) -> Task<()>;
+
+    /// Whether the user sees on their screen that those are taken: then not
+    /// again and again.
+    fn previews_show(&self) -> bool;
+
+    /// Shares a screen or window in the held call, with its sound or without,
+    /// or stops that.
+    fn share_screen(&self, share: Option<ScreenShare>, sound: bool, cx: &mut App);
+
+    /// The apps whose sound can be shared now (asked off the UI thread).
+    fn sound_apps(&self, cx: &mut App) -> Task<Result<Vec<SoundApp>, SoundShareProblem>>;
+
+    /// Shares the sound of an app as music in the held call, or stops that.
+    fn share_music(&self, app: Option<SoundAppId>, cx: &mut App);
+
+    /// Listens to the music `user` shares in the held call, or to nobody's.
+    fn listen_to_music(&self, user: Option<UserId>, cx: &mut App);
+
+    /// How loud a sound shared on `session`'s server plays, in percent.
+    fn sound_volume(&self, session: SessionId, of: SoundSource, cx: &App) -> u16;
+
+    /// Changes that, until the app ends.
+    fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, cx: &mut App);
 
     /// Turns the user's camera on or off in the held call.
     fn set_camera(&self, on: bool, cx: &mut App);
@@ -96,6 +157,8 @@ pub trait CallActions: 'static {
 /// Builds a view, once per window.
 pub type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
+/// Builds the volumes of what one person shares, for in their volume menu.
+pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> AnyView>;
 /// A button's handler.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Keeps a width in pixels.
@@ -109,13 +172,31 @@ pub type Piece = Rc<dyn Fn() -> AnyElement>;
 pub struct CallUi {
     /// The call view, for the main pane.
     pub view: Build,
-    /// The camera preview, for above the voice panel; it draws nothing
-    /// while it is closed or shown in the call view.
+    /// The camera preview and the card of the shared screen, for above the
+    /// voice panel; it draws nothing while they are closed or shown in the
+    /// call view.
     pub preview: Build,
     /// The voice panel's camera button is pressed.
     pub camera: OnPress,
     /// The arrow on that button, which lists the cameras.
     pub camera_arrow: Piece,
+    /// The voice panel's share button is pressed; `None` where no screen can
+    /// be shared.
+    pub screen: Option<OnPress>,
+    /// The voice panel's music button is pressed.
+    pub music: OnPress,
+    /// Whose music the user listens to, for in the voice panel; it draws
+    /// nothing while they listen to nobody.
+    pub listening: Build,
+    /// The pickers of what to share, for over the whole window; it draws
+    /// nothing while both are closed.
+    pub picker: Build,
+    /// The screen the user watches while the main pane shows something else,
+    /// for over the whole window; it draws nothing without one.
+    pub mini: Build,
+    /// How loud what a person shares plays, for in their volume menu; it
+    /// draws nothing while they share no sound in the user's call.
+    pub volumes: BuildVolumes,
     /// Keeps the width of the chat beside the call, in pixels.
     pub keep_width: KeepWidth,
 }
@@ -137,7 +218,14 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
     follow_watching(models, Rc::clone(&actions), cx);
     let store = actions.store();
     let preview = cx.new(|cx| CameraPreview::new(models.clone(), Rc::clone(&actions), cx));
-    popout::init(models, &actions, &preview, cx);
+    let shares = cx.new(|cx| ScreenShares::new(models.clone(), Rc::clone(&actions), cx));
+    let music = cx.new(|cx| Music::new(models.clone(), Rc::clone(&actions), cx));
+    let own = Own {
+        preview: preview.clone(),
+        shares: shares.clone(),
+        music: music.clone(),
+    };
+    popout::init(models, &actions, &own, cx);
     {
         // Above the button that is on the screen.
         let (models, preview) = (models.clone(), preview.clone());
@@ -159,26 +247,49 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             preview.update(cx, |p, cx| p.press(place, cx));
         });
     }
-    let view = {
-        let (models, actions, preview) = (models.clone(), Rc::clone(&actions), preview.clone());
+    let view =
+        {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            let own = own.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let (models, actions, own) = (models.clone(), Rc::clone(&actions), own.clone());
+                AnyView::from(cx.new(|cx| {
+                    CallView::new(models, actions, own, PreviewPlace::CallView, window, cx)
+                }))
+            })
+        };
+    let screen = actions.can_share_screens().then(|| {
+        let shares = shares.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| {
-            let (models, actions, preview) = (models.clone(), Rc::clone(&actions), preview.clone());
-            AnyView::from(cx.new(|cx| {
-                CallView::new(models, actions, preview, PreviewPlace::CallView, window, cx)
-            }))
-        })
-    };
-    let slot = preview.clone();
+            shares.update(cx, |s, cx| s.press(PreviewPlace::Panel, window, cx));
+        }) as OnPress
+    });
     let arrow = preview.clone();
+    let mini = (models.clone(), actions);
+    let shared = (models.clone(), music.clone());
+    let (slots, pickers) = (own.clone(), own);
+    let (press_music, bar) = (music.clone(), music);
     CallUi {
         view,
         preview: Rc::new(move |window, cx| {
-            preview::PreviewSlot::new(slot.clone(), PreviewPlace::Panel, window, cx).into()
+            above_buttons(&slots, PreviewPlace::Panel, window, cx).into()
         }),
         camera: Rc::new(move |_, cx| {
             preview.update(cx, |p, cx| p.press(PreviewPlace::Panel, cx));
         }),
         camera_arrow: Rc::new(move || preview::camera_arrow(&arrow)),
+        screen,
+        music: Rc::new(move |window, cx| {
+            press_music.update(cx, |m, cx| m.press(window, cx));
+        }),
+        listening: Rc::new(move |_, cx| music::ListeningBar::new(&bar, cx).into()),
+        picker: Rc::new(move |window, cx| Pickers::new(&pickers, window, cx).into()),
+        mini: Rc::new(move |window, cx| {
+            mini::MiniPlayer::new(&mini.0, Rc::clone(&mini.1), window, cx).into()
+        }),
+        volumes: Rc::new(move |session, user, window, cx| {
+            PersonVolumes::new(&shared.0, &shared.1, (session, user), window, cx).into()
+        }),
         keep_width: Rc::new(move |width, _| {
             // The registry holds it to what it takes.
             store
@@ -189,6 +300,54 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
                 .ok();
         }),
     }
+}
+
+/// What the user sends into the call themselves: one of each for the app,
+/// which every window with a call draws.
+#[derive(Clone)]
+pub(crate) struct Own {
+    pub(crate) preview: Entity<CameraPreview>,
+    pub(crate) shares: Entity<ScreenShares>,
+    pub(crate) music: Entity<Music>,
+}
+
+/// Where a window draws the pickers of what to share: over everything in it.
+pub(crate) struct Pickers {
+    screen: Entity<share::PickerSlot>,
+    music: Entity<music::PickerSlot>,
+}
+
+impl Pickers {
+    /// Those of `window`.
+    pub(crate) fn new(own: &Own, window: &Window, cx: &mut App) -> Entity<Self> {
+        let screen = share::PickerSlot::new(&own.shares, window, cx);
+        let music = music::PickerSlot::new(&own.music, window, cx);
+        cx.new(|_| Self { screen, music })
+    }
+}
+
+impl Render for Pickers {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset_0()
+            .child(self.screen.clone())
+            .child(self.music.clone())
+    }
+}
+
+/// The camera preview and the share card of `place`.
+pub(crate) fn above_buttons(
+    Own {
+        preview, shares, ..
+    }: &Own,
+    place: PreviewPlace,
+    window: &Window,
+    cx: &mut App,
+) -> Entity<share::AboveButtons> {
+    let preview = preview::PreviewSlot::new(preview.clone(), place, window, cx);
+    let card = share::CardSlot::new(shares, place, cx);
+    cx.new(|_| share::AboveButtons { preview, card })
 }
 
 /// The View menu's choices as the voice settings have them.

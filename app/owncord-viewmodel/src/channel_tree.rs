@@ -84,6 +84,8 @@ pub struct VoiceParticipant {
     pub camera: bool,
     /// They share their screen.
     pub live: bool,
+    /// They share music, in the user's own call.
+    pub music: bool,
     /// Muted or deafened; `None` for neither.
     pub silence: Option<Silence>,
     /// How far their identity is trusted, in the user's own call.
@@ -767,6 +769,7 @@ pub(crate) mod tests {
                 speaking: false,
                 camera: false,
                 live: false,
+                music: false,
                 silence: None,
                 shield: None,
             }],

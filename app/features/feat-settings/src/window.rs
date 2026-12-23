@@ -1432,6 +1432,7 @@ impl SettingsWindow {
                 .into_iter()
                 .chain(self.microphone.clone().map(IntoElement::into_any_element))
                 .chain(std::iter::once(self.camera_section(window, cx)))
+                .chain((self.actions.can_share_screens()).then(|| self.share_section(window, cx)))
                 .collect()
             }
             SettingsTab::About => (self.about.clone())

@@ -31,6 +31,20 @@ pub(super) fn fit(source: Size, max: Size) -> Size {
     }
 }
 
+/// How often a picture of `from` is halved for a small one, and its size
+/// then: the smallest that needs not be made larger to fit a box of
+/// `at_least`.
+pub(super) fn halvings(from: Size, at_least: Size) -> (u32, Size) {
+    let part = |times: u32| Size {
+        width: (from.width >> times).max(1),
+        height: (from.height >> times).max(1),
+    };
+    let covers = |size: Size| size.width >= at_least.width || size.height >= at_least.height;
+    let times = (1..16).take_while(|times| covers(part(*times))).count();
+    let times = u32::try_from(times).unwrap_or(0);
+    (times, part(times))
+}
+
 /// The H.264 level (its number times 10) a stream needs, from the standard's
 /// table A-1: macroblocks a second, macroblocks a picture, and the bit rate
 /// for High profile.
@@ -171,6 +185,18 @@ mod tests {
         width: 1920,
         height: 1080,
     };
+
+    #[test]
+    fn a_preview_is_halved_while_it_fills_its_place() {
+        let of = |width, height| Size { width, height };
+        let place = of(320, 200);
+        assert_eq!(halvings(of(3840, 2160), place), (3, of(480, 270)));
+        assert_eq!(halvings(of(640, 400), place), (1, of(320, 200)));
+        assert_eq!(halvings(of(300, 100), place), (0, of(300, 100)));
+        // A tall window is as high as its place.
+        assert_eq!(halvings(of(200, 1600), place), (3, of(25, 200)));
+        assert_eq!(halvings(of(0, 0), place), (0, of(1, 1)));
+    }
 
     #[test]
     fn a_source_is_made_smaller_never_larger() {

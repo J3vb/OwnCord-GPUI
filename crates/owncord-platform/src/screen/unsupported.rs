@@ -3,10 +3,23 @@
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use super::{Link, Request, ScreenProblem, Sink, Source};
+use super::{Link, Preview, Request, ScreenProblem, Sink, Size, Source, SourceId};
 
 pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
     Err(ScreenProblem::Unsupported)
+}
+
+pub(super) fn previews(
+    _sources: &[SourceId],
+    _at_least: Size,
+    _each: &mut dyn FnMut(usize, Preview) -> bool,
+    _wanted: &dyn Fn() -> bool,
+) -> Result<(), ScreenProblem> {
+    Err(ScreenProblem::Unsupported)
+}
+
+pub(super) fn previews_show() -> bool {
+    false
 }
 
 pub(super) fn spawn(

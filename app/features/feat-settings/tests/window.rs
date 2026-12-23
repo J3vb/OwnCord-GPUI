@@ -1313,6 +1313,31 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
     });
 }
 
+/// UI-161: what the share picker starts with.
+#[gpui::test]
+fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (key, button, word) in [
+        (registry::SHARE_MODE, "settings-share_mode-motion", "motion"),
+        (
+            registry::SHARE_QUALITY,
+            "settings-share_quality-source",
+            "source",
+        ),
+        (registry::SHARE_FPS, "settings-share_fps-60", "60"),
+    ] {
+        click(&mut vcx, button);
+        let value = fake.store.get(key).unwrap();
+        assert_eq!(value.as_text(), Some(word));
+    }
+    let on = |key| fake.store.get(key).and_then(|v| v.as_bool());
+    click(&mut vcx, "settings-share_cursor-off");
+    click(&mut vcx, "settings-share_copy-on");
+    assert_eq!(on(registry::SHARE_CURSOR), Some(false));
+    assert_eq!(on(registry::SHARE_COPY), Some(true));
+}
+
 /// UI-73: the graphics card shows only where there is a choice (Windows);
 /// the page says so when the picked one is not in use.
 #[gpui::test]

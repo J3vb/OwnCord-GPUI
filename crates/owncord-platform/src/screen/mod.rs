@@ -245,6 +245,49 @@ pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
     backend::sources()
 }
 
+/// A small picture of a source, for the user to pick from.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Preview {
+    /// Its size.
+    pub size: Size,
+    /// Blue, green, red and 255 for each pixel, without gaps.
+    pub bgra: Vec<u8>,
+}
+
+impl std::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never what is on the screen.
+        f.debug_struct("Preview")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Hands a picture of each of `sources` that gives one to `each`, with its
+/// place in the list, as they come. It covers `at_least` and is less than
+/// twice as large, unless the source is smaller. A minimised window has none.
+/// `each` says whether to go on, and so does `wanted` between two pictures.
+///
+/// Blocks: a few hundred milliseconds for a screen full of windows.
+///
+/// # Errors
+///
+/// When this system gives no pictures at all.
+pub fn previews(
+    sources: &[SourceId],
+    at_least: Size,
+    each: &mut dyn FnMut(usize, Preview) -> bool,
+    wanted: &dyn Fn() -> bool,
+) -> Result<(), ScreenProblem> {
+    backend::previews(sources, at_least, each, wanted)
+}
+
+/// Whether the user sees that small pictures are taken: before Windows 11 a
+/// yellow frame shows around each source meanwhile.
+pub fn previews_show() -> bool {
+    backend::previews_show()
+}
+
 /// Where a share's thread tells what happens.
 type Sink = Box<dyn FnMut(Event<'_>) + Send>;
 
@@ -269,6 +312,15 @@ struct Wishes {
 
 #[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
 impl Link {
+    fn new() -> Self {
+        Self {
+            alive: AtomicU64::new(0),
+            made: Instant::now(),
+            bell: Bell::default(),
+            wishes: std::sync::Mutex::default(),
+        }
+    }
+
     fn wish(&self, set: impl FnOnce(&mut Wishes)) {
         set(&mut lock(&self.wishes));
         self.bell.ring();
@@ -342,12 +394,7 @@ impl Share {
         request: Request,
         sink: impl FnMut(Event<'_>) + Send + 'static,
     ) -> Result<Self, ScreenProblem> {
-        let link = Arc::new(Link {
-            alive: AtomicU64::new(0),
-            made: Instant::now(),
-            bell: Bell::default(),
-            wishes: std::sync::Mutex::default(),
-        });
+        let link = Arc::new(Link::new());
         let thread = backend::spawn(request, Arc::clone(&link), Box::new(sink))?;
         Ok(Self {
             link,
@@ -413,18 +460,9 @@ impl Drop for Share {
 mod tests {
     use super::*;
 
-    fn link() -> Link {
-        Link {
-            alive: AtomicU64::new(0),
-            made: Instant::now(),
-            bell: Bell::default(),
-            wishes: std::sync::Mutex::default(),
-        }
-    }
-
     #[test]
     fn a_wish_is_taken_once_and_a_rest_stays() {
-        let link = link();
+        let link = Link::new();
         let shape = Shape {
             max: Size {
                 width: 1280,

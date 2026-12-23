@@ -81,8 +81,9 @@ impl Clock {
     }
 }
 
-/// Pictures Windows makes ahead: the one held as the newest, and two in turn.
-const BUFFERS: i32 = 3;
+/// Pictures Windows makes ahead for a share: the one held as the newest, and
+/// two in turn.
+pub(super) const BUFFERS: i32 = 3;
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
 /// A running capture.
@@ -91,6 +92,7 @@ pub(super) struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    buffers: i32,
     closed: Arc<AtomicBool>,
     clock: Clock,
     /// Kept for its closed event.
@@ -109,6 +111,7 @@ impl Capture {
         request: &Request,
         gpu: &Gpu,
         link: &Arc<Link>,
+        buffers: i32,
     ) -> Result<Self, ScreenProblem> {
         let unsupported = noted("capture support", ScreenProblem::Unsupported);
         if !GraphicsCaptureSession::IsSupported().map_err(unsupported)? {
@@ -117,7 +120,7 @@ impl Capture {
         let item = item(request.source)?;
         let size = item.Size().map_err(noted("size", ScreenProblem::Gone))?;
         let device = gpu.winrt().map_err(failed("capture device"))?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, BUFFERS, size)
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, buffers, size)
             .map_err(failed("frame pool"))?;
         let closed = Arc::new(AtomicBool::new(false));
         let ring = Arc::clone(link);
@@ -148,6 +151,7 @@ impl Capture {
             pool,
             session,
             size,
+            buffers,
             closed,
             clock: Clock::new(),
             _item: item,
@@ -198,7 +202,7 @@ impl Capture {
         if content != self.size && content.Width > 0 && content.Height > 0 {
             // The next pictures come in the new size.
             self.pool
-                .Recreate(&self.device, FORMAT, BUFFERS, content)
+                .Recreate(&self.device, FORMAT, self.buffers, content)
                 .map_err(failed("new frame pool"))?;
             self.size = content;
         }

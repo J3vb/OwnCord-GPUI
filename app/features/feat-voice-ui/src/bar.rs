@@ -10,6 +10,7 @@ use gpui::{
     px,
 };
 use owncord_client::settings::registry;
+use owncord_client::types::{ScreenShareState, SoundShareState};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, icon, tooltip};
@@ -335,6 +336,8 @@ impl CallView {
         let strip = self.grid(cx).choices().strip;
         let strip_works = self.strip_works(cx);
         let camera = camera_on(&self.models, cx);
+        let sharing = voice.screen() != ScreenShareState::Off;
+        let playing = voice.music() != SoundShareState::Off;
         let compact = self.compact();
 
         let buttons = voice_buttons(voice);
@@ -372,6 +375,7 @@ impl CallView {
                 text
             }
         };
+        let gap = if compact { t.space.s1 } else { t.space.s2 };
         div()
             .debug_selector(|| "call-dock".into())
             .flex_none()
@@ -379,10 +383,10 @@ impl CallView {
             .mx(px(10.))
             .mt(t.space.s2)
             .mb(px(10.))
-            .px(t.space.s2)
+            .px(gap)
             .flex()
             .items_center()
-            .gap(t.space.s2)
+            .gap(gap)
             .rounded(t.radius.sm)
             .bg(c.bg_tertiary)
             .border_1()
@@ -415,6 +419,10 @@ impl CallView {
             )
             .child(div().w(px(1.)).h(px(30.)).bg(c.border))
             .child(self.camera_button(camera, held, cx))
+            .children(
+                (self.actions.can_share_screens()).then(|| self.share_button(sharing, held, cx)),
+            )
+            .child(self.music_button(playing, held, cx))
             .when(strip_works, |d| {
                 let actions = Rc::clone(&self.actions);
                 d.child(
@@ -509,6 +517,53 @@ impl CallView {
             .into_any_element()
     }
 
+    /// The share button: the picker, or the card of what is shared.
+    fn share_button(&self, on: bool, held: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (hint, look) = if on {
+            (Key::ShareButtonOn, Look::On)
+        } else {
+            (Key::ShareButton, Look::Plain)
+        };
+        dock_button(
+            "call-screen",
+            IconName::Monitor,
+            Key::CallScreen,
+            hint,
+            look,
+            self.compact(),
+            cx,
+        )
+        .when(!held && !on, |d| d.opacity(0.5))
+        .on_click(cx.listener(|this, _, window, cx| {
+            let at = this.at;
+            this.shares.update(cx, |s, cx| s.press(at, window, cx));
+        }))
+        .into_any_element()
+    }
+
+    /// The music button: the picker, or the end of what is shared.
+    fn music_button(&self, on: bool, held: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (hint, look) = if on {
+            (Key::MusicStop, Look::On)
+        } else {
+            (Key::MusicShare, Look::Plain)
+        };
+        dock_button(
+            "call-music",
+            IconName::Music,
+            Key::CallMusic,
+            hint,
+            look,
+            self.compact(),
+            cx,
+        )
+        .when(!held && !on, |d| d.opacity(0.5))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.music.update(cx, |m, cx| m.press(window, cx));
+        }))
+        .into_any_element()
+    }
+
     fn press_mute(&self, cx: &mut App) {
         let models = self.models.clone();
         let controls = models.update(cx, |m, cx| m.toggle_mute(Instant::now(), cx));
@@ -527,7 +582,7 @@ impl CallView {
 }
 
 /// The accent line under the mode in use.
-fn in_use(cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn in_use(cx: &App) -> impl IntoElement + use<> {
     div()
         .absolute()
         .left_0()

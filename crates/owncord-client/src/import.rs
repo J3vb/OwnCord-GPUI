@@ -670,6 +670,17 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
+        ("voice.share_mode", word("screenShareMode")),
+        ("voice.share_quality", word("screenShareQuality")),
+        (
+            "voice.share_fps",
+            // It hides 120, and shares with 60 then.
+            pref("screenShareFps")
+                .and_then(|v| v.as_u64())
+                .map(|fps| text(&fps.min(60).to_string())),
+        ),
+        ("voice.share_cursor", flag("screenShareCursor")),
+        ("voice.share_copy", flag("screenShareBackupLayer")),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
@@ -1429,6 +1440,8 @@ mod tests {
             ),
             ("owncord:settings:streamQuality", "\"high\""),
             ("owncord:settings:videoCodec", "\"h265\""),
+            ("owncord:settings:screenShareFps", "120"),
+            ("owncord:settings:screenShareMode", "\"motion\""),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1453,6 +1466,8 @@ mod tests {
                     "voice.camera_quality",
                     SettingValue::Text(Arc::from("high"))
                 ),
+                ("voice.share_mode", SettingValue::Text(Arc::from("motion"))),
+                ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
             ]
         );

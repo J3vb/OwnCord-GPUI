@@ -12,7 +12,7 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
 
-use super::capture::{Capture, Grab};
+use super::capture::{BUFFERS, Capture, Grab};
 use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
@@ -130,7 +130,7 @@ impl Pictures {
         match (request.method, screen) {
             (Method::Duplication, false) => Err(ScreenProblem::Unsupported),
             (Method::Duplication, true) => Duplication::start(gpu, link).map(Self::Duplication),
-            (Method::Auto, _) => match Capture::start(request, gpu, link) {
+            (Method::Auto, _) => match Capture::start(request, gpu, link, BUFFERS) {
                 Ok(capture) => Ok(Self::Capture(capture)),
                 Err(problem) if !screen || problem == ScreenProblem::Gone => Err(problem),
                 Err(problem) => Duplication::start(gpu, link)
