@@ -23,6 +23,7 @@ pub mod microphone;
 pub mod my_uploads;
 pub mod notifications;
 mod notify_lists;
+pub mod own_themes;
 pub mod pages;
 pub mod privacy;
 mod privacy_page;

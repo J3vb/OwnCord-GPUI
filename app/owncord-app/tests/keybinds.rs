@@ -18,6 +18,7 @@ fn every_keybinds_row_has_a_key_in_the_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         owncord_ui::overlay::bind_keys(cx);
         owncord_app::zoom::bind_keys(cx);
+        owncord_app::theme_keep::bind_keys(cx);
         feat_chat::actions::bind_keys(cx);
         feat_settings::actions::bind_keys(cx);
         feat_voice_ui::bind_keys(cx);

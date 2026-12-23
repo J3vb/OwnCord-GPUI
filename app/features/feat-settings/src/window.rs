@@ -21,11 +21,12 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
-use owncord_services::{Spot, member_picture};
+use owncord_services::{Spot, ThemeDesk, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
+use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
     TextField, Theme, ThemeTokens, UserText, retention_text,
@@ -43,6 +44,7 @@ use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
+use crate::own_themes::OwnThemes;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::PrivacyState;
 use crate::privacy_page::PrivacyPage;
@@ -101,6 +103,8 @@ pub struct SettingsWindow {
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
     pub(crate) accent_focus: Vec<FocusHandle>,
+    /// Appearance > Your themes.
+    pub(crate) own_themes: Entity<OwnThemes>,
     /// Advanced > Your games.
     pub(crate) your_games: Entity<YourGames>,
     /// The accent as text and sliders.
@@ -187,9 +191,11 @@ impl SettingsWindow {
         let voice_keys = actions
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
+        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
             cx.observe(&your_games, |_, _, cx| cx.notify()),
+            cx.observe(&own_themes, |_, _, cx| cx.notify()),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&standing, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
@@ -326,6 +332,7 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             accent_field,
+            own_themes,
             your_games,
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
@@ -1183,12 +1190,16 @@ impl SettingsWindow {
         Some(section(Key::RetentionHeading, [note], cx))
     }
 
-    /// Picks the theme `value` (a registry theme name).
+    /// Picks the theme `value` (a registry theme name), in place of one of
+    /// the user's own.
     pub fn pick_theme(&mut self, value: &str, cx: &mut Context<Self>) {
         self.actions
             .store()
             .set(registry::THEME, SettingValue::Text(Arc::from(value)))
             .ok();
+        if let Some(desk) = ThemeDesk::get(cx) {
+            desk.update(cx, |d, cx| d.turn_off(cx));
+        }
         cx.notify();
     }
 
@@ -1231,6 +1242,7 @@ impl SettingsWindow {
     ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let own = t.name == OWN_THEME;
         let chosen = self.theme_choice();
         let picture = |p: ThemeTokens| {
             div()
@@ -1274,7 +1286,7 @@ impl SettingsWindow {
             .iter()
             .enumerate()
             .map(|(i, &(value, label))| {
-                let on = chosen == value;
+                let on = !own && chosen == value;
                 let focus = self.theme_focus[i].clone();
                 let id = SharedString::from(format!("settings-theme-{value}"));
                 let sel = id.to_string();

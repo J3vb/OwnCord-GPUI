@@ -109,6 +109,11 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 note: None,
                 keys: Keys::First(&["zoom::ZoomIn", "zoom::ZoomOut", "zoom::ResetZoom"]),
             },
+            Shortcut {
+                label: Key::KeybindsThemeOff,
+                note: None,
+                keys: Keys::Bound(&["themes::TurnOffTheme"]),
+            },
         ],
     },
     ShortcutGroup {

@@ -10,7 +10,8 @@ use gpui::{
 };
 use owncord_client::settings::registry;
 use owncord_ui::message_row::{MessageRowView, RowLook};
-use owncord_ui::{Key, RichTextView, Text, Theme, ThemeTokens, UserText, parse_hex, time_text};
+use owncord_ui::theme::OWN_THEME;
+use owncord_ui::{Key, RichTextView, Text, Theme, UserText, parse_hex, time_text};
 use owncord_viewmodel::{ViewModels, today};
 
 use crate::pages::{Setting, section};
@@ -141,11 +142,12 @@ pub(crate) fn page(
     let clock = CLOCK.row(clock, cx);
     let date = view.choice(DATE.key, DATES, window, cx);
     let date = DATE.row(date, cx);
-    vec![
-        section(Key::SettingsTheme, [tiles, accent], cx),
-        section(Key::AppearanceTextSize, [size, zoom, density], cx),
-        section(Key::AppearanceTime, [clock, date], cx),
-    ]
+    let own = view.own_themes.update(cx, |own, cx| own.section(cx));
+    let mut page = vec![section(Key::SettingsTheme, [tiles, accent], cx)];
+    page.extend(own);
+    page.push(section(Key::AppearanceTextSize, [size, zoom, density], cx));
+    page.push(section(Key::AppearanceTime, [clock, date], cx));
+    page
 }
 
 /// The choices of the accent row: the theme's own (empty), then the
@@ -166,8 +168,12 @@ fn accent_row(
     let c = t.colors;
     let chosen = view.text_setting(registry::ACCENT);
     let at = accents().position(|a| a == chosen);
-    let os_dark = t.name != "light";
-    let own = ThemeTokens::for_setting(t.name, os_dark).colors.accent;
+    let own = t.own_accent;
+    let note = if t.name == OWN_THEME {
+        Some(Key::ThemeOwnAccent)
+    } else {
+        ACCENT.note
+    };
     let swatches = accents()
         .zip(&view.accent_focus)
         .enumerate()
@@ -229,7 +235,7 @@ fn accent_row(
             div()
                 .text_size(t.text.xs)
                 .text_color(c.text_muted)
-                .children(ACCENT.note.map(|k| marked(Text::new(k).resolve(), cx))),
+                .children(note.map(|k| marked(Text::new(k).resolve(), cx))),
         )
         .into_any_element()
 }
