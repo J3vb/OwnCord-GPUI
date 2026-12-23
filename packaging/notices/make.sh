@@ -28,7 +28,7 @@ libraries below, each under its own licence.</p>
 HTML
     printf '%s\n' "$crates"
     # Its text is HTML already.
-    printf '<section>\n<h2>WebRTC and its parts</h2>\n<pre>\n'
+    printf '<section>\n<h2>WebRTC and its parts</h2>\n<p>On Windows on ARM also compiler-rt, under the licence of libc++.</p>\n<pre>\n'
     cat "$webrtc"
     printf '</pre>\n</section>\n</html>\n'
 } >"$1"

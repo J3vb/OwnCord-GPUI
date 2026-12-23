@@ -1,6 +1,8 @@
 # Fuzz targets for what the client reads from outside (cargo-fuzz, nightly
 # toolchain):
-#   ./seed.sh && cargo +nightly fuzz run frames -- -dict=frames.dict
+#   ./seed.sh && RUSTFLAGS="--cfg sanitizer_compat" cargo +nightly fuzz run frames \
+#     -- -dict=frames.dict
+# The flag is for crash-handler, see G-746.
 # The markup parser's target is in crates/owncord-text/fuzz.
 [package]
 name = "owncord-fuzz"

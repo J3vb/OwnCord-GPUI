@@ -5,3 +5,6 @@ xtask = "run --locked --quiet --package xtask --"
 # (G-023); the link probe builds GPUI, aws-lc and libwebrtc with the same flag.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Signs a release with minisign (D-366):
 #
-#   sign.sh package  <version> <folder with the three packages>
+#   sign.sh package  <version> <folder with the packages>
 #   sign.sh manifest <version> <folder with update-manifest.json>
 #
 # The app reads the comment of a signature to know what was signed, so this
@@ -39,6 +39,7 @@ case $kind in
     package)
         package="owncord-native package version=$version target="
         sign "owncord-native-$version-x64-setup.exe" "${package}windows-x86_64-nsis"
+        sign "owncord-native-$version-arm64-setup.exe" "${package}windows-aarch64-nsis"
         sign "owncord-native-$version-x86_64.AppImage" "${package}linux-x86_64-appimage"
         sign "owncord-native_${version}_amd64.deb" "${package}linux-x86_64-deb"
         ;;

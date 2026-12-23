@@ -27,7 +27,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # As in ci.yml: with all debug info the disk is too small (G-658).
+  # As in ci.yml: with full debug info the test binaries fill the disk (G-745).
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   RUST_BACKTRACE: short
 
@@ -212,6 +212,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      # crash-handler and AddressSanitizer both replace pthread_create (G-746).
+      # The same for the build and the runs, or everything builds twice.
+      RUSTFLAGS: --cfg sanitizer_compat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
