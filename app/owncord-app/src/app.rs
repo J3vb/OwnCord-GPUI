@@ -327,8 +327,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
         if with_tray {
+            crate::tray::install(handle.clone(), models.downgrade(), logs.dir.clone(), cx);
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.push(crate::platform::watch_unread(
+                &models,
+                crate::tray::text(),
+                cx,
+            ));
         }
         let ([idle_poll, idle_voice], idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -804,7 +809,7 @@ fn open_shell(
 /// Shows the tray icon once the runtime runs (design note section 4). The
 /// app keeps running without one.
 fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
-    let menu = os::TrayModel::default().menu(&tray_text());
+    let menu = os::TrayModel::default().menu(&crate::tray::text());
     let icon = os::TrayIcon {
         width: 32,
         height: 32,
@@ -845,21 +850,6 @@ fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
 
 /// The current client's icon as RGBA8 (assets/README.md).
 const TRAY_ICON: &[u8; 32 * 32 * 4] = include_bytes!("../assets/icon-32.rgba");
-
-fn tray_text() -> os::TrayText {
-    os::TrayText {
-        open: Text::new(Key::TrayShowHide).resolve().to_string(),
-        quit: Text::new(Key::TrayQuit).resolve().to_string(),
-        tooltip: Text::new(Key::TrayTooltip).resolve().to_string(),
-        tooltip_unread: Arc::new(|count| match count {
-            1 => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
-            n => Text::new(Key::TrayTooltipUnread)
-                .arg("count", n.to_string())
-                .resolve()
-                .to_string(),
-        }),
-    }
-}
 
 #[cfg(test)]
 mod tests {

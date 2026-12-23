@@ -27,5 +27,6 @@ pub use notify::{
     NoticeWords, Notifier, NotifyOptions, SystemNotifier, plain_body,
 };
 pub use tray::{
-    SystemTray, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate,
+    SystemTray, TrayEntry, TrayEntryKind, TrayIcon, TrayMenu, TrayModel, TrayStart, TrayText,
+    TrayUpdate,
 };

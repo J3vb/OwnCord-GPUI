@@ -22,7 +22,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use owncord_platform::tray::{LinuxTray, TrayAction, TrayEntry, TrayEvent, TrayIcon, TrayState};
+use owncord_platform::tray::{LinuxTray, TrayEntry, TrayEntryKind, TrayEvent, TrayIcon, TrayState};
 use zbus::zvariant::{OwnedValue, Value};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -89,8 +89,9 @@ fn next(events: &Receiver<TrayEvent>) -> TrayEvent {
 
 type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
-/// The id of the menu entry labelled `label`, from the item's dbusmenu.
-async fn menu_id(conn: &zbus::Connection, item: &str, label: &str) -> i32 {
+/// The id of each menu entry, and whether it is enabled, by its label;
+/// submenus included.
+async fn menu(conn: &zbus::Connection, item: &str) -> HashMap<String, (i32, bool)> {
     let reply = conn
         .call_method(
             Some(item),
@@ -101,17 +102,29 @@ async fn menu_id(conn: &zbus::Connection, item: &str, label: &str) -> i32 {
         )
         .await
         .unwrap();
-    let (_rev, (_root, _props, children)): (u32, Layout) = reply.body().deserialize().unwrap();
-    for child in children {
-        let (id, props, _): Layout = Value::from(child).try_into().unwrap();
-        let text = props
-            .get("label")
-            .and_then(|v| String::try_from(v.clone()).ok());
-        if text.as_deref() == Some(label) {
-            return id;
+    let (_rev, root): (u32, Layout) = reply.body().deserialize().unwrap();
+    let mut found = HashMap::new();
+    let mut open = vec![root];
+    while let Some((id, props, children)) = open.pop() {
+        let prop = |name| props.get(name).cloned();
+        if let Some(label) = prop("label").and_then(|v| String::try_from(v).ok()) {
+            // Left out of the properties while it is the default, enabled.
+            let enabled = prop("enabled").and_then(|v| bool::try_from(v).ok());
+            found.insert(label, (id, enabled.unwrap_or(true)));
+        }
+        for child in children {
+            open.push(Value::from(child).try_into().unwrap());
         }
     }
-    panic!("no menu entry {label}");
+    found
+}
+
+fn pick(number: u8, label: &str) -> TrayEntry {
+    TrayEntry {
+        label: label.into(),
+        enabled: true,
+        kind: TrayEntryKind::Pick(number),
+    }
 }
 
 async fn get(conn: &zbus::Connection, item: &str, name: &str) -> OwnedValue {
@@ -167,14 +180,17 @@ fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
         let state = TrayState {
             tooltip: "OwnCord".into(),
             entries: vec![
+                pick(0, "Open"),
                 TrayEntry {
-                    action: TrayAction::Open,
-                    label: "Open".into(),
+                    label: "Status".into(),
+                    enabled: true,
+                    kind: TrayEntryKind::Menu(vec![pick(1, "Idle")]),
                 },
                 TrayEntry {
-                    action: TrayAction::Quit,
-                    label: "Quit".into(),
+                    enabled: false,
+                    ..pick(2, "Mute")
                 },
+                pick(3, "Quit"),
             ],
             ..TrayState::default()
         };
@@ -206,20 +222,25 @@ fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
             )
             .await
             .unwrap();
-        assert_eq!(next(&events), TrayEvent::Action(TrayAction::Open));
+        assert_eq!(next(&events), TrayEvent::Clicked);
 
-        let quit = menu_id(&watcher, &item, "Quit").await;
-        watcher
-            .call_method(
-                Some(item.as_str()),
-                "/MenuBar",
-                Some("com.canonical.dbusmenu"),
-                "Event",
-                &(quit, "clicked", Value::from(0_i32), 0_u32),
-            )
-            .await
-            .unwrap();
-        assert_eq!(next(&events), TrayEvent::Action(TrayAction::Quit));
+        let entries = menu(&watcher, &item).await;
+        for (label, number) in [("Quit", 3), ("Idle", 1)] {
+            let (id, enabled) = entries[label];
+            assert!(enabled, "{label}");
+            watcher
+                .call_method(
+                    Some(item.as_str()),
+                    "/MenuBar",
+                    Some("com.canonical.dbusmenu"),
+                    "Event",
+                    &(id, "clicked", Value::from(0_i32), 0_u32),
+                )
+                .await
+                .unwrap();
+            assert_eq!(next(&events), TrayEvent::Picked(number), "{label}");
+        }
+        assert!(!entries["Mute"].1, "greyed out");
 
         // The unread dot and count replace the icon and set the label;
         // without them the starting icon shows again.

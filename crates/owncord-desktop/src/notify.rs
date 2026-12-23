@@ -400,6 +400,11 @@ pub trait Notifier: Send + Sync {
     fn show(&self, notice: Notice);
     /// Removes the notice with `tag`, where the OS allows it.
     fn withdraw(&self, tag: &NoticeTag);
+    /// Tells the user something about the app itself; a click brings the
+    /// window forward. Returns whether it could be shown.
+    fn tell(&self, _title: &str, _body: &str) -> bool {
+        false
+    }
 }
 
 /// A notifier that shows nothing (no notification service, tests).
@@ -419,6 +424,10 @@ fn notice_link(link: &DeepLink, token: &str) -> String {
 
 /// How many notice targets a click can still reach, newest kept.
 pub const REMEMBERED_TARGETS: usize = owncord_platform::notify::REMEMBERED_NOTICES;
+
+/// The OS key of what the app says about itself. A server's notice has the
+/// separator of [`tag_key`] in its key, so it cannot be this one.
+const APP_KEY: &str = "app";
 
 /// The OS key of a tag: server key, channel id and what it is about. A
 /// server key holds no control characters, so the separator cannot be forged.
@@ -470,6 +479,14 @@ impl Targets {
     }
 }
 
+/// What a click on the notice with `key` asks of the app, if it is known.
+fn clicked_event(key: &str, targets: &Targets) -> Option<PlatformEvent> {
+    if key == APP_KEY {
+        return Some(PlatformEvent::Activate);
+    }
+    (targets.get(key)).map(PlatformEvent::NotificationActivated)
+}
+
 #[cfg(target_os = "linux")]
 type OsAdapter = owncord_platform::notify::BusNotifier;
 #[cfg(windows)]
@@ -493,11 +510,11 @@ impl SystemNotifier {
         let targets = Arc::new(Targets::default());
         let lookup = Arc::clone(&targets);
         let on_click: owncord_platform::notify::ClickHandler = Arc::new(move |key, token| {
-            if let Some(target) = lookup.get(&key) {
+            if let Some(event) = clicked_event(&key, &lookup) {
                 if let Some(token) = token {
                     events.offer(PlatformEvent::FocusToken(token));
                 }
-                events.offer(PlatformEvent::NotificationActivated(target));
+                events.offer(event);
             }
         });
         #[cfg(target_os = "linux")]
@@ -553,6 +570,22 @@ impl Notifier for SystemNotifier {
         #[cfg(any(target_os = "linux", windows))]
         if !self.os.withdraw(key) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
+        }
+    }
+
+    fn tell(&self, title: &str, body: &str) -> bool {
+        #[cfg(any(target_os = "linux", windows))]
+        return self.os.show(OsNotice {
+            tag: APP_KEY.into(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            // A link that names nothing: the launch brings the window forward.
+            launch: Some(format!("{}://", owncord_text::deep_link::SCHEME)),
+        });
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = (title, body);
+            false
         }
     }
 }
@@ -744,6 +777,22 @@ mod tests {
             Some("abc123")
         );
         assert_eq!(owncord_text::deep_link::parse(&launch).unwrap(), link);
+    }
+
+    #[test]
+    fn a_click_on_what_the_app_said_brings_it_forward() {
+        let targets = Targets::default();
+        let t = target();
+        targets.remember("a\u{1f}4".into(), "x".into(), t.clone());
+        assert_eq!(
+            clicked_event(APP_KEY, &targets),
+            Some(PlatformEvent::Activate)
+        );
+        assert_eq!(
+            clicked_event("a\u{1f}4", &targets),
+            Some(PlatformEvent::NotificationActivated(t))
+        );
+        assert_eq!(clicked_event("gone", &targets), None);
     }
 
     #[test]

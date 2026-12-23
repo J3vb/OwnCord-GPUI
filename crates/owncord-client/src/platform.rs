@@ -10,8 +10,8 @@ pub use owncord_desktop::{
     AUTO_IDLE_AFTER, AwayWatch, BadgeUpdate, IDLE_POLL, MAX_BODY_CHARS, MAX_TITLE_CHARS,
     NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier,
     NotifyOptions, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents,
-    SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel,
-    TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
+    SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayEntry, TrayEntryKind, TrayIcon,
+    TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
 use owncord_platform::autostart::{self, LoginEntry};
 pub use owncord_platform::global_keys;

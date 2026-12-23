@@ -131,9 +131,9 @@ or pointing at another binary:
 
 ## 4. Tray (D-19, D-42)
 
-- `owncord-desktop::tray::TrayModel`: items (Open, Quit; voice and status
-  join with their lanes), tooltip with the unread count, words from the app's
-  text table (`TrayText`). The app sums the unread mentions of signed-in
+- `owncord-desktop::tray::TrayModel`: items (Show/Hide, Status with its
+  own menu, Mute, Deafen, Open Log Folder, Quit; D-495), tooltip with the
+  unread count, words from the app's text table (`TrayText`). The app sums the unread mentions of signed-in
   servers into the tooltip; Linux applies an update on the runtime
   (`LinuxTray::update_later`, the newest state wins), Windows at once.
 - Linux: `ksni` directly, spawned off the UI thread; its `watcher_online` /
