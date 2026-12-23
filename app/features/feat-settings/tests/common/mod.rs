@@ -61,6 +61,11 @@ pub struct Fake {
     /// What the system says about notifications, and how often its settings
     /// were opened.
     pub allowed: std::cell::Cell<Option<bool>>,
+    /// The login entry as the system has it, whether it refuses a change,
+    /// and how long its answers take.
+    pub login: std::cell::Cell<Option<bool>>,
+    pub login_refuses: std::cell::Cell<bool>,
+    pub login_delay: std::cell::Cell<Duration>,
     pub system_settings: std::cell::Cell<u32>,
     pub privacy_fails: RefCell<Option<PrivacyError>>,
     pub offer: RefCell<Vec<ImportServer>>,
@@ -104,6 +109,17 @@ impl MicMeter for Meter {
 }
 
 pub struct Actions(pub Rc<Fake>);
+
+impl Actions {
+    fn login_timer(&self, cx: &App) -> Task<()> {
+        let delay = self.0.login_delay.get();
+        if delay.is_zero() {
+            Task::ready(())
+        } else {
+            cx.background_executor().timer(delay)
+        }
+    }
+}
 
 impl SettingsActions for Actions {
     fn store(&self) -> Arc<SettingsStore> {
@@ -186,6 +202,24 @@ impl SettingsActions for Actions {
     }
     fn open_notification_settings(&self, _: &mut App) {
         self.0.system_settings.set(self.0.system_settings.get() + 1);
+    }
+    fn launch_at_login(&self, cx: &mut App) -> Task<Option<bool>> {
+        let (now, timer) = (self.0.login.get(), self.login_timer(cx));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            now
+        })
+    }
+    fn set_launch_at_login(&self, on: bool, cx: &mut App) -> Task<bool> {
+        let done = !self.0.login_refuses.get();
+        if done {
+            self.0.login.set(Some(on));
+        }
+        let timer = self.login_timer(cx);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            done
+        })
     }
     fn play_sound(&self, sound: AppSound, _: &mut App) -> Option<(u64, Duration)> {
         self.0.played.borrow_mut().push(sound);
@@ -303,6 +337,9 @@ pub fn fake() -> Fake {
         played: RefCell::default(),
         stopped: RefCell::default(),
         allowed: std::cell::Cell::default(),
+        login: std::cell::Cell::new(Some(false)),
+        login_refuses: std::cell::Cell::default(),
+        login_delay: std::cell::Cell::default(),
         system_settings: std::cell::Cell::default(),
         privacy_fails: RefCell::default(),
         offer: RefCell::default(),

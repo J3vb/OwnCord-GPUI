@@ -30,11 +30,12 @@ use crate::emoji_catalog::RecentEmoji;
 use crate::layout::Layout;
 use crate::member_list::{Member, MemberList};
 use crate::message_window::MessageWindow;
-use crate::moderation_queues::ModerationQueues;
+use crate::moderation::ModerationSignals;
 use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
+use crate::rights::Rights;
 use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
@@ -112,8 +113,8 @@ pub struct ViewModels {
     pub call_grid: Entity<CallGrid>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
-    /// When the moderation queues changed (the Moderation Center).
-    pub moderation_queues: Entity<ModerationQueues>,
+    /// When something changed that moderation screens read.
+    pub moderation_signals: Entity<ModerationSignals>,
     /// The channels and DMs pinned in the sidebar, by session (D-370).
     pub sidebar_pins: Entity<SidebarPins>,
     /// The threads each session knows (chips, the thread panel).
@@ -201,7 +202,7 @@ impl ViewModels {
             calls,
             call_grid,
             pins,
-            moderation_queues,
+            moderation_signals,
             sidebar_pins,
             threads,
             notify_levels,
@@ -230,7 +231,7 @@ impl ViewModels {
         let (pins, sidebar_pins, threads) = (pins.clone(), sidebar_pins.clone(), threads.clone());
         let (notify_levels, layout) = (notify_levels.clone(), layout.clone());
         let (recent_emoji, times) = (recent_emoji.clone(), times.clone());
-        let moderation_queues = moderation_queues.clone();
+        let moderation_signals = moderation_signals.clone();
         vec![
             on(models, cx, f.clone()),
             on(&servers, cx, f.clone()),
@@ -246,7 +247,7 @@ impl ViewModels {
             on(&calls, cx, f.clone()),
             on(&call_grid, cx, f.clone()),
             on(&pins, cx, f.clone()),
-            on(&moderation_queues, cx, f.clone()),
+            on(&moderation_signals, cx, f.clone()),
             on(&sidebar_pins, cx, f.clone()),
             on(&threads, cx, f.clone()),
             on(&notify_levels, cx, f.clone()),
@@ -276,7 +277,7 @@ impl ViewModels {
             calls: cx.new(|_| DmCalls::new()),
             call_grid: cx.new(|_| CallGrid::new()),
             pins: cx.new(|_| PinChanges::new()),
-            moderation_queues: cx.new(|_| ModerationQueues::default()),
+            moderation_signals: cx.new(|_| ModerationSignals::default()),
             sidebar_pins: cx.new(|_| SidebarPins::new()),
             threads: cx.new(|_| ThreadList::new()),
             notify_levels: cx.new(|_| NotifyLevels::default()),
@@ -471,6 +472,30 @@ impl ViewModels {
         self.servers.read(cx).entry(session).map(|e| &e.key)
     }
 
+    /// What the signed-in user's roles allow on `session`'s server; nothing
+    /// until its members and roles came.
+    pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
+        let me = self.servers.read(cx).user(session);
+        let list = self.members_of(session, cx);
+        let (Some(me), Some(list)) = (me, list) else {
+            return Rights::default();
+        };
+        let row = list.members().iter().find(|m| m.user == me);
+        row.map_or(Rights::default(), |m| {
+            Rights::of(list.roles(), &m.row.role_ids)
+        })
+    }
+
+    /// Whether the sidebar and the channel steps leave out `channel` of
+    /// `session`: a muted one while the user hides those, unless it is
+    /// `open` or holds a mention.
+    pub fn left_out(&self, session: SessionId, channel: ChannelId, open: bool, cx: &App) -> bool {
+        self.layout.read(cx).hide_muted()
+            && !open
+            && self.muted(session, channel, cx).is_some()
+            && self.activity.read(cx).unread(session, channel).1 == 0
+    }
+
     /// Whether `session`'s server has threads (a message may start one).
     pub fn threads_enabled(&self, session: SessionId) -> bool {
         self.policies.get(&session).is_some_and(|p| p.threads)
@@ -602,6 +627,13 @@ impl ViewModels {
         } else {
             self.rest.get(&session).map(|r| &r.members)
         }
+    }
+
+    /// The picture of the member `user` of `session`, as the server names
+    /// it; `None` without one.
+    pub fn avatar_of(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
+        let member = self.members_of(session, cx)?.member(user)?;
+        member.row.avatar.clone().filter(|a| !a.is_empty())
     }
 
     /// The live session of the server `key`.
@@ -817,8 +849,8 @@ impl ViewModels {
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                 }
-                DeltaKind::ModerationQueuesChanged { .. } => {
-                    self.moderation_queues.update(cx, |q, cx| {
+                DeltaKind::ModerationChanged { .. } => {
+                    self.moderation_signals.update(cx, |q, cx| {
                         if q.apply(delta) {
                             cx.notify();
                         }
@@ -830,7 +862,7 @@ impl ViewModels {
                 }
                 DeltaKind::SessionEnded => {
                     out.ended = true;
-                    self.moderation_queues.update(cx, |q, _| q.apply(delta));
+                    self.moderation_signals.update(cx, |q, _| q.apply(delta));
                     self.pins.update(cx, |p, _| p.session_ended(session));
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                     self.threads.update(cx, |t, cx| {
@@ -1178,6 +1210,7 @@ impl ViewModels {
                     CallPerson {
                         user: r.user_id,
                         name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        avatar: name(r.user_id).and_then(|m| m.row.avatar.clone()),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {

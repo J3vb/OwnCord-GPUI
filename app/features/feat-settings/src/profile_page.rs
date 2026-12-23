@@ -11,7 +11,8 @@ use gpui::{
     Window, div, px,
 };
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, moving_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
@@ -276,10 +277,13 @@ impl ProfilePage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let v = self.editor.current(cx);
-        let username = self
-            .own_row(cx)
+        let own = self.own_row(cx);
+        let username = (own.as_ref())
             .map(|(_, _, row)| row.username.to_string())
             .unwrap_or_default();
+        let picture = own.and_then(|(session, _, row)| {
+            moving_picture(session, row.avatar.as_ref()?, Spot("profile-preview", 0))
+        });
         let shown = if v.display_name.trim().is_empty() {
             username.clone()
         } else {
@@ -310,7 +314,7 @@ impl ProfilePage {
                     .child(
                         div()
                             .mt(px(-24.))
-                            .child(Avatar::new(shown.clone(), px(56.))),
+                            .child(Avatar::new(shown.clone(), px(56.)).picture(picture)),
                     )
                     .child(
                         div()

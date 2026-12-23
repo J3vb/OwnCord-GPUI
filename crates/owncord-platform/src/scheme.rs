@@ -47,28 +47,82 @@ mod imp {
     use std::process::{Command, Stdio};
 
     use super::{Registration, SchemeSpec};
+    use crate::desktop_file as file;
 
     pub(super) fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registration> {
-        let apps = applications_dir()?;
-        let written = write_desktop_entry(&apps, spec, &launcher(exe))?;
+        let apps = file::xdg_dir("XDG_DATA_HOME", &[".local", "share"])?.join("applications");
+        remove_first_entry(&apps, spec)?;
+        let program = launcher(exe);
+        if installed_entry_links(&system_dirs(), spec, &program) {
+            // The package's own entry opens the links.
+            file::remove(&apps.join(link_file(spec)))?;
+            return Ok(Registration::Unchanged);
+        }
+        let written = write_link_entry(&apps, spec, &program)?;
         if written == Registration::Written {
             set_default_handler(spec)?;
         }
         Ok(written)
     }
 
-    /// `$XDG_DATA_HOME/applications`, else `~/.local/share/applications`.
-    fn applications_dir() -> io::Result<PathBuf> {
-        let abs = |v: std::ffi::OsString| Some(PathBuf::from(v)).filter(|p| p.is_absolute());
-        std::env::var_os("XDG_DATA_HOME")
-            .and_then(abs)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .and_then(abs)
-                    .map(|h| h.join(".local").join("share"))
+    /// The link entry's name. Not the app id's own: a user's entry hides the
+    /// installed one of the same name, and with it the app's menu item.
+    fn link_file(spec: SchemeSpec<'_>) -> String {
+        format!("{}.link.desktop", spec.app_id)
+    }
+
+    fn mime_type(spec: SchemeSpec<'_>) -> String {
+        format!("x-scheme-handler/{}", spec.scheme)
+    }
+
+    /// Whether `entry` opens the scheme's links.
+    fn links(entry: &str, spec: SchemeSpec<'_>) -> bool {
+        let wanted = mime_type(spec);
+        file::value(entry, "MimeType").is_some_and(|v| v.split(';').any(|m| m == wanted))
+    }
+
+    /// Removes the entry that earlier builds wrote under the app id's own
+    /// name. A menu entry someone made there shows, so it stays.
+    pub(super) fn remove_first_entry(apps: &Path, spec: SchemeSpec<'_>) -> io::Result<()> {
+        let path = apps.join(format!("{}.desktop", spec.app_id));
+        match std::fs::read_to_string(&path) {
+            Ok(old) if links(&old, spec) && file::value(&old, "NoDisplay") == Some("true") => {
+                file::remove(&path)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The system's data folders.
+    fn system_dirs() -> Vec<PathBuf> {
+        let dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty());
+        let dirs = dirs.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        std::env::split_paths(&dirs)
+            .filter(|p| p.is_absolute())
+            .collect()
+    }
+
+    /// Whether an installed entry opens the links with `program`: this is
+    /// the installed app then, not a second copy of it.
+    pub(super) fn installed_entry_links(
+        dirs: &[PathBuf],
+        spec: SchemeSpec<'_>,
+        program: &Path,
+    ) -> bool {
+        let starts_this = |exec: &str| {
+            file::program(exec).is_some_and(|p| {
+                Path::new(&p) == program
+                    || (!p.contains('/') && Some(p.as_ref()) == program.file_name())
             })
-            .map(|d| d.join("applications"))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no data directory"))
+        };
+        dirs.iter().any(|dir| {
+            let path = dir
+                .join("applications")
+                .join(format!("{}.desktop", spec.app_id));
+            std::fs::read_to_string(path).is_ok_and(|entry| {
+                links(&entry, spec) && file::value(&entry, "Exec").is_some_and(starts_this)
+            })
+        })
     }
 
     /// The AppImage file when running from one (its mount path changes per
@@ -80,59 +134,37 @@ mod imp {
             .unwrap_or_else(|| exe.to_path_buf())
     }
 
-    /// The `.desktop` entry text. The `Exec` path is quoted per the Desktop
-    /// Entry spec (`"`, `` ` ``, `$` and `\` escaped; `%` doubled).
-    pub(super) fn desktop_entry(spec: SchemeSpec<'_>, exe: &Path) -> String {
-        let mut quoted = String::from("\"");
-        for c in exe.to_string_lossy().chars() {
-            match c {
-                // Escaped once for the quoted argument (`\"`, `\\`), then
-                // the backslash again for the string value.
-                '"' | '`' | '$' => {
-                    quoted.push_str("\\\\");
-                    quoted.push(c);
-                }
-                '\\' => quoted.push_str("\\\\\\\\"),
-                '%' => quoted.push_str("%%"),
-                '\n' | '\r' => {}
-                c => quoted.push(c),
-            }
-        }
-        quoted.push('"');
-        format!(
-            "[Desktop Entry]\nType=Application\nName={name}\nExec={quoted} -- %u\n\
-             NoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/{scheme};\n\
-             StartupWMClass={id}\n",
+    pub(super) fn link_entry(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<String> {
+        Ok(format!(
+            "[Desktop Entry]\nType=Application\nName={name}\nExec={program} -- %u\n\
+             NoDisplay=true\nTerminal=false\nMimeType={mime};\n",
             name = spec.display_name,
-            scheme = spec.scheme,
-            id = spec.app_id,
-        )
+            program = file::quoted(exe)?,
+            mime = mime_type(spec),
+        ))
     }
 
-    pub(super) fn write_desktop_entry(
+    pub(super) fn write_link_entry(
         apps: &Path,
         spec: SchemeSpec<'_>,
         exe: &Path,
     ) -> io::Result<Registration> {
-        let path = apps.join(format!("{}.desktop", spec.app_id));
-        let text = desktop_entry(spec, exe);
+        let path = apps.join(link_file(spec));
+        let text = link_entry(spec, exe)?;
         if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
             return Ok(Registration::Unchanged);
         }
-        std::fs::create_dir_all(apps)?;
-        let tmp = apps.join(format!(".{}.desktop.tmp", spec.app_id));
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &path)?;
+        file::write(&path, &text)?;
         Ok(Registration::Written)
     }
 
-    /// `xdg-mime default <id>.desktop x-scheme-handler/<scheme>`, run
-    /// directly (no shell, OPN-2).
+    /// `xdg-mime default <file> x-scheme-handler/<scheme>`, run directly (no
+    /// shell, OPN-2).
     fn set_default_handler(spec: SchemeSpec<'_>) -> io::Result<()> {
         let status = Command::new("xdg-mime")
             .arg("default")
-            .arg(format!("{}.desktop", spec.app_id))
-            .arg(format!("x-scheme-handler/{}", spec.scheme))
+            .arg(link_file(spec))
+            .arg(mime_type(spec))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -178,7 +210,7 @@ mod imp {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::imp::{desktop_entry, write_desktop_entry};
+    use super::imp::{installed_entry_links, link_entry, remove_first_entry, write_link_entry};
     use super::*;
 
     const SPEC: SchemeSpec<'static> = SchemeSpec {
@@ -189,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_entry_passes_the_url_after_the_separator_and_quotes_the_path() {
-        let text = desktop_entry(SPEC, Path::new("/opt/Own Cord/$bin%\\x"));
+        let text = link_entry(SPEC, Path::new("/opt/Own Cord/$bin%\\x")).unwrap();
         // `\$` and `\\` after argument quoting, then each `\` doubled for
         // the string value.
         assert!(
@@ -203,19 +235,51 @@ mod tests {
     #[test]
     fn writing_is_skipped_when_the_entry_already_points_here() {
         let dir = std::env::temp_dir().join(format!("oc-scheme-{}", std::process::id()));
-        let exe = Path::new("/usr/bin/owncord-native");
-        assert_eq!(
-            write_desktop_entry(&dir, SPEC, exe).unwrap(),
-            Registration::Written
+        let write = |exe: &str| write_link_entry(&dir, SPEC, Path::new(exe)).unwrap();
+        assert_eq!(write("/usr/bin/owncord-native"), Registration::Written);
+        assert_eq!(write("/usr/bin/owncord-native"), Registration::Unchanged);
+        assert_eq!(write("/elsewhere/owncord-native"), Registration::Written);
+        assert!(
+            !dir.join("com.owncord.native.desktop").exists(),
+            "it would hide the installed app from the menu"
         );
-        assert_eq!(
-            write_desktop_entry(&dir, SPEC, exe).unwrap(),
-            Registration::Unchanged
-        );
-        assert_eq!(
-            write_desktop_entry(&dir, SPEC, Path::new("/elsewhere/owncord-native")).unwrap(),
-            Registration::Written
-        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The hidden entry of earlier builds goes; a menu entry stays.
+    #[test]
+    fn only_the_hidden_entry_of_earlier_builds_is_removed() {
+        let dir = std::env::temp_dir().join(format!("oc-scheme-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("com.owncord.native.desktop");
+        let hidden = link_entry(SPEC, Path::new("/old/owncord-native")).unwrap();
+        std::fs::write(&path, hidden.replace("NoDisplay=true\n", "")).unwrap();
+        remove_first_entry(&dir, SPEC).unwrap();
+        assert!(path.exists());
+        std::fs::write(&path, &hidden).unwrap();
+        remove_first_entry(&dir, SPEC).unwrap();
+        assert!(!path.exists());
+        remove_first_entry(&dir, SPEC).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The installed app leaves the links to its package's entry; a copy
+    /// started from elsewhere does not.
+    #[test]
+    fn the_installed_app_uses_its_packages_entry() {
+        let dir = std::env::temp_dir().join(format!("oc-scheme-pkg-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("applications")).unwrap();
+        let path = dir.join("applications/com.owncord.native.desktop");
+        let dirs = [dir.clone()];
+        let installed = |program: &str| installed_entry_links(&dirs, SPEC, Path::new(program));
+        assert!(!installed("/usr/bin/owncord-native"));
+        let entry = "[Desktop Entry]\nExec=owncord-native -- %u\n";
+        std::fs::write(&path, entry).unwrap();
+        assert!(!installed("/usr/bin/owncord-native"), "no links in it");
+        let entry = format!("{entry}MimeType=x-scheme-handler/owncord-next;\n");
+        std::fs::write(&path, entry).unwrap();
+        assert!(installed("/usr/bin/owncord-native"));
+        assert!(!installed("/home/u/OwnCord.AppImage"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

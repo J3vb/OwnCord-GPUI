@@ -62,16 +62,19 @@ impl ExternalContent {
 
     /// Forgets every server's choice and every item let through, so each
     /// asks again, drops what was fetched from other sites, and closes a
-    /// video that plays. The caller
-    /// redraws the messages.
+    /// video that plays. The caller tells the message lists, which measure
+    /// their rows again.
     pub fn reset_all(cx: &mut App) {
         cx.default_global::<Self>().consent.reset();
         crate::YouTube::close(cx);
         crate::Pictures::forget_external(cx);
+        cx.refresh_windows();
     }
 
     /// Sets the server `key`'s choice, on its profile when it has one.
+    /// People's pictures follow it anywhere, so everything is drawn again.
     pub fn choose(key: &str, choice: ExternalChoice, cx: &mut App) {
         cx.default_global::<Self>().consent.choose(key, choice);
+        cx.refresh_windows();
     }
 }

@@ -283,21 +283,23 @@ impl ChannelTree {
     }
 
     /// The text channel or forum `step` places after (or before, when
-    /// negative) `from` in the order of [`Self::sidebar`], wrapping around and passing
-    /// over the groups `folded` names. A `from` that is passed over steps
-    /// from the edge.
+    /// negative) `from` in the order of [`Self::sidebar`], wrapping around and
+    /// passing over the groups `folded` names and the channels `left_out`
+    /// names. A `from` that is passed over steps from the edge.
     pub fn step_text_channel(
         &self,
         from: Option<ChannelId>,
         step: isize,
         pins: &SidebarPins,
         folded: impl Fn(&GroupKey) -> bool,
+        left_out: impl Fn(ChannelId) -> bool,
     ) -> Option<ChannelId> {
         let groups = self.sidebar(pins);
         let list: Vec<ChannelId> = (groups.iter().filter(|g| !folded(&g.key)))
             .flat_map(|g| g.channels.iter())
             .filter(|c| is_text_like(c.kind) || c.kind == ChannelKind::Forum)
             .map(|c| c.id)
+            .filter(|c| !left_out(*c))
             .collect();
         let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
         let here = from
@@ -567,7 +569,7 @@ mod tests {
 
         let step = |from: i64, folded: Option<GroupKey>| {
             let shut = |k: &GroupKey| Some(k) == folded.as_ref();
-            t.step_text_channel(ChannelId::new(from), 1, &pins(&[8, 1]), shut)
+            t.step_text_channel(ChannelId::new(from), 1, &pins(&[8, 1]), shut, |_| false)
         };
         assert_eq!(
             step(8, None),
@@ -605,17 +607,28 @@ mod tests {
         let open = |_: &GroupKey| false;
         let none = &SidebarPins::new();
         assert_eq!(
-            t.step_text_channel(ChannelId::new(1), 1, none, open),
+            t.step_text_channel(ChannelId::new(1), 1, none, open, |_| false),
             Some(c2)
         );
         assert_eq!(
-            t.step_text_channel(Some(c2), 1, none, open),
+            t.step_text_channel(Some(c2), 1, none, open, |_| false),
             ChannelId::new(1),
             "wraps"
         );
-        assert_eq!(t.step_text_channel(None, -1, none, open), Some(c2));
+        assert_eq!(
+            t.step_text_channel(None, -1, none, open, |_| false),
+            Some(c2)
+        );
+        assert_ne!(
+            t.step_text_channel(None, -1, none, open, |c| c == c2),
+            Some(c2),
+            "a channel left out is passed over"
+        );
         let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
-        assert_eq!(t.step_text_channel(Some(c2), 1, none, shut), None);
+        assert_eq!(
+            t.step_text_channel(Some(c2), 1, none, shut, |_| false),
+            None
+        );
         let v = ChannelId::new(10).unwrap();
         assert!(t.set_voice_participants(
             v,

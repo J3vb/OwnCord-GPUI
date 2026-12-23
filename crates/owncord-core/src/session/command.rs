@@ -31,6 +31,19 @@ pub enum SessionCommand {
         /// The minted `client_message_id`, or why the outbox refused it.
         reply: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
     },
+    /// Send a custom sticker through the outbox.
+    SendSticker {
+        /// Correlation id for the first write.
+        request: RequestId,
+        /// Target channel.
+        channel: ChannelId,
+        /// The sticker.
+        sticker: owncord_proto::payloads::MessageSticker,
+        /// The message it replies to.
+        replying: Option<ReplyTo>,
+        /// As in [`SessionCommand::Send`].
+        reply: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
+    },
     /// The uploads of a held message are done: send it.
     FilesReady {
         /// The message.
@@ -344,6 +357,7 @@ impl std::fmt::Debug for SessionCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
             Self::Send { .. } => "Send",
+            Self::SendSticker { .. } => "SendSticker",
             Self::FilesReady { .. } => "FilesReady",
             Self::FilesHeld { .. } => "FilesHeld",
             Self::Retry { .. } => "Retry",

@@ -9,6 +9,7 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod avatar;
 pub mod certificate;
 pub mod chrome;
 pub mod color_field;
@@ -35,6 +36,7 @@ pub mod theme;
 pub mod toast;
 pub mod voice;
 
+pub use avatar::{Avatar, AvatarImages, AvatarPicture, play_on_hover};
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::file_icon;
 pub use confirm::{ConfirmDialog, OnChoice};

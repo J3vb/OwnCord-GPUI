@@ -46,6 +46,8 @@ struct Fake {
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     auto: RefCell<Option<String>>,
+    /// Whether it can be taken again once given back, as in the app.
+    keeps_auto: std::cell::Cell<bool>,
     /// How often the launch sign-in was given back.
     returned: std::cell::Cell<u32>,
     /// The current client's servers the import offers.
@@ -209,6 +211,9 @@ impl ConnectBackend for Shared {
     }
     fn return_auto_connect(&self) {
         self.0.returned.set(self.0.returned.get() + 1);
+        if self.0.keeps_auto.get() {
+            *self.0.auto.borrow_mut() = Some("home".into());
+        }
     }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
@@ -961,6 +966,75 @@ fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppCon
     );
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("auto-login-home").is_none());
+}
+
+/// Lets the unseen sign-in run for `secs`.
+fn pass(cx: &mut TestAppContext, secs: u64) {
+    cx.executor().advance_clock(Duration::from_secs(secs));
+    cx.run_until_parked();
+}
+
+fn unseen(cx: &mut TestAppContext, fake: &Rc<Fake>) -> Entity<ViewModels> {
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", true));
+    *fake.auto.borrow_mut() = Some("home".into());
+    fake.keeps_auto.set(true);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let (backend, m) = (Rc::new(Shared(Rc::clone(fake))), models.clone());
+    cx.update(|cx| feat_connect::unseen::sign_in_unseen(backend, m, cx).detach());
+    cx.run_until_parked();
+    models
+}
+
+/// D-361: started in the tray at login, with the network not up yet: the
+/// app signs in by itself once the server answers.
+#[gpui::test]
+fn an_app_without_a_window_signs_in_once_the_server_answers(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies.borrow_mut().extend([
+        Err(FailureKind::Unreachable.into()),
+        Err(FailureKind::Unreachable.into()),
+        Ok(connected()),
+    ]);
+    let models = unseen(cx, &fake);
+    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
+    pass(cx, 5);
+    assert_eq!(fake.choices.borrow().len(), 2);
+    let signed_in = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            (models.read(cx).servers.read(cx).entries().iter()).any(|e| e.session.is_some())
+        })
+    };
+    assert!(!signed_in(cx));
+    pass(cx, 15);
+    assert!(signed_in(cx));
+    pass(cx, 600);
+    assert_eq!(fake.choices.borrow().len(), 3, "done");
+    assert_eq!((fake.returned.get(), fake.let_go.get()), (2, 2));
+}
+
+/// Only the user can answer a code, and a window signs in by itself: the
+/// unseen sign-in stops for both and leaves Auto connect to the screen.
+#[gpui::test]
+fn the_unseen_sign_in_leaves_the_rest_to_the_window(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::NeedsTotp));
+    unseen(cx, &fake);
+    pass(cx, 600);
+    assert_eq!(fake.choices.borrow().len(), 1);
+    assert_eq!((fake.returned.get(), fake.let_go.get()), (1, 1));
+
+    let fake = Rc::new(Fake::default());
+    let unreachable = Err(FailureKind::Unreachable.into());
+    fake.replies.borrow_mut().push_back(unreachable);
+    unseen(cx, &fake);
+    cx.add_window(|_, _| gpui::Empty);
+    pass(cx, 600);
+    assert_eq!(fake.choices.borrow().len(), 1);
+    assert_eq!(fake.returned.get(), 1);
 }
 
 fn offered(key: &str, name: &str) -> ImportServer {

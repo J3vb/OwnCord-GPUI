@@ -883,6 +883,8 @@ struct Pics {
     big: std::sync::atomic::AtomicBool,
     /// Stickers answer 404.
     no_stickers: std::sync::atomic::AtomicBool,
+    /// Pictures of other sites may load.
+    outside: std::sync::atomic::AtomicBool,
 }
 
 impl Pics {
@@ -913,6 +915,8 @@ impl owncord_client::images::MediaFetch for Pics {
         } else {
             PNG.to_vec()
         };
+        // The server says so of a still only.
+        let animated = self.gif.load(Ordering::SeqCst) && path.contains("/thumb");
         let gone = path.starts_with("/api/v1/stickers/") && self.no_stickers.load(Ordering::SeqCst);
         Box::pin(async move {
             if gone {
@@ -927,8 +931,13 @@ impl owncord_client::images::MediaFetch for Pics {
             Ok(owncord_client::images::MediaReply {
                 bytes,
                 content_type: None,
+                animated,
             })
         })
+    }
+
+    fn external_allowed(&self, _: SessionId, _: &str) -> bool {
+        self.outside.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn external(
@@ -1094,6 +1103,9 @@ mod keys;
 #[path = "shell/select.rs"]
 mod select;
 
+#[path = "shell/server_buttons.rs"]
+mod server_buttons;
+
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 
@@ -1104,6 +1116,8 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
     vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
 }
 
+#[path = "shell/avatars.rs"]
+mod avatars;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
 #[path = "shell/composer.rs"]

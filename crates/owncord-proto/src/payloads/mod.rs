@@ -16,11 +16,13 @@ mod connection;
 mod dm_requests;
 mod dms;
 mod forums;
+mod gifs;
 mod link_preview;
 mod members;
 mod moderation;
 mod moderation_queue;
 mod my_uploads;
+mod own_moderation;
 mod polls;
 mod presence;
 mod read_state;
@@ -67,6 +69,7 @@ pub use forums::{
     ForumBlock, ForumPostCreate, ForumPostCreateOk, MAX_FORUM_TAGS, MAX_POST_TAGS,
     MAX_TAG_NAME_CHARS, OpeningMessage, PostInfo, WireForumTag,
 };
+pub use gifs::{GifFavorite, GifFavoritesReply, GifFormats, GifMedia, GifResult, GifSearchReply};
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
     MAX_LINK_PREVIEWS, MessageLinkPreviews,
@@ -85,6 +88,7 @@ pub use moderation_queue::{
     ReportTarget,
 };
 pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
+pub use own_moderation::{MyAppeal, MyReport, OwnAction, OwnAppealRef};
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,

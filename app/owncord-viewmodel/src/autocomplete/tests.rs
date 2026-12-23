@@ -68,7 +68,7 @@ fn mentions_rank_broadcasts_then_prefix_then_substring_with_recent_authors_first
         member(5, "kalani", None),
     ];
     let roles = [
-        role(10, "Admins", MENTION_EVERYONE, false),
+        role(10, "Admins", Right::MENTION_EVERYONE.bits(), false),
         role(11, "alpha-team", 0, true),
         role(12, "hidden", 0, false),
         role(13, "here", 0, true),

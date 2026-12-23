@@ -12,8 +12,10 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
@@ -78,6 +80,7 @@ pub(super) struct Person {
     user: UserId,
     name: SharedString,
     username: SharedString,
+    avatar: Option<Arc<str>>,
     status: UserStatus,
     playing: bool,
     /// The custom status, else the game or song with its icon.
@@ -137,6 +140,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
             user: x.user,
             name: SharedString::from(Arc::clone(&x.name)),
             username: SharedString::from(Arc::clone(&x.row.username)),
+            avatar: x.row.avatar.clone(),
             status: x.status(),
             playing: x.presence.activity.is_some(),
             line: line(x),
@@ -309,9 +313,13 @@ impl DirectDock {
                     }),
                 )
         });
-        div()
-            // By person: the rows move while somebody comes or goes.
-            .id(SharedString::from(format!("dm-person-{user}")))
+        let session = self.models.read(cx).navigator.read(cx).session();
+        let picture = session
+            .zip(p.avatar.as_deref())
+            .and_then(|(s, a)| avatar_picture(s, a, Spot("dm-person", user.get())));
+        // By person: the rows move while somebody comes or goes.
+        let id = SharedString::from(format!("dm-person-{user}"));
+        play_on_hover(div().id(id), &picture)
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
             .min_h(px(52.))
@@ -324,7 +332,11 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.message_person(user, cx)))
-            .child(Avatar::new(p.name.clone(), px(36.)).status(p.status, c.bg_secondary))
+            .child(
+                Avatar::new(p.name.clone(), px(36.))
+                    .picture(picture)
+                    .status(p.status, c.bg_secondary),
+            )
             .child(
                 div()
                     .flex_1()
@@ -447,6 +459,7 @@ mod tests {
             user: UserId::new(n).unwrap_or_else(|| unreachable!("positive test id")),
             name: SharedString::from(name.to_owned()),
             username: SharedString::from(format!("user{n}")),
+            avatar: None,
             status,
             playing: false,
             line: None,

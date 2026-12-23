@@ -15,7 +15,8 @@ use gpui::{
 
 use owncord_client::types::Byline;
 
-use crate::components::{AuthorTag, Avatar, ClickHandler, HoverBar, HoverSlot};
+use crate::avatar::{Avatar, AvatarPicture};
+use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -80,6 +81,7 @@ pub struct MessageRowView {
     highlight: bool,
     detail: Option<(ElementId, SharedString)>,
     author_tip: Option<(ElementId, SharedString)>,
+    picture: Option<AvatarPicture>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
     toolbar: Option<HoverSlot>,
@@ -108,6 +110,7 @@ impl MessageRowView {
             highlight: false,
             detail: None,
             author_tip: None,
+            picture: None,
             reply: None,
             footer: None,
             toolbar: None,
@@ -186,6 +189,13 @@ impl MessageRowView {
     #[must_use]
     pub fn author_tip(mut self, id: impl Into<ElementId>, tip: UserText) -> Self {
         self.author_tip = Some((id.into(), tip.0));
+        self
+    }
+
+    /// The author's picture.
+    #[must_use]
+    pub fn picture(mut self, picture: Option<AvatarPicture>) -> Self {
+        self.picture = picture;
         self
     }
 
@@ -439,9 +449,11 @@ impl RenderOnce for MessageRowView {
             })
             .children(self.toolbar);
         let row = if self.starts_group {
-            let avatar = m
-                .avatar
-                .map(|(left, top, size)| (left, top, Avatar::new(self.author.clone(), size)));
+            let picture = self.picture;
+            let avatar = m.avatar.map(|(left, top, size)| {
+                let avatar = Avatar::new(self.author.clone(), size).picture(picture);
+                (left, top, avatar)
+            });
             let row = row
                 .mt(if self.day.is_some() || self.new_line {
                     m.head_space_after_day
@@ -570,6 +582,8 @@ pub enum ReplyQuote {
         author: UserText,
         /// Whose name that is: anyone but a member gets a label.
         byline: Byline,
+        /// Their picture.
+        picture: Option<AvatarPicture>,
         /// Its first line.
         text: Option<UserText>,
     },
@@ -660,6 +674,7 @@ impl RenderOnce for ReplyLine {
             ReplyQuote::Live {
                 author,
                 byline,
+                picture,
                 text,
             } => {
                 let text = match text {
@@ -668,7 +683,7 @@ impl RenderOnce for ReplyLine {
                         .italic()
                         .child(Text::new(Key::ReplyAttachment).resolve()),
                 };
-                line.child(Avatar::new(author.0.clone(), px(16.)))
+                line.child(Avatar::new(author.0.clone(), px(16.)).picture(picture))
                     .child(
                         div()
                             .flex_none()

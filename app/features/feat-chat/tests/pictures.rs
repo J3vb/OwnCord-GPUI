@@ -55,6 +55,7 @@ impl MediaFetch for Server {
             Ok(MediaReply {
                 bytes: PNG.to_vec(),
                 content_type: None,
+                animated: false,
             })
         })
     }
