@@ -169,7 +169,13 @@ pub(crate) enum Target {
     Field(ComposerEditor, SessionId),
     /// Text for the custom status line, which shows no server's own emoji.
     Status(TextField, Point<Pixels>),
+    /// Something else of a sign-in (an answer of a poll) takes the emoji,
+    /// picked where the pointer was.
+    Pick(OnPick, SessionId, Point<Pixels>),
 }
+
+/// Takes the emoji picked.
+pub(crate) type OnPick = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// The open picker.
 pub struct ReactionPicker {
@@ -249,7 +255,7 @@ impl ReactionPicker {
     pub fn message(&self) -> Option<MessageId> {
         match self.target {
             Target::Message(_, m, _) => Some(m),
-            Target::Field(..) | Target::Status(..) => None,
+            Target::Field(..) | Target::Status(..) | Target::Pick(..) => None,
         }
     }
 
@@ -263,7 +269,9 @@ impl ReactionPicker {
     fn own_server(&self, names: &NameIndex) -> bool {
         match self.target {
             Target::Message(..) => true,
-            Target::Field(_, session) => names.session() == Some(session),
+            Target::Field(_, session) | Target::Pick(_, session, _) => {
+                names.session() == Some(session)
+            }
             Target::Status(..) => false,
         }
     }
@@ -477,6 +485,13 @@ impl ReactionPicker {
         });
         let (channel, message) = match self.target.clone() {
             Target::Message(c, m, _) => (c, m),
+            Target::Pick(take, ..) => {
+                drop(self.shell.update(cx, |s, cx| {
+                    s.close_reaction_picker(window, cx);
+                }));
+                take(emoji, window, cx);
+                return;
+            }
             Target::Field(field, _) => {
                 field.end_composition(window, cx);
                 field.insert(&emoji, window, cx);
@@ -715,7 +730,7 @@ impl Render for ReactionPicker {
             .child(list)
             .child(footer);
         let corner = match self.target {
-            Target::Message(_, _, at) => (Anchor::TopLeft, at),
+            Target::Message(_, _, at) | Target::Pick(_, _, at) => (Anchor::TopLeft, at),
             Target::Status(_, at) => (Anchor::BottomLeft, at),
             Target::Field(..) => {
                 return panel
@@ -791,6 +806,21 @@ impl ServerShell {
         }
         at.y -= px(20.);
         self.open_alone(Target::Status(field, at), window, cx);
+    }
+
+    /// Opens the picker for what `pick` fills, where the pointer is. A press
+    /// on what opened it closes it.
+    pub(crate) fn open_picker_here(
+        &mut self,
+        pick: OnPick,
+        session: SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = window.mouse_position();
+        if (self.picker_shut_at.take()).is_none_or(|(p, _)| p != at) {
+            self.open_alone(Target::Pick(pick, session, at), window, cx);
+        }
     }
 
     /// Opens the picker without the popup of a message box around it.

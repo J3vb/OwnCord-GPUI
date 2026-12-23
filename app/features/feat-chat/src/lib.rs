@@ -290,6 +290,22 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
+    /// Posts, votes on or ends a poll (UI-99). The poll and its counts
+    /// arrive through the deltas; `None` when it was not sent.
+    fn poll_action(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::PollAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// An id for a message the caller posts itself and may post again.
+    fn new_message_id(
+        &self,
+        session: SessionId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>>;
+
     /// Pins or unpins a channel or DM in the viewer's sidebar (D-370). The
     /// new list arrives through the deltas; `None` when it was not sent.
     fn set_sidebar_pin(

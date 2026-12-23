@@ -6978,6 +6978,8 @@ dependencies = [
  "owncord-platform",
  "owncord-proto",
  "owncord-text",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "uuid",

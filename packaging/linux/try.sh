@@ -2,10 +2,10 @@
 # Installs the .deb as a user would, starts it, removes it, then starts the
 # AppImage. For a container that is thrown away:
 #
-#   try.sh <folder with the packages>
+#   try.sh <folder with the packages> <practice folder (D-366)> <release tool>
 set -euo pipefail
 
-out=$(realpath "$1")
+out=$(realpath "$1") practice=$(realpath "$2") tool=$(realpath "$3")
 export DEBIAN_FRONTEND=noninteractive
 check() { # <what> <command...>
     local what=$1
@@ -53,3 +53,17 @@ chmod +x "$out"/*.AppImage
 # A container has no FUSE, which a desktop has.
 export APPIMAGE_EXTRACT_AND_RUN=1
 check "the AppImage opens" opens "$out"/*.AppImage
+
+# An old AppImage finds the signed offer and is replaced; then the way back.
+image=$(mktemp -d)/OwnCord.AppImage
+cp "$out"/*.AppImage "$image"
+echo "an older one" >>"$image"
+cp "$image" "$image.before"
+check "the updater takes the offer" "$tool" rehearse "$practice/channel" \
+    --key "$(cat "$practice/key.txt")" --from 0.0.1 --appimage "$image"
+check "the new one is in its place" cmp "$image" "$out"/*.AppImage
+check "it can be started" test -x "$image"
+check "it opens" opens "$image"
+check "the old one is kept" cmp "$image.old" "$image.before"
+mv "$image.old" "$image"
+check "the old one opens again" opens "$image"

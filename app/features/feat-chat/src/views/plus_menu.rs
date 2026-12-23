@@ -1,6 +1,7 @@
 //! The "+" at the start of a message box (UI-104): what can go into a
-//! message besides text. A feature adds its row in `plus_rows`. With one row
-//! a press runs it at once; with more it opens them above the box.
+//! message besides text. A feature adds its row in `plus_rows`. When
+//! files are the only thing, a press runs it at once; otherwise it opens the
+//! rows above the box.
 //!
 //! The rules are those of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/messaging/attachSheet.ts`.
@@ -14,6 +15,7 @@ use owncord_ui::kit::{IconName, MenuItem, MenuSide, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme};
 
 use super::chat_bar::ChatBar;
+use super::create_poll::CreatePollDialog;
 use super::expressions::PickerTab;
 use super::upload_tray::{Gate, UploadTray};
 
@@ -34,7 +36,17 @@ impl UploadTray {
             )
             .icon(IconName::Sticker)
         });
-        upload.into_iter().chain(stickers).collect()
+        let poll = self.at.map(|at| {
+            let shell = self.shell.clone();
+            MenuItem::new(Text::new(Key::PollCreateTitle), move |window, cx| {
+                drop(shell.update(cx, |s, cx| {
+                    let weak = cx.entity().downgrade();
+                    CreatePollDialog::open(s, weak, at, window, cx);
+                }));
+            })
+            .icon(IconName::ChartBar)
+        });
+        upload.into_iter().chain(poll).chain(stickers).collect()
     }
 
     /// The button of this box, `None` where nothing can go into a message.
@@ -45,7 +57,8 @@ impl UploadTray {
 }
 
 /// The button over `rows`. Without any it is off, and its tooltip says why
-/// files are refused.
+/// files are refused. A single row that is not the upload stays behind a
+/// menu, so nobody who wants a file gets something else.
 fn button(name: String, rows: Vec<MenuItem>, refused: Option<Key>, cx: &App) -> Option<AnyElement> {
     let selector = name.clone();
     // A press leaves the focus in the message box.
@@ -70,7 +83,7 @@ fn button(name: String, rows: Vec<MenuItem>, refused: Option<Key>, cx: &App) -> 
                 .tooltip(tooltip(Text::new(why).resolve()))
                 .child(icon(IconName::Plus).size(px(16.))),
         ),
-        ([only], _) => {
+        ([only], None) => {
             let only = only.clone();
             el.child(on().on_click(move |window, cx| only.activate(window, cx)))
         }
@@ -92,6 +105,7 @@ mod tests {
 
     /// The button at the bottom of a window, over rows that can change.
     struct Host {
+        refused: Option<Key>,
         rows: Vec<&'static str>,
         ran: Ran,
     }
@@ -107,7 +121,7 @@ mod tests {
             div().size_full().flex().items_end().children(button(
                 "plus".into(),
                 rows.collect(),
-                Some(Key::AttachNotAllowed),
+                self.refused,
                 cx,
             ))
         }
@@ -124,6 +138,7 @@ mod tests {
         owncord_ui::testing::init(cx);
         let ran = Ran::default();
         let (host, vcx) = cx.add_window_view(|_, _| Host {
+            refused: None,
             rows: vec!["upload"],
             ran: Rc::clone(&ran),
         });
@@ -142,11 +157,23 @@ mod tests {
         assert_eq!(*ran.borrow(), ["upload", "poll"]);
 
         host.update(vcx, |h, cx| {
+            h.refused = Some(Key::AttachNotAllowed);
+            h.rows.remove(0);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        press(vcx);
+        assert_eq!(ran.borrow().len(), 2, "a menu without the upload");
+        vcx.simulate_keystrokes("down enter");
+        vcx.run_until_parked();
+        assert_eq!(ran.borrow().len(), 3);
+
+        host.update(vcx, |h, cx| {
             h.rows.clear();
             cx.notify();
         });
         vcx.run_until_parked();
         press(vcx);
-        assert_eq!(ran.borrow().len(), 2, "it is off");
+        assert_eq!(ran.borrow().len(), 3, "it is off");
     }
 }

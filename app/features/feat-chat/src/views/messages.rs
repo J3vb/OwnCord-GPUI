@@ -739,11 +739,33 @@ fn message(
         .shell
         .upgrade()
         .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let poll = r
+        .row
+        .poll
+        .as_ref()
+        .zip(r.row.server_id())
+        .map(|(poll, id)| {
+            let place = super::poll_card::Place {
+                session: ctx.session,
+                message: id,
+                ix,
+                gates: &gates,
+                shell: &ctx.shell,
+                names: &ctx.names.borrow(),
+                scale: window.scale_factor(),
+            };
+            let (card, wait) = super::poll_card::poll_card(poll, &place, cx);
+            if let Some(wait) = wait {
+                ctx.clock.redraw_in(wait, window.current_view(), cx);
+            }
+            own_click(card)
+        });
     let body = match (editing, &r.row.sticker) {
         (Some(field), _) => field,
         // The text of a sticker message is only a fallback.
         (None, Some(s)) => super::sticker::body(ctx.session, ix, s, &opener().owner(), window, cx),
-        (None, None) => body.into_any_element(),
+        // So is the text of a poll.
+        (None, None) => poll.unwrap_or_else(|| body.into_any_element()),
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
