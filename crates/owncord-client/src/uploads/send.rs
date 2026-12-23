@@ -341,6 +341,8 @@ impl Uploads {
                 url: None,
                 width: None,
                 height: None,
+                duration_ms: None,
+                waveform: None,
             });
         }
         if shown.is_empty() {

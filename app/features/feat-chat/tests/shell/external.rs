@@ -419,6 +419,8 @@ fn a_single_picture_row_is_as_tall_as_its_picture(cx: &mut TestAppContext) {
         url: None,
         width: Some(800),
         height: Some(600),
+        duration_ms: None,
+        waveform: None,
     }]);
     vcx.update(|_, cx| {
         models.update(cx, |m, cx| {

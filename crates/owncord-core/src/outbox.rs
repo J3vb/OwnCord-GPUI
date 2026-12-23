@@ -1251,6 +1251,8 @@ mod tests {
             url: None,
             width: Some(4),
             height: Some(5),
+            duration_ms: None,
+            waveform: None,
         }
     }
 

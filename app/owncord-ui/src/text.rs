@@ -71,6 +71,7 @@ mod updates;
 mod video;
 mod voice;
 mod voice_keys_trust;
+mod voice_messages;
 mod watching;
 
 /// UI text: a key and its arguments.

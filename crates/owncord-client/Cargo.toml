@@ -46,6 +46,8 @@ thiserror.workspace = true
 symphonia.workspace = true
 rtrb.workspace = true
 opus-pure.workspace = true
+wsola.workspace = true
+base64.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true

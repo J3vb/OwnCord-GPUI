@@ -353,6 +353,8 @@ impl Rig {
                 url: None,
                 width: None,
                 height: None,
+                duration_ms: None,
+                waveform: None,
             })
             .collect();
         let window = WindowKey(ch(fixtures::GENERAL));

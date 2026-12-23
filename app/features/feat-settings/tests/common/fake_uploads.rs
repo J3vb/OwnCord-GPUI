@@ -41,6 +41,8 @@ impl FakeUploads {
                 url: None,
                 width: None,
                 height: None,
+                duration_ms: None,
+                waveform: None,
             },
             uploaded_at: "2026-12-18 10:00:00".to_owned(),
             channel_id: channel.and_then(ChannelId::new),
