@@ -108,6 +108,12 @@ pub(super) fn popout(
                 .debug_selector(move || format!("{id}-list"))
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(shell.popout_rows.scroll())
+                .on_key_down(cx.listener(|this, ev, window, cx| {
+                    if this.popout_rows.on_key(ev, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
                 .p(t.space.s2)
                 .flex()
                 .flex_col()

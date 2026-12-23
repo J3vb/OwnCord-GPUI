@@ -16,6 +16,7 @@ use gpui::{
     point, prelude::FluentBuilder as _, px, size,
 };
 
+use gpui_kit::component::menu::ShowContextMenu;
 use owncord_client::types::{Byline, UserStatus};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
@@ -23,6 +24,7 @@ use owncord_viewmodel::files::FileKind;
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
+use crate::row_focus::RowHandle;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, ThemeTokens};
 
@@ -238,6 +240,7 @@ pub struct ChannelRowView {
     trailing: Vec<AnyElement>,
     hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
+    focus: Option<RowHandle>,
 }
 
 impl ChannelRowView {
@@ -255,6 +258,7 @@ impl ChannelRowView {
             trailing: Vec::new(),
             hint: None,
             on_click: None,
+            focus: None,
         }
     }
 
@@ -299,6 +303,13 @@ impl ChannelRowView {
     #[must_use]
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// The keyboard's place on the row, in the list it is of.
+    #[must_use]
+    pub fn focus(mut self, focus: RowHandle) -> Self {
+        self.focus = Some(focus);
         self
     }
 
@@ -396,6 +407,7 @@ impl RenderOnce for ChannelRowView {
                 d.child(mention_pill(self.mentions, cx))
             })
             .when_some(self.hint, |d, text| d.tooltip(crate::kit::tooltip(text)))
+            .when_some(self.focus, |d, focus| focus.on(d, cx))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
 }
@@ -448,6 +460,7 @@ pub struct VoiceParticipantRow {
     live: bool,
     on_click: Option<ClickHandler>,
     on_person: Option<OnPerson>,
+    focus: Option<RowHandle>,
     picture: Option<AvatarPicture>,
 }
 
@@ -468,6 +481,7 @@ impl VoiceParticipantRow {
             live: false,
             on_click: None,
             on_person: None,
+            focus: None,
             picture: None,
         }
     }
@@ -497,6 +511,13 @@ impl VoiceParticipantRow {
     #[must_use]
     pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
         self.menu = Some(Box::new(f));
+        self
+    }
+
+    /// The keyboard's place on the row, in the list it is of.
+    #[must_use]
+    pub fn focus(mut self, focus: RowHandle) -> Self {
+        self.focus = Some(focus);
         self
     }
 
@@ -563,11 +584,17 @@ impl RenderOnce for VoiceParticipantRow {
                 },
             )
             .when_some(self.menu, |d, open| {
-                d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                let open = Rc::new(open);
+                d.when_some(self.focus.as_ref(), |d, focus| {
+                    let (open, at) = (open.clone(), focus.menu_point());
+                    d.on_action(move |_: &ShowContextMenu, window, cx| open(at(), window, cx))
+                })
+                .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
                     cx.stop_propagation();
                     open(ev.position, window, cx);
                 })
             })
+            .when_some(self.focus, |d, focus| focus.on(d, cx))
             .child(avatar)
             .child(div().flex_1().min_w_0().truncate().child(self.name))
             .children(self.marks.into_iter().enumerate().map(|(n, m)| {

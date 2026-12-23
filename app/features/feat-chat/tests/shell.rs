@@ -1212,6 +1212,8 @@ mod keys;
 #[path = "shell/select.rs"]
 mod select;
 
+#[path = "shell/row_keys.rs"]
+mod row_keys;
 #[path = "shell/server_buttons.rs"]
 mod server_buttons;
 

@@ -29,6 +29,7 @@ pub mod moderation_words;
 pub mod overlay;
 pub mod qr;
 pub mod rich_text;
+mod row_focus;
 mod selectable;
 pub mod server_icon;
 mod span_tips;
@@ -60,6 +61,7 @@ pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve,
     RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
+pub use row_focus::{RowFocus, RowHandle, pressable};
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{
     Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,

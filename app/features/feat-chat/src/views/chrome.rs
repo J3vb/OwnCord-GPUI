@@ -166,13 +166,15 @@ fn server_tabs(
     let active_max = active_room(&fitted, room);
     let me = cx.entity().downgrade();
     let add = add_button(shell, cx);
+    let keys = &shell.server_tabs;
+    keys.begin();
     let tabs = entries.iter().enumerate().filter_map(|(i, e)| {
         let mode = fitted.modes.get(i).copied().flatten()?;
         let is_active = Some(i) == active;
         let name = names[i].clone();
         let (models, session) = (shell.models.clone(), e.session);
-        let tab = div()
-            .id(("server-tab", i))
+        let key = e.key.to_string();
+        let tab = (keys.row(key, cx).on(div().id(("server-tab", i)), cx))
             .debug_selector(move || format!("server-tab-{i}"))
             .top_bar_control()
             .relative()
@@ -259,6 +261,9 @@ fn server_tabs(
                 .into_any_element(),
         )
     });
+    let tabs: Vec<_> = tabs.collect();
+    let shown = active.and_then(|i| entries.get(i));
+    keys.end(shown.map(|e| e.key.to_string().into()).as_ref());
     // Only servers with a session can be opened from the menu.
     let hidden: Vec<usize> = fitted
         .overflow()
@@ -306,6 +311,11 @@ fn server_tabs(
     let width = Rc::clone(&shell.tabs_width);
     div()
         .id("server-tabs")
+        .on_key_down(cx.listener(|this, ev, window, cx| {
+            if this.server_tabs.on_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+        }))
         .debug_selector(|| "server-tabs".into())
         .relative()
         .flex_1()
@@ -566,51 +576,54 @@ pub fn bottom_bar(
                 .gap(t.space.s2)
                 .relative()
                 .child(
-                    play_on_hover(div().id("user-identity"), &picture)
-                        .debug_selector(|| "user-identity".into())
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .px(t.space.s1)
-                        .rounded(t.radius.sm)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(c.bg_hover))
-                        .tooltip(owncord_ui::kit::tooltip(
-                            Text::new(Key::StatusChange).resolve(),
-                        ))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_status_menu(window, cx);
-                        }))
-                        .child(
-                            Avatar::new(user.clone(), px(32.))
-                                .picture(picture)
-                                .status(own.status, c.bg_secondary),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(t.text.md)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.header_primary)
-                                        .child(user),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(t.text.xs)
-                                        .text_color(c.text_muted)
-                                        .child(own_line),
-                                ),
-                        ),
+                    play_on_hover(
+                        owncord_ui::pressable(div().id("user-identity"), cx),
+                        &picture,
+                    )
+                    .debug_selector(|| "user-identity".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .px(t.space.s1)
+                    .rounded(t.radius.sm)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(c.bg_hover))
+                    .tooltip(owncord_ui::kit::tooltip(
+                        Text::new(Key::StatusChange).resolve(),
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_status_menu(window, cx);
+                    }))
+                    .child(
+                        Avatar::new(user.clone(), px(32.))
+                            .picture(picture)
+                            .status(own.status, c.bg_secondary),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(t.text.md)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c.header_primary)
+                                    .child(user),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(t.text.xs)
+                                    .text_color(c.text_muted)
+                                    .child(own_line),
+                            ),
+                    ),
                 )
                 // The bar centres its children, a floating one too: the menu
                 // hangs from a corner of its own.

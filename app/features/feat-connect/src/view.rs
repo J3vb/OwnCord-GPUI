@@ -1561,8 +1561,7 @@ impl ConnectView {
             Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
             None => (None, c.text_muted),
         };
-        div()
-            .id(gpui::ElementId::Name(id.clone()))
+        owncord_ui::pressable(div().id(gpui::ElementId::Name(id.clone())), cx)
             .debug_selector({
                 let id = id.clone();
                 move || id.to_string()
@@ -1905,9 +1904,13 @@ impl ConnectView {
         let t = Theme::of(cx);
         let off = self.flow.is_busy() || self.sign_in_blocked();
         let link = |id: &'static str, key: Key| {
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
+            let el = div().id(id);
+            let el = if off {
+                el
+            } else {
+                owncord_ui::pressable(el, cx)
+            };
+            el.debug_selector(move || id.into())
                 .text_size(t.text.sm)
                 .text_color(t.colors.text_link)
                 .underline()

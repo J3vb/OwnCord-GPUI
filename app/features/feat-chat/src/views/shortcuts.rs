@@ -92,7 +92,7 @@ impl ServerShell {
     /// Shift+Escape reads the whole server, from the chat or its message
     /// box: another field or panel may have its own use for the key.
     fn mark_server_read_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let here = self.focus.is_focused(window) || self.composer.is_focused(window, cx);
+        let here = self.has_keyboard(window) || self.composer.is_focused(window, cx);
         let session = self.models.read(cx).navigator.read(cx).session();
         if let Some(session) = session.filter(|_| here && !self.composing(cx)) {
             self.chat.mark_server_read(session, cx);
