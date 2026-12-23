@@ -55,6 +55,8 @@ struct Sent {
     /// The pins the server has, and how many times they were read.
     pins: RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     pin_reads: Cell<usize>,
+    /// The media window's reads.
+    media: media::Asked,
     /// Thread list pages asked, in order, and the answers to come: how long
     /// each takes, and what it brings.
     thread_lists: RefCell<Vec<(ChannelId, owncord_client::types::ThreadQuery)>>,
@@ -291,6 +293,31 @@ impl ChatActions for Chat {
             timer.await;
             page
         })
+    }
+    fn load_media(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        query: owncord_client::channel_media::MediaQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaPage>> {
+        self.0.media.page(channel, query, cx)
+    }
+    fn load_media_months(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        query: owncord_client::channel_media::MediaQuery,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaMonths>> {
+        self.0.media.months(query)
+    }
+    fn load_storage(
+        &self,
+        _: SessionId,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::my_uploads::StorageUsage>> {
+        gpui::Task::ready(Some(media::STORAGE))
     }
     fn load_pins(
         &self,
@@ -1194,6 +1221,8 @@ mod input;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/media.rs"]
+mod media;
 #[path = "shell/mentions.rs"]
 mod mentions;
 #[path = "shell/menus.rs"]

@@ -1,0 +1,216 @@
+//! The media window (UI-98): its pages, filters, spoilers and jumps.
+
+use owncord_client::channel_media::{
+    ChannelMediaItem, ChannelMediaMonth, ChannelMediaMonths, ChannelMediaPage, ChannelMediaUser,
+    MediaKind, MediaOrder, MediaQuery,
+};
+use owncord_client::my_uploads::StorageUsage;
+use owncord_client::types::{Attachment, DeltaKind, MessageKey, UserId};
+use owncord_viewmodel::SettingsTab;
+
+use super::*;
+
+pub const STORAGE: StorageUsage = StorageUsage {
+    used_bytes: 5 * 1024 * 1024,
+    quota_bytes: 1024 * 1024 * 1024,
+};
+
+/// What the window asked, and the answers to come: how long each takes, and
+/// the page or `None` for a failure. Out of answers, pages are empty.
+#[derive(Default)]
+pub struct Asked {
+    pages: RefCell<Vec<(ChannelId, MediaQuery)>>,
+    answers: RefCell<VecDeque<(Duration, Option<ChannelMediaPage>)>>,
+    months: RefCell<Vec<MediaQuery>>,
+}
+
+impl Asked {
+    pub fn page(
+        &self,
+        channel: ChannelId,
+        query: MediaQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaPage>> {
+        self.pages.borrow_mut().push((channel, query));
+        let next = self.answers.borrow_mut().pop_front();
+        let (wait, page) = next.unwrap_or_else(|| (Duration::ZERO, Some(page(&[], ""))));
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            page
+        })
+    }
+
+    pub fn months(&self, query: MediaQuery) -> gpui::Task<Option<ChannelMediaMonths>> {
+        self.months.borrow_mut().push(query);
+        let months = [("2026-12", 4), ("2025-11", 1)]
+            .map(|(month, count)| ChannelMediaMonth {
+                month: month.into(),
+                count,
+            })
+            .into();
+        gpui::Task::ready(Some(ChannelMediaMonths { months }))
+    }
+
+    fn answer(&self, wait_ms: u64, page: Option<ChannelMediaPage>) {
+        let wait = Duration::from_millis(wait_ms);
+        self.answers.borrow_mut().push_back((wait, page));
+    }
+
+    fn last(&self) -> MediaQuery {
+        self.pages.borrow().last().unwrap().1.clone()
+    }
+}
+
+/// A page of files, each `name` in message `message`; its id is its name.
+pub fn page(files: &[(&str, usize)], next: &str) -> ChannelMediaPage {
+    let item = |(name, message): &(&str, usize)| ChannelMediaItem {
+        attachment: Attachment {
+            id: (*name).into(),
+            filename: (*name).into(),
+            size: 2048,
+            mime_type: None,
+            url: None,
+            width: None,
+            height: None,
+        },
+        message_id: row_id(*message),
+        user: ChannelMediaUser {
+            id: UserId::new(2).unwrap(),
+            username: "alice".into(),
+        },
+        timestamp: "2026-12-19 10:00:00".into(),
+    };
+    ChannelMediaPage {
+        items: files.iter().map(item).collect(),
+        next_cursor: next.into(),
+    }
+}
+
+fn names(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.read_entity(shell, |s, cx| s.media_names(cx)).unwrap()
+}
+
+fn drawn(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+    vcx.debug_bounds(name).is_some()
+}
+
+/// The pages come by themselves while the end is in view; the tabs, the
+/// order and a month ask again from the start.
+#[gpui::test]
+fn the_window_lists_the_channels_files(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(800.)));
+    sent.media
+        .answer(0, Some(page(&[("a.png", 9), ("b.mp4", 9)], "c1")));
+    sent.media.answer(0, Some(page(&[("c.png", 8)], "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(names(&shell, &mut vcx), ["a.png", "b.mp4", "c.png"]);
+    {
+        let asked = sent.media.pages.borrow();
+        assert_eq!(asked.len(), 2, "the last page is not asked past");
+        assert_eq!(asked[0].0, ch(fixtures::GENERAL));
+        assert_eq!(asked[1].1.cursor.as_deref(), Some("c1"));
+    }
+    let (a, c) = (
+        bounds(&mut vcx, "media-item-a.png"),
+        bounds(&mut vcx, "media-item-c.png"),
+    );
+    assert_eq!((a.top(), a.size), (c.top(), c.size), "three in a row");
+
+    click(&mut vcx, "media-tab-files");
+    assert_eq!(sent.media.last().kind, MediaKind::Files);
+    assert!(drawn(&mut vcx, "media-empty"));
+    assert!(drawn(&mut vcx, "media-usage"));
+
+    click(&mut vcx, "media-month-1");
+    assert_eq!(sent.media.last().month.as_deref(), Some("2025-11"));
+    let months = sent.media.months.borrow().len();
+    click(&mut vcx, "media-order");
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+    let last = sent.media.last();
+    assert_eq!(last.order, MediaOrder::Oldest);
+    assert_eq!(last.month.as_deref(), Some("2025-11"), "from that month");
+    assert_eq!(sent.media.months.borrow().len(), months, "the same months");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!drawn(&mut vcx, "media-panel"));
+}
+
+/// Edge case (a): the search is asked once the typing rests, and an answer
+/// to the filters of before does not land under the new ones.
+#[gpui::test]
+fn an_older_answer_does_not_land_under_a_newer_search(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(800.)));
+    sent.media.answer(2000, Some(page(&[("old.png", 9)], "")));
+    sent.media.answer(0, Some(page(&[("cat.png", 8)], "")));
+    click(&mut vcx, "toggle-media");
+    assert!(drawn(&mut vcx, "media-loading"));
+    click(&mut vcx, "media-search");
+    vcx.simulate_input("cat");
+    vcx.run_until_parked();
+    assert_eq!(sent.media.pages.borrow().len(), 1, "not per letter");
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+    assert_eq!(sent.media.last().name, "cat");
+    assert_eq!(names(&shell, &mut vcx), ["cat.png"]);
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert_eq!(names(&shell, &mut vcx), ["cat.png"]);
+
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(drawn(&mut vcx, "media-no-match"), "Enter asks at once");
+}
+
+/// Edge case (b): a page that fails keeps what is there and waits for Retry;
+/// a message deleted meanwhile takes its files along.
+#[gpui::test]
+fn a_failed_page_waits_and_a_deleted_message_leaves(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    sent.media.answer(0, Some(page(&[("a.png", 9)], "c1")));
+    sent.media.answer(0, None);
+    sent.media.answer(0, Some(page(&[("b.png", 8)], "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(sent.media.pages.borrow().len(), 2, "no loop");
+    assert!(drawn(&mut vcx, "media-failed"));
+    click(&mut vcx, "media-retry");
+    assert_eq!(names(&shell, &mut vcx), ["a.png", "b.png"]);
+
+    apply(
+        &models,
+        &mut vcx,
+        9,
+        DeltaKind::MessageRemoved {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            key: MessageKey::Server(row_id(9)),
+        },
+    );
+    // Row 8 is loaded and holds no such file (any more).
+    assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
+    assert!(drawn(&mut vcx, "media-empty"));
+}
+
+/// A press shows the file's message and closes the window; a spoiler is
+/// uncovered first. "Manage my uploads" opens the settings there.
+#[gpui::test]
+fn a_press_uncovers_a_spoiler_and_then_jumps(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    let covered = page(&[("SPOILER_a.png", 9)], "");
+    sent.media.answer(0, Some(covered));
+    click(&mut vcx, "toggle-media");
+    click(&mut vcx, "media-item-SPOILER_a.png");
+    assert!(jumps(&sent).is_empty());
+    click(&mut vcx, "media-item-SPOILER_a.png");
+    assert_eq!(jumps(&sent), [(ch(fixtures::GENERAL), row_id(9))]);
+    assert!(!drawn(&mut vcx, "media-panel"));
+
+    click(&mut vcx, "toggle-media");
+    click(&mut vcx, "media-tab-files");
+    click(&mut vcx, "media-manage");
+    assert!(!drawn(&mut vcx, "media-panel"));
+    let tab = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
+    assert_eq!(tab, Some(SettingsTab::MyUploads));
+}

@@ -29,6 +29,40 @@ keys! {
     ThreadsMore = "Load more";
     /// The first page of the archived threads.
     ThreadsShowArchived = "Show archived threads";
+    /// The top bar's Media button (UI-98).
+    MediaLabel = "Channel media";
+    /// The pop-out's title.
+    MediaTitle = "Media";
+    /// The pop-out's close button.
+    MediaClose = "Close media";
+    /// Pictures and videos.
+    MediaTabMedia = "Media";
+    /// The other files.
+    MediaTabFiles = "Files";
+    /// The search field.
+    MediaSearch = "Search file names";
+    /// Files from everyone.
+    MediaAnyone = "Anyone";
+    /// The order.
+    MediaNewest = "Newest first";
+    /// The order, the other way.
+    MediaOldest = "Oldest first";
+    /// The first page is on its way.
+    MediaLoading = "Loading...";
+    /// A page did not come.
+    MediaFailed = "Couldn't load media.";
+    /// A channel without pictures and videos.
+    MediaEmpty = "No photos or videos in this channel yet.";
+    /// A channel without other files.
+    MediaEmptyFiles = "No files in this channel yet.";
+    /// The filters leave nothing.
+    MediaNoMatch = "Nothing matches your search.";
+    /// What the viewer's own files take.
+    MediaUsed = "You've used {used} of {quota}";
+    /// The same, on a server without a limit.
+    MediaUsedNoLimit = "{used} used";
+    /// Opens Settings > My uploads.
+    MediaManage = "Manage my uploads";
     /// The thread header's menu button.
     ThreadMore = "Thread actions";
     /// "in #general", under a thread's name.

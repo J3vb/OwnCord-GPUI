@@ -33,6 +33,7 @@ pub mod image_view;
 pub mod layout;
 pub mod main_content;
 pub mod media_layout;
+pub mod media_pages;
 pub mod member_groups;
 pub mod member_list;
 pub mod message_window;

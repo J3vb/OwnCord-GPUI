@@ -12,6 +12,8 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
+use owncord_client::channel_media::{ChannelMediaMonths, ChannelMediaPage, MediaQuery};
+use owncord_client::my_uploads::StorageUsage;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, MessageSticker,
     PendingCert, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
@@ -217,6 +219,34 @@ pub trait ChatActions: 'static {
         query: owncord_client::types::ThreadQuery,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>>;
+
+    /// Reads a page of the files posted in `channel` (UI-98). `None` when the
+    /// read failed.
+    fn load_media(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _query: MediaQuery,
+        _cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaPage>> {
+        gpui::Task::ready(None)
+    }
+
+    /// Reads how many of those files each month holds.
+    fn load_media_months(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _query: MediaQuery,
+        _cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaMonths>> {
+        gpui::Task::ready(None)
+    }
+
+    /// Reads what the viewer's own files take on the server.
+    fn load_storage(&self, _session: SessionId, _cx: &mut App) -> gpui::Task<Option<StorageUsage>> {
+        gpui::Task::ready(None)
+    }
 
     /// Reads `message` of `channel` alone (the starter of a thread whose
     /// channel does not have it loaded). `None` when it is not there or the

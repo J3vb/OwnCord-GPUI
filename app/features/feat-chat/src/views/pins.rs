@@ -231,6 +231,7 @@ pub(crate) fn pins_popout(
         icon: IconName::Pin,
         title: Key::PinsTitle,
         close: Key::PinsClose,
+        about: None,
         count: list.rows.as_ref().map(Vec::len),
     };
     Some(popout(shell, frame, body, window, cx))

@@ -8,7 +8,7 @@
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseDownEvent,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, menu_focused};
@@ -32,6 +32,8 @@ pub(super) struct Frame {
     pub close: Key,
     /// How many entries it holds, once known.
     pub count: Option<usize>,
+    /// What it is about, after the title.
+    pub about: Option<SharedString>,
 }
 
 /// The card with its header around `body`, which scrolls.
@@ -39,6 +41,31 @@ pub(super) fn popout(
     shell: &ServerShell,
     frame: Frame,
     body: Vec<AnyElement>,
+    window: &Window,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let id = frame.id;
+    let list = div()
+        .id((id, 1_u64))
+        .debug_selector(move || format!("{id}-list"))
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(t.space.s2)
+        .flex()
+        .flex_col()
+        .gap(t.space.s2)
+        .children(body);
+    card(shell, frame, list.into_any_element(), false, window, cx)
+}
+
+/// The card with its header over `body`, as high as it needs or, when `tall`,
+/// as high as it may be.
+pub(super) fn card(
+    shell: &ServerShell,
+    frame: Frame,
+    body: AnyElement,
+    tall: bool,
     window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
@@ -64,7 +91,7 @@ pub(super) fn popout(
         .top_0()
         .right(t.space.s2)
         .w(px(WIDTH).min(size.width - t.space.s2 * 2.))
-        .max_h(height)
+        .map(|d| if tall { d.h(height) } else { d.max_h(height) })
         .occlude()
         .flex()
         .flex_col()
@@ -99,21 +126,23 @@ pub(super) fn popout(
                             .child(format!("\u{00B7} {count}")),
                     )
                 })
-                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(t.text.sm)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.colors.text_muted)
+                        .children(frame.about),
+                )
                 .child(close),
         )
-        .child(
-            div()
-                .id((id, 1_u64))
-                .debug_selector(move || format!("{id}-list"))
-                .min_h_0()
-                .overflow_y_scroll()
-                .p(t.space.s2)
-                .flex()
-                .flex_col()
-                .gap(t.space.s2)
-                .children(body),
-        )
+        .child(if tall {
+            div().flex_1().min_h_0().child(body).into_any_element()
+        } else {
+            body
+        })
         .into_any_element()
 }
 

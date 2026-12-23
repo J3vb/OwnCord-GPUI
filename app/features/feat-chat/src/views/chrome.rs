@@ -478,6 +478,12 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
         })
         .when(!shell.asks_age(), |d| {
             d.child(button(
+                Popout::Media,
+                "toggle-media",
+                IconName::Image,
+                Key::MediaLabel,
+            ))
+            .child(button(
                 Popout::Pins,
                 "toggle-pins",
                 IconName::Pin,
