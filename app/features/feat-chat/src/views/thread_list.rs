@@ -16,12 +16,11 @@ use gpui::{
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, relative_text};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
 use super::popout::{Frame, popout};
-use super::rich::relative_text;
 use super::shell::ServerShell;
 use super::thread_panel::replies;
 
@@ -187,7 +186,7 @@ fn row(thread: &ThreadRow, cx: &Context<ServerShell>) -> AnyElement {
     let c = t.colors;
     let id = thread.id;
     let last = (thread.last_message_at.as_deref()).unwrap_or(&thread.created_at);
-    let mut detail = replies(thread.message_count).to_string();
+    let mut detail = replies(thread.replies()).to_string();
     if let Some(unix) = parse_rfc3339(last) {
         detail.push_str(" \u{b7} ");
         detail.push_str(&relative_text(unix, now_unix()));

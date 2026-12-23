@@ -1242,6 +1242,8 @@ mod panels;
 mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
+#[path = "shell/post_tags.rs"]
+mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
 #[path = "shell/reopen.rs"]

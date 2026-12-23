@@ -321,6 +321,19 @@ pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 pub const EMOJI_BUTTON: &str = "text_images.emoji_button";
 /// `text_images.sticker_button`: the same for stickers.
 pub const STICKER_BUTTON: &str = "text_images.sticker_button";
+/// `text_images.forum_layout`: how a forum lays out its posts. Set on the
+/// forum itself, as the next one; no page shows them.
+pub const FORUM_LAYOUT: &str = "text_images.forum_layout";
+/// [`FORUM_LAYOUT`]: cards.
+pub const FORUM_CARDS: &str = "cards";
+/// [`FORUM_LAYOUT`]: a list with columns.
+pub const FORUM_LIST: &str = "list";
+/// [`FORUM_LAYOUT`]: a narrow list beside the open post.
+pub const FORUM_READER: &str = "reader";
+/// [`FORUM_LAYOUT`]: wide blocks under each other.
+pub const FORUM_FEED: &str = "feed";
+/// `text_images.forum_guidelines`: a forum's guidelines are open.
+pub const FORUM_GUIDELINES: &str = "text_images.forum_guidelines";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -689,6 +702,20 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["chat bar", "hide"],
+            ),
+            def(
+                FORUM_LAYOUT,
+                TextImages,
+                Choice(&[FORUM_CARDS, FORUM_LIST, FORUM_READER, FORUM_FEED]),
+                text(FORUM_LIST),
+                &[],
+            ),
+            def(
+                FORUM_GUIDELINES,
+                TextImages,
+                Bool,
+                SettingValue::Bool(false),
+                &[],
             ),
             def(
                 INPUT_MODE,

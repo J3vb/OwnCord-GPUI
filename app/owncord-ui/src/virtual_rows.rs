@@ -10,26 +10,41 @@ use gpui::{ListAlignment, ListOffset, ListState, px};
 /// How far past the top row to look for one that is still there.
 const ANCHOR_SEARCH: usize = 32;
 
-pub(crate) struct VirtualRows<K> {
+/// The rows and their list.
+pub struct VirtualRows<K> {
     list: ListState,
     keys: RefCell<Vec<K>>,
 }
 
+impl<K> std::fmt::Debug for VirtualRows<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VirtualRows").finish_non_exhaustive()
+    }
+}
+
+impl<K: Eq + Hash> Default for VirtualRows<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<K: Eq + Hash> VirtualRows<K> {
-    pub(crate) fn new() -> Self {
+    /// No rows yet.
+    pub fn new() -> Self {
         Self {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             keys: RefCell::new(Vec::new()),
         }
     }
 
-    pub(crate) fn list(&self) -> ListState {
+    /// The list to draw.
+    pub fn list(&self) -> ListState {
         self.list.clone()
     }
 
     /// Takes the rows as they are now. Only rows that came, left or moved
     /// are spliced, so the others keep their measured heights.
-    pub(crate) fn sync(&self, keys: Vec<K>) {
+    pub fn sync(&self, keys: Vec<K>) {
         let mut old = self.keys.borrow_mut();
         if *old == keys {
             return;

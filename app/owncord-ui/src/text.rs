@@ -46,6 +46,7 @@ mod composer;
 mod connect;
 mod diagnostics;
 mod dms;
+mod forums;
 mod keybinds;
 mod manage;
 mod media;
@@ -88,6 +89,47 @@ pub fn time_text(label: owncord_viewmodel::TimeLabel) -> SharedString {
         TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
         TimeLabel::Other(s) => s.into(),
     }
+}
+
+/// `<t:unix:style>` as text, written as the message headers are.
+pub fn timestamp_text(
+    unix: i64,
+    style: owncord_text::TimestampStyle,
+    tz: &owncord_viewmodel::TimeZone,
+    times: &owncord_viewmodel::TimeFormats,
+    now: i64,
+) -> SharedString {
+    use owncord_text::TimestampStyle;
+    if style == TimestampStyle::Relative {
+        return relative_text(unix, now);
+    }
+    let Some(t) = owncord_viewmodel::local_time(unix, tz) else {
+        return unix.to_string().into();
+    };
+    times.styled(t, style).into()
+}
+
+/// How long ago `unix` was, or how long until then, in words.
+pub fn relative_text(unix: i64, now: i64) -> SharedString {
+    use owncord_viewmodel::RelUnit;
+    let Some((future, n, unit)) = owncord_viewmodel::relative(unix, now) else {
+        return Text::new(Key::RelNow).resolve();
+    };
+    let (one, many) = match unit {
+        RelUnit::Second => (Key::RelSecond, Key::RelSeconds),
+        RelUnit::Minute => (Key::RelMinute, Key::RelMinutes),
+        RelUnit::Hour => (Key::RelHour, Key::RelHours),
+        RelUnit::Day => (Key::RelDay, Key::RelDays),
+        RelUnit::Month => (Key::RelMonth, Key::RelMonths),
+        RelUnit::Year => (Key::RelYear, Key::RelYears),
+    };
+    let amount = if n == 1 {
+        Text::new(one).resolve()
+    } else {
+        Text::new(many).arg("n", n.to_string()).resolve()
+    };
+    let key = if future { Key::RelIn } else { Key::RelAgo };
+    Text::new(key).arg("amount", amount).resolve()
 }
 
 /// A signed-in device's name ("Chrome on Windows").

@@ -261,6 +261,7 @@ impl ServerShell {
         let threads = m.threads.clone();
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let sidebar_pins = m.sidebar_pins.clone();
+        let forum_choices = m.forum_choices.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let overlay = cx.new(OverlayHost::new);
@@ -300,6 +301,7 @@ impl ServerShell {
             // The sidebar's pins, its folds, and its muted channels.
             cx.observe(&sidebar_pins, |_, _, cx| cx.notify()),
             cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
@@ -1392,11 +1394,22 @@ impl Render for ServerShell {
         let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
         // The search results take the place of the thread and the members.
+        // The open post of a forum's reader gets the room.
+        let reading = fold != Fold::Narrow
+            && self.thread_panel.read(cx).thread().is_some()
+            && !searching
+            && self.models.read(cx).reads_beside(cx);
         let thread = (!searching && self.thread_panel.read(cx).thread().is_some()).then(|| {
             div()
                 .relative()
                 .h_full()
-                .flex_none()
+                .map(|d| {
+                    if reading {
+                        d.flex_1().min_w_0()
+                    } else {
+                        d.flex_none()
+                    }
+                })
                 .child(self.thread_panel.clone())
                 .children(super::pins::thread_pins(self, scale, cx))
         });
@@ -1459,7 +1472,18 @@ impl Render for ServerShell {
                             t.layout.sidebar_width,
                         ))
                     })
-                    .child(super::messages::main_pane(self, window, cx))
+                    .child(
+                        super::messages::main_pane(self, window, cx).when(reading, |d| {
+                            let beside = if members_in_layout {
+                                t.layout.member_list_width
+                            } else {
+                                px(0.)
+                            };
+                            let room =
+                                window.viewport_size().width - t.layout.sidebar_width - beside;
+                            d.flex_none().w((room * 0.36).clamp(px(300.), px(440.)))
+                        }),
+                    )
                     .children(thread_docked)
                     .when(members_in_layout, |d| {
                         d.child(CachedColumn::column(
