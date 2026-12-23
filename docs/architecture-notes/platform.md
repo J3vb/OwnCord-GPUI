@@ -81,7 +81,8 @@ directory; a machine-wide name would let another user hold it first and
 stop this user's app from starting. Accept failures (no descriptors or pipe instances left) back
 off and retry; the listener never stops on its own.
 
-Command line: `owncord-native` (activate) or `owncord-native -- <url>`.
+Command line: `owncord-native` (activate), `owncord-native -- <url>`, or
+`owncord-native --minimized` from the login entry (section 4, D-361).
 Anything else is logged and treated as activate. Registered handlers pass
 the URL as the single argument after `--` (DL-3).
 
@@ -118,12 +119,15 @@ or pointing at another binary:
 
 - Windows: `HKCU\Software\Classes\owncord-next` with `URL Protocol` and
   `shell\open\command` = `"<exe>" -- "%1"`.
-- Linux: `$XDG_DATA_HOME/applications/com.owncord.native.desktop` with
-  `MimeType=x-scheme-handler/owncord-next;`, `Exec=<exe> -- %u` (the AppImage
+- Linux: `$XDG_DATA_HOME/applications/com.owncord.native.link.desktop` with
+  `NoDisplay=true` (a name of its own, or it would hide the packaged entry,
+  G-720), `MimeType=x-scheme-handler/owncord-next;`, `Exec=<exe> -- %u` (the AppImage
   path when running from one), then `xdg-mime default` run directly (no
-  shell, OPN-2).
+  shell, OPN-2). The installed app writes none: its package's
+  `com.owncord.native.desktop` has the scheme.
 - `owncord://` is never touched (D-26). The uninstaller (phase 5) removes
-  the scheme key, the `.desktop` file and the `AppUserModelId` key.
+  the scheme key, the `.desktop` file, the login entry (D-360) and the
+  `AppUserModelId` key.
 
 ## 4. Tray (D-19, D-42)
 
@@ -157,6 +161,8 @@ tray", default on):
 - `Activate`, `Open`, a link and a notification click open a new main window
   over the same view models when none exists, else bring it forward.
 - If the tray goes offline while no window is open, the app opens a window.
+- A start at login with "Start minimized" on opens no window and signs in
+  without one (D-361); a tray that is not there after 10 s opens it.
 - `Quit::request` first tells the instance listener to answer `2`, drops the
   tray, and makes dispatch ignore every later event; then the shutdown of
   section 3.6 runs.

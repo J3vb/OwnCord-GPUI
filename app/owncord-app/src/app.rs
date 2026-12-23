@@ -42,6 +42,8 @@ pub struct RunConfig {
     /// 2); `None` runs without single-instance handling (tests,
     /// measurements).
     pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
+    /// The system started the app at login, not the user.
+    pub at_login: bool,
     /// Where pins and saved servers are kept; `None` keeps them in memory
     /// for this run (tests, measurements).
     pub persist: Option<PersistRoot>,
@@ -55,6 +57,7 @@ impl Default for RunConfig {
             window_size: size(px(1280.), px(800.)),
             on_started: None,
             instance: None,
+            at_login: false,
             persist: None,
             logs: Logs::default(),
         }
@@ -150,6 +153,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let card = crate::graphics::pick(&handle.settings(), &persistence);
     // The tray belongs to a real run, not to tests or measurements.
     let with_tray = serving.is_some();
+    let hidden = with_tray && crate::platform::starts_hidden(config.at_login, &handle.settings());
+    if hidden {
+        card.wait_for_window();
+    }
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         cx.set_global(card);
@@ -261,6 +268,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             KeptSecret::install(cx).into(),
         ]);
         let quitting = connect.clone();
+        if hidden {
+            tracing::info!("started at login: the window waits in the tray");
+            feat_connect::unseen::sign_in_unseen(Rc::new(connect.clone()), models.clone(), cx)
+                .detach();
+        }
         let registry = Rc::new(destinations(&models, &handle, connect, settings, cx));
         install_quit(
             handle.clone(),
@@ -296,7 +308,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
-        open_main_window(config, models, registry, notices, handle, logs.dir, cx);
+        keep_reopening(config.window_size, &models, &registry, &notices, cx);
+        let jumper = handle.clone();
+        cx.set_global(JumpTo(Rc::new(move |session, channel, message, _| {
+            if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
+                tracing::debug!(error = %e, "jump not asked for");
+            }
+        })));
+        cx.set_global(MainWindow::default());
+        if hidden {
+            crate::platform::start_hidden(cx);
+        } else {
+            open_main_window(config, models, registry, notices, handle, logs.dir, cx);
+        }
         if with_tray {
             start_tray(events_tx.clone(), cx);
             start_notifier(events_tx.clone(), cx);
@@ -568,6 +592,7 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
+        tokio::task::spawn_blocking(os::repair_login_entry);
         tokio::spawn(async move {
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
@@ -634,24 +659,22 @@ pub fn install_quit(
     .detach();
 }
 
-fn open_main_window(
-    config: RunConfig,
-    models: Entity<ViewModels>,
-    registry: Rc<DestinationRegistry>,
-    notices: Rc<[gpui::AnyView]>,
-    client: ClientHandle,
-    logs: Option<PathBuf>,
+/// Close-to-tray (D-42) closes the window; Open builds it again over the same
+/// view models. The first window of a start in the tray opens this way too.
+fn keep_reopening(
+    size: Size<gpui::Pixels>,
+    models: &Entity<ViewModels>,
+    registry: &Rc<DestinationRegistry>,
+    notices: &Rc<[gpui::AnyView]>,
     cx: &mut App,
 ) {
-    let size = config.window_size;
-    let (m, r, n) = (models.clone(), Rc::clone(&registry), Rc::clone(&notices));
-    // Close-to-tray (D-42) closes the window; Open builds it again over the
-    // same view models.
+    let (m, r, n) = (models.clone(), Rc::clone(registry), Rc::clone(notices));
     cx.set_global(ReopenMain(Rc::new(move |cx| {
         if !crate::platform::running(cx) {
             return;
         }
         MainWindow::opening(cx);
+        crate::graphics::try_card(cx);
         let opened = open_shell(&m, &r, &n, size, cx);
         cx.spawn(async move |cx| {
             let opened = opened.await;
@@ -668,19 +691,29 @@ fn open_main_window(
                     return;
                 }
                 MainWindow::opened(window, cx);
+                if let Some(w) = window {
+                    w.update(cx, |_, window, cx| {
+                        crate::graphics::watch_first_frame(window, cx);
+                    })
+                    .ok();
+                }
             });
         })
         .detach();
     })));
-    let jumper = client.clone();
-    cx.set_global(JumpTo(Rc::new(move |session, channel, message, _| {
-        if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
-            tracing::debug!(error = %e, "jump not asked for");
-        }
-    })));
-    cx.set_global(MainWindow::default());
+}
+
+fn open_main_window(
+    config: RunConfig,
+    models: Entity<ViewModels>,
+    registry: Rc<DestinationRegistry>,
+    notices: Rc<[gpui::AnyView]>,
+    client: ClientHandle,
+    logs: Option<PathBuf>,
+    cx: &mut App,
+) {
     MainWindow::opening(cx);
-    let opened = open_shell(&models, &registry, &notices, size, cx);
+    let opened = open_shell(&models, &registry, &notices, config.window_size, cx);
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
         let opened = opened.await;

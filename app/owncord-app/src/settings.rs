@@ -158,6 +158,16 @@ impl SettingsActions for ClientSettings {
         cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
     }
 
+    fn launch_at_login(&self, cx: &mut App) -> Task<Option<bool>> {
+        cx.background_executor()
+            .spawn(async { platform::launch_at_login() })
+    }
+
+    fn set_launch_at_login(&self, on: bool, cx: &mut App) -> Task<bool> {
+        cx.background_executor()
+            .spawn(async move { platform::set_launch_at_login(on) })
+    }
+
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
         crate::sounds::play(sound, cx)
     }

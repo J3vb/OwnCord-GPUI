@@ -218,10 +218,14 @@ impl ImportSource {
     #[must_use]
     pub fn read(&self) -> Found {
         let mut found = Found::default();
-        let mut close_to_tray = None;
+        let mut window = Vec::new();
         match read_map(&self.dir.join(SETTINGS_FILE)) {
             Ok(settings) => {
-                close_to_tray = settings.get(CLOSE_TO_TRAY_KEY).and_then(Value::as_bool);
+                window = WINDOW_KEYS
+                    .iter()
+                    .filter_map(|(theirs, ours)| Some((*ours, settings.get(*theirs)?.as_bool()?)))
+                    .map(|(key, on)| (key, SettingValue::Bool(on)))
+                    .collect();
                 match read_servers(settings.get(PROFILES_KEY)) {
                     Ok((servers, dropped)) => {
                         found.servers = servers;
@@ -289,9 +293,7 @@ impl ImportSource {
         );
         found.volumes =
             peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
-        found
-            .settings
-            .extend(close_to_tray.map(|on| (registry::CLOSE_TO_TRAY, SettingValue::Bool(on))));
+        found.settings.extend(window);
         found
     }
 }
@@ -465,8 +467,11 @@ const PREFS_PREFIX: &str = "owncord:";
 const PREF: &str = "owncord:settings:";
 /// The chosen theme, stored as plain text.
 const THEME_KEY: &str = "owncord:theme:active";
-/// Close to tray, which the native side keeps in [`SETTINGS_FILE`].
-const CLOSE_TO_TRAY_KEY: &str = "owncord:window:minimizeToTray";
+/// What its native side keeps in [`SETTINGS_FILE`], and our key for it.
+const WINDOW_KEYS: [(&str, &str); 2] = [
+    ("owncord:window:minimizeToTray", registry::CLOSE_TO_TRAY),
+    ("owncord:window:startMinimized", registry::START_MINIMIZED),
+];
 
 /// Sets the settings the user has not set here; returns how many.
 fn import_settings(store: &SettingsStore, settings: &[(&'static str, SettingValue)]) -> usize {
@@ -1363,22 +1368,22 @@ mod tests {
         assert!(!found.cert_pins.certs.is_empty());
     }
 
-    /// Close to tray is in the settings file, not with the preferences.
+    /// Close to tray and Start minimized are in the settings file, not with
+    /// the preferences.
     #[test]
-    fn close_to_tray_comes_from_the_settings_file() {
-        for (value, expected) in [
-            (serde_json::json!(false), Some(SettingValue::Bool(false))),
-            (serde_json::json!("no"), None),
-        ] {
-            let dir = Scratch::new("close-to-tray");
-            let settings = serde_json::json!({ CLOSE_TO_TRAY_KEY: value });
-            dir.write(SETTINGS_FILE, &settings.to_string());
-            let found = ImportSource::at(dir.path().to_path_buf()).read();
-            let mut got = found.settings.into_iter().map(|(key, v)| {
-                assert_eq!(key, registry::CLOSE_TO_TRAY);
-                v
-            });
-            assert_eq!(got.next_back(), expected);
+    fn the_window_choices_come_from_the_settings_file() {
+        let dir = Scratch::new("window-choices");
+        for (theirs, ours) in WINDOW_KEYS {
+            for (value, expected) in [
+                (serde_json::json!(true), Some(SettingValue::Bool(true))),
+                (serde_json::json!("no"), None),
+            ] {
+                let settings = serde_json::json!({ theirs: value });
+                dir.write(SETTINGS_FILE, &settings.to_string());
+                let found = ImportSource::at(dir.path().to_path_buf()).read();
+                let expected: Vec<_> = expected.map(|v| (ours, v)).into_iter().collect();
+                assert_eq!(found.settings, expected);
+            }
         }
     }
 

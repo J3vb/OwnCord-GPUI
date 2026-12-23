@@ -19,7 +19,10 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod autostart;
 pub mod camera;
+#[cfg(target_os = "linux")]
+mod desktop_file;
 pub mod global_keys;
 pub mod graphics;
 pub mod idle;

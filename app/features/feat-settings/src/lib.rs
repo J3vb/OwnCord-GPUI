@@ -145,6 +145,13 @@ pub trait SettingsActions: 'static {
     /// alone.
     fn stop_sound(&self, id: u64, cx: &mut App);
 
+    /// Whether the app starts when the user signs in to the computer, asked
+    /// off the UI thread; `None` when the system does not say.
+    fn launch_at_login(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Turns that on or off; `false` when the system refused.
+    fn set_launch_at_login(&self, on: bool, cx: &mut App) -> Task<bool>;
+
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>>;

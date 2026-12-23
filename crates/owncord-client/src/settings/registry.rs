@@ -354,6 +354,8 @@ pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 /// Whether closing the window keeps the app in the tray.
 pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
+/// Whether a start at login leaves the window in the tray.
+pub const START_MINIMIZED: &str = "app.start_minimized";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
 
@@ -861,6 +863,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["minimize", "quit", "background"],
+            ),
+            def(
+                START_MINIMIZED,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                &["hidden", "startup", "login", "background"],
             ),
             def(
                 DEVELOPER_MODE,
