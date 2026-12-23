@@ -57,6 +57,7 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         private: false,
         nsfw_acknowledged: false,
         notification_default: NotificationLevel::Unset,
+        forum: None,
     })
 }
 

@@ -185,6 +185,7 @@ mod tests {
             nsfw: false,
             private: false,
             nsfw_acknowledged: false,
+            forum: None,
         })
     }
 

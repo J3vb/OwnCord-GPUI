@@ -16,6 +16,7 @@
 
 mod channels;
 mod dms;
+mod forums;
 mod messages;
 mod moderation;
 mod profile;

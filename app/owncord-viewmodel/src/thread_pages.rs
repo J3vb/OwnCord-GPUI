@@ -105,11 +105,12 @@ impl ThreadPages {
             Some(ThreadQuery {
                 archived,
                 before: Some(page.next_before),
+                ..ThreadQuery::default()
             })
         } else {
             (!archived).then_some(ThreadQuery {
                 archived: true,
-                before: None,
+                ..ThreadQuery::default()
             })
         };
         !archived && self.open.is_empty() && self.next.is_some()
@@ -154,6 +155,7 @@ mod tests {
         Some(ThreadQuery {
             archived,
             before: before.map(Into::into),
+            ..ThreadQuery::default()
         })
     }
 

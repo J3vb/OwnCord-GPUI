@@ -108,6 +108,7 @@ impl WarmStart {
             can_react: None,
             notification_default: NotificationLevel::Unset,
             voice: VoiceRules::default(),
+            forum: None,
             ..row.clone()
         }
     }
@@ -151,6 +152,7 @@ impl WarmStart {
                 nsfw_acknowledged: c.nsfw_acknowledged,
                 notification_default: NotificationLevel::Unset,
                 voice: VoiceRules::default(),
+                forum: None,
             });
         }
         channels.sort_by_key(|c| (c.category_position, c.category_id, c.position, c.id));
@@ -252,6 +254,7 @@ mod tests {
             nsfw_acknowledged: true,
             notification_default: NotificationLevel::Unset,
             voice: VoiceRules::default(),
+            forum: None,
         }
     }
 

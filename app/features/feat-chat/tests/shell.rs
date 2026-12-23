@@ -707,6 +707,7 @@ fn map_vote(following: bool) -> owncord_client::types::ThreadRow {
         last_message_at: Some(Arc::from("2026-12-19T10:00:00Z")),
         created_at: Arc::from("2026-12-19T09:00:00Z"),
         following: Some(following),
+        post: None,
     }
 }
 

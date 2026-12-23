@@ -613,6 +613,7 @@ impl ThreadPanel {
             archived,
             locked,
             auto_archive_minutes,
+            tags: None,
         };
         let answer = self.chat.thread_action(open.session, action, cx);
         super::rename_thread::report(answer, cx);

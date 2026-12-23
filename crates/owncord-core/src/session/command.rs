@@ -300,6 +300,15 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// Creates a forum post.
+    CreatePost {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// The post.
+        post: crate::forums::NewPost,
+        /// What became of it.
+        reply: crate::forums::PostReply,
+    },
     /// Pins or unpins a channel or DM in the viewer's sidebar. The new
     /// list arrives as [`DeltaKind::SidebarPinsChanged`].
     SetSidebarPin {
@@ -407,6 +416,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::CallAct { .. } => "CallAct",
             Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
+            Self::CreatePost { .. } => "CreatePost",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::LoadThread { .. } => "LoadThread",
