@@ -25,11 +25,14 @@ pub mod graphics;
 pub mod idle;
 pub mod instance;
 pub mod keychain;
+#[cfg(windows)]
+mod media_foundation;
 pub mod notify;
 pub mod perms;
 pub mod process;
 pub mod region;
 pub mod scheme;
+pub mod screen;
 pub mod taskbar;
 pub mod tray;
 pub mod web_mark;

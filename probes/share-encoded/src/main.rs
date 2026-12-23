@@ -53,22 +53,28 @@ struct Unit {
     key: bool,
 }
 
-/// One unit per picture; parameter sets always get the long start code.
+/// One unit per picture; parameter sets always get the long start code. A
+/// picture begins with a delimiter, with headers, or with a slice at its first
+/// block (the first bit after the header says so).
 fn units(data: &[u8], slice_code: usize) -> Vec<Unit> {
     let mut units: Vec<Unit> = Vec::new();
+    let mut whole = true;
     for nal in nals(data) {
         let kind = nal[0] & 0x1f;
-        if kind == 9 {
+        let slice = matches!(kind, 1..=5);
+        let begins = matches!(kind, 7..=9) || (slice && nal.get(1).is_some_and(|b| b & 0x80 != 0));
+        if whole && begins {
             units.push(Unit {
                 bytes: Vec::new(),
                 key: false,
             });
+            whole = false;
+        }
+        whole |= slice;
+        if matches!(kind, 6 | 9) {
             continue;
         }
-        if kind == 6 {
-            continue;
-        }
-        let unit = units.last_mut().expect("the file starts with a delimiter");
+        let unit = units.last_mut().expect("the file starts with a picture");
         unit.key |= kind == 5;
         let long = slice_code == 4 || matches!(kind, 7 | 8);
         unit.bytes
@@ -226,5 +232,41 @@ async fn main() -> anyhow::Result<()> {
         Some("send") if args.len() >= 6 => send(&args[1..]).await,
         Some("watch") if args.len() == 4 => watch(&args[1..]).await,
         _ => anyhow::bail!("see the top of src/main.rs"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_told_apart_with_and_without_delimiters() {
+        // Headers, a keyframe of two slices, two pictures; then the same from
+        // an encoder that writes delimiters.
+        let bare: [&[u8]; 6] = [
+            &[0x67, 1],
+            &[0x68, 1],
+            &[0x65, 0x88],
+            &[0x65, 0x08],
+            &[0x41, 0x9a],
+            &[0x41, 0x9b],
+        ];
+        let stream = |nals: &[&[u8]]| -> Vec<u8> {
+            nals.iter()
+                .flat_map(|n| [&[0, 0, 0, 1], *n].concat())
+                .collect()
+        };
+        let without = units(&stream(&bare), 4);
+        let mut delimited = bare.to_vec();
+        for at in [5, 4, 0] {
+            delimited.insert(at, &[9, 0xf0]);
+        }
+        let with = units(&stream(&delimited), 4);
+        for units in [&without, &with] {
+            let keys: Vec<_> = units.iter().map(|u| u.key).collect();
+            assert_eq!(keys, [true, false, false]);
+        }
+        assert_eq!(without[0].bytes, stream(&bare[..4]));
+        assert_eq!(without[0].bytes, with[0].bytes);
     }
 }
