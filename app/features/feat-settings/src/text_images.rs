@@ -31,20 +31,37 @@ const SWITCHES: [Setting; 4] = [
     ),
 ];
 
+/// Which buttons a message box shows.
+const BUTTONS: [Setting; 2] = [
+    Setting::new(registry::EMOJI_BUTTON, Key::ImagesEmojiButton),
+    Setting::new(registry::STICKER_BUTTON, Key::ImagesStickerButton),
+];
+
 const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);
 
 /// The page's rows, for the search.
-pub const SETTINGS: &[Setting] = &[SWITCHES[0], SWITCHES[1], SWITCHES[2], SWITCHES[3], RESET];
+pub const SETTINGS: &[Setting] = &[
+    SWITCHES[0],
+    SWITCHES[1],
+    SWITCHES[2],
+    SWITCHES[3],
+    RESET,
+    BUTTONS[0],
+    BUTTONS[1],
+];
 
 pub(crate) fn page(
     view: &SettingsWindow,
     window: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let mut rows: Vec<AnyElement> = SWITCHES
-        .iter()
-        .map(|setting| setting.row(view.switch(setting.key, window, cx), cx))
-        .collect();
+    let mut switches = |of: &[Setting]| -> Vec<AnyElement> {
+        of.iter()
+            .map(|setting| setting.row(view.switch(setting.key, window, cx), cx))
+            .collect()
+    };
+    let mut rows = switches(&SWITCHES);
+    let buttons = switches(&BUTTONS);
     let me = cx.entity().downgrade();
     let reset = div()
         .debug_selector(|| "settings-reset-consent".into())
@@ -66,7 +83,10 @@ pub(crate) fn page(
     } else {
         RESET.row(reset, cx)
     });
-    vec![section(Key::ImagesMedia, rows, cx)]
+    vec![
+        section(Key::ImagesMedia, rows, cx),
+        section(Key::ImagesChatBar, buttons, cx),
+    ]
 }
 
 impl SettingsWindow {

@@ -201,10 +201,9 @@ impl DirectDock {
             cx.new(|cx| CallPanel::new(models, chat, shell, CallPlace::Popup, cx))
         };
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Dm, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Dm, window, cx))
         };
         let mut dock = Self {
             models,

@@ -48,6 +48,8 @@ struct Sent {
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     message_asks: RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
+    /// Stickers sent, in order.
+    stickers: RefCell<Vec<(ChannelId, String, Option<ReplyTo>)>>,
     /// Replies sent, in order.
     replies: RefCell<Vec<(ChannelId, String, ReplyTo)>>,
     /// The pins the server has, and how many times they were read.
@@ -136,6 +138,23 @@ impl ChatActions for Chat {
         _: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
         self.0.replies.borrow_mut().push((channel, text, to));
+        Ok(SendAnswer::ready(Ok(())))
+    }
+    fn send_sticker(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        sticker: owncord_client::types::MessageSticker,
+        to: Option<ReplyTo>,
+        _: &mut App,
+    ) -> Result<SendAnswer, SendRejected> {
+        if let Some(rejected) = self.0.reject.get() {
+            return Err(rejected);
+        }
+        self.0
+            .stickers
+            .borrow_mut()
+            .push((channel, sticker.name, to));
         Ok(SendAnswer::ready(Ok(())))
     }
     fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
@@ -1176,6 +1195,8 @@ mod posting;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/stickers.rs"]
+mod stickers;
 #[path = "shell/thread_list.rs"]
 mod thread_list;
 #[path = "shell/threads.rs"]

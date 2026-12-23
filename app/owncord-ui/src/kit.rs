@@ -128,7 +128,9 @@ gpui_kit::assets::icon_assets!(
         ChevronUp,
         ChevronsDownUp,
         Paperclip,
-        Upload
+        Upload,
+        SendHorizontal,
+        Sticker
     ]
 );
 
@@ -680,6 +682,16 @@ impl ComposerEditor {
     pub fn simulate_commit(&self, text: &str, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |s, cx| {
             gpui::EntityInputHandler::replace_text_in_range(s, None, text, window, cx)
+        });
+    }
+
+    /// Asks to send, as Enter does (the Send button).
+    pub fn submit(&self, cx: &mut App) {
+        self.state.update(cx, |_, cx| {
+            cx.emit(InputEvent::PressEnter {
+                secondary: false,
+                shift: false,
+            });
         });
     }
 

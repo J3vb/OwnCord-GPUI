@@ -21,8 +21,8 @@ pub use owncord_core::{
     MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall, PresenceRow,
     Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev,
     RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
-    SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey,
-    rich_of,
+    SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules,
+    WindowKey, rich_of,
 };
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
