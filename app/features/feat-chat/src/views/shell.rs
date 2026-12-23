@@ -560,6 +560,22 @@ impl ServerShell {
         );
         let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
+        let member_rows = super::member_rows::MemberRows::new(window, cx);
+        subs.push(
+            member_rows
+                .search()
+                .subscribe(window, cx, |_, _, _, cx| cx.notify()),
+        );
+        subs.push(
+            member_rows
+                .search()
+                .on_blur(window, cx, |shell, window, cx| {
+                    if !shell.member_rows.searching(cx) {
+                        shell.member_rows.close_search(window, cx);
+                        cx.notify();
+                    }
+                }),
+        );
         let mut shell = Self {
             sidebar_pane,
             member_pane,
@@ -583,7 +599,7 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
-            member_rows: super::member_rows::MemberRows::new(),
+            member_rows,
             composer,
             own_typing: OwnTyping::default(),
             waved: HashSet::new(),
@@ -781,6 +797,9 @@ impl ServerShell {
                 });
                 channel = Some(first);
             }
+        }
+        if let Some(session) = session {
+            self.member_rows.follow(session, window, cx);
         }
         if self
             .search_panel

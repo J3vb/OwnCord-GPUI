@@ -7192,6 +7192,7 @@ dependencies = [
  "owncord-text",
  "proptest",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

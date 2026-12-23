@@ -1290,6 +1290,8 @@ mod jumps;
 mod layout;
 #[path = "shell/media.rs"]
 mod media;
+#[path = "shell/members.rs"]
+mod members;
 #[path = "shell/mentions.rs"]
 mod mentions;
 #[path = "shell/menus.rs"]
