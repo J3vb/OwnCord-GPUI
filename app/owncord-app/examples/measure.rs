@@ -16,6 +16,7 @@
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
 //! - `MEASURE_ROOMS=1`: in fixture mode, voice channels with people, timers
 //!   and status lines.
+//! - `MEASURE_MANAGER=1`: in fixture mode, the user manages the channels.
 //! - `MEASURE_RING=1`: in fixture mode, a DM call rings; `call` shows the DM
 //!   with the call running, `out` with it ringing at the other person, and
 //!   `popup` the ring in the DM popup.
@@ -505,6 +506,9 @@ fn main() {
                         fixtures::load(&started.models, session, 40, cx);
                         if std::env::var("MEASURE_ROOMS").is_ok() {
                             fixtures::set_rooms(&started.models, session, 12 * 60 + 41, cx);
+                        }
+                        if std::env::var("MEASURE_MANAGER").is_ok() {
+                            fixtures::manage_channels(&started.models, session, cx);
                         }
                         let call = std::env::var("MEASURE_CALL").is_ok();
                         if let Some(kind) = std::env::var("MEASURE_VIDEO").ok().filter(|_| call) {

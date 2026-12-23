@@ -31,6 +31,7 @@ pub mod dm_requests;
 pub mod dm_resize;
 pub mod dm_rows;
 pub mod dm_waiting;
+mod edit_channel;
 mod edit_room;
 pub mod ended;
 pub mod expressions;
