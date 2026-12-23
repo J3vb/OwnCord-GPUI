@@ -8,6 +8,8 @@
 //! `ChatActions::dm_action` and checked by the server again. The DM list
 //! follows through the deltas, so nothing here writes it.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Context, Entity, EntityId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
@@ -15,8 +17,10 @@ use gpui::{
 };
 use owncord_client::DmError;
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
+use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
@@ -36,6 +40,7 @@ pub(crate) struct GroupMember {
     pub(crate) user: UserId,
     pub(crate) name: SharedString,
     pub(crate) status: UserStatus,
+    pub(crate) avatar: Option<Arc<str>>,
     /// The custom status or game line.
     pub(crate) line: Option<SharedString>,
     pub(crate) owner: bool,
@@ -100,6 +105,7 @@ pub(crate) fn group_view(
             user: me,
             name: SharedString::from(name),
             status: l.map_or(UserStatus::Online, owncord_viewmodel::Member::status),
+            avatar: l.and_then(|x| x.row.avatar.clone()),
             line: l.and_then(member_line),
             owner: row.owner == Some(me),
             me: true,
@@ -116,6 +122,7 @@ pub(crate) fn group_view(
             user: p.id,
             name: SharedString::from(l.map_or_else(|| own.to_string(), |x| x.name.to_string())),
             status: l.map_or(p.status, owncord_viewmodel::Member::status),
+            avatar: l.map_or_else(|| Some(Arc::clone(&p.avatar)), |x| x.row.avatar.clone()),
             line: l.and_then(member_line),
             owner: row.owner == Some(p.id),
             me: false,
@@ -658,8 +665,10 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                         .flex_none()
                         .child(button)
                 });
-                let row = div()
-                    .id(("group-member", i))
+                let picture = m.avatar.as_deref().and_then(|a| {
+                    avatar_picture(view.session, a, Spot("group-member", user.get()))
+                });
+                let row = play_on_hover(div().id(("group-member", i)), &picture)
                     .debug_selector(move || format!("group-member-{}", user.get()))
                     .mx(t.space.s2)
                     .px(t.space.s2)
@@ -670,9 +679,13 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                     .gap(t.space.s3)
                     .text_size(t.text.lg)
                     .hover(move |s| s.bg(c.bg_hover))
-                    .child(div().flex_none().child(
-                        Avatar::new(m.name.clone(), px(32.)).status(m.status, c.bg_secondary),
-                    ))
+                    .child(
+                        div().flex_none().child(
+                            Avatar::new(m.name.clone(), px(32.))
+                                .picture(picture)
+                                .status(m.status, c.bg_secondary),
+                        ),
+                    )
                     .child(
                         div()
                             .flex_1()

@@ -597,6 +597,13 @@ impl ViewModels {
         }
     }
 
+    /// The picture of the member `user` of `session`, as the server names
+    /// it; `None` without one.
+    pub fn avatar_of(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
+        let member = self.members_of(session, cx)?.member(user)?;
+        member.row.avatar.clone().filter(|a| !a.is_empty())
+    }
+
     /// The live session of the server `key`.
     pub fn session_of(&self, key: &str, cx: &App) -> Option<SessionId> {
         let servers = self.servers.read(cx);
@@ -1162,6 +1169,7 @@ impl ViewModels {
                     CallPerson {
                         user: r.user_id,
                         name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        avatar: name(r.user_id).and_then(|m| m.row.avatar.clone()),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {

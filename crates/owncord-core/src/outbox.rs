@@ -879,6 +879,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         author: me,
         author_name: Arc::clone(my_name),
         byline: Byline::Member,
+        author_avatar: None,
         kind: None,
         content: Arc::clone(&e.content),
         rich: Arc::clone(&e.rich),

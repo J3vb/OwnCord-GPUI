@@ -11,8 +11,10 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::ChannelId;
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallMark;
 
@@ -57,11 +59,38 @@ pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
         })
 }
 
-/// A conversation's picture: the other person with their presence, or two
-/// people of a group.
-pub(super) fn dm_face(line: &ChatLine, size: gpui::Pixels, surface: gpui::Hsla) -> AnyElement {
+/// The pictures of a conversation in the list `place`: the other person's
+/// or the group's icon, or those of two people of a group.
+pub(super) struct DmPictures([Option<AvatarPicture>; 2]);
+
+impl DmPictures {
+    pub(super) fn of(line: &ChatLine, place: [&'static str; 2]) -> Self {
+        let id = line.id.get();
+        let [first, second] = place.map(|p| Spot(p, id));
+        let picture = |avatar: &str, spot| avatar_picture(line.session, avatar, spot);
+        Self(match &line.faces {
+            Some([back, front]) => [picture(&back.1, first), picture(&front.1, second)],
+            None => [picture(&line.avatar, first), None],
+        })
+    }
+
+    /// Those there are, for the row's hover.
+    pub(super) fn all(&self) -> impl Iterator<Item = &AvatarPicture> {
+        self.0.iter().flatten()
+    }
+}
+
+/// A conversation's picture: the other person with their presence, the
+/// group's icon, or two people of a group.
+pub(super) fn dm_face(
+    line: &ChatLine,
+    pictures: DmPictures,
+    size: gpui::Pixels,
+    surface: gpui::Hsla,
+) -> AnyElement {
+    let [first, second] = pictures.0;
     let Some([back, front]) = &line.faces else {
-        let face = Avatar::new(line.avatar_name.clone(), size);
+        let face = Avatar::new(line.avatar_name.clone(), size).picture(first);
         return if line.members.is_some() {
             face.into_any_element()
         } else {
@@ -78,14 +107,14 @@ pub(super) fn dm_face(line: &ChatLine, size: gpui::Pixels, surface: gpui::Hsla) 
                 .absolute()
                 .top_0()
                 .left_0()
-                .child(Avatar::new(back.clone(), small)),
+                .child(Avatar::new(back.0.clone(), small).picture(first)),
         )
         .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .right_0()
-                .child(Avatar::new(front.clone(), small).ring(surface)),
+            div().absolute().bottom_0().right_0().child(
+                Avatar::new(front.0.clone(), small)
+                    .picture(second)
+                    .ring(surface),
+            ),
         )
         .into_any_element()
 }
@@ -103,8 +132,8 @@ impl DirectDock {
         let c = t.colors;
         let id = line.id;
         let group = SharedString::from(format!("dm-tab-{ix}"));
-        let tab = div()
-            .id(("dm-tab", ix))
+        let pictures = DmPictures::of(line, ["dm-tab", "dm-tab-2"]);
+        let tab = play_on_hover(div().id(("dm-tab", ix)), pictures.all())
             .group(group.clone())
             .debug_selector(move || format!("dm-tab-{ix}"))
             .relative()
@@ -129,7 +158,7 @@ impl DirectDock {
                 }
             }))
             .child(tab_probe(Rc::clone(&self.tab_bounds)))
-            .child(dm_face(line, px(28.), c.bg_secondary))
+            .child(dm_face(line, pictures, px(28.), c.bg_secondary))
             .child(
                 div()
                     .flex_1()
@@ -272,8 +301,8 @@ impl DirectDock {
         let rows = hidden.iter().enumerate().map(|(i, line)| {
             let id = line.id;
             let group = SharedString::from(format!("dm-more-row-{i}"));
-            div()
-                .id(("dm-more-row", i))
+            let pictures = DmPictures::of(line, ["dm-more", "dm-more-2"]);
+            play_on_hover(div().id(("dm-more-row", i)), pictures.all())
                 .group(group.clone())
                 .debug_selector(move || format!("dm-more-row-{i}"))
                 .flex_none()
@@ -286,7 +315,7 @@ impl DirectDock {
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)))
-                .child(dm_face(line, px(28.), c.bg_secondary))
+                .child(dm_face(line, pictures, px(28.), c.bg_secondary))
                 .child(
                     div()
                         .flex_1()

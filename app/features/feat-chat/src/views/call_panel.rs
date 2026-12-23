@@ -20,8 +20,10 @@ use gpui::{
     div, px,
 };
 use owncord_client::types::{CameraState, ChannelId, SessionId, UserId};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, call_channel,
@@ -73,6 +75,8 @@ struct Person {
     /// `None` for the user.
     name: Option<SharedString>,
     avatar: SharedString,
+    /// Their picture's path.
+    picture: Option<Arc<str>>,
     presence: Presence,
     speaking: bool,
     muted: bool,
@@ -300,6 +304,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
             id,
             name: (!mine).then(|| name.clone()),
             avatar: name,
+            picture: m.avatar_of(session, id, cx),
             presence,
             speaking: here && !muted && speaking.contains(&id),
             muted: here && muted,
@@ -540,13 +545,16 @@ fn face(
     } else {
         p.muted.then_some(IconName::MicOff)
     };
-    let mut avatar = Avatar::new(p.avatar.clone(), px(size));
+    let picture = p
+        .picture
+        .as_deref()
+        .and_then(|a| avatar_picture(session, a, Spot("call-face", p.id.get())));
+    let mut avatar = Avatar::new(p.avatar.clone(), px(size)).picture(picture.clone());
     if p.speaking || p.presence == Presence::Ringing {
         avatar = avatar.ring(c.green);
     }
     let (id, badge) = (p.id.get(), (size * 0.32).max(12.));
-    div()
-        .id(("call-face", id.unsigned_abs()))
+    play_on_hover(div().id(("call-face", id.unsigned_abs())), &picture)
         .debug_selector(move || format!("call-face-{id}"))
         .relative()
         .flex_none()

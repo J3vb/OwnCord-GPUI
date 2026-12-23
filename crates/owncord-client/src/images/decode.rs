@@ -155,11 +155,28 @@ impl DecodedImage {
 ///
 /// [`DecodeFailure`] for unsupported, oversized or damaged input.
 pub fn decode(bytes: &[u8], fit: Option<Fit>) -> Result<DecodedImage, DecodeFailure> {
+    decode_with(bytes, fit, Shape::Whole)
+}
+
+/// How a picture goes into its [`Fit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// All of it, inside the box.
+    Whole,
+    /// Its middle, with the box's own shape: what sticks out is cut off.
+    Cover,
+}
+
+pub(super) fn decode_with(
+    bytes: &[u8],
+    fit: Option<Fit>,
+    shape: Shape,
+) -> Result<DecodedImage, DecodeFailure> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(DecodeFailure::TooLarge);
     }
     let format = sniff(bytes).ok_or(DecodeFailure::Unsupported)?;
-    catch_unwind(AssertUnwindSafe(|| decode_inner(bytes, format, fit)))
+    catch_unwind(AssertUnwindSafe(|| decode_inner(bytes, format, fit, shape)))
         .unwrap_or(Err(DecodeFailure::Corrupt))
 }
 
@@ -167,6 +184,7 @@ fn decode_inner(
     bytes: &[u8],
     format: ImageFormat,
     fit: Option<Fit>,
+    shape: Shape,
 ) -> Result<DecodedImage, DecodeFailure> {
     let cursor = Cursor::new(bytes);
     let (image, animated) = match format {
@@ -193,7 +211,7 @@ fn decode_inner(
             (still(d, animated)?, animated)
         }
     };
-    Ok(finished(image, format, animated, fit))
+    Ok(finished(image, format, animated, fit, shape))
 }
 
 fn finished(
@@ -201,8 +219,13 @@ fn finished(
     format: ImageFormat,
     animated: bool,
     fit: Option<Fit>,
+    shape: Shape,
 ) -> DecodedImage {
     let (source_width, source_height) = (image.width(), image.height());
+    let image = match (fit, shape) {
+        (Some(fit), Shape::Cover) => middle(image, fit),
+        _ => image,
+    };
     let mut pixels = scaled(image, fit);
     for px in pixels.pixels_mut() {
         px.0.swap(0, 2);
@@ -227,6 +250,15 @@ fn finished(
 pub fn animate(
     bytes: &[u8],
     fit: Fit,
+    emit: impl FnMut(DecodedImage, Duration) -> bool,
+) -> Result<usize, DecodeFailure> {
+    animate_with(bytes, fit, Shape::Whole, emit)
+}
+
+pub(super) fn animate_with(
+    bytes: &[u8],
+    fit: Fit,
+    shape: Shape,
     mut emit: impl FnMut(DecodedImage, Duration) -> bool,
 ) -> Result<usize, DecodeFailure> {
     if bytes.len() > MAX_INPUT_BYTES {
@@ -259,7 +291,7 @@ pub fn animate(
             let shown = shown_for(frame.delay().into());
             let image = DynamicImage::ImageRgba8(frame.into_buffer());
             count += 1;
-            if !emit(finished(image, format, true, Some(fit)), shown) {
+            if !emit(finished(image, format, true, Some(fit), shape), shown) {
                 break;
             }
         }
@@ -447,6 +479,26 @@ fn scaled(image: DynamicImage, fit: Option<Fit>) -> RgbaImage {
     image
         .resize_exact(nw, nh, FilterType::Triangle)
         .into_rgba8()
+}
+
+/// The middle of `image` with the aspect ratio of `fit`.
+fn middle(image: DynamicImage, fit: Fit) -> DynamicImage {
+    let (w, h) = (image.width(), image.height());
+    if fit.width == 0 || fit.height == 0 {
+        return image;
+    }
+    let (cw, ch) = fit_size(
+        fit.width,
+        fit.height,
+        Fit {
+            width: w,
+            height: h,
+        },
+    );
+    if (cw, ch) == (w, h) {
+        return image;
+    }
+    image.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch)
 }
 
 /// The largest size with `w:h`'s aspect ratio inside `fit`, at least 1x1.

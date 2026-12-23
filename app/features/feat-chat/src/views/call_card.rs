@@ -18,7 +18,9 @@ use gpui::{
     Window, deferred, div, px,
 };
 use owncord_client::types::{ChannelId, IncomingCall, SessionId, UserStatus};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
+use owncord_ui::AvatarPicture;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, RouteKind, ViewModels};
@@ -211,6 +213,7 @@ impl CallCard {
 struct Caller {
     title: SharedString,
     avatar: SharedString,
+    picture: Option<AvatarPicture>,
     status: Option<UserStatus>,
     line: SharedString,
 }
@@ -227,11 +230,15 @@ fn caller(m: &ViewModels, session: SessionId, ring: &IncomingCall, left: u64, cx
         }
     });
     let name = UserText::new(name.to_string()).0;
+    let picture = m
+        .avatar_of(session, ring.from, cx)
+        .and_then(|a| avatar_picture(session, &a, Spot("caller", ring.from.get())));
     let seconds = left.to_string();
     if let Some(group) = entry.filter(|e| e.row.is_group) {
         let title = SharedString::from(group.title.to_string());
         return Caller {
             avatar: name.clone(),
+            picture,
             title,
             status: None,
             line: Text::new(Key::CallGroupIsCalling)
@@ -244,6 +251,7 @@ fn caller(m: &ViewModels, session: SessionId, ring: &IncomingCall, left: u64, cx
     Caller {
         title: entry.map_or_else(|| name.clone(), |e| SharedString::from(e.title.to_string())),
         avatar: name,
+        picture,
         status,
         line: Text::new(Key::CallIsCallingYou)
             .arg("seconds", seconds)
@@ -266,7 +274,9 @@ impl Render for CallCard {
         let part = (left.as_secs_f32() / RING.as_secs_f32()).min(1.);
         let who = caller(m, session, &ring, left.as_secs_f32().ceil() as u64, cx);
         let ready = may_join(m, session, ring.channel, cx);
-        let mut avatar = Avatar::new(who.avatar, px(40.)).ring(c.green);
+        let mut avatar = Avatar::new(who.avatar, px(40.))
+            .picture(who.picture)
+            .ring(c.green);
         if let Some(status) = who.status {
             avatar = avatar.status(status, c.bg_secondary);
         }

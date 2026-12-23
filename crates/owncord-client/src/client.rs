@@ -1713,6 +1713,18 @@ fn partition(session: SessionId) -> String {
     format!("session-{}", session.get())
 }
 
+impl Inner {
+    /// Whether the user's consent (EXT-1) for `session`'s server covers
+    /// `url`; `None` for a session that is gone.
+    fn consented(&self, session: SessionId, url: &str) -> Option<bool> {
+        let server = lock(&self.registry)
+            .sessions
+            .get(&session)
+            .map(|e| server_of(&e.profile).to_owned())?;
+        Some(self.consent.allowed(&server, url))
+    }
+}
+
 /// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
 /// so no fetch starts after its session ended (one already running ends on
 /// its own or through `ImageStore::end_session`).
@@ -1725,12 +1737,8 @@ impl SessionMedia {
     /// (EXT-1) for `session`'s server covers it.
     fn broker_for(&self, session: SessionId, url: &str) -> Result<Arc<Broker>, Failure> {
         let inner = self.inner.upgrade().ok_or(Failure::Unavailable)?;
-        let server = lock(&inner.registry)
-            .sessions
-            .get(&session)
-            .map(|e| server_of(&e.profile).to_owned());
         // A session that is gone is refused by the broker itself.
-        if server.is_some_and(|key| !inner.consent.allowed(&key, url)) {
+        if inner.consented(session, url) == Some(false) {
             tracing::warn!("a fetch from another site without consent was refused");
             return Err(Failure::Unavailable);
         }
@@ -1774,6 +1782,12 @@ impl crate::images::MediaFetch for SessionMedia {
             let broker = broker?;
             broker.image(&partition(session), ImageRef::Url(&url)).await
         })
+    }
+
+    fn external_allowed(&self, session: SessionId, url: &str) -> bool {
+        self.inner
+            .upgrade()
+            .is_some_and(|inner| inner.consented(session, url) == Some(true))
     }
 
     fn preview(

@@ -564,6 +564,7 @@ mod tests {
             author: UserId::new(author).unwrap(),
             author_name: Arc::from(format!("user{author}")),
             byline: Byline::Member,
+            author_avatar: None,
             kind: None,
             content: Arc::from(format!("m{id}")),
             rich: rich_of(&format!("m{id}")),

@@ -16,7 +16,10 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{CallAction, ChannelId, ChannelRow, SessionId, UserId};
-use owncord_ui::components::{Avatar, ChannelRowView};
+use owncord_services::{Spot, member_picture};
+use owncord_ui::Avatar;
+use owncord_ui::AvatarPicture;
+use owncord_ui::components::ChannelRowView;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 use owncord_viewmodel::{
@@ -103,6 +106,7 @@ struct Dragged {
 /// What follows the pointer.
 struct DragChip {
     name: SharedString,
+    picture: Option<AvatarPicture>,
 }
 
 impl Render for DragChip {
@@ -122,7 +126,7 @@ impl Render for DragChip {
             .shadow_md()
             .text_size(t.text.md)
             .text_color(t.colors.text_normal)
-            .child(Avatar::new(self.name.clone(), px(24.)))
+            .child(Avatar::new(self.name.clone(), px(24.)).picture(self.picture.clone()))
             .child(self.name.clone())
     }
 }
@@ -427,12 +431,19 @@ pub(super) fn draggable(
     let Some(dragged) = dragged.filter(|d| shell.may_drag(*d, cx)) else {
         return row;
     };
+    let picture = member_picture(
+        shell.models.read(cx),
+        dragged.session,
+        user,
+        Spot("voice-drag", 0),
+        cx,
+    );
     div()
         .id(("voice-person", user.get().unsigned_abs()))
         .debug_selector(move || format!("voice-person-{}", user.get()))
         .on_drag(dragged, move |_, _, _, cx| {
-            let name = name.clone();
-            cx.new(|_| DragChip { name })
+            let (name, picture) = (name.clone(), picture.clone());
+            cx.new(|_| DragChip { name, picture })
         })
         .child(row)
         .into_any_element()

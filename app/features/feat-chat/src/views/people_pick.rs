@@ -15,8 +15,10 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::play_on_hover;
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -31,6 +33,8 @@ pub(super) struct Candidate {
     pub(super) name: SharedString,
     pub(super) status: UserStatus,
     username: SharedString,
+    /// Where their picture is, and its name there.
+    avatar: (SessionId, Option<Arc<str>>),
 }
 
 /// The members of `session` that `skip` does not name, reachable people
@@ -55,6 +59,7 @@ pub(super) fn candidates(
             name: SharedString::from(Arc::clone(&x.name)),
             status: x.status(),
             username: SharedString::from(Arc::clone(&x.row.username)),
+            avatar: (session, x.row.avatar.clone()),
         })
         .collect();
     let away = |c: &Candidate| matches!(c.status, UserStatus::Offline | UserStatus::Invisible);
@@ -318,8 +323,9 @@ impl PeoplePick {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (id, user) = (self.id, p.user);
-        div()
-            .id((id, i))
+        let spot = Spot(id, user.get());
+        let picture = (p.avatar.1.as_deref()).and_then(|a| avatar_picture(p.avatar.0, a, spot));
+        play_on_hover(div().id((id, i)), &picture)
             .debug_selector(move || format!("{id}-pick-{i}"))
             .flex_none()
             .w_full()
@@ -343,7 +349,11 @@ impl PeoplePick {
                 // Typing goes on after a click, and Enter confirms.
                 this.focus_search(window, cx);
             }))
-            .child(Avatar::new(p.name.clone(), px(28.)).status(p.status, c.bg_primary))
+            .child(
+                Avatar::new(p.name.clone(), px(28.))
+                    .picture(picture)
+                    .status(p.status, c.bg_primary),
+            )
             .child(
                 div()
                     .flex_1()

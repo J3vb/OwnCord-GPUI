@@ -3,7 +3,9 @@
 //! and Down move, Tab or a click completes, Enter searches the words as
 //! they are.
 
+use owncord_services::Spot;
 use owncord_ui::dialog::popup;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -13,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::ChannelRow;
-use owncord_ui::components::Avatar;
+use owncord_ui::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Key, Text, Theme, UserText};
@@ -212,6 +214,7 @@ pub(crate) fn filter_list(
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.search_suggest.as_ref()?;
+    let names = Rc::clone(&shell.names.borrow());
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut children: Vec<AnyElement> = Vec::new();
@@ -257,11 +260,14 @@ pub(crate) fn filter_list(
             }));
         let d = match row {
             FilterSuggestion::Member {
+                id,
                 username,
                 label: name,
-                ..
             } => d
-                .child(Avatar::new(name.to_string(), px(22.)))
+                .child(
+                    Avatar::new(name.to_string(), px(22.))
+                        .picture(names.picture(*id, Spot("search-person", id.get()))),
+                )
                 .child(label(name.to_string()))
                 .child(note(format!("@{username}").into())),
             FilterSuggestion::Channel { name, kind, .. } => d

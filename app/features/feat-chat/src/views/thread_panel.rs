@@ -19,7 +19,8 @@ use owncord_client::downloads::clean_file_name;
 use owncord_client::types::{
     ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
-use owncord_ui::components::Avatar;
+use owncord_services::Spot;
+use owncord_ui::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
@@ -795,7 +796,13 @@ fn starter_view(
                     .debug_selector(|| "thread-starter".into())
                     .flex()
                     .gap(t.space.s3)
-                    .child(Avatar::new(row.author_name.to_string(), px(40.)))
+                    .child(
+                        Avatar::new(row.author_name.to_string(), px(40.)).picture(
+                            names
+                                .borrow()
+                                .author_picture(&row, Spot("thread-starter", 0)),
+                        ),
+                    )
                     .child(
                         div()
                             .flex_1()

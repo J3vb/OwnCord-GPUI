@@ -21,8 +21,10 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
+use owncord_services::{Spot, member_picture};
+use owncord_ui::Avatar;
 use owncord_ui::color_field::ColorField;
-use owncord_ui::components::{Avatar, status_label};
+use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
@@ -866,6 +868,12 @@ impl SettingsWindow {
             .and_then(|e| e.user_name.clone())
             .map(|n| SharedString::from(n.to_string()))
             .unwrap_or_default();
+        let picture = m
+            .servers
+            .read(cx)
+            .active()
+            .and_then(|e| e.session.zip(e.user))
+            .and_then(|(s, user)| member_picture(m, s, user, Spot("settings-user", 0), cx));
         let signed_in = m
             .servers
             .read(cx)
@@ -973,7 +981,7 @@ impl SettingsWindow {
                     .mb(px(8.))
                     .border_b_1()
                     .border_color(c.border)
-                    .child(Avatar::new(name.clone(), px(32.)))
+                    .child(Avatar::new(name.clone(), px(32.)).picture(picture))
                     .child(
                         div()
                             .min_w_0()
