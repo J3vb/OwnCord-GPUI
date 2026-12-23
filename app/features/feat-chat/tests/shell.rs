@@ -1297,6 +1297,9 @@ mod server_buttons;
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 
+#[path = "shell/server_folders.rs"]
+mod server_folders;
+
 #[path = "shell/uploads.rs"]
 mod uploads;
 
