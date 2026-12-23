@@ -4,29 +4,56 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity, Subscription};
-use owncord_client::settings::registry;
+use owncord_client::settings::{SettingGroup, registry};
 use owncord_client::{SettingValue, SettingsStore};
 use owncord_viewmodel::{SelfVoice, ViewModels, VoiceCall, VoiceControl};
 
 /// Puts the saved controls in place, hands them to `send` and saves every
-/// later change. Keep what it returns for the app's life.
+/// later change. A mute or deafen written to the settings by someone else,
+/// the import of the current client's, joins them at once: it can close the
+/// microphone, never open it. Keep what it returns for the app's life.
 pub fn keep(
     store: Arc<SettingsStore>,
     models: &Entity<ViewModels>,
-    send: impl Fn(VoiceControl),
+    send: impl Fn(VoiceControl) + 'static,
     cx: &mut App,
 ) -> Subscription {
+    let start = saved(&store);
+    let voice = models.read(cx).voice.clone();
+    voice.update(cx, |v, _| *v.controls_mut() = start);
+    send(VoiceControl::Mute(start.muted()));
+    send(VoiceControl::Deafen(start.deafened()));
+    let mut changes = store.subscribe(SettingGroup::Voice);
+    let (weak, written) = (voice.downgrade(), Arc::clone(&store));
+    cx.spawn(async move |cx| {
+        while changes.changed().await.is_ok() {
+            let other = saved(&written);
+            let joined = weak.update(cx, |v, cx| {
+                let now = v.controls();
+                let next = now.joined(other);
+                if next != now {
+                    *v.controls_mut() = next;
+                    send(VoiceControl::Mute(next.muted()));
+                    send(VoiceControl::Deafen(next.deafened()));
+                    cx.notify();
+                }
+            });
+            if joined.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    cx.observe(&voice, move |voice, cx| save(&store, voice.read(cx)))
+}
+
+fn saved(store: &SettingsStore) -> SelfVoice {
     let on = |key| store.saved().get(key).and_then(|v| v.as_bool()) == Some(true);
-    let saved = SelfVoice::saved(
+    SelfVoice::saved(
         on(registry::SELF_MUTED),
         on(registry::SELF_DEAFENED),
         on(registry::MUTED_BEFORE_DEAFEN),
-    );
-    let voice = models.read(cx).voice.clone();
-    voice.update(cx, |v, _| *v.controls_mut() = saved);
-    send(VoiceControl::Mute(saved.muted()));
-    send(VoiceControl::Deafen(saved.deafened()));
-    cx.observe(&voice, move |voice, cx| save(&store, voice.read(cx)))
+    )
 }
 
 fn save(store: &SettingsStore, voice: &VoiceCall) {
@@ -67,7 +94,7 @@ mod tests {
 
     use super::*;
 
-    fn saved(store: &SettingsStore, key: &str) -> bool {
+    fn kept(store: &SettingsStore, key: &str) -> bool {
         store.saved().get(key).and_then(|v| v.as_bool()) == Some(true)
     }
 
@@ -94,8 +121,8 @@ mod tests {
             models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
         });
         cx.run_until_parked();
-        assert!(saved(&store, registry::SELF_DEAFENED));
-        assert!(saved(&store, registry::SELF_MUTED));
+        assert!(kept(&store, registry::SELF_DEAFENED));
+        assert!(kept(&store, registry::SELF_MUTED));
 
         let (models, sent) = start(cx, &store);
         cx.update(|cx| {
@@ -111,8 +138,8 @@ mod tests {
             models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
         });
         cx.run_until_parked();
-        assert!(!saved(&store, registry::SELF_DEAFENED));
-        assert!(!saved(&store, registry::SELF_MUTED));
+        assert!(!kept(&store, registry::SELF_DEAFENED));
+        assert!(!kept(&store, registry::SELF_MUTED));
     }
 
     #[gpui::test]
@@ -133,5 +160,54 @@ mod tests {
             let controls = models.read(cx).voice.read(cx).controls();
             assert!(controls.muted() && !controls.deafened());
         });
+    }
+
+    fn import(store: &SettingsStore, muted: bool, deafened: bool) {
+        let on = SettingValue::Bool;
+        store
+            .set_many(&[
+                (registry::SELF_MUTED, on(muted)),
+                (registry::SELF_DEAFENED, on(deafened)),
+                (registry::MUTED_BEFORE_DEAFEN, on(muted && deafened)),
+            ])
+            .unwrap();
+    }
+
+    /// An import writes the current client's controls while the app runs.
+    #[gpui::test]
+    fn an_imported_mute_and_deafen_hold_at_once(cx: &mut TestAppContext) {
+        let store = Arc::new(SettingsStore::new());
+        let (models, sent) = start(cx, &store);
+        import(&store, true, true);
+        cx.run_until_parked();
+        assert_eq!(
+            sent.borrow()[2..],
+            [VoiceControl::Mute(true), VoiceControl::Deafen(true)]
+        );
+        // The next voice change keeps them: undeafening leaves the mute.
+        cx.update(|cx| {
+            models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx));
+            let controls = models.read(cx).voice.read(cx).controls();
+            assert!(controls.muted() && !controls.deafened());
+        });
+        cx.run_until_parked();
+        assert!(kept(&store, registry::SELF_MUTED));
+    }
+
+    #[gpui::test]
+    fn an_import_never_opens_the_microphone(cx: &mut TestAppContext) {
+        let store = Arc::new(SettingsStore::new());
+        let (models, sent) = start(cx, &store);
+        cx.update(|cx| {
+            models.update(cx, |m, cx| m.toggle_mute(Instant::now(), cx));
+        });
+        cx.run_until_parked();
+        let before = sent.borrow().len();
+        import(&store, false, false);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(models.read(cx).voice.read(cx).controls().muted());
+        });
+        assert_eq!(sent.borrow().len(), before);
     }
 }

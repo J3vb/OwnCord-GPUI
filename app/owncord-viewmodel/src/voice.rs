@@ -106,6 +106,18 @@ impl SelfVoice {
         }
     }
 
+    /// These controls and `other` together: what either has off stays off.
+    #[must_use]
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            muted: self.muted || other.muted,
+            deafened: self.deafened || other.deafened,
+            muted_before_deafen: self.muted_before_deafen
+                || other.muted_before_deafen
+                || (self.muted && !self.deafened && other.deafened),
+        }
+    }
+
     /// Undeafening keeps the mute.
     pub fn muted_before_deafen(&self) -> bool {
         self.muted_before_deafen
