@@ -449,10 +449,11 @@ pub fn top_bar(
         .child(bar)
 }
 
-/// The buttons that open the channel's pop-outs (UI-80). The Threads button
-/// is there only where the channel has threads.
+/// The buttons that open the channel's pop-outs (UI-80) and its media window
+/// (UI-98). The Threads button is there only where the channel has threads.
 fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoElement + use<> {
     let nav = shell.models.read(cx).navigator.read(cx);
+    let me = cx.entity().downgrade();
     let button = |popout: Popout, id: &'static str, icon: IconName, label: Key| {
         let me = cx.entity().downgrade();
         div()
@@ -482,12 +483,18 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
             ))
         })
         .when(!shell.asks_age(), |d| {
-            d.child(button(
-                Popout::Media,
-                "toggle-media",
-                IconName::Image,
-                Key::MediaLabel,
-            ))
+            d.child(
+                div()
+                    .debug_selector(|| "toggle-media".into())
+                    .top_bar_control()
+                    .child(
+                        Button::icon("toggle-media", IconName::Image, Text::new(Key::MediaLabel))
+                            .selected(shell.open_media().is_some())
+                            .on_click(move |window, cx| {
+                                me.update(cx, |s, cx| s.toggle_media(window, cx)).ok();
+                            }),
+                    ),
+            )
             .child(button(
                 Popout::Pins,
                 "toggle-pins",

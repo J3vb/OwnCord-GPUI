@@ -115,7 +115,9 @@ fn the_window_lists_the_channels_files(cx: &mut TestAppContext) {
         bounds(&mut vcx, "media-item-a.png"),
         bounds(&mut vcx, "media-item-c.png"),
     );
-    assert_eq!((a.top(), a.size), (c.top(), c.size), "three in a row");
+    assert_eq!((a.top(), a.size), (c.top(), c.size), "one row");
+    let panel = bounds(&mut vcx, "media-panel").size;
+    assert!(panel.width > px(1000.) && panel.height > px(600.));
 
     click(&mut vcx, "media-tab-files");
     assert_eq!(sent.media.last().kind, MediaKind::Files);
@@ -213,4 +215,25 @@ fn a_press_uncovers_a_spoiler_and_then_jumps(cx: &mut TestAppContext) {
     assert!(!drawn(&mut vcx, "media-panel"));
     let tab = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
     assert_eq!(tab, Some(SettingsTab::MyUploads));
+}
+
+/// The window is about one channel: it goes when another one comes on
+/// screen under it, for example from a notification.
+#[gpui::test]
+fn another_channel_closes_the_window(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(640.), px(480.)));
+    click(&mut vcx, "toggle-media");
+    assert!(drawn(&mut vcx, "media-panel"));
+    let panel = bounds(&mut vcx, "media-panel");
+    assert!(panel.left() > px(0.) && panel.right() < px(640.));
+    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    vcx.update(|_, cx| {
+        navigator.update(cx, |n, cx| {
+            n.open_channel(session(), ch(2));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    assert!(!drawn(&mut vcx, "media-panel"));
 }

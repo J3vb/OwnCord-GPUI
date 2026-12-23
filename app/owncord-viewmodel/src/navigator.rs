@@ -65,8 +65,6 @@ pub enum Popout {
     Pins,
     /// The channel's threads.
     Threads,
-    /// The files posted in the channel (UI-98).
-    Media,
 }
 
 /// A conversation that went away while the user looked at it.

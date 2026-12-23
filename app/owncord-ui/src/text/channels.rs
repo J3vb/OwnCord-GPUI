@@ -31,9 +31,9 @@ keys! {
     ThreadsShowArchived = "Show archived threads";
     /// The top bar's Media button (UI-98).
     MediaLabel = "Channel media";
-    /// The pop-out's title.
+    /// The window's title.
     MediaTitle = "Media";
-    /// The pop-out's close button.
+    /// The window's close button.
     MediaClose = "Close media";
     /// Pictures and videos.
     MediaTabMedia = "Media";
@@ -41,6 +41,12 @@ keys! {
     MediaTabFiles = "Files";
     /// The search field.
     MediaSearch = "Search file names";
+    /// Over the choice of who posted them.
+    MediaPostedBy = "Posted by";
+    /// Over the choice of the order.
+    MediaSort = "Sort";
+    /// Over the months.
+    MediaMonth = "Month";
     /// Files from everyone.
     MediaAnyone = "Anyone";
     /// The order.

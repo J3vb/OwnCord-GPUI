@@ -162,7 +162,6 @@ pub(crate) fn threads_popout(
         title: Key::ThreadsTitle,
         close: Key::ThreadsClose,
         count: None,
-        about: None,
     };
     Some(popout(shell, frame, body, window, cx))
 }

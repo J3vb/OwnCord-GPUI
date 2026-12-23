@@ -17,9 +17,6 @@ use owncord_client::types::UserId;
 use crate::sign_ins::parse_server_time;
 use crate::time::local_time;
 
-/// Pictures in a row of the grid.
-pub const COLUMNS: usize = 3;
-
 /// How the last read went.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Read {
@@ -203,10 +200,11 @@ impl MediaPages {
         self.items.len() != before
     }
 
-    /// The rows, with a heading over each month in `tz`.
-    pub fn rows(&self, tz: &TimeZone) -> Vec<MediaRow> {
+    /// The rows, with a heading over each month in `tz` and `columns`
+    /// pictures next to each other.
+    pub fn rows(&self, tz: &TimeZone, columns: usize) -> Vec<MediaRow> {
         let across = match self.query.kind {
-            MediaKind::Media => COLUMNS,
+            MediaKind::Media => columns.max(1),
             MediaKind::Files => 1,
         };
         let mut rows = Vec::new();
@@ -333,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_break_at_a_month_and_after_three_pictures() {
+    fn rows_break_at_a_month_and_after_the_last_column() {
         let mut p = MediaPages::new(&TimeZone::UTC);
         p.start();
         let all = ["a", "b", "c", "d"].map(|id| (9, id, OCT));
@@ -342,7 +340,7 @@ mod tests {
         p.land(Some(page(&all, "")));
         let month = |m: &str, at| MediaRow::Month(m.into(), at);
         assert_eq!(
-            p.rows(&TimeZone::UTC),
+            p.rows(&TimeZone::UTC, 3),
             [
                 month("2026-10", 0),
                 MediaRow::Items(0, 3),
@@ -351,9 +349,10 @@ mod tests {
                 MediaRow::Items(4, 5),
             ]
         );
+        assert_eq!(p.rows(&TimeZone::UTC, 5)[1], MediaRow::Items(0, 4));
         assert!(p.drop_gone(|i| i.message_id.get() == 9));
         assert_eq!(
-            p.rows(&TimeZone::UTC),
+            p.rows(&TimeZone::UTC, 3),
             [month("2026-09", 0), MediaRow::Items(0, 1)]
         );
     }

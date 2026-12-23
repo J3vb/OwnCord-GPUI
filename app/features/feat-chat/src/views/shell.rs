@@ -147,7 +147,8 @@ pub struct ServerShell {
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
-    pub(crate) media: Option<Entity<super::media_window::MediaWindow>>,
+    /// The media window, while it is open (UI-98).
+    pub(crate) media: Option<WeakEntity<super::media_window::MediaWindow>>,
     pub(crate) popout_focus: FocusHandle,
     /// Where the buttons that open a pop-out were at the last frame.
     pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -1419,8 +1420,7 @@ impl Render for ServerShell {
                 .children(super::pins::thread_pins(self, scale, cx))
         });
         let popout = super::pins::pins_popout(self, window, cx)
-            .or_else(|| super::thread_list::threads_popout(self, window, cx))
-            .or_else(|| super::media_window::media_popout(self, window, cx));
+            .or_else(|| super::thread_list::threads_popout(self, window, cx));
         let search_in_layout = fold == Fold::Wide && searching;
         let members_in_layout = Self::members_docked(fold, members) && !searching;
         let (thread_docked, thread_over) = match thread {
