@@ -1,7 +1,8 @@
 //! One-time, read-only import from the current client (section 11.4, O-03,
 //! D-180, D-183): its saved servers, certificate pins, voice peer pins and
 //! the preferences that have a setting here, with the notification choices
-//! per server, the volumes per person and the trusted sites.
+//! per server, the volumes per person, the trusted sites, the games and the
+//! user's own themes.
 //!
 //! [`ImportSource::read`] reads the current client's own files in its app
 //! data folder and never writes there. Its keychain entries (passwords,
@@ -18,17 +19,19 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile,
-    PeerVolumeFile, WebStore, read_capped, read_web_store,
+    GamesFile, MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES,
+    NotifyChoicesFile, PeerVolumeFile, ThemesFile, WebStore, read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
+use crate::games::{self, GameStore};
 use crate::notify_choices::{self, NotifyChoices};
 use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};
+use crate::themes::{self, ThemeStore};
 use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
@@ -89,6 +92,10 @@ pub struct Found {
     pub volumes: PeerVolumeFile,
     /// The sites whose links open without asking.
     pub trusted_sites: Vec<String>,
+    /// The user's games: added, hidden, renamed and seen.
+    pub games: GamesFile,
+    /// The user's own themes, and the one in use.
+    pub themes: ThemesFile,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -107,6 +114,8 @@ impl Found {
             && self.notify.servers.is_empty()
             && self.volumes.servers.is_empty()
             && self.trusted_sites.is_empty()
+            && self.games == GamesFile::default()
+            && self.themes.themes.is_empty()
     }
 }
 
@@ -297,6 +306,24 @@ impl ImportSource {
         );
         found.volumes =
             peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
+        found.games = games::from_current_client(&parsed);
+        let base = found
+            .settings
+            .iter()
+            .find_map(|(key, value)| match value {
+                SettingValue::Text(name) if *key == registry::THEME => Some(&**name),
+                _ => None,
+            })
+            .unwrap_or(registry::DEFAULT_THEME);
+        // One still on trial there was not kept.
+        let active = prefs
+            .get(OWN_THEME_KEY)
+            .filter(|_| !prefs.contains_key(OWN_THEME_TRIAL_KEY));
+        found.themes = themes::from_current_client(
+            prefs.get(OWN_THEMES_KEY).map(String::as_str),
+            active.map(String::as_str),
+            base,
+        );
         found.settings.extend(window);
         found.trusted_sites =
             trusted_sites::from_current_client(prefs.get(TRUSTED_SITES_KEY).map(String::as_str));
@@ -322,6 +349,8 @@ pub struct ImportTarget {
     notify: Arc<NotifyChoices>,
     volumes: Arc<PeerVolumeStore>,
     trusted_sites: Arc<TrustedSites>,
+    games: Arc<GameStore>,
+    themes: Arc<ThemeStore>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
@@ -354,6 +383,8 @@ impl ImportTarget {
             notify: Arc::clone(&persistence.notify_choices),
             volumes: Arc::clone(&persistence.peer_volumes),
             trusted_sites: Arc::clone(&persistence.trusted_sites),
+            games: Arc::clone(&persistence.games),
+            themes: Arc::clone(&persistence.themes),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
@@ -423,13 +454,19 @@ impl ImportTarget {
                     .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
             }
         }
+        // Before the settings: a built-in theme chosen here stays on.
+        let chosen = self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.is_set(registry::THEME));
+        report.settings += self.themes.take(&found.themes, !chosen);
         if let (Some(store), false) = (&self.settings, found.settings.is_empty()) {
             if self.settings_blocked {
                 report
                     .issues
                     .push((ImportPart::Settings, ImportIssue::NotSaved));
             } else {
-                report.settings = import_settings(store, &found.settings);
+                report.settings += import_settings(store, &found.settings);
             }
         }
         // Counted with the settings: to the user they are.
@@ -450,6 +487,7 @@ impl ImportTarget {
         }
         // Not worth a word when they cannot be saved: the links ask again.
         report.settings += self.trusted_sites.import(&found.trusted_sites);
+        report.settings += self.games.import(&found.games);
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -477,6 +515,12 @@ const PREFS_PREFIX: &str = "owncord:";
 const PREF: &str = "owncord:settings:";
 /// The chosen theme, stored as plain text.
 const THEME_KEY: &str = "owncord:theme:active";
+/// The user's own themes, a JSON list.
+const OWN_THEMES_KEY: &str = "owncord:theme:custom:list";
+/// The id of the one in use, stored as plain text.
+const OWN_THEME_KEY: &str = "owncord:theme:custom:active";
+/// There while the one in use waits for the user to keep it.
+const OWN_THEME_TRIAL_KEY: &str = "owncord:theme:custom:trial";
 /// The sites whose links open without asking, a JSON list.
 const TRUSTED_SITES_KEY: &str = "owncord:trustedLinkDomains";
 /// What its native side keeps in [`SETTINGS_FILE`], and our key for it.
@@ -644,6 +688,13 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.animate_gifs", flag("animateGifs")),
         ("text_images.forum_layout", forum_layout),
         ("text_images.forum_guidelines", flag("forumGuidelinesOpen")),
+        ("text_images.animate_emoji", flag("animateEmoji")),
+        ("text_images.send_gifs_at_once", flag("sendGifsImmediately")),
+        ("text_images.emoji_button", flag("composerShowEmoji")),
+        ("text_images.sticker_button", flag("composerShowSticker")),
+        ("text_images.gif_button", flag("composerShowGif")),
+        ("text_images.poll_button", flag("composerShowPoll")),
+        ("text_images.voice_button", flag("composerShowVoice")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -751,6 +802,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.streamer_mode", flag("streamerMode")),
         ("app.streamer_on_share", flag("streamerModeAutoShare")),
         ("app.streamer_on_obs", flag("streamerModeAutoObs")),
+        ("app.share_game", flag("shareGameActivity")),
     ];
     candidates
         .into_iter()
@@ -1320,6 +1372,54 @@ mod tests {
         assert!(again.profiles.list().is_empty());
         again.stop().await;
     }
+    /// The user's own themes come along once, and the one in use goes on
+    /// unless they picked a theme here.
+    #[test]
+    fn own_themes_come_along() {
+        let list = serde_json::json!([
+            {"id": "one", "name": "Plum", "css": ":root { --accent: #e58fd0; }"},
+            {"id": "two", "name": "Shapes", "css": ".chat { border-radius: 0; }"},
+            {"id": "one", "name": "Twice", "css": ":root { --accent: #000000; }"},
+            {"id": "../up", "name": "Path", "css": ":root { --accent: #000000; }"},
+            {"id": "three", "name": " ", "css": ":root { --accent: #000000; }"},
+            7,
+        ]);
+        let read = |active| themes::from_current_client(Some(&list.to_string()), active, "slate");
+        let themes = read(Some("one"));
+        let [plum] = themes.themes.as_slice() else {
+            panic!("{themes:?}");
+        };
+        assert_eq!((&*plum.name, &*plum.base), ("Plum", "slate"));
+        assert_eq!(plum.colors["accent"], "#e58fd0");
+        assert_eq!(themes.active.as_deref(), Some("one"));
+        assert_eq!(read(Some("two")).active, None, "left out");
+        assert!(
+            themes::from_current_client(Some("{"), None, "slate")
+                .themes
+                .is_empty()
+        );
+
+        let found = Found {
+            themes,
+            ..Found::default()
+        };
+        assert!(!found.is_empty());
+        for chosen in [false, true] {
+            let settings = Arc::new(SettingsStore::default());
+            if chosen {
+                settings
+                    .set(registry::THEME, SettingValue::Text("midnight".into()))
+                    .unwrap();
+            }
+            let p = Persistence::in_memory();
+            let target = ImportTarget::new(&p).with_settings(settings);
+            assert_eq!(target.apply(&found).settings, 1);
+            assert_eq!(p.themes.active().is_some(), !chosen);
+            assert_eq!(target.apply(&found).settings, 0, "once");
+            assert_eq!(p.themes.list().len(), 1);
+        }
+    }
+
     /// Servers that could not be kept leave the import unanswered.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn an_unsaved_server_list_leaves_the_offer_open() {
@@ -1445,8 +1545,11 @@ mod tests {
             ("owncord:settings:unreadBadge", "\"yes\""),
             ("owncord:settings:developerMode", "true"),
             ("owncord:settings:streamerModeAutoObs", "false"),
+            ("owncord:settings:shareGameActivity", "false"),
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
+            ("owncord:settings:composerShowPoll", "false"),
+            ("owncord:settings:composerShowVoice", "false"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
             ("owncord:settings:pttVk", "5"),
             ("owncord:settings:pttReleaseDelayMs", "9000"),
@@ -1471,6 +1574,8 @@ mod tests {
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
                 ("appearance.large_font", SettingValue::Bool(true)),
                 ("text_images.embeds", SettingValue::Bool(false)),
+                ("text_images.poll_button", SettingValue::Bool(false)),
+                ("text_images.voice_button", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
                 (
                     "voice.input_mode",
@@ -1489,6 +1594,7 @@ mod tests {
                 ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
+                ("app.share_game", SettingValue::Bool(false)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);

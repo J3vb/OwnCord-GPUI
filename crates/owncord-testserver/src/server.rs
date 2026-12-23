@@ -1548,11 +1548,12 @@ impl State {
             .entry(channel)
             .or_default()
             .insert(mid, msg.clone());
-        // Only history says how large a picture is.
+        // Only history says how large a picture and how long a voice message is.
         for file in msg["attachments"].as_array_mut().into_iter().flatten() {
             if let Some(file) = file.as_object_mut() {
-                file.remove("width");
-                file.remove("height");
+                for key in ["width", "height", "duration_ms", "waveform"] {
+                    file.remove(key);
+                }
             }
         }
         if let Some(c) = &cmid {

@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{SessionHandle, UploadSource, WallClock};
-use owncord_proto::payloads::{UploadPolicy, UploadReply};
+use owncord_proto::payloads::{Attachment, UploadPolicy, UploadReply};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
 use owncord_transport::{PicturePlace, UploadBody, UploadError};
 use tokio::sync::{Semaphore, watch};
@@ -45,7 +45,7 @@ pub use file::{
     LONG_TEXT_FILE, UploadData, UploadFile, are_files, files_of_uri_list, has_preview,
     is_spoiler_name, plain_name, takes_long_text,
 };
-use file::{refused_extension, toggled_spoiler_name, trusted_for_ms};
+use file::{refusal, toggled_spoiler_name, trusted_for_ms};
 pub use post::PostFiles;
 use send::Send;
 
@@ -235,6 +235,43 @@ struct Item {
 }
 
 impl Item {
+    /// A file of a draft that has not started.
+    fn new(
+        channel: ChannelId,
+        file: UploadFile,
+        policy: &UploadPolicy,
+        cancel: CancellationToken,
+    ) -> Self {
+        Self {
+            channel,
+            send: None,
+            file,
+            max_bytes: policy.max_upload_bytes,
+            trusted_ms: trusted_for_ms(policy),
+            status: Status::Waiting,
+            total: 0,
+            sent: Arc::default(),
+            run: 0,
+            cancel,
+            replaces: None,
+        }
+    }
+
+    /// As the row of its message shows it while it uploads.
+    fn shown(&self) -> Attachment {
+        Attachment {
+            id: String::new(),
+            filename: self.file.name.clone(),
+            size: self.file.data.known_size().unwrap_or(self.total),
+            mime_type: None,
+            url: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+            waveform: None,
+        }
+    }
+
     fn view(&self, id: UploadId) -> UploadItem {
         UploadItem {
             id,
@@ -255,13 +292,7 @@ impl Item {
     /// Why `policy` does not take the file, as far as its size is known.
     fn refused_by(&self, policy: &UploadPolicy) -> Option<UploadFailure> {
         let size = self.file.data.known_size().unwrap_or(self.total);
-        let max = policy.max_upload_bytes;
-        match refused_extension(&self.file.name, policy) {
-            Some(extension) => Some(UploadFailure::BlockedType { extension }),
-            // `0`: no uploads at all, which is no matter of size.
-            None if max > 0 && size > max => Some(UploadFailure::TooLarge { max }),
-            None => None,
-        }
+        refusal(&self.file.name, size, policy)
     }
 
     /// Whether the server surely still has it.
@@ -657,14 +688,7 @@ impl Uploads {
         if can_attach == Some(false) {
             return Err(AddRefusal::NotAllowed);
         }
-        let max = policy.max_upload_bytes;
-        let refused = match refused_extension(&file.name, policy) {
-            Some(extension) => Some(UploadFailure::BlockedType { extension }),
-            None if file.data.known_size().is_some_and(|n| n > max) => {
-                Some(UploadFailure::TooLarge { max })
-            }
-            None => None,
-        };
+        let refused = file.refused_by(policy);
         // A tile that can only be removed takes no place of a file.
         let taken = live
             .draft(channel)
@@ -675,22 +699,11 @@ impl Uploads {
         }
         let id = UploadId(self.inner.next_id());
         let start = refused.is_none();
-        live.items.insert(
-            id,
-            Item {
-                channel,
-                send: None,
-                file,
-                max_bytes: max,
-                trusted_ms: trusted_for_ms(policy),
-                status: refused.map_or(Status::Waiting, Status::Failed),
-                total: 0,
-                sent: Arc::default(),
-                run: 0,
-                cancel: live.cancel.child_token(),
-                replaces: None,
-            },
-        );
+        let mut item = Item::new(channel, file, policy, live.cancel.child_token());
+        if let Some(why) = refused {
+            item.status = Status::Failed(why);
+        }
+        live.items.insert(id, item);
         if start {
             self.inner.start(session, live, id, None);
         }

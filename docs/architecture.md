@@ -927,6 +927,7 @@ reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 | Connection (`connection`) | `auth_ok`, `auth_error`, `ready`, `pong`, `error`, `server_restart`, `server_settings` | Codes map per 5.6; `SERVER_BUSY` arrives as `error` before `auth_ok` |
 | Messages (`messages`) | `chat_message`, `chat_edited`, `chat_deleted`, `chat_bulk_deleted`, `chat_pinned`, `reaction_update`, `message_link_previews`, `chat_send_ok`, `chat_forward_ok` | Topic-scoped (4.8); DMs always delivered |
 | Polls (`polls`) | `poll_update`, `poll_create_ok`, `poll_vote_ok`, `poll_end_ok` | The poll sits on its message row. Every update holds the whole count with a rising version, so the newest wins, also over a page read earlier. Votes are not shown before the server's answer. A create keeps its `client_message_id` on a retry, so a lost answer never posts twice |
+| Forwarded messages (`session/forward_actions`) | `chat_forward_ok`; the copy itself is a `chat_message` with a `forward` block | One request per place, one after the other, and the user's text as an ordinary message after it. Each keeps its `client_message_id` on a retry, so a lost answer never posts twice |
 | Threads and forums (`threads`) | `thread_changed`, `thread_deleted`, `thread_follow_update`, `thread_create_ok`, `thread_update_ok`, `thread_follow_ok`, `forum_post_create_ok` | Gated on `capabilities.threads`/`thread_follows`/`forums` |
 | Sidebar (`channels`) | `channel_create`, `channel_update`, `channel_delete`, `channel_categories`, `sidebar_pins_update`, `sidebar_pin_ok`, `nsfw_ack` | `sidebar_pins_update` ordered by `rev` |
 | Read state (`read_state`) | `read_state`, `mention_count`, `channel_activity` | `channel_activity` is the hint for unsubscribed channels |
@@ -1091,7 +1092,7 @@ Requirements with stable IDs; PRs and tests cite them.
 - **KEY-3** Never on disk in plain text: tokens, passwords, partial tokens,
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
-- **KEY-4** No Secret Service available: default "do not remember" with an
+- **KEY-4** No Secret Service available (D-486): default "do not remember" with an
   explanation; an opt-in sealed-file fallback with a visible warning.
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
@@ -1539,7 +1540,9 @@ H.264 where the graphics card makes it. The screen pipeline: `docs/screen-share.
 
 ### 9.8 Other media
 
-- Inline audio attachments and voice messages: `symphonia` + `cpal`.
+- Inline audio attachments and voice messages: `symphonia` + `cpal`. Recording
+  a voice message: the capture path of 9.5 on a stream of its own, encoded with
+  `opus-pure` while it records (D-471).
 - Inline video attachments: poster frame with "open externally" until O-05 is
   decided.
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per
@@ -1691,8 +1694,12 @@ golden screenshots document each accepted option.
 | Tokens, remembered passwords, identity private keys, outbox sealing keys | OS keychain, service `com.owncord.native` | keychain entries | OS; read-back verified |
 | Settings (global, per server, per account, per channel), window state, keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
 | Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
+| The user's own themes, and which one is on | `<config>/themes.json` | versioned JSON | owner-only; colours only (D-352) |
+| The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
+| Background pictures of those themes | `<data>/themes/<id>.jpg` | JPEG, made by the app | owner-only; what no theme names is deleted |
 | Call volume per person, per server | `<config>/peer_volumes.json` | versioned JSON | owner-only |
 | TLS pins and renewal records | `<data>/pins.json` | versioned JSON | owner-only; TLS-12 |
+| Secrets without a keychain, once chosen (D-486) | `<data>/sign-ins/` | one sealed file each, and their key | owner-only; KEY-4 |
 | Identity pins | `<data>/identity_pins.json` | versioned JSON | owner-only |
 | Updater state (highest accepted version and sequence, channel, install id) | `<data>/update_state.json` | versioned JSON, atomic | owner-only; **not disposable**: a corrupt file means "refuse to update and say why" |
 | Warm-start snapshot (channel tree, read state, last navigation; no message bodies) | `<data>/accounts/<server-key-hash>/<userId>/snapshot.json` | versioned JSON, disposable | owner-only (O-08) |
@@ -1700,6 +1707,7 @@ golden screenshots document each accepted option.
 | Image and attachment cache | `<cache>/accounts/<server-key-hash>/<userId>/blobs/` | content-addressed files | owner-only, size-capped (256 MB default), wiped on sign-out/forget |
 | Custom theme backgrounds | `<data>/themes/` | files | owner-only |
 | Logs, crash records | `<data>/logs/` | rolling text | owner-only, redacted |
+| The run in progress and its native crash (D-353) | `<data>/logs/run.json`, `<data>/logs/crash.txt` | JSON, one line | owner-only, no names |
 
 Directories come from `directories` (`%APPDATA%\OwnCordNative`,
 `%LOCALAPPDATA%\OwnCordNative`, XDG dirs with `owncord-native`). None are
@@ -2147,7 +2155,7 @@ at the top. Command-layer glue is not copied.
 | `crates/owncord-parse` | git dependency | Used as is |
 | `tofu.rs` (verifier logic) | `owncord-transport::tls` | Adapted to `PendingCert` and the writer sink |
 | `credentials.rs`, `credentials/`, `secret_store.rs`, `secret_store/` | `owncord-platform::keychain` (store calls) + `owncord-client::credentials` (logic) | New service name and account scheme |
-| `dpapi.rs`, `fallback_crypto.rs` | `owncord-platform::sealed` | Opt-in fallback (KEY-4) |
+| `dpapi.rs`, `fallback_crypto.rs` | `owncord-client::sealed_secrets` | Opt-in fallback (KEY-4, D-486) |
 | `json_store.rs` | replaced by `owncord-persist` | `tempfile`-based |
 | `external_content.rs`, `external_content/` | `owncord-transport::broker` (fetching) + `owncord-desktop` (policy) | SSRF rules unchanged |
 | `external_open.rs` | `owncord-platform::open` + `owncord-desktop::open_policy` | |

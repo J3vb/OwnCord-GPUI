@@ -22,6 +22,7 @@ pub mod atomic;
 pub mod blobs;
 pub mod document;
 mod error;
+pub mod games;
 pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
@@ -35,6 +36,8 @@ pub mod pins;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
+pub mod theme_pictures;
+pub mod themes;
 pub mod trusted_sites;
 pub mod unsent;
 pub mod update_state;
@@ -51,14 +54,19 @@ pub use blobs::{
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
+pub use games::{
+    AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
+    MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
+};
 pub use identity_pins::{
     IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_ENTRIES_PER_SERVER,
     MAX_IDENTITY_PIN_KEY_BYTES, MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
 pub use layout::{
-    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, MAX_LAYOUT_STICKERS,
-    MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
+    LayoutFile, MAX_FOLDER_NAME_CHARS, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS,
+    MAX_LAYOUT_SERVERS, MAX_LAYOUT_STICKERS, MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE,
+    ServerLayout, TabFolder, TabPlace, WindowPlace,
 };
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use notices::third_party_notices;
@@ -68,7 +76,7 @@ pub use notify_choices::{
 };
 pub use part_file::PartFile;
 pub use paths::{
-    AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,
+    AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, home_dir, server_key_hash,
 };
 pub use peer_volumes::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
@@ -82,6 +90,11 @@ pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
     SnapshotUnread,
+};
+pub use theme_pictures::{MAX_THEME_PICTURE_BYTES, ThemePictureDir};
+pub use themes::{
+    MAX_THEME_COLORS, MAX_THEME_NAME_CHARS, MAX_THEMES, SavedTheme, ThemePicture, ThemeTrial,
+    ThemesFile, valid_theme_id,
 };
 pub use trusted_sites::{MAX_TRUSTED_SITE_BYTES, MAX_TRUSTED_SITES, TrustedSitesFile};
 pub use unsent::{UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend};

@@ -180,14 +180,7 @@ fn a_failed_full_size_decode_keeps_the_small_one_and_retries_once(cx: &mut TestA
     let (shell, mut vcx, _, pics, _) = with_pictures(cx, "trip", &["p0"], 2);
     assert!(drawn_soon(&mut vcx, "picture-12-0"));
     // The row's own decode asks first, so it gets the fetch that works.
-    for _ in 0..300 {
-        if pics.fetched() == 1 {
-            break;
-        }
-        vcx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(pics.fetched(), 1);
+    assert!(fetched_soon(&mut vcx, &pics, 1));
     click(&mut vcx, "picture-12-0");
     assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
     assert!(drawn_soon(&mut vcx, "image-viewer-full-failed"));
@@ -205,7 +198,7 @@ fn a_failed_full_size_decode_keeps_the_small_one_and_retries_once(cx: &mut TestA
     pics.fail_from.store(0, std::sync::atomic::Ordering::SeqCst);
     click(&mut vcx, "image-viewer-retry");
     assert!(gone_soon(&mut vcx, "image-viewer-full-failed"));
-    assert_eq!(pics.fetched(), 3);
+    assert!(fetched_soon(&mut vcx, &pics, 3));
     assert!(vcx.debug_bounds("image-viewer-picture").is_some());
 }
 

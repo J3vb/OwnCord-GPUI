@@ -21,11 +21,12 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
-use owncord_services::{Spot, member_picture};
+use owncord_services::{Spot, ThemeDesk, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
+use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
     TextField, Theme, ThemeTokens, UserText, retention_text,
@@ -43,6 +44,7 @@ use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
+use crate::own_themes::OwnThemes;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::PrivacyState;
 use crate::privacy_page::PrivacyPage;
@@ -52,6 +54,7 @@ use crate::search::{self, marked};
 use crate::standing::Standing;
 use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
+use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
@@ -78,7 +81,7 @@ enum Leave {
 
 /// The settings window.
 pub struct SettingsWindow {
-    models: Entity<ViewModels>,
+    pub(crate) models: Entity<ViewModels>,
     pub(crate) actions: Rc<dyn SettingsActions>,
     search: TextField,
     /// The words the pages mark, as [`search::normalized`].
@@ -100,6 +103,10 @@ pub struct SettingsWindow {
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
     pub(crate) accent_focus: Vec<FocusHandle>,
+    /// Appearance > Your themes.
+    pub(crate) own_themes: Entity<OwnThemes>,
+    /// Advanced > Your games.
+    pub(crate) your_games: Entity<YourGames>,
     /// The accent as text and sliders.
     pub(crate) accent_field: ColorField,
     /// The consent for other sites was taken back since the window opened.
@@ -184,7 +191,11 @@ impl SettingsWindow {
         let voice_keys = actions
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
+        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
+        let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
+            cx.observe(&your_games, |_, _, cx| cx.notify()),
+            cx.observe(&own_themes, |_, _, cx| cx.notify()),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&standing, |_, _, cx| cx.notify()),
             cx.observe(&diagnostics, |_, _, cx| cx.notify()),
@@ -321,6 +332,8 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             accent_field,
+            own_themes,
+            your_games,
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
             sliders,
@@ -398,6 +411,8 @@ impl SettingsWindow {
         // Closed from outside (sign-out): the edits go with the session.
         self.profile.update(cx, |p, cx| p.discard(window, cx));
         self.privacy.update(cx, |p, _| p.forget());
+        self.own_themes.update(cx, OwnThemes::close_editor);
+        self.your_games.update(cx, YourGames::close);
         self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
@@ -450,8 +465,12 @@ impl SettingsWindow {
     }
 
     fn leave(&mut self, to: Leave, window: &mut Window, cx: &mut Context<Self>) {
-        let on_account = self.shown_tab(cx) == Some(SettingsTab::Account);
-        if !on_account {
+        let shown = self.shown_tab(cx);
+        if shown == Some(SettingsTab::Appearance) && self.own_themes.read(cx).dirty(cx) {
+            self.ask_unsaved(Key::ThemeUnsavedBody, to, window, cx);
+            return;
+        }
+        if shown != Some(SettingsTab::Account) {
             self.go(to, cx);
             return;
         }
@@ -459,53 +478,58 @@ impl SettingsWindow {
         // A secret shown once costs most, so it is asked about first.
         let dialog = match self.account.read(cx).hold() {
             Hold::Waiting => return,
-            Hold::Secret => {
-                let dialog = ConfirmDialog::ask(
-                    &self.overlay,
-                    "settings-secret",
-                    Text::new(Key::AccountSecretTitle),
-                    vec![Text::new(Key::AccountSecretBody)],
-                    Text::new(Key::AccountSecretClose),
-                    ButtonKind::Danger,
-                    move |window, cx| {
-                        me.update(cx, |s, cx| {
-                            s.account.update(cx, |a, cx| a.drop_secret(cx));
-                            s.leave(to, window, cx);
-                        })
-                        .ok();
-                    },
-                    window,
-                    cx,
-                );
-                (dialog, Key::AccountSecretStay)
-            }
+            Hold::Secret => ConfirmDialog::ask(
+                &self.overlay,
+                "settings-secret",
+                Text::new(Key::AccountSecretTitle),
+                vec![Text::new(Key::AccountSecretBody)],
+                Text::new(Key::AccountSecretClose),
+                ButtonKind::Danger,
+                move |window, cx| {
+                    me.update(cx, |s, cx| {
+                        s.account.update(cx, |a, cx| a.drop_secret(cx));
+                        s.leave(to, window, cx);
+                    })
+                    .ok();
+                },
+                window,
+                cx,
+            ),
             Hold::Free if !self.profile_dirty(cx) => {
                 self.go(to, cx);
                 return;
             }
             Hold::Free => {
-                let dialog = ConfirmDialog::ask(
-                    &self.overlay,
-                    "settings-unsaved",
-                    Text::new(Key::UnsavedTitle),
-                    vec![Text::new(Key::UnsavedBody)],
-                    Text::new(Key::Discard),
-                    ButtonKind::Danger,
-                    move |window, cx| {
-                        me.update(cx, |s, cx| {
-                            s.profile.update(cx, |p, cx| p.discard(window, cx));
-                            s.go(to, cx);
-                        })
-                        .ok();
-                    },
-                    window,
-                    cx,
-                );
-                (dialog, Key::KeepEditing)
+                self.ask_unsaved(Key::UnsavedBody, to, window, cx);
+                return;
             }
         };
-        let (dialog, stay) = dialog;
-        dialog.update(cx, |d, cx| d.set_cancel_label(Text::new(stay), cx));
+        let stay = Text::new(Key::AccountSecretStay);
+        dialog.update(cx, |d, cx| d.set_cancel_label(stay, cx));
+    }
+
+    /// Asks whether the edits on the open page may go before going `to`.
+    fn ask_unsaved(&self, what: Key, to: Leave, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let dialog = ConfirmDialog::ask(
+            &self.overlay,
+            "settings-unsaved",
+            Text::new(Key::UnsavedTitle),
+            vec![Text::new(what)],
+            Text::new(Key::Discard),
+            ButtonKind::Danger,
+            move |window, cx| {
+                me.update(cx, |s, cx| {
+                    s.profile.update(cx, |p, cx| p.discard(window, cx));
+                    s.go(to, cx);
+                })
+                .ok();
+            },
+            window,
+            cx,
+        );
+        let stay = Text::new(Key::KeepEditing);
+        dialog.update(cx, |d, cx| d.set_cancel_label(stay, cx));
     }
 
     /// The words in the search field changed: the pages mark them, and the
@@ -524,6 +548,7 @@ impl SettingsWindow {
             && shown.is_some_and(|t| !tabs.contains(&t))
             && (shown != Some(SettingsTab::Account)
                 || (self.account.read(cx).hold() == Hold::Free && !self.profile_dirty(cx)))
+            && !self.own_themes.read(cx).dirty(cx)
         {
             self.go(Leave::To(first), cx);
         }
@@ -560,10 +585,13 @@ impl SettingsWindow {
         self.search.focus(window, cx);
     }
 
-    /// Escape: the first one in a search field with words clears it.
+    /// Escape: the first one in a search field with words clears it, and one
+    /// with a game's name or the list of programs open closes that.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
             self.clear_search(window, cx);
+        } else if self.your_games.update(cx, YourGames::close) {
+            window.focus(&self.focus, cx);
         } else {
             self.close(window, cx);
         }
@@ -658,6 +686,8 @@ impl SettingsWindow {
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
+        self.own_themes.update(cx, OwnThemes::close_editor);
+        self.your_games.update(cx, YourGames::close);
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             let changed = match to {
@@ -1172,12 +1202,16 @@ impl SettingsWindow {
         Some(section(Key::RetentionHeading, [note], cx))
     }
 
-    /// Picks the theme `value` (a registry theme name).
+    /// Picks the theme `value` (a registry theme name), in place of one of
+    /// the user's own.
     pub fn pick_theme(&mut self, value: &str, cx: &mut Context<Self>) {
         self.actions
             .store()
             .set(registry::THEME, SettingValue::Text(Arc::from(value)))
             .ok();
+        if let Some(desk) = ThemeDesk::get(cx) {
+            desk.update(cx, |d, cx| d.turn_off(cx));
+        }
         cx.notify();
     }
 
@@ -1220,6 +1254,7 @@ impl SettingsWindow {
     ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let own = t.name == OWN_THEME;
         let chosen = self.theme_choice();
         let picture = |p: ThemeTokens| {
             div()
@@ -1263,7 +1298,7 @@ impl SettingsWindow {
             .iter()
             .enumerate()
             .map(|(i, &(value, label))| {
-                let on = chosen == value;
+                let on = !own && chosen == value;
                 let focus = self.theme_focus[i].clone();
                 let id = SharedString::from(format!("settings-theme-{value}"));
                 let sel = id.to_string();
@@ -1496,8 +1531,8 @@ impl Render for SettingsWindow {
         let mut page = self.page(tab, window, cx);
         // The sample chat stays in sight while the page scrolls, where there
         // is room for both.
-        let mut pinned = (tab == SettingsTab::Appearance)
-            .then(|| appearance::preview(self.models.read(cx), window, cx));
+        let mut pinned =
+            (tab == SettingsTab::Appearance).then(|| appearance::pinned(self, window, cx));
         if h < PIN_PREVIEW_MIN {
             page.splice(0..0, pinned.take());
         }

@@ -16,18 +16,18 @@
 use owncord_proto::payloads::{
     AppealStatus, Auth, AuthError, AuthOk, CallDecline, CallDeclined, CallIncoming, CallRing,
     ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete, ChannelUpdate,
-    ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
-    ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen, DmRequest, EmojiUpdate,
-    ErrorFrame, ForumPostCreate, ForumPostCreateOk, GameActivityPolicy, JoinAlarm, MarkRead,
-    MarkUnread, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
-    MentionCount, MessageLinkPreviews, ModAction, ModQueue, NewPollAnswer, NotificationDefault,
-    NsfwAck, Ping, PluginBroadcast, PollCreate, PollCreateOk, PollEnd, PollEndOk, PollUpdate,
-    PollVote, PollVoteOk, Pong, Presence, PresenceBatch, PresenceUpdate, ReactionAdd,
-    ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload,
-    ServerRestart, ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
-    ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate,
-    ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate, UserUpdate, VideoBitrateCap,
-    VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
+    ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatForward, ChatForwardOk,
+    ChatMessage, ChatPinned, ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen,
+    DmRequest, EmojiUpdate, ErrorFrame, ForumPostCreate, ForumPostCreateOk, GameActivityPolicy,
+    JoinAlarm, MarkRead, MarkUnread, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
+    MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction, ModQueue, NewPollAnswer,
+    NotificationDefault, NsfwAck, Ping, PluginBroadcast, PollCreate, PollCreateOk, PollEnd,
+    PollEndOk, PollUpdate, PollVote, PollVoteOk, Pong, Presence, PresenceBatch, PresenceUpdate,
+    ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate,
+    ServerPayload, ServerRestart, ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate,
+    StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk,
+    ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate, UserUpdate,
+    VideoBitrateCap, VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
     VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
     VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame, VoiceScreenshare, VoiceSpeak,
@@ -219,6 +219,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "video_bitrate_cap" => d::<VideoBitrateCap>,
         "notification_default" => d::<NotificationDefault>,
         "voice_text_chat" => d::<VoiceTextChat>,
+        "chat_forward_ok" => d::<ChatForwardOk>,
         "poll_create_ok" => d::<PollCreateOk>,
         "poll_vote_ok" => d::<PollVoteOk>,
         "poll_end_ok" => d::<PollEndOk>,
@@ -328,6 +329,7 @@ const BASELINE: &[&str] = &[
     "emoji_update",
     "upload_policy",
     "forum_post_create_ok",
+    "chat_forward_ok",
     "poll_create_ok",
     "poll_vote_ok",
     "poll_end_ok",
@@ -643,6 +645,15 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &post).to_json().unwrap()
         }
+        "chat_forward" => {
+            let forward = ChatForward {
+                client_message_id: owncord_proto::ClientMessageId::new(1_773_484_200_000, [7; 16])
+                    .unwrap(),
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &forward).to_json().unwrap()
+        }
         "poll_create" => {
             let answers = p["answers"].as_array().unwrap();
             let poll = PollCreate {
@@ -721,6 +732,7 @@ const ADDED_KEYS: &[(&str, &[&str])] = &[(
 /// Types this client sends for which the server records no frame at the
 /// pinned commit.
 const NO_FIXTURE: &[&str] = &[
+    "activity_update",
     "channel_focus",
     "sidebar_pin",
     "thread_create",
@@ -732,12 +744,7 @@ const NO_FIXTURE: &[&str] = &[
 ];
 
 /// Types this client does not send yet.
-const NOT_SENT: &[&str] = &[
-    "activity_update",
-    "chat_command",
-    "chat_forward",
-    "listening_update",
-];
+const NOT_SENT: &[&str] = &["chat_command", "listening_update"];
 
 /// Every `ClientMsgType` this crate has a payload for, read from the source.
 fn types_with_a_payload() -> BTreeSet<&'static str> {
@@ -1054,6 +1061,16 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("preview", false),
             ("deleted", false),
             ("has_attachments", false),
+        ],
+    ),
+    (
+        "chat_forward_ok",
+        "",
+        &[
+            ("message_id", true),
+            ("channel_id", true),
+            ("client_message_id", true),
+            ("deduplicated", false),
         ],
     ),
     (

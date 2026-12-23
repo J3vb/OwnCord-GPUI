@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew};
+use feat_settings::{
+    KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew, bad_ending::BadEnding,
+};
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
+use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::settings::registry as setting;
 use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
@@ -49,6 +52,9 @@ pub struct RunConfig {
     pub persist: Option<PersistRoot>,
     /// The installed log; by default none is written (tests, measurements).
     pub logs: Logs,
+    /// The watch over this run, and the last run when it did not come to
+    /// its end (D-353); none in tests and measurements.
+    pub run: Option<(RunWatch, Option<LeftRun>)>,
 }
 
 impl Default for RunConfig {
@@ -60,6 +66,7 @@ impl Default for RunConfig {
             at_login: false,
             persist: None,
             logs: Logs::default(),
+            run: None,
         }
     }
 }
@@ -145,6 +152,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let (client, persistence) = client;
     let handle = client.handle();
     let logs = std::mem::take(&mut config.logs);
+    let (run, left) = config.run.take().unzip();
     let history = Arc::new(EventLog::new(logs.dir.as_deref()));
     handle.set_event_log(Arc::clone(&history));
     let (events_tx, events) = os::platform_events();
@@ -160,6 +168,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         cx.set_global(card);
+        owncord_services::init_themes(Arc::clone(&persistence.themes), cx);
+        crate::theme_keep::init(cx);
         crate::appearance::follow(handle.settings(), cx);
         crate::notifications::follow(handle.settings(), cx);
         crate::platform::follow_settings(handle.settings(), cx);
@@ -169,7 +179,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
         });
-        let health = crate::health::start(Arc::clone(&history), logs.errors.clone(), cx);
+        let health =
+            crate::health::start(Arc::clone(&history), logs.errors.clone(), run.clone(), cx);
         Tokio::init(cx, slot);
         owncord_services::init_pictures(handle.media_fetch(), cx);
         owncord_services::init_downloads(handle.file_saver(), cx);
@@ -191,6 +202,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             std::sync::Arc::new(crate::voice::ClipDevice),
             cx,
         );
+        let microphone = crate::voice::MessageMicrophone(handle.settings());
+        owncord_services::init_recording(std::sync::Arc::new(microphone), cx);
         #[cfg(windows)]
         if let Some((paths, _)) = persistence.disk() {
             crate::youtube::start(paths.cache_dir().join("player"), cx);
@@ -202,6 +215,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         crate::streamer::start(handle.settings(), &models, cx);
+        let about = (handle.clone(), logs.dir.clone());
+        owncord_services::init_support(
+            Rc::new(move |tests| crate::settings::report_parts(&about.0, about.1.clone(), tests)),
+            left.flatten(),
+            cx,
+        );
+        owncord_services::init_games(Arc::clone(&persistence.games), &handle, &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -275,7 +295,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         ));
         crate::moderation::start_notices(&handle, &models, cx);
-        let notices: Rc<[gpui::AnyView]> = Rc::new([
+        let updating = crate::updates::start(
+            persistence.disk().map(|(paths, _)| paths),
+            Arc::clone(&persistence.profiles),
+            handle.settings(),
+            &models,
+            cx,
+        );
+        let mut notices = vec![
             call_card.into(),
             profiles.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
@@ -289,14 +316,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             )
             .into(),
             KeptSecret::install(cx).into(),
-        ]);
-        let updating = crate::updates::start(
-            persistence.disk().map(|(paths, _)| paths),
-            Arc::clone(&persistence.profiles),
-            handle.settings(),
-            &models,
-            cx,
-        );
+            BadEnding::start(models.clone(), cx).into(),
+            crate::theme_keep::KeepTheme::new(cx).into(),
+        ];
         let quitting = connect.clone();
         if hidden {
             tracing::info!("started at login: the window waits in the tray");
@@ -310,6 +332,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         );
         Quit::on_start(cx, move || {
+            if let Some(run) = &run {
+                run.ended();
+            }
             history.record(Event::Quit);
             history.flush(crate::logging::FLUSH);
         });
@@ -317,10 +342,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(key_calls);
         let mut tasks = vec![pump, key_changes, health];
         tasks.extend(save_notice);
-        if let Some((task, watcher)) = updating {
-            tasks.push(task);
-            watchers.push(watcher);
+        if let Some(updating) = updating {
+            tasks.push(updating.task);
+            watchers.push(updating.signed_in);
+            notices.push(updating.notice);
         }
+        let notices: Rc<[gpui::AnyView]> = notices.into();
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
@@ -414,10 +441,12 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    let content = crate::forums::content(models, client, chat.clone(), cx).with(
-        MainContent::Moderation,
-        crate::moderation::center(client, models),
-    );
+    let content = crate::forums::content(models, client, chat.clone(), cx)
+        .with(
+            MainContent::Moderation,
+            crate::moderation::center(client, models),
+        )
+        .under_members(crate::moderation::banned(client, models));
     feat_chat::register_with_content(
         &mut registry,
         models.clone(),

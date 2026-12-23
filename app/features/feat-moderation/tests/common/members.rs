@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use owncord_client::member_actions::{Ban, BannedMember, MemberApi, Purge};
 use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
-use owncord_client::types::{RoleId, UserId};
+use owncord_client::types::{ChannelId, RoleId, UserId};
 
 #[derive(Default)]
 struct State {
@@ -79,5 +79,10 @@ impl MemberApi for FakeMembers {
     }
     fn lock_down(&self) -> Answer<'_, ()> {
         self.done("lock down".into(), |_| ())
+    }
+    fn purge(&self, channel: ChannelId, count: u32) -> Answer<'_, u64> {
+        self.done(format!("purge {channel} {count}"), move |_| {
+            u64::from(count.min(7))
+        })
     }
 }

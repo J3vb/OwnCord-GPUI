@@ -47,6 +47,8 @@ mod connect;
 mod diagnostics;
 mod dms;
 mod forums;
+mod forward;
+mod games;
 mod invites;
 mod keybinds;
 mod manage;
@@ -65,10 +67,12 @@ mod share;
 mod shell;
 mod standing;
 mod streamer;
+mod themes;
 mod updates;
 mod video;
 mod voice;
 mod voice_keys_trust;
+mod voice_messages;
 mod watching;
 
 /// UI text: a key and its arguments.

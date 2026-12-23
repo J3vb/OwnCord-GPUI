@@ -17,6 +17,7 @@ mod connection;
 mod dm_requests;
 mod dms;
 mod forums;
+mod forward;
 mod gifs;
 mod link_preview;
 mod members;
@@ -73,6 +74,7 @@ pub use forums::{
     ForumBlock, ForumPostCreate, ForumPostCreateOk, MAX_FORUM_TAGS, MAX_POST_TAGS,
     MAX_TAG_NAME_CHARS, OpeningMessage, PostInfo, WireForumTag,
 };
+pub use forward::{ChatForward, ChatForwardOk, MessageForward};
 pub use gifs::{GifFavorite, GifFavoritesReply, GifFormats, GifMedia, GifResult, GifSearchReply};
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
@@ -99,8 +101,8 @@ pub use polls::{
     PollEnd, PollEndOk, PollResults, PollUpdate, PollVote, PollVoteOk,
 };
 pub use presence::{
-    Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
-    UserStatus, WireActivity, WireListening,
+    ActivityUpdate, Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening,
+    SharedGame, Typing, TypingStart, UserStatus, WireActivity, WireListening,
 };
 pub use read_state::{
     ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,

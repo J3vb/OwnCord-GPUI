@@ -44,6 +44,44 @@ keys! {
         "This is another address, so you sign in there again. What was saved for the old one is removed.";
     /// The sign-in screen's button to the server shown before; `{server}`.
     BackToServer = "Back to {server}";
+    /// The menu of a server's tab: where it stands among the tabs (UI-155).
+    TabPlaceMenu = "Tab order and folders";
+    /// Moves a tab one place to the left.
+    TabMoveLeft = "Move left";
+    /// Moves a tab one place to the right.
+    TabMoveRight = "Move right";
+    /// Puts a server and the one after it in a new folder.
+    TabGroupNext = "Create folder with next server";
+    /// Puts a server in the folder `{name}`.
+    TabMoveToFolder = "Move to {name}";
+    /// Takes a server out of its folder.
+    TabRemoveFromFolder = "Remove from folder";
+    /// A folder of servers without a name of its own.
+    FolderUnnamed = "Folder";
+    /// The folder's own menu, under its servers.
+    FolderOptions = "Folder options";
+    /// Gives a folder a name; also that dialog's title.
+    FolderRename = "Rename folder";
+    /// The rename dialog's field.
+    FolderNameLabel = "Folder name";
+    /// The rename dialog's button.
+    FolderRenameSave = "Rename";
+    /// Colours a folder.
+    FolderColor = "Folder color";
+    /// A folder's servers become tabs of their own.
+    FolderUngroup = "Ungroup";
+    /// The colours of a folder.
+    FolderBlue = "Blurple";
+    /// See [`Key::FolderBlue`].
+    FolderGreen = "Green";
+    /// See [`Key::FolderBlue`].
+    FolderYellow = "Amber";
+    /// See [`Key::FolderBlue`].
+    FolderRed = "Red";
+    /// See [`Key::FolderBlue`].
+    FolderPink = "Pink";
+    /// See [`Key::FolderBlue`].
+    FolderGrey = "Grey";
     /// The + button after the server tabs (UI-47).
     AddMenu = "Add or join a server";
     /// Its row for a new server.
@@ -81,6 +119,10 @@ keys! {
     ServerAuditLog = "Audit Log";
     /// The button under the server's name that opens the Moderation Center.
     ServerModeration = "Moderation Center";
+    /// The bar with a server's welcome message (D-489).
+    WelcomeTo = "Welcome to {server}";
+    /// Closes that bar.
+    WelcomeClose = "Close this message";
     /// Server tab menu (UI-49).
     ServerMarkRead = "Mark as read";
     /// Server tab menu.

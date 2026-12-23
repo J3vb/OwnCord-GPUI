@@ -69,6 +69,33 @@ fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppCon
     vcx.update(|_, cx| Tokio::shutdown(cx, std::time::Duration::from_secs(1)));
 }
 
+/// A moving server emoji plays in the window the user works in, and stands
+/// still with "Animate emoji" off or while another window is in front.
+#[gpui::test]
+fn a_moving_emoji_plays_unless_it_is_turned_off(cx: &mut TestAppContext) {
+    use owncord_client::types::Reaction;
+
+    let (_, mut vcx, models, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    let mut row = (*fixtures::messages_with(fixtures::GENERAL, &["x"; 14])[13]).clone();
+    row.reactions = Arc::from(vec![Reaction {
+        emoji: Arc::from(":wave:"),
+        count: 2,
+        me: false,
+    }]);
+    append(&models, &mut vcx, 3, Arc::new(row));
+    set_emoji(&models, &mut vcx, 4, &[(3, "wave")]);
+    assert!(drawn_soon(&mut vcx, "emoji-picture"));
+    vcx.deactivate_window();
+    super::avatars::settle(&mut vcx);
+    assert!(vcx.debug_bounds("emoji-moving").is_none(), "nobody looks");
+    vcx.update(|window, _| window.activate_window());
+    assert!(drawn_soon(&mut vcx, "emoji-moving"));
+    vcx.update(|_, cx| owncord_services::set_animate_emoji(false, cx));
+    super::avatars::settle(&mut vcx);
+    assert!(vcx.debug_bounds("emoji-moving").is_none(), "turned off");
+    assert!(vcx.debug_bounds("emoji-picture").is_some(), "its still");
+}
+
 /// A message of nothing but emoji is large, the server's emoji included
 /// while they have a picture; words, or more than 27, are not. An edited
 /// one keeps "(edited)" small, on a line of its own.

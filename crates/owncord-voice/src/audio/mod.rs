@@ -23,6 +23,7 @@ mod mixer;
 mod noise_floor;
 mod probe;
 mod process;
+mod recording;
 mod resample;
 mod sounds;
 mod system;
@@ -45,6 +46,7 @@ pub use frames::{FRAME, SAMPLE_RATE};
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey, Sound};
 pub use probe::{MicProbe, probe_microphone};
+pub use recording::{RecordedFrames, Recording, RecordingState};
 pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
 pub use system::SystemAudio;
 

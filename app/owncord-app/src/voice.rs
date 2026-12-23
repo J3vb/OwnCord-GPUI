@@ -14,10 +14,13 @@ use std::sync::atomic::AtomicBool;
 
 use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::platform::APP_ID;
+use owncord_client::recorder::{MicFault, MicInput, MicState, MicStream, Sound};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
-use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
+use owncord_client::{Client, ClientError, ClientTimings, ServerMap, SettingsStore};
 use owncord_voice::app_sound::SystemSounds;
-use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
+use owncord_voice::audio::{
+    FRAME, MicProbe, Recording, RecordingState, SystemAudio, probe_microphone,
+};
 use owncord_voice::camera::SystemCameras;
 use owncord_voice::screen::SystemScreens;
 use owncord_voice::{Devices, LiveKitEngine, SessionServers};
@@ -114,5 +117,33 @@ impl MicrophoneProbe for Microphone {
             MicProbe::Missing => MicrophoneFound::Missing,
             MicProbe::Failed => MicrophoneFound::Failed,
         }
+    }
+}
+
+/// The microphone voice messages are recorded with (UI-102): the one of the
+/// voice settings, with their noise and echo filters.
+#[derive(Debug)]
+pub struct MessageMicrophone(pub Arc<SettingsStore>);
+
+struct MessageStream(Recording);
+
+impl MicStream for MessageStream {
+    fn state(&self) -> MicState {
+        match self.0.state() {
+            RecordingState::Opening => MicState::Opening,
+            RecordingState::Open => MicState::Open,
+            RecordingState::Missing => MicState::Failed(MicFault::Missing),
+            RecordingState::Failed => MicState::Failed(MicFault::NotOpened),
+            RecordingState::Lost => MicState::Failed(MicFault::Lost),
+        }
+    }
+}
+
+impl MicInput for MessageMicrophone {
+    fn open(&self, mut sound: Sound) -> Box<dyn MicStream> {
+        let processing = *self.0.subscribe_processing().borrow();
+        let input = self.0.voice().input;
+        let frames = Box::new(move |f: &[i16; FRAME]| sound(f));
+        Box::new(MessageStream(Recording::start(input, processing, frames)))
     }
 }

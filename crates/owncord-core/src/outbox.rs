@@ -954,6 +954,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         call: None,
         sticker: e.sticker.clone(),
         poll: None,
+        forward: None,
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),
@@ -1250,6 +1251,8 @@ mod tests {
             url: None,
             width: Some(4),
             height: Some(5),
+            duration_ms: None,
+            waveform: None,
         }
     }
 

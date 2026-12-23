@@ -1,5 +1,6 @@
 //! `feat-moderation` (L5): the moderation of a server: the Moderation Center
-//! (`docs/design/UI-116.md`) with the reports and appeals, the window that
+//! (`docs/design/UI-116.md`) with the reports and appeals, the banned members,
+//! the window that deletes a channel's newest messages, the window that
 //! reports a message or a file, and the bar with the warnings the user got
 //! and the join alarm (`docs/design/UI-119.md`).
 //!
@@ -9,6 +10,8 @@
 mod act_dialog;
 mod appeal_view;
 pub mod appeals;
+mod ban_dialog;
+mod banned;
 pub mod center;
 pub mod member;
 mod member_menu;
@@ -16,6 +19,7 @@ mod nickname_dialog;
 mod notices;
 mod page;
 mod parts;
+mod purge_dialog;
 pub mod queue;
 mod report_dialog;
 mod report_view;
@@ -32,12 +36,15 @@ use owncord_client::standing::StandingApi;
 use owncord_client::types::SessionId;
 
 pub use act_dialog::ActDialog;
+pub use ban_dialog::BanDialog;
+pub use banned::BannedList;
 pub use center::{Closed, ModerationCenter, Tab};
 pub use member::{Member, MemberActions};
 pub use member_menu::{member_items, role_items};
 pub use nickname_dialog::NicknameDialog;
 pub use notices::{NoticeActions, Notices};
 pub use page::CenterPage;
+pub use purge_dialog::{PurgeDialog, Purged};
 pub use report_dialog::ReportDialog;
 pub use reports::ActRights;
 

@@ -4,13 +4,15 @@
 //! (AGPL-3.0).
 
 keys! {
-    /// The bar: the app can install {version}.
+    /// The button in the top bar.
+    UpdateButton = "Update";
+    /// The card: the app can install {version}.
     UpdateReady = "OwnCord {version} is ready to install";
-    /// The bar where the app cannot install it by itself.
+    /// The card where the app cannot install it by itself.
     UpdateAvailable = "OwnCord {version} is available";
     /// Opens the notes of the new version.
     UpdateSeeNew = "See what's new";
-    /// Hides the bar.
+    /// Closes the card.
     UpdateLater = "Later";
     /// Installs the new version.
     UpdateNow = "Update now";
@@ -28,7 +30,7 @@ keys! {
     UpdateFailed = "The update didn't work";
     /// Tries again.
     UpdateRetry = "Retry";
-    /// Closes the bar after a failure.
+    /// Closes the card after a failure.
     UpdateDismiss = "Dismiss";
     /// Why: no connection.
     UpdateFailedNetwork = "The download stopped. Check your connection.";
@@ -68,8 +70,14 @@ keys! {
     UpdatesFailed = "Couldn't check for updates. Try again later.";
     /// A copy that never asks.
     UpdatesNone = "This build does not update itself.";
-    /// The first sign-in: what the app will do by itself.
+    /// The first start: what the app will do by itself.
+    UpdateChecksTitle = "Checking for updates";
+    /// Under it.
     UpdateChecksFirst = "OwnCord asks GitHub now and then if there is a new version. It sends nothing about you or your servers.";
+    /// Turns that off.
+    UpdateChecksOff = "Don't check";
+    /// Leaves it on.
+    UpdateChecksOk = "OK";
     /// About: the app and its version.
     AboutAppName = "OwnCord {version}";
     /// About section.

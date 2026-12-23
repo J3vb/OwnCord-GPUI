@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use owncord_voice_api::DeviceId;
 
 use super::backend::{Backend, Direction, InputCallback, StreamHealth};
-use super::host::CpalHost;
+use super::host::with_shared_host;
 
 /// How long the microphone has to send a first sound; a headset that
 /// changes to its call profile takes most of a second.
@@ -40,7 +40,7 @@ pub enum MicProbe {
 /// early, without a result that counts, once `stop` is set.
 #[must_use]
 pub fn probe_microphone(chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicProbe {
-    probe_on(&mut CpalHost::new(), chosen, LISTEN, stop)
+    with_shared_host(|host| probe_on(host, chosen, LISTEN, stop))
 }
 
 fn probe_on(

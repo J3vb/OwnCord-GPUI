@@ -9,11 +9,12 @@
 
 use std::sync::Arc;
 
-use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, WindowPlace};
+use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channel_tree::GroupKey;
 use crate::emoji_catalog::{RecentEmoji, SkinTone};
+use crate::tab_order::{TabEdit, edited};
 
 /// The saved layout of every server.
 #[derive(Default)]
@@ -65,6 +66,22 @@ impl Layout {
             }
         }
         next.servers.retain(|_, s| *s != Default::default());
+        self.replace(next)
+    }
+
+    /// Whether the user closed the welcome message `text` of `server`.
+    #[must_use]
+    pub fn welcome_closed(&self, server: &str, text: &str) -> bool {
+        let closed = self.file.servers.get(server);
+        closed.and_then(|s| s.welcome_closed.as_deref()) == Some(text)
+    }
+
+    /// The user closed the welcome message `text` of `server`. Returns
+    /// whether anything changed.
+    pub fn close_welcome(&mut self, server: &str, text: &str) -> bool {
+        let mut next = self.file.clone();
+        let saved = next.servers.entry(server.to_owned()).or_default();
+        saved.welcome_closed = Some(text.to_owned());
         self.replace(next)
     }
 
@@ -176,6 +193,20 @@ impl Layout {
         }
         let mut next = self.file.clone();
         next.shown_server = Some(server.to_owned());
+        self.replace(next)
+    }
+
+    /// The order of the server tabs and their folders.
+    #[must_use]
+    pub fn tabs(&self) -> &[TabPlace] {
+        &self.file.tabs
+    }
+
+    /// Changes the row of server tabs of the servers `known` (open or
+    /// saved); the others leave it. Returns whether anything changed.
+    pub fn edit_tabs(&mut self, known: &[&str], edit: &TabEdit) -> bool {
+        let mut next = self.file.clone();
+        next.tabs = edited(&self.file.tabs, known, edit);
         self.replace(next)
     }
 

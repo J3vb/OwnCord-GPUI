@@ -7,6 +7,8 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The line of a native crash (crash.rs, D-353).
+crash-handler = "=0.8.1"
 owncord-proto.workspace = true
 keyring-core.workspace = true
 secrecy.workspace = true

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use gpui::{App, Global, Hsla};
 
 use super::contrast::{TEXT_MIN, clamp_text, from_rgb8, mix, ratio, reads, rgb8, saturate};
-use super::{Theme, ThemeTokens, c, ca};
+use super::{OWN_THEME, Theme, ThemeTokens, c, ca};
 
 /// The text size the type scale is written for.
 pub const BASE_TEXT_PX: i64 = 16;
@@ -98,7 +98,7 @@ pub(crate) struct Fill {
 impl Fill {
     /// Black or white text, whichever reads better on `rest`. Hover and
     /// pressed move away from the text, so it only ever reads better there.
-    fn of(rest: Hsla) -> Self {
+    pub(super) fn of(rest: Hsla) -> Self {
         let fill = rgb8(rest);
         let (white, black) = ([255.; 3], [0.; 3]);
         let (text, away) = if ratio(fill, white) >= ratio(fill, black) {
@@ -134,7 +134,8 @@ impl ThemeTokens {
         ] {
             *size *= scale;
         }
-        if let Some(accent) = adjust.accent {
+        // The user picked the accent of their own theme with the theme.
+        if let Some(accent) = adjust.accent.filter(|_| self.name != OWN_THEME) {
             self.set_accent(accent);
         }
         if adjust.high_contrast {
@@ -169,17 +170,27 @@ impl ThemeTokens {
 
     fn raise_contrast(&mut self) {
         let k = &mut self.colors;
-        if self.name == "light" {
+        let light = k.is_light();
+        if light {
             k.text_normal = c(0x000000);
             k.text_muted = c(0x2e3035);
             k.bg_active = ca(0x0000_0026);
+        } else {
+            k.text_normal = c(0xffffff);
+            k.text_muted = c(0xcccccc);
+            k.bg_active = ca(0xffff_ff26);
+        }
+        if self.name == OWN_THEME {
+            let strong = k.accent_as_text().unwrap_or(k.text_normal);
+            k.accent_text = strong;
+            k.focus_ring = strong;
+            return;
+        }
+        if light {
             k.accent_text = c(0x4150c4);
             k.focus_ring = c(0x4752c4);
             return;
         }
-        k.text_normal = c(0xffffff);
-        k.text_muted = c(0xcccccc);
-        k.bg_active = ca(0xffff_ff26);
         let strong = c(match self.name {
             "neon-glow" => 0x2fd0ff,
             "gunmetal" => 0xff7a45,

@@ -1,6 +1,7 @@
 //! What a moderator does to a member outside a report: warn, time out, ban,
-//! sign out, rename, hand out roles, and refuse new accounts (OwnCord
-//! `docs/api.md` "Moderator actions", "Member actions", "Server lockdown").
+//! sign out, rename, hand out roles, refuse new accounts and clear a channel
+//! (OwnCord `docs/api.md` "Moderator actions", "Member actions", "Server
+//! Lockdown", "Message Endpoints").
 //!
 //! The calls hold the transport and token their session had when they were
 //! made, as [`crate::moderation`]'s; a refusal means the same there.
@@ -8,19 +9,23 @@
 use std::time::Duration;
 
 use owncord_proto::payloads::{Entries, Timestamp};
-use owncord_proto::{RoleId, UserId, decode_json};
+use owncord_proto::{ChannelId, RoleId, UserId, decode_json};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::moderation::{Answer, Moderation, VoiceHalf, voice_half};
+use crate::moderation::{Answer, Moderation, ModerationError, VoiceHalf, voice_half};
+
+/// The server deletes this many messages at most at once.
+pub const MAX_PURGE: u32 = 100;
 
 const MEMBERS: &str = "/api/v1/moderation/members";
 
 /// Longest reason of a ban outside a report, in characters.
 pub const MAX_BAN_REASON_CHARS: usize = 200;
 
-/// How long the server takes the same ban again as "go on deleting".
-pub const BAN_RETRY: Duration = Duration::from_secs(60 * 60);
+/// How long after the first request the server takes the same ban again as
+/// "go on deleting": an hour, less the time a request may be on its way.
+pub const BAN_RETRY: Duration = Duration::from_secs(55 * 60);
 
 /// The server lists this many members at most at a time.
 const PAGE: usize = 500;
@@ -72,6 +77,18 @@ pub struct BannedMember {
     /// When it ends; `None` for good.
     #[serde(default)]
     pub ban_expires: Option<Timestamp>,
+    /// Their roles, which the ban leaves.
+    #[serde(default)]
+    pub role_ids: Vec<RoleId>,
+}
+
+impl BannedMember {
+    /// The name they are known by.
+    #[must_use]
+    pub fn shown_name(&self) -> &str {
+        let nickname = self.display_name.as_deref();
+        nickname.filter(|n| !n.is_empty()).unwrap_or(&self.username)
+    }
 }
 
 impl std::fmt::Debug for BannedMember {
@@ -89,8 +106,7 @@ pub trait MemberApi: Send + Sync + 'static {
     fn warn(&self, user: UserId, reason: String) -> Answer<'_, ()>;
     /// Times `user` out for `seconds`.
     fn time_out(&self, user: UserId, seconds: u32, reason: String) -> Answer<'_, VoiceHalf>;
-    /// Ends `user`'s timeout early; [`crate::moderation::ModerationError::Gone`]
-    /// without one.
+    /// Ends `user`'s timeout early; [`ModerationError::Gone`] without one.
     fn end_timeout(&self, user: UserId) -> Answer<'_, ()>;
     /// Bans `user`. `None` when the server knows nothing of deleting along
     /// with it.
@@ -104,10 +120,12 @@ pub trait MemberApi: Send + Sync + 'static {
     /// Gives `user` another nickname, or none.
     fn rename(&self, user: UserId, name: Option<String>) -> Answer<'_, ()>;
     /// Gives `user` a role or takes it from them;
-    /// [`crate::moderation::ModerationError::Changed`] for their last one.
+    /// [`ModerationError::Changed`] for their last one.
     fn set_role(&self, user: UserId, role: RoleId, on: bool) -> Answer<'_, ()>;
     /// Refuses new accounts for an hour.
     fn lock_down(&self) -> Answer<'_, ()>;
+    /// Deletes the newest `count` messages of `channel`; how many it were.
+    fn purge(&self, channel: ChannelId, count: u32) -> Answer<'_, u64>;
 }
 
 #[derive(Serialize)]
@@ -129,6 +147,16 @@ fn purge(answer: &[u8]) -> Option<Purge> {
     }
     let text = std::str::from_utf8(answer).ok()?;
     decode_json::<Reply>("ban", text).ok()?.purge
+}
+
+/// How many messages went; `None` for an answer this build cannot read.
+fn purged(answer: &[u8]) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Reply {
+        count: u64,
+    }
+    let text = std::str::from_utf8(answer).ok()?;
+    Some(decode_json::<Reply>("purge", text).ok()?.count)
 }
 
 fn act_path(user: UserId, act: &str) -> String {
@@ -222,6 +250,14 @@ impl MemberApi for Moderation {
             self.put("/api/v1/server/lockdown", &body).await
         })
     }
+
+    fn purge(&self, channel: ChannelId, count: u32) -> Answer<'_, u64> {
+        Box::pin(async move {
+            let path = format!("/api/v1/channels/{channel}/messages/purge");
+            let answer = self.post(&path, &json!({ "limit": count })).await?;
+            purged(&answer).ok_or(ModerationError::Unconfirmed)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +292,11 @@ mod tests {
         assert_eq!(purge(part), Some(some));
         assert_eq!(purge(br#"{"id":3}"#), None);
         assert_eq!(purge(b""), None);
+        assert_eq!(
+            purged(br#"{"channel_id":5,"ids":[2,1],"count":2}"#),
+            Some(2)
+        );
+        assert_eq!(purged(b""), None);
     }
 
     #[test]

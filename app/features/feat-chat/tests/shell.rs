@@ -42,6 +42,9 @@ struct Sent {
     poll_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
     /// How many message ids were asked for.
     message_ids: Cell<u8>,
+    /// What was forwarded, and the answers to come (then: it worked).
+    forwards: RefCell<Vec<owncord_client::types::ForwardAction>>,
+    forward_outcomes: RefCell<VecDeque<Option<owncord_client::types::ActionOutcome>>>,
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     paging: RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
@@ -144,6 +147,18 @@ impl ChatActions for Chat {
         let call = format!("report {message} on {}", session.get());
         self.0.server_calls.borrow_mut().push(call);
     }
+    fn purge_messages(
+        &self,
+        _: &Entity<owncord_ui::OverlayHost>,
+        _: SessionId,
+        channel: ChannelId,
+        name: gpui::SharedString,
+        _: &mut gpui::Window,
+        _: &mut App,
+    ) {
+        let call = format!("purge {channel} {name}");
+        self.0.server_calls.borrow_mut().push(call);
+    }
     fn developer_mode(&self) -> bool {
         DEVELOPER_MODE.get()
     }
@@ -217,6 +232,17 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.polls.borrow_mut().push(action);
         gpui::Task::ready(self.0.poll_outcome.get())
+    }
+    fn forward(
+        &self,
+        _: SessionId,
+        action: owncord_client::types::ForwardAction,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.forwards.borrow_mut().push(action);
+        let next = self.0.forward_outcomes.borrow_mut().pop_front();
+        let done = Some(owncord_client::types::ActionOutcome::Done);
+        gpui::Task::ready(next.unwrap_or(done))
     }
     fn new_message_id(
         &self,
@@ -738,6 +764,22 @@ fn drawn_soon(vcx: &mut VisualTestContext, name: &'static str) -> bool {
     false
 }
 
+/// Waits for the server to have been asked for `n` pictures.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn fetched_soon(vcx: &mut VisualTestContext, pics: &Pics, n: usize) -> bool {
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if pics.fetched() == n {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
 fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
     vcx.read_entity(shell, |s, cx| s.message_box().read(cx).autocomplete_rows())
 }
@@ -1041,10 +1083,10 @@ impl owncord_client::images::MediaFetch for Pics {
         Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
     > {
         use std::sync::atomic::Ordering;
+        self.paths.lock().unwrap().push(path.clone());
         let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
-        self.paths.lock().unwrap().push(path.clone());
         let bytes = if self.big.load(Ordering::SeqCst) {
             owncord_client::images::encode_png(2500, 1800, &vec![128; 2500 * 1800 * 4]).unwrap()
         } else if self.gif.load(Ordering::SeqCst) {
@@ -1112,6 +1154,8 @@ fn picture(id: &str) -> owncord_client::types::Attachment {
         url: None,
         width: Some(4032),
         height: Some(3024),
+        duration_ms: None,
+        waveform: None,
     }
 }
 
@@ -1269,6 +1313,9 @@ mod server_buttons;
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 
+#[path = "shell/server_folders.rs"]
+mod server_folders;
+
 #[path = "shell/uploads.rs"]
 mod uploads;
 
@@ -1308,6 +1355,8 @@ mod emoji;
 mod external;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/forward.rs"]
+mod forward;
 #[path = "shell/gifs.rs"]
 mod gifs;
 #[path = "shell/input.rs"]
@@ -1348,6 +1397,8 @@ mod polls;
 mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
+#[path = "shell/recording.rs"]
+mod recording;
 #[path = "shell/reopen.rs"]
 mod reopen;
 #[path = "shell/search.rs"]
@@ -1368,5 +1419,9 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/voice_messages.rs"]
+mod voice_messages;
+#[path = "shell/welcome.rs"]
+mod welcome;
 #[path = "shell/youtube.rs"]
 mod youtube;

@@ -175,6 +175,8 @@ pub struct Affordances {
     pub reply: bool,
     /// Add a reaction.
     pub react: bool,
+    /// Forward it: a message with text or files of its own.
+    pub forward: bool,
     /// Edit it (the viewer's own messages only).
     pub edit: bool,
     /// Delete it.
@@ -198,7 +200,8 @@ pub struct Affordances {
 /// thread's row the thread's parent, whose verdicts hold in the thread (a
 /// thread has none of its own); `None` for a DM, which
 /// carries no verdicts: a participant may react and pin, and deletes only
-/// their own messages. A sticker or a poll has no text to edit.
+/// their own messages. A sticker or a poll has no text to edit or forward,
+/// and a forwarded message stays as it was written.
 pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
     if row.state != RowState::Delivered || row.server_id().is_none() {
         return Affordances::default();
@@ -209,6 +212,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
     let own = user_row && mine;
     let report = user_row && !mine && !matches!(row.byline, Byline::Imported { .. });
     let has_text = row.sticker.is_none() && row.poll.is_none();
+    let may_edit = own && has_text && row.forward.is_none();
     // Of the server-written rows, only "pinned a message" and the welcome
     // row may be deleted, under the ordinary rule (as the server allows).
     let deletable = user_row
@@ -222,7 +226,8 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
-            edit: own && has_text && allowed(c.can_send),
+            forward: user_row && has_text,
+            edit: may_edit && allowed(c.can_send),
             delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
@@ -236,7 +241,8 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         None => Affordances {
             reply: user_row,
             react: true,
-            edit: own && has_text,
+            forward: user_row && has_text,
+            edit: may_edit,
             delete: deletable && mine,
             pin: user_row,
             create_thread: false,
@@ -658,12 +664,14 @@ mod tests {
         let me = UserId::new(1).unwrap();
         let theirs = row(2, "");
         let none = affordances(&theirs, Some(&channel(Some(false))), me);
-        let only_unread = Affordances {
+        // What touches this channel is off; a copy goes to another one.
+        let the_rest = Affordances {
             mark_unread: true,
             report: true,
+            forward: true,
             ..Affordances::default()
         };
-        assert_eq!(none, only_unread);
+        assert_eq!(none, the_rest);
         let mut parent = channel(None);
         parent.id = ChannelId::new(99).unwrap();
         assert!(!affordances(&theirs, Some(&parent), me).mark_unread);
@@ -727,7 +735,22 @@ mod tests {
         for channel in [None, Some(channel(Some(true)))] {
             assert!(affordances(&row(1, ""), channel.as_ref(), me).edit);
             let a = affordances(&sticker, channel.as_ref(), me);
-            assert!(!a.edit && a.delete && a.reply);
+            assert!(!a.edit && !a.forward && a.delete && a.reply);
         }
+    }
+
+    #[test]
+    fn a_forwarded_message_can_go_on_but_not_change() {
+        let me = UserId::new(1).unwrap();
+        let block = r#","forward":{"source_channel_id":5,"source_message_id":null,
+            "source_timestamp":"2026-03-14T10:30:00Z"}"#;
+        let copy = row(1, block);
+        assert!(copy.forward.is_some());
+        for channel in [None, Some(channel(Some(true)))] {
+            let a = affordances(&copy, channel.as_ref(), me);
+            assert!(!a.edit && a.forward && a.delete);
+        }
+        let join = row(1, r#","kind":"member_join""#);
+        assert!(!affordances(&join, None, me).forward);
     }
 }

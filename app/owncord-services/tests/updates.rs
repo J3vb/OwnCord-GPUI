@@ -93,8 +93,8 @@ fn start(cx: &mut TestAppContext) -> (Rc<Host>, Entity<Updates>) {
     (host, updates)
 }
 
-fn bar(updates: &Entity<Updates>, cx: &mut TestAppContext) -> Option<String> {
-    updates.read_with(cx, |u, _| u.in_bar().map(|o| o.version.to_string()))
+fn offered(updates: &Entity<Updates>, cx: &mut TestAppContext) -> Option<String> {
+    updates.read_with(cx, |u, _| u.offer().map(|o| o.version.to_string()))
 }
 
 #[gpui::test]
@@ -117,16 +117,16 @@ fn it_looks_soon_after_the_start_then_every_four_hours(cx: &mut TestAppContext) 
     assert_eq!(after(110, cx), 1);
     assert_eq!(after(200, cx), 2, "a failed one is tried again");
     assert_eq!(after(3 * 60 * 60, cx), 2);
-    assert_eq!(bar(&updates, cx), None);
+    assert_eq!(offered(&updates, cx), None);
     assert_eq!(after(60 * 60, cx), 3);
-    assert_eq!(bar(&updates, cx).as_deref(), Some("1.1.0"));
+    assert_eq!(offered(&updates, cx).as_deref(), Some("1.1.0"));
     updates.update(cx, |u, cx| u.set_background(false, cx));
     assert_eq!(after(24 * 60 * 60, cx), 3, "off is off");
     assert_eq!(*host.asked.borrow(), [false; 3]);
 }
 
 #[gpui::test]
-fn later_hides_that_version_until_the_user_asks(cx: &mut TestAppContext) {
+fn a_failed_check_takes_nothing_away(cx: &mut TestAppContext) {
     let (host, updates) = start(cx);
     let check = |verdict, cx: &mut TestAppContext| {
         host.checks.borrow_mut().push_back(verdict);
@@ -135,18 +135,14 @@ fn later_hides_that_version_until_the_user_asks(cx: &mut TestAppContext) {
         updates.read_with(cx, |u, _| u.answer())
     };
     assert_eq!(check(Ok(Verdict::Offer(offer("1.1.0"))), cx), Answer::Done);
-    assert_eq!(bar(&updates, cx).as_deref(), Some("1.1.0"));
-    updates.update(cx, |u, cx| u.put_off(cx));
-    assert_eq!(bar(&updates, cx), None);
-    assert!(updates.read_with(cx, |u, _| u.offer().is_some()));
-    // A check that fails takes nothing away, and asking shows it again.
+    assert_eq!(offered(&updates, cx).as_deref(), Some("1.1.0"));
     let failed = Answer::Failed(UpdateError::Expired);
     assert_eq!(check(Err(UpdateError::Expired), cx), failed);
     assert!(updates.read_with(cx, |u, _| u.overdue()));
-    assert_eq!(bar(&updates, cx).as_deref(), Some("1.1.0"));
+    assert_eq!(offered(&updates, cx).as_deref(), Some("1.1.0"));
     assert_eq!(check(Ok(Verdict::UpToDate), cx), Answer::Done);
     assert!(!updates.read_with(cx, |u, _| u.overdue()));
-    assert_eq!(bar(&updates, cx), None);
+    assert_eq!(offered(&updates, cx), None);
     let waits = Verdict::WaitsForServers {
         offer: offer("2.0.0"),
         servers: vec!["Home".into()],
@@ -207,17 +203,17 @@ fn a_failed_update_can_be_tried_again_or_closed(cx: &mut TestAppContext) {
     }
     assert!(tried.load(Ordering::Relaxed));
     assert_eq!(host.restarts.get(), 0);
-    updates.update(cx, |u, cx| u.put_off(cx));
-    assert_eq!(bar(&updates, cx), None);
-    // The next download runs: neither a check nor Later gets in its way.
+    updates.update(cx, |u, cx| u.dismiss_failure(cx));
+    assert!(updates.read_with(cx, |u, _| matches!(u.progress(), Progress::None)));
+    // The next download runs: neither a check nor Dismiss gets in its way.
     updates.update(cx, |u, cx| u.update_now(cx));
     cx.run_until_parked();
     host.checks.borrow_mut().push_back(Ok(Verdict::UpToDate));
     updates.update(cx, |u, cx| {
         assert_eq!(u.progress().received(), Some(5));
-        u.put_off(cx);
+        u.dismiss_failure(cx);
         u.check_now(cx);
     });
     cx.run_until_parked();
-    assert_eq!(bar(&updates, cx).as_deref(), Some("1.1.0"));
+    assert_eq!(offered(&updates, cx).as_deref(), Some("1.1.0"));
 }

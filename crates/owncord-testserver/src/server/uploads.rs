@@ -178,6 +178,7 @@ impl UploadSource for FakeUploads {
         let server = self.server.clone();
         Box::pin(async move {
             let _running = Running::new(&server);
+            let voice = body.voice().cloned();
             let mut gate = server.inner.upload_gate.subscribe();
             let fault = {
                 let mut st = server.lock();
@@ -207,19 +208,31 @@ impl UploadSource for FakeUploads {
                 st.uploads.next += 1;
                 let id = format!("upload-{}", st.uploads.next);
                 let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                let file = json!({
+                let (mime, width, height) = match &voice {
+                    Some(_) => ("application/ogg", None, None),
+                    None => ("image/png", Some(4), Some(3)),
+                };
+                let mut file = json!({
                     "id": id, "filename": name, "size": size,
-                    "url": format!("/api/v1/files/{id}"),
-                    "mime": "image/png", "width": 4, "height": 3,
+                    "url": format!("/api/v1/files/{id}"), "mime": mime,
                 });
+                if let Some(note) = &voice {
+                    file["duration_ms"] = note.duration_ms.into();
+                    file["waveform"] = note.waveform.clone().into();
+                } else {
+                    file["width"] = width.into();
+                    file["height"] = height.into();
+                }
                 st.uploads.staged.insert(id.clone(), (file, bytes));
                 UploadReply {
                     id,
                     filename: name,
                     size,
-                    mime: Some("image/png".into()),
-                    width: Some(4),
-                    height: Some(3),
+                    mime: Some(mime.into()),
+                    width,
+                    height,
+                    duration_ms: voice.as_ref().map(|v| v.duration_ms),
+                    waveform: voice.map(|v| v.waveform),
                 }
             };
             server.touched();

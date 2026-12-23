@@ -293,6 +293,8 @@ mod tests {
             url: None,
             width: size.map(|s| s.0),
             height: size.map(|s| s.1),
+            duration_ms: None,
+            waveform: None,
         };
         let row = (420, 320);
         let big = Some((4032, 3024));

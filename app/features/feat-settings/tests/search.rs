@@ -16,8 +16,10 @@ use std::rc::Rc;
 use common::fake_updates::Host;
 use common::{bounds, click, open, open_now, open_tab};
 use feat_settings::pages::{self, BUILT};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{App, Modifiers, Task, TestAppContext, VisualTestContext, point, px, size};
+use owncord_client::games::{GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::graphics::{CardLuid, GraphicsCard};
+use owncord_services::games::Playground;
 use owncord_services::updates::init_updates;
 use owncord_ui::Text;
 use owncord_viewmodel::SettingsTab;
@@ -98,11 +100,28 @@ fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
     }
 }
 
+struct NoGames;
+
+impl Playground for NoGames {
+    fn find(&self, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
+        Task::ready(None)
+    }
+    fn programs(&self, _: &App) -> Task<Vec<ListedProgram>> {
+        Task::ready(Vec::new())
+    }
+    fn share(&self, _: Option<&PlayedGame>) {}
+}
+
 /// The other way: what the search finds a page by is marked on that page.
 #[gpui::test]
 fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
-    let (_, _, mut vcx, models) = open(cx);
+    cx.update(|cx| owncord_services::init_themes(std::sync::Arc::default(), cx));
+    let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
+    vcx.update(|_, cx| {
+        let (games, settings) = (std::sync::Arc::default(), fake.store.clone());
+        owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
+    });
     vcx.simulate_resize(size(px(1400.), px(2400.)));
     for &tab in BUILT {
         // Its rows show only with the whole app's keymap.

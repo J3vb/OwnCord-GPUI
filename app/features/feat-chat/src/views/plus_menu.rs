@@ -36,7 +36,7 @@ impl UploadTray {
             )
             .icon(IconName::Sticker)
         });
-        let poll = self.at.map(|at| {
+        let poll = self.at.filter(|_| ChatBar::get(cx).polls).map(|at| {
             let shell = self.shell.clone();
             MenuItem::new(Text::new(Key::PollCreateTitle), move |window, cx| {
                 drop(shell.update(cx, |s, cx| {

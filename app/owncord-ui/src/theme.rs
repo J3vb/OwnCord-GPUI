@@ -10,9 +10,11 @@
 
 mod adjust;
 mod contrast;
+mod own;
 mod palettes;
 
 pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
+pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
@@ -210,8 +212,10 @@ pub struct Layout {
 /// Every token of one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeTokens {
-    /// Theme name as stored in settings.
+    /// Theme name as stored in settings; [`OWN_THEME`] for the user's own.
     pub name: &'static str,
+    /// The theme's accent, before the user's accent setting.
+    pub own_accent: Hsla,
     /// Colours.
     pub colors: Colors,
     /// Spacing.
@@ -309,6 +313,7 @@ impl ThemeTokens {
     fn with_colors(name: &'static str, colors: Colors) -> Self {
         Self {
             name,
+            own_accent: colors.accent,
             colors,
             space: Spacing {
                 s1: px(4.),
@@ -358,6 +363,18 @@ pub const AVATAR_COLORS: [u32; 10] = [
     0x5865f2, 0x2e6db4, 0x00796b, 0x2f7d32, 0x8a6d00, 0xa35200, 0xc62828, 0xad1457, 0x7b3fb3,
     0x5c6b7a,
 ];
+
+/// What a folder of server tabs can be coloured: blue, green, yellow, red,
+/// pink and grey (`FOLDER_COLORS` in `Client/src/lib/prefs/serverRailLayout.ts`).
+pub const FOLDER_COLORS: [u32; 6] = [0x5865f2, 0x3ba55d, 0xfaa61a, 0xed4245, 0xeb459e, 0x747f8d];
+
+/// The folder colour at `at` in [`FOLDER_COLORS`].
+pub fn folder_color(at: u8) -> Hsla {
+    c(FOLDER_COLORS
+        .get(usize::from(at))
+        .copied()
+        .unwrap_or(FOLDER_COLORS[0]))
+}
 
 /// The avatar colour of `name`: FNV-1a over UTF-16 code units with a final
 /// avalanche, as `pickAvatarColor` does, so both clients agree.

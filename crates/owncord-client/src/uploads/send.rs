@@ -11,13 +11,17 @@ use std::time::Duration;
 use owncord_core::{
     Busy, ConnectionState, Delivery, FailReason, OutboxError, ReplyTo, SendTicket, SessionCommand,
 };
-use owncord_proto::payloads::{Attachment, message_too_long};
+use owncord_proto::payloads::{Attachment, UploadPolicy, message_too_long};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
-    Inner, Item, Live, MAX_ATTACHMENTS, SendRefusal, Status, UploadFailure, UploadId, Uploads,
+    Inner, Item, Live, MAX_ATTACHMENTS, SendRefusal, Status, UploadFailure, UploadFile, UploadId,
+    Uploads,
 };
+
+/// The id of the row a message got, or why the outbox refused it.
+type Answer = oneshot::Receiver<Result<ClientMessageId, OutboxError>>;
 
 /// The next try after the session's command queue was full.
 const BUSY_WAIT: Duration = Duration::from_millis(250);
@@ -333,15 +337,7 @@ impl Uploads {
             if matches!(item.status, Status::Failed(_)) {
                 return Err(SendRefusal::FailedFile);
             }
-            shown.push(Attachment {
-                id: String::new(),
-                filename: item.file.name.clone(),
-                size: item.file.data.known_size().unwrap_or(item.total),
-                mime_type: None,
-                url: None,
-                width: None,
-                height: None,
-            });
+            shown.push(item.shown());
         }
         if shown.is_empty() {
             return Err(SendRefusal::NoFiles);
@@ -352,6 +348,59 @@ impl Uploads {
         if message_too_long(&content) {
             return Err(SendRefusal::TooLong);
         }
+        let (send, answered) = self.post(live, channel, content, replying, shown)?;
+        for item in live.items.values_mut() {
+            if item.channel == channel && item.send.is_none() {
+                item.send = Some(send);
+            }
+        }
+        drop(sessions);
+        self.inner.tick();
+        Ok(answered)
+    }
+
+    /// Sends `file` as a message of its own, with no text; the draft stays as
+    /// it is. From there on as [`Uploads::send`]: when the outbox refuses the
+    /// message, the file is in the draft.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRefusal`]; nothing happened then.
+    pub fn send_file(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        file: UploadFile,
+        policy: &UploadPolicy,
+        replying: Option<ReplyTo>,
+    ) -> Result<oneshot::Receiver<Result<ClientMessageId, OutboxError>>, SendRefusal> {
+        if policy.max_upload_bytes == 0 || file.refused_by(policy).is_some() {
+            return Err(SendRefusal::FailedFile);
+        }
+        let mut sessions = self.inner.lock();
+        let live = sessions.get_mut(&session).ok_or(SendRefusal::NoSession)?;
+        let mut item = Item::new(channel, file, policy, live.cancel.child_token());
+        let shown = vec![item.shown()];
+        let (send, answered) = self.post(live, channel, String::new(), replying, shown)?;
+        item.send = Some(send);
+        let id = UploadId(self.inner.next_id());
+        live.items.insert(id, item);
+        self.inner.start(session, live, id, None);
+        drop(sessions);
+        self.inner.tick();
+        Ok(answered)
+    }
+
+    /// Shows a message that waits for the files `shown`, and follows it. The
+    /// caller gives those files the send this returns, under the same lock.
+    fn post(
+        &self,
+        live: &mut Live,
+        channel: ChannelId,
+        content: String,
+        replying: Option<ReplyTo>,
+        shown: Vec<Attachment>,
+    ) -> Result<(u64, Answer), SendRefusal> {
         let (ticket, delivery) = live
             .session
             .send_with_files(channel, content, replying, shown.into())
@@ -366,15 +415,11 @@ impl Uploads {
                 lapsed: false,
             },
         );
-        for item in live.items.values_mut() {
-            if item.channel == channel && item.send.is_none() {
-                item.send = Some(send);
-            }
-        }
         let (answer, answered) = oneshot::channel();
         let state = live.session.state();
         let ended = live.cancel.clone();
         let inner = Arc::clone(&self.inner);
+        let session = live.session.id();
         self.inner.runtime.spawn(async move {
             // Cancel safety: the session is over, nothing of it is kept.
             tokio::select! {
@@ -382,9 +427,7 @@ impl Uploads {
                 () = follow(inner, session, send, ticket, delivery, state, answer) => {}
             }
         });
-        drop(sessions);
-        self.inner.tick();
-        Ok(answered)
+        Ok((send, answered))
     }
 
     /// Cancels the uploads of a message that waits for them: its row fails

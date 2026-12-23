@@ -17,16 +17,17 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_client::flow::SecretStore;
 use owncord_client::platform::server_key_of;
 use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
 use owncord_ui::import_card::{self, ImportCard};
-use owncord_ui::kit::IconName;
+use owncord_ui::kit::{IconName, icon};
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
-    OverlayHost, ServerIcon, Text, TextField, Theme, UserText, streamer,
+    OverlayHost, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText, streamer,
 };
 use owncord_viewmodel::{
     ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeZone, ViewModels, local_time,
@@ -87,6 +88,9 @@ pub struct ConnectView {
     /// The Remember password and Auto connect tick boxes.
     remember: bool,
     auto_login: bool,
+    /// Where a remembered sign-in is kept, once asked, and that question.
+    store: Option<SecretStore>,
+    store_asked: Option<Task<()>>,
     notices: Vec<SavedFileNotice>,
     /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
@@ -199,6 +203,8 @@ impl ConnectView {
             servers,
             selected: None,
             remember: false,
+            store: None,
+            store_asked: None,
             auto_login: false,
             notices,
             step: None,
@@ -473,6 +479,7 @@ impl ConnectView {
         self.password.clear_password(window, cx);
         self.remember = server.remembered.is_some();
         self.auto_login = server.auto_login;
+        self.check_store(cx);
         if server.username.is_empty() {
             self.username.focus(window, cx);
         } else {
@@ -641,6 +648,7 @@ impl ConnectView {
             // A box the user ticked already stays.
             self.remember |= server.remembered.is_some();
             self.auto_login |= server.auto_login;
+            self.check_store(cx);
             self.selected = Some(server.key);
             cx.notify();
         }
@@ -696,13 +704,51 @@ impl ConnectView {
     pub fn set_remember(&mut self, on: bool, cx: &mut Context<Self>) {
         self.remember = on;
         self.auto_login &= on;
+        self.check_store(cx);
         cx.notify();
+    }
+
+    /// Once something is to be remembered: asks where that is kept, until
+    /// there is a place for it.
+    fn check_store(&mut self, cx: &mut Context<Self>) {
+        let known = self.store.is_some_and(|s| s != SecretStore::Nowhere);
+        if self.remember && !known && self.store_asked.is_none() {
+            let answer = self.backend.secret_store(cx);
+            self.take_store(answer, false, cx);
+        }
+    }
+
+    /// Keeps remembered sign-ins in a file from now on (UI-153).
+    pub fn keep_in_files(&mut self, cx: &mut Context<Self>) {
+        let answer = self.backend.keep_in_files(cx);
+        self.take_store(answer, true, cx);
+    }
+
+    fn take_store(
+        &mut self,
+        answer: Task<Option<SecretStore>>,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.store_asked = Some(cx.spawn(async move |me, cx| {
+            let store = answer.await;
+            me.update(cx, |v, cx| {
+                v.store_asked = None;
+                v.store = store;
+                if chosen && matches!(store, None | Some(SecretStore::Nowhere)) {
+                    Toast::new(ToastKind::Error, Text::new(Key::NoStoreFailed)).show(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Ticks or clears Auto connect; ticking it ticks Remember password.
     pub fn set_auto_login(&mut self, on: bool, cx: &mut Context<Self>) {
         self.auto_login = on;
         self.remember |= on;
+        self.check_store(cx);
         cx.notify();
     }
 
@@ -714,6 +760,7 @@ impl ConnectView {
         if self.selected.as_deref() == Some(key) {
             self.auto_login = now;
             self.remember |= now;
+            self.check_store(cx);
         }
         cx.notify();
     }
@@ -1891,7 +1938,6 @@ impl ConnectView {
                     }),
             )
             .child(self.account_links(cx))
-            .children(owncord_ui::chrome::under_sign_in(cx))
             .into_any_element()
     }
 
@@ -2027,6 +2073,91 @@ impl ConnectView {
                             }),
                     ),
             )
+            .children(self.remember.then(|| self.store_note(cx)).flatten())
+    }
+
+    /// Under the tick boxes while something is to be remembered and there
+    /// is no keychain: the question what to do, or where it is kept.
+    fn store_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        match self.store? {
+            SecretStore::Keychain => return None,
+            SecretStore::Files => {
+                return Some(
+                    div()
+                        .debug_selector(|| "store-in-file".into())
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
+                        .child(Text::new(Key::StoredInFile).resolve())
+                        .into_any_element(),
+                );
+            }
+            SecretStore::Nowhere => {}
+        }
+        let (forget, keep) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let text = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .text_size(t.text.sm)
+            .text_color(c.text_normal)
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c.header_primary)
+                    .child(Text::new(Key::NoStoreTitle).resolve()),
+            )
+            .child(Text::new(Key::NoStoreHint).resolve())
+            .child(
+                div()
+                    .mt(t.space.s2)
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(t.space.s2)
+                    .child(
+                        div().debug_selector(|| "no-store-forget".into()).child(
+                            Button::new(
+                                "no-store-forget",
+                                ButtonKind::Secondary,
+                                Text::new(Key::NoStoreForget),
+                            )
+                            .on_click(move |_, cx| {
+                                forget.update(cx, |v, cx| v.set_remember(false, cx)).ok();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "no-store-file".into()).child(
+                            Button::new(
+                                "no-store-file",
+                                ButtonKind::Primary,
+                                Text::new(Key::NoStoreFile),
+                            )
+                            .loading(self.store_asked.is_some())
+                            .on_click(move |_, cx| {
+                                keep.update(cx, |v, cx| v.keep_in_files(cx)).ok();
+                            }),
+                        ),
+                    ),
+            );
+        Some(
+            div()
+                .debug_selector(|| "no-store".into())
+                .p(t.space.s3)
+                .flex()
+                .gap(t.space.s3)
+                .rounded(t.radius.md)
+                .border_1()
+                .border_color(c.yellow)
+                .bg(c.yellow.opacity(0.1))
+                .child(icon(IconName::KeyRound).size(px(20.)).text_color(c.yellow))
+                .child(text)
+                .into_any_element(),
+        )
     }
 
     fn totp_form(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2246,7 +2377,13 @@ impl Render for ConnectView {
             .flex_col()
             .bg(bg)
             .text_color(fg)
-            .child(TopBar::new().h(bar_h).bg(bar_bg))
+            .child(
+                TopBar::new()
+                    .h(bar_h)
+                    .bg(bar_bg)
+                    .child(div().flex_1())
+                    .children(owncord_ui::chrome::in_top_bar(cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -2263,12 +2400,18 @@ impl Render for ConnectView {
                                 div()
                                     .id("connect-panel")
                                     .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .p(px(40.))
                                     .overflow_y_scroll()
-                                    .child(div().w_full().max_w(form_w).child(content)),
+                                    // As high as the panel or as its content:
+                                    // the top stays in reach either way.
+                                    .child(
+                                        div()
+                                            .min_h_full()
+                                            .p(px(40.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(div().w_full().max_w(form_w).child(content)),
+                                    ),
                             )
                             .child(self.settings_button(cx)),
                     ),

@@ -184,6 +184,8 @@ fn video(size: u64) -> Attachment {
         url: None,
         width: None,
         height: None,
+        duration_ms: None,
+        waveform: None,
     }
 }
 

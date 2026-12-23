@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
-    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy,
-    UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
+    MessageForward, MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel,
+    UploadPolicy, UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -314,6 +314,8 @@ pub struct MessageRow {
     pub sticker: Option<MessageSticker>,
     /// The poll of a poll message; `content` is then only a fallback.
     pub poll: Option<Arc<PollRow>>,
+    /// Where a forwarded message comes from.
+    pub forward: Option<Arc<MessageForward>>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -334,6 +336,23 @@ const TOPIC_LIMITS: PlainTextLimits = PlainTextLimits {
     max_chars: 1_024,
     ..PlainTextLimits::NAME
 };
+
+/// A welcome message: with its line breaks, as long as the server lets it be.
+const WELCOME_LIMITS: PlainTextLimits = PlainTextLimits {
+    max_chars: 500,
+    ..PlainTextLimits::TEXT
+};
+
+/// The text a new server has; it says nothing.
+const DEFAULT_WELCOME: &str = "Welcome!";
+
+/// The server's welcome message (`motd`); `None` when the server's owner
+/// wrote none.
+pub(crate) fn welcome(motd: Option<&str>) -> Option<Arc<str>> {
+    let text = sanitize_plain(motd?.trim(), WELCOME_LIMITS);
+    let said = !is_blank(&text) && text != DEFAULT_WELCOME;
+    said.then(|| Arc::from(&*text))
+}
 
 /// A name from the server as it may be drawn: one line, capped, without
 /// direction overrides or stacked marks (NET-6, REN-6).
@@ -635,6 +654,7 @@ impl MessageRow {
             call: m.call.clone().map(Arc::new),
             sticker: m.sticker.clone(),
             poll: m.poll.as_ref().map(|p| Arc::new(PollRow::from_wire(p))),
+            forward: m.forward.clone().map(Arc::new),
             state: RowState::Delivered,
         }
     }
@@ -1297,6 +1317,8 @@ pub struct ServerPolicies {
     /// a link without a card has none yet, and nothing is fetched from the
     /// linked site.
     pub link_cards: bool,
+    /// `ready.capabilities.game_activity`; [`Self::shows_games`] decides.
+    pub games_supported: bool,
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
@@ -1309,6 +1331,17 @@ pub struct ServerPolicies {
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
+    /// The welcome message the server's owner wrote (`motd`).
+    pub welcome: Option<Arc<str>>,
+}
+
+impl ServerPolicies {
+    /// Whether the server shows what a member plays or listens to: its
+    /// switch, or `ready` for a server that states none.
+    #[must_use]
+    pub fn shows_games(&self) -> bool {
+        self.game_activity.unwrap_or(self.games_supported)
+    }
 }
 
 impl Default for ServerPolicies {
@@ -1329,8 +1362,10 @@ impl Default for ServerPolicies {
             link_cards: false,
             threads: false,
             forums: false,
+            games_supported: false,
             sidebar_pins: false,
             new_member_wait_until_ms: None,
+            welcome: None,
         }
     }
 }
@@ -1402,6 +1437,17 @@ mod tests {
                 color: Some(0xff_00_00)
             }
         );
+    }
+
+    #[test]
+    fn a_welcome_message_is_what_the_owner_wrote() {
+        let said = |motd: &str| welcome(Some(motd)).map(|t| t.to_string());
+        assert_eq!(welcome(None), None);
+        for nothing in ["", " \n ", "Welcome!", " Welcome! ", "\u{200b}"] {
+            assert_eq!(said(nothing), None, "{nothing:?}");
+        }
+        assert_eq!(said("One\r\nTwo\u{202e}"), Some("One\nTwo".into()));
+        assert_eq!(said(&"a".repeat(900)).unwrap().chars().count(), 500);
     }
 
     #[test]

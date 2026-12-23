@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use owncord_client::updater::{Offer, ReadyUpdate, UpdateError, Verdict, Version};
+use owncord_client::updater::{Offer, ReadyUpdate, UpdateError, Verdict};
 
 /// From the start of the app to the first check: its window comes first.
 const FIRST_CHECK: Duration = Duration::from_secs(3);
@@ -126,8 +126,6 @@ pub struct Updates {
     overdue: bool,
     answer: Answer,
     progress: Progress,
-    /// The version whose bar the user closed.
-    put_off: Option<Version>,
     ready: Option<Box<dyn Ready>>,
     /// The checks in the background; `None` while they are off.
     rounds: Option<Task<()>>,
@@ -151,7 +149,6 @@ pub fn init_updates(host: Rc<dyn UpdateHost>, cx: &mut App) -> Entity<Updates> {
         overdue: false,
         answer: Answer::None,
         progress: Progress::None,
-        put_off: None,
         ready: None,
         rounds: None,
         asking: None,
@@ -172,16 +169,6 @@ impl Updates {
     #[must_use]
     pub fn offer(&self) -> Option<&Offer> {
         self.offer.as_ref()
-    }
-
-    /// The offer the bar shows: not one the user closed, unless it is being
-    /// installed.
-    #[must_use]
-    pub fn in_bar(&self) -> Option<&Offer> {
-        self.offer.as_ref().filter(|offer| {
-            !matches!(self.progress, Progress::None)
-                || self.put_off.as_ref() != Some(&offer.version)
-        })
     }
 
     /// The newer version that waits for servers.
@@ -275,14 +262,12 @@ impl Updates {
         cx.notify();
     }
 
-    /// The user asks whether there is a newer version. An offer they put off
-    /// shows again.
+    /// The user asks whether there is a newer version.
     pub fn check_now(&mut self, cx: &mut Context<Self>) {
         if self.answer == Answer::Checking {
             return;
         }
         self.answer = Answer::Checking;
-        self.put_off = None;
         cx.notify();
         let check = self.host.check(true, cx);
         self.asking = Some(cx.spawn(async move |this, cx| {
@@ -305,14 +290,11 @@ impl Updates {
         }
     }
 
-    /// The user closed the bar: it stays away until the app starts again, a
-    /// newer version is offered or they ask.
-    pub fn put_off(&mut self, cx: &mut Context<Self>) {
-        if !self.progress.busy() {
-            self.put_off = self.offer.as_ref().map(|o| o.version.clone());
-            if matches!(self.progress, Progress::Failed(_)) {
-                self.progress = Progress::None;
-            }
+    /// The user has seen that the update did not work: it is offered again as
+    /// if they had not tried.
+    pub fn dismiss_failure(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.progress, Progress::Failed(_)) {
+            self.progress = Progress::None;
             cx.notify();
         }
     }

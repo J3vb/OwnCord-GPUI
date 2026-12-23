@@ -31,6 +31,10 @@ pub struct ChatBar {
     pub stickers: bool,
     /// Shows the GIF button.
     pub gifs: bool,
+    /// Shows "Create a poll" in the "+".
+    pub polls: bool,
+    /// Shows the microphone button.
+    pub voice: bool,
     /// A picked GIF goes out at once instead of waiting in the box.
     pub send_gifs_at_once: bool,
 }
@@ -43,6 +47,8 @@ impl Default for ChatBar {
             emoji: true,
             stickers: true,
             gifs: true,
+            polls: true,
+            voice: true,
             send_gifs_at_once: false,
         }
     }

@@ -200,6 +200,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::AppearancePreview,
             Key::AppearanceTextSize,
             Key::AppearanceTime,
+            Key::OwnThemes,
+            Key::OwnThemesDesc,
         ],
         SettingsTab::Accessibility => &[
             Key::AccessMotion,
@@ -227,7 +229,14 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 .collect();
         }
         SettingsTab::StreamerMode => &[Key::StreamerAuto],
-        SettingsTab::Advanced => &[Key::AdvancedGeneral],
+        SettingsTab::Advanced => {
+            let games = crate::your_games::TEXTS.iter().copied();
+            let notes = page_settings(tab).iter().filter_map(|s| s.note);
+            return std::iter::once(Key::AdvancedGeneral)
+                .chain(games)
+                .chain(notes)
+                .collect();
+        }
         SettingsTab::Logs => &[
             Key::DiagIntro,
             Key::DiagLimits,
@@ -524,7 +533,8 @@ mod tests {
         registry::FORUM_GUIDELINES,
         // Set in the file only, for development servers.
         registry::ALLOW_PLAIN_LOOPBACK,
-        // What an update shows once.
+        // What the first start and an update show once.
+        registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,
         registry::FEEDBACK,
     ];

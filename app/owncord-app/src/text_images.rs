@@ -30,10 +30,13 @@ fn apply(store: &SettingsStore, cx: &mut App) {
     owncord_services::set_shown_embeds(kinds(store), cx);
     let on = store.group(SettingGroup::TextImages);
     feat_chat::set_animate_gifs(on.bool(registry::ANIMATE_GIFS), cx);
+    owncord_services::set_animate_emoji(on.bool(registry::ANIMATE_EMOJI), cx);
     feat_chat::ChatBar {
         emoji: on.bool(registry::EMOJI_BUTTON),
         stickers: on.bool(registry::STICKER_BUTTON),
         gifs: on.bool(registry::GIF_BUTTON),
+        polls: on.bool(registry::POLL_BUTTON),
+        voice: on.bool(registry::VOICE_BUTTON),
         send_gifs_at_once: on.bool(registry::SEND_GIFS_AT_ONCE),
     }
     .set(cx);

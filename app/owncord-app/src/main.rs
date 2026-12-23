@@ -10,6 +10,7 @@ use std::sync::Arc;
 use owncord_app::logging::{self, LogInitError, LogSettings};
 use owncord_app::{RunConfig, failure, metrics, panics, restart};
 use owncord_client::PersistRoot;
+use owncord_client::last_run::RunWatch;
 use owncord_client::logs::{ensure_log_dir, logs_dir};
 use owncord_client::platform::{
     self as os, ErrorFile, InstanceError, InstanceOptions, Reply, Startup,
@@ -81,14 +82,25 @@ fn main() -> ExitCode {
     }
     os::set_process_app_id();
     let dir = logs.dir.clone().filter(|_| logs.written);
+    let run = dir
+        .as_deref()
+        .map(|dir| RunWatch::start(dir, env!("CARGO_PKG_VERSION")));
+    let watch = run.as_ref().map(|(watch, _)| watch.clone());
+    if let Some(watch) = &watch {
+        panics::watch(watch.clone());
+    }
     let config = RunConfig {
         instance: Some((Arc::clone(&lock), request)),
         at_login: os::started_at_login(std::env::args_os().skip(1)),
         persist: Some(PersistRoot::Discover),
         logs,
+        run,
         ..RunConfig::default()
     };
     let result = owncord_app::run(config);
+    if let Some(watch) = &watch {
+        watch.ended();
+    }
     if let Err(e) = &result {
         tracing::error!(error = %e, "owncord-native could not start");
     } else {

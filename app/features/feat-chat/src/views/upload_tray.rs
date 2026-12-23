@@ -36,6 +36,7 @@ use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
+use super::voice_bar::VoiceBar;
 use owncord_services::GifDesk;
 use owncord_services::attach::{
     Pasted, add_files, failure_text, megabytes, pasted, picture_file, too_many,
@@ -73,7 +74,7 @@ impl Pane {
     }
 
     /// What its controls' ids start with.
-    fn prefix(self) -> &'static str {
+    pub(super) fn prefix(self) -> &'static str {
         match self {
             Self::Main => "",
             Self::Dm => "dm-",
@@ -209,6 +210,8 @@ pub struct UploadTray {
     /// The policy the files were last held against.
     policy: Option<UploadPolicy>,
     zone: Entity<DropZone>,
+    /// Records voice messages (UI-102).
+    voice: Entity<VoiceBar>,
     _subs: Vec<Subscription>,
 }
 
@@ -259,11 +262,18 @@ impl UploadTray {
                 cx.notify();
             }));
         }
+        let voice = {
+            let (models, composer, ring) = (models.clone(), composer.clone(), ring.clone());
+            let shell = shell.clone();
+            cx.new(|cx| VoiceBar::new(models, composer, ring, shell, pane, cx))
+        };
+        subs.push(cx.observe(&voice, |_, _, cx| cx.notify()));
         let me = cx.entity().downgrade();
         let this = cx.entity();
         message_box.update(cx, |b, cx| b.hold_tray(&this, cx));
         Self {
             models,
+            voice,
             composer,
             message_box: message_box.downgrade(),
             ring,
@@ -302,6 +312,7 @@ impl UploadTray {
             self.policy = None;
         }
         self.at = at;
+        self.voice.update(cx, |v, cx| v.show(at, cx));
         self.hold_policy(cx);
         self.follow_placeholder(window, cx);
         cx.notify();
@@ -346,6 +357,11 @@ impl UploadTray {
     /// Whether files wait to go with the next message.
     pub(crate) fn has_files(&self, cx: &App) -> bool {
         !self.files(cx).is_empty()
+    }
+
+    /// Drops the voice message being recorded; whether there was one.
+    pub(super) fn discard_voice(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.voice.update(cx, |v, cx| v.discard(window, cx))
     }
 
     /// Holds the session's unsent files against a policy that changed.
@@ -937,7 +953,13 @@ impl Render for UploadTray {
                 .child(self.ring.clone())
         });
         self.was_ready = self.ready(cx);
-        let buttons = self.bar_buttons(at.session, cx);
+        let mic = (ChatBar::get(cx).voice && !self.composer.is_locked())
+            .then(|| VoiceBar::button(&self.voice, cx))
+            .flatten();
+        let buttons: Vec<_> = mic
+            .into_iter()
+            .chain(self.bar_buttons(at.session, cx))
+            .collect();
         let end = match buttons.len() {
             0 => 0.,
             n => BUTTON * n as f32 + BUTTONS_MARGIN,
@@ -964,7 +986,9 @@ impl Render for UploadTray {
                     .children(self.error_bar(at, &desk, &files, &gate, cx))
                     .children(self.tray(at, &desk, &files, &gate, cx))
             }))
-            .child(
+            .child(if self.voice.read(cx).is_open() {
+                self.voice.clone().into_any_element()
+            } else {
                 div()
                     .relative()
                     .child(field)
@@ -982,8 +1006,9 @@ impl Render for UploadTray {
                             .child(note_place(&self.buttons))
                             .children(ring)
                             .children(buttons),
-                    ),
-            )
+                    )
+                    .into_any_element()
+            })
     }
 }
 

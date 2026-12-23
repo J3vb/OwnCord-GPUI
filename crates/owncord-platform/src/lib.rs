@@ -24,6 +24,7 @@ pub mod autostart;
 pub mod camera;
 #[cfg(windows)]
 mod com;
+pub mod crash;
 #[cfg(target_os = "linux")]
 mod desktop_file;
 pub mod global_keys;
@@ -45,6 +46,7 @@ pub mod programs;
 pub mod region;
 pub mod scheme;
 pub mod screen;
+pub mod system_record;
 pub mod taskbar;
 pub mod tray;
 pub mod web_mark;

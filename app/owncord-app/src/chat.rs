@@ -291,6 +291,23 @@ impl ChatActions for ClientChat {
         );
     }
 
+    fn purge_messages(
+        &self,
+        overlay: &gpui::Entity<owncord_ui::OverlayHost>,
+        session: SessionId,
+        channel: ChannelId,
+        name: gpui::SharedString,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) {
+        let of = feat_moderation::Purged {
+            session,
+            channel,
+            name,
+        };
+        crate::moderation::purge(&self.0, self.2.clone(), overlay, of, window, cx);
+    }
+
     fn developer_mode(&self) -> bool {
         self.0
             .settings()
@@ -566,6 +583,23 @@ impl ChatActions for ClientChat {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::warn!(error = %e, "poll action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn forward(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ForwardAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.forward(session, action) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "forward not sent");
                 return gpui::Task::ready(None);
             }
         };

@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
 use super::backend::{Backend, Direction, StreamHealth};
-use super::host::CpalHost;
+use super::host::with_shared_host;
 
 /// How often the clip thread checks the stream's health.
 const HEALTH_EVERY: Duration = Duration::from_millis(250);
@@ -36,32 +36,7 @@ impl ClipOutput {
         let flag = Arc::clone(&failed);
         let spawned = std::thread::Builder::new()
             .name("oc-clip".into())
-            .spawn(move || {
-                let mut host = CpalHost::new();
-                let health = Arc::new(StreamHealth::default());
-                let device = host
-                    .list(Direction::Output)
-                    .ok()
-                    .and_then(|devices| devices.into_iter().next());
-                let stream = device.and_then(|d| {
-                    host.open_output(&d.id, fill, Arc::clone(&health))
-                        .map_err(|e| {
-                            tracing::warn!(target: "owncord_voice", error = %e, "clip output did not open");
-                        })
-                        .ok()
-                });
-                let Some(stream) = stream else {
-                    flag.store(true, Ordering::Release);
-                    return;
-                };
-                while stopped.recv_timeout(HEALTH_EVERY) == Err(RecvTimeoutError::Timeout) {
-                    if health.failed() {
-                        flag.store(true, Ordering::Release);
-                        break;
-                    }
-                }
-                drop(stream);
-            });
+            .spawn(move || with_shared_host(|host| play_on(host, fill, &flag, &stopped)));
         if spawned.is_err() {
             failed.store(true, Ordering::Release);
         }
@@ -75,4 +50,32 @@ impl ClipOutput {
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
+}
+
+/// Plays `fill` on the default output until the other end of `stopped` is
+/// gone or the stream ends.
+fn play_on(host: &mut dyn Backend, fill: ClipFill, flag: &AtomicBool, stopped: &Receiver<()>) {
+    let health = Arc::new(StreamHealth::default());
+    let device = host
+        .list(Direction::Output)
+        .ok()
+        .and_then(|devices| devices.into_iter().next());
+    let stream = device.and_then(|d| {
+        host.open_output(&d.id, fill, Arc::clone(&health))
+            .map_err(|e| {
+                tracing::warn!(target: "owncord_voice", error = %e, "clip output did not open");
+            })
+            .ok()
+    });
+    let Some(stream) = stream else {
+        flag.store(true, Ordering::Release);
+        return;
+    };
+    while stopped.recv_timeout(HEALTH_EVERY) == Err(RecvTimeoutError::Timeout) {
+        if health.failed() {
+            flag.store(true, Ordering::Release);
+            break;
+        }
+    }
+    drop(stream);
 }

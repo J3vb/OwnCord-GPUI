@@ -19,7 +19,7 @@ fn asked(pics: &Pics) -> Vec<String> {
     clippy::disallowed_methods,
     reason = "pictures load on real runtime threads, outside the test clock"
 )]
-fn settle(vcx: &mut VisualTestContext) {
+pub(super) fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..20 {
         vcx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));

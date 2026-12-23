@@ -20,14 +20,15 @@ use owncord_client::connection_test::{StageDetail, StageResult, StageStatus, Tes
 use owncord_client::logs::{LogLevel, LogLine};
 use owncord_client::settings::registry;
 use owncord_client::types::SessionId;
+use owncord_services::SupportDesk;
 use owncord_ui::kit::{CheckBox, IconName, icon};
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
-use crate::SettingsActions;
 use crate::pages::{Setting, row, section, section_with};
 use crate::search::marked;
+use crate::{SettingsActions, bad_ending};
 
 /// How often the log and the voice state are looked at while they show.
 pub const LOOK: Duration = Duration::from_millis(500);
@@ -43,6 +44,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::DiagTitle),
     Setting::new("", Key::HelpCopy),
     Setting::new("", Key::HelpFolder),
+    Setting::new("", Key::HelpSave),
     Setting::new(registry::EVENT_LOG, Key::EventLogLabel),
     Setting::new(registry::LOG_SHOW, Key::LogsClient),
     Setting::new(registry::LOG_MIN_LEVEL, Key::LogsLevel),
@@ -393,6 +395,12 @@ impl DiagnosticsPage {
         cx.notify();
     }
 
+    fn save_report(&mut self, cx: &mut Context<Self>) {
+        if let Some(desk) = SupportDesk::get(cx) {
+            desk.update(cx, |d, cx| d.save(&self.results, cx));
+        }
+    }
+
     /// The page.
     pub(crate) fn page(
         &mut self,
@@ -678,6 +686,10 @@ impl DiagnosticsPage {
     fn help_section(&self, events: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let desk = SupportDesk::get(cx);
+        let saving = desk.is_some_and(|d| d.read(cx).saving());
+        let models = self.models.read(cx);
+        let ended = bad_ending::line(models.times.read(cx), models.tz(), cx);
         let buttons = div()
             .flex()
             .gap(px(8.))
@@ -688,11 +700,37 @@ impl DiagnosticsPage {
                 Key::HelpFolder,
                 Self::open_folder,
                 cx,
+            ))
+            .child(self.button(
+                "help-save",
+                ButtonKind::Primary,
+                if saving {
+                    Key::HelpSaving
+                } else {
+                    Key::HelpSave
+                },
+                Self::save_report,
+                cx,
             ));
         let note = div()
             .py(px(10.))
             .text_size(t.text.sm)
             .text_color(c.text_muted)
+            .children(ended.map(|line| {
+                div()
+                    .debug_selector(|| "help-last-run".into())
+                    .pb(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(c.text_normal)
+                    .child(
+                        icon(IconName::TriangleAlert)
+                            .size(px(16.))
+                            .text_color(c.text_warning),
+                    )
+                    .child(line)
+            }))
             .child(marked(Text::new(Key::HelpNote).resolve(), cx))
             .when(self.folder_failed, |d| {
                 d.child(

@@ -24,6 +24,8 @@ mod actions;
 mod channels;
 #[path = "scenarios/forums.rs"]
 mod forums;
+#[path = "scenarios/forward.rs"]
+mod forward;
 #[path = "scenarios/frames.rs"]
 mod frames;
 mod harness;
@@ -31,6 +33,8 @@ mod harness;
 mod invites;
 #[path = "scenarios/polls.rs"]
 mod polls;
+#[path = "scenarios/voice_messages.rs"]
+mod voice_messages;
 
 use std::time::Duration;
 

@@ -258,6 +258,20 @@ impl MenuSource {
         .icon(IconName::Link)
     }
 
+    /// Purge Messages…, for who may delete what others wrote there.
+    fn purge(&self, channel: ChannelId, name: SharedString) -> MenuItem {
+        let source = self.clone();
+        MenuItem::new(Text::new(Key::MenuPurge), move |window, cx| {
+            let (overlay, session) = (&source.overlay, source.session);
+            let name = name.clone();
+            source
+                .chat
+                .purge_messages(overlay, session, channel, name, window, cx);
+        })
+        .icon(IconName::Trash)
+        .danger()
+    }
+
     /// The menu of `channel`'s row; empty when there is nothing to offer (a
     /// voice channel nobody mentioned the user in, on a server without
     /// pins).
@@ -285,7 +299,7 @@ impl MenuSource {
         let unread = if badge { vec![channel] } else { Vec::new() };
         let mut items = vec![MenuItem::header(
             Text::new(Key::MenuChannel),
-            UserText::new(name),
+            UserText::new(name.clone()),
         )];
         if badge || !voice {
             items.push(self.mark_read(Key::MenuMarkRead, unread));
@@ -297,6 +311,9 @@ impl MenuSource {
                 self.levels(channel, cx),
                 self.copy_link(channel, cx),
             ]);
+            if row.can_delete_others == Some(true) {
+                items.push(self.purge(channel, UserText::new(name).0));
+            }
         }
         items.extend(invite);
         if !manage.is_empty() {

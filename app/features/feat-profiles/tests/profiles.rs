@@ -37,7 +37,8 @@ enum Asked {
     Blocked(Person, bool),
     Message(Person),
     Call(Person),
-    Moderated(Person),
+    Warn(Person),
+    Role(Person),
 }
 
 struct Fake {
@@ -121,10 +122,10 @@ impl ProfileActions for Actions {
         self.0.asked.borrow_mut().push(Asked::Call(person));
     }
     fn moderate(&self, person: Person, _: &Entity<OverlayHost>, _: &App) -> Vec<MenuItem> {
-        self.entry(Key::ModKick, Asked::Moderated(person))
+        self.entry(Key::ModWarn, Asked::Warn(person))
     }
     fn roles(&self, person: Person, _: &App) -> Vec<MenuItem> {
-        self.entry(Key::ModKick, Asked::Moderated(person))
+        self.entry(Key::ModBan, Asked::Role(person))
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()
@@ -300,6 +301,15 @@ impl Bench {
                 .map(|i| i.label().to_owned())
                 .collect()
         })
+    }
+
+    /// Opens the menu of the button `name` and clicks its first entry.
+    fn pick(&mut self, name: &'static str) {
+        self.click(name);
+        let at = self.at(name);
+        let entry = point(at.left() + px(20.), at.bottom() + px(22.));
+        self.vcx.simulate_click(entry, Modifiers::none());
+        self.vcx.run_until_parked();
     }
 
     fn asked(&self) -> Vec<Asked> {
@@ -545,15 +555,66 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
     assert_eq!(b.menu(99), Vec::<String>::new());
 }
 
-/// What a moderator may do is in the menu of others.
+/// What a moderator may do is in the menu and behind the card's own buttons.
+/// The card stays for a change of roles and closes for a window.
 #[gpui::test]
-fn a_moderator_acts_from_the_menu(cx: &mut TestAppContext) {
+fn a_moderator_acts_from_the_menu_and_the_card(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
-    let has = |b: &mut Bench, n, what| b.menu(n).iter().any(|l| l == what);
-    assert!(!has(&mut b, 2, "Roles"));
+    b.open(2);
+    assert!(!b.drawn("profile-more") && !b.drawn("profile-roles"));
+    assert!(!b.menu(2).iter().any(|l| l == "Roles"));
     b.fake.moderator.set(true);
-    assert!(has(&mut b, 2, "Roles") && has(&mut b, 2, "Log out everywhere"));
-    assert!(!has(&mut b, 1, "Log out everywhere"), "not oneself");
+    let menu = b.menu(2);
+    assert!(menu.iter().any(|l| l == "Roles") && menu.iter().any(|l| l == "Warn"));
+    assert!(!b.menu(1).iter().any(|l| l == "Warn"), "not oneself");
+
+    b.vcx.simulate_keystrokes("escape");
+    b.open(2);
+    let (more, card) = (b.at("profile-more"), b.at("profile-card"));
+    assert!(more.right() < card.right(), "{more:?} in {card:?}");
+    b.pick("profile-roles");
+    assert_eq!(b.asked(), [Asked::Role(person(2))]);
+    assert_eq!(b.shown(), Some(person(2)));
+    b.pick("profile-more");
+    assert_eq!(b.asked().last(), Some(&Asked::Warn(person(2))));
+    assert_eq!(b.shown(), None);
+}
+
+/// A press beside an open menu of the card closes the menu, not the card.
+#[gpui::test]
+fn a_press_beside_the_menu_keeps_the_card(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.fake.moderator.set(true);
+    b.open(2);
+    b.click("profile-more");
+    let beside = point(px(20.), px(700.));
+    b.vcx.simulate_click(beside, Modifiers::none());
+    b.vcx.run_until_parked();
+    assert_eq!(b.shown(), Some(person(2)));
+    b.vcx.simulate_click(beside, Modifiers::none());
+    b.vcx.run_until_parked();
+    assert_eq!(b.shown(), None);
+}
+
+/// Edge case: the menu goes away while it is open, with the right to change
+/// roles.
+#[gpui::test]
+fn a_menu_that_went_does_not_hold_the_card(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.fake.moderator.set(true);
+    b.open(2);
+    b.click("profile-roles");
+    b.fake.moderator.set(false);
+    b.apply(vec![DeltaKind::TimeoutsChanged {
+        timeouts: Vec::new().into(),
+    }]);
+    b.vcx.update(|w, _| w.refresh());
+    b.vcx.run_until_parked();
+    assert!(!b.drawn("profile-roles"));
+    let beside = point(px(20.), px(700.));
+    b.vcx.simulate_click(beside, Modifiers::none());
+    b.vcx.run_until_parked();
+    assert_eq!(b.shown(), None);
 }
 
 /// The panel beside a direct message (UI-87): the status in words, no
@@ -562,6 +623,7 @@ fn a_moderator_acts_from_the_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_panel_beside_a_dm(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
+    b.fake.moderator.set(true);
     let hidden = b.dock(2);
     for part in [
         "profile-panel",
@@ -576,6 +638,8 @@ fn the_panel_beside_a_dm(cx: &mut TestAppContext) {
         "profile-message",
         "profile-call",
         "profile-mention",
+        "profile-more",
+        "profile-roles",
     ] {
         assert!(!b.drawn(part), "{part}");
     }

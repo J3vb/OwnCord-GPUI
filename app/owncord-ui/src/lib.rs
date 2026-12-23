@@ -10,6 +10,7 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
 pub mod avatar;
+pub mod backdrop;
 pub mod certificate;
 pub mod chrome;
 pub mod color_field;
@@ -50,7 +51,7 @@ pub use crop::{CropFrame, CropView};
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
+    MenuHandler, MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
 };
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
@@ -59,8 +60,8 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
 pub use rich_text::{
-    BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve, OnAction, Resolve,
-    RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
+    BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
+    OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
 pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable};
 pub use server_icon::{ServerIcon, ServerPictures};

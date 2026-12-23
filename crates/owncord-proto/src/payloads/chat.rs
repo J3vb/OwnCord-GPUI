@@ -177,6 +177,13 @@ pub struct Attachment {
     /// Image height in pixels.
     #[serde(default)]
     pub height: Option<u32>,
+    /// The length of a voice message in milliseconds; only it has one.
+    #[serde(default)]
+    pub duration_ms: Option<u32>,
+    /// How loud a voice message is over its length: 1 to 256 bytes,
+    /// base64url without padding.
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 /// The author block of a [`ReferencedMessage`]; `null` once redacted.
@@ -318,6 +325,10 @@ pub struct ChatMessage {
     /// shows.
     #[serde(default, deserialize_with = "lenient")]
     pub poll: Option<super::MessagePoll>,
+    /// Where a forwarded message comes from. A malformed block reads as
+    /// absent, so the copy shows as an ordinary message.
+    #[serde(default, deserialize_with = "lenient")]
+    pub forward: Option<super::MessageForward>,
 }
 
 /// The `call` block of a DM call log row (protocol.md, `chat_message`).
@@ -384,6 +395,7 @@ impl fmt::Debug for ChatMessage {
             .field("call", &self.call.is_some())
             .field("sticker", &self.sticker.is_some())
             .field("poll", &self.poll.is_some())
+            .field("forward", &self.forward.is_some())
             .finish_non_exhaustive()
     }
 }

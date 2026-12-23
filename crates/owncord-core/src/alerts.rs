@@ -208,6 +208,7 @@ mod tests {
             call: None,
             sticker: None,
             poll: None,
+            forward: None,
         }
     }
 

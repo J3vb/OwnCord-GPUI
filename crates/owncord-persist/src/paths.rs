@@ -27,6 +27,12 @@ pub fn current_client_data_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|base| base.data_dir().join(CURRENT_CLIENT_ID))
 }
 
+/// The user's home folder; `None` when the OS reports none.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|base| base.home_dir().to_path_buf())
+}
+
 /// Where a save dialog opens: the user's Downloads folder, else the home
 /// folder, else the current folder.
 #[must_use]
@@ -138,6 +144,24 @@ impl AppPaths {
         self.config.join("import.json")
     }
 
+    /// `<config>/themes.json`: the user's own themes.
+    #[must_use]
+    pub fn themes_file(&self) -> PathBuf {
+        self.config.join("themes.json")
+    }
+
+    /// `<config>/games.json`: what the user decided about their games.
+    #[must_use]
+    pub fn games_file(&self) -> PathBuf {
+        self.config.join("games.json")
+    }
+
+    /// `<data>/themes`: the background pictures of the user's own themes.
+    #[must_use]
+    pub fn theme_pictures_dir(&self) -> PathBuf {
+        self.data.join("themes")
+    }
+
     /// `<config>/peer_volumes.json`: the volume set for each person.
     #[must_use]
     pub fn peer_volumes_file(&self) -> PathBuf {
@@ -155,6 +179,13 @@ impl AppPaths {
     #[must_use]
     pub fn logs_dir(&self) -> PathBuf {
         self.data.join("logs")
+    }
+
+    /// `<data>/sign-ins/`: the sealed secrets of a computer without a
+    /// keychain (KEY-4). There only once the user chose it.
+    #[must_use]
+    pub fn sign_ins_dir(&self) -> PathBuf {
+        self.data.join("sign-ins")
     }
 
     /// `<data>/graphics-card.try`: there while the app starts on a graphics
@@ -224,7 +255,8 @@ impl AppPaths {
     }
 }
 
-fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
+/// Makes `dir`, owner-only.
+pub(crate) fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
     std::fs::create_dir_all(dir).map_err(io_err(dir))?;
     owncord_platform::restrict_to_owner(dir).map_err(|source| PersistError::Permissions {
         file: file_name(dir),

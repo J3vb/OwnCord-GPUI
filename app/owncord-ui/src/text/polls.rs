@@ -102,12 +102,8 @@ keys! {
     PollPost = "Post";
     /// Posts it again after no answer came.
     PollRetry = "Retry";
-    /// No question.
-    PollNoQuestion = "Add a question";
     /// The question is over the limit.
     PollLongQuestion = "The question is too long";
-    /// Fewer than two answers.
-    PollFewAnswers = "Add at least two answers";
     /// An answer is over the limit.
     PollLongAnswer = "An answer is too long";
     /// A text the server refuses.

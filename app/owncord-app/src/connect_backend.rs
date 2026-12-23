@@ -15,7 +15,7 @@ use feat_connect::{
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::AccountHooks;
-use owncord_client::flow::{SignInSteps, SignIns, Step, StepResult};
+use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
@@ -276,6 +276,18 @@ impl ConnectBackend for ClientConnect {
             return refused();
         }
         self.spawn(cx, self.sign_ins.sign_in(request))
+    }
+
+    fn secret_store(&self, cx: &mut App) -> gpui::Task<Option<SecretStore>> {
+        let task = spawn_tokio(cx, self.sign_ins.secret_store());
+        cx.background_executor()
+            .spawn(async move { task.await.ok() })
+    }
+
+    fn keep_in_files(&self, cx: &mut App) -> gpui::Task<Option<SecretStore>> {
+        let task = spawn_tokio(cx, self.sign_ins.keep_in_files());
+        cx.background_executor()
+            .spawn(async move { task.await.ok() })
     }
 
     fn come_back(&self, key: &str, user: Option<UserId>, cx: &mut App) -> StepTask {

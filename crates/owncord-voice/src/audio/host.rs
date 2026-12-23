@@ -253,6 +253,21 @@ impl CpalHost {
     }
 }
 
+/// Hosts nobody uses now.
+static SPARE: Mutex<Vec<CpalHost>> = Mutex::new(Vec::new());
+
+/// Runs `with` on a host for a stream outside the call. The host goes to the
+/// next one that asks and is never closed: a PulseAudio connection given up
+/// can stay open behind (G-820).
+pub(crate) fn with_shared_host<T>(with: impl FnOnce(&mut CpalHost) -> T) -> T {
+    let spare = || SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+    let taken = spare().pop();
+    let mut host = taken.unwrap_or_else(CpalHost::new);
+    let done = with(&mut host);
+    spare().push(host);
+    done
+}
+
 impl Backend for CpalHost {
     fn list(&mut self, direction: Direction) -> Result<Vec<DeviceInfo>, BackendError> {
         let mut listed = self.devices(direction);

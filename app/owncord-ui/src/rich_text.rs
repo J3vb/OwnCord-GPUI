@@ -20,11 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, FontStyle, FontWeight, Hsla,
-    InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent, ParentElement as _,
-    RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
-    Styled as _, StyledText, Task, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, relative, size,
+    AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, EntityId, FontStyle, FontWeight,
+    Hsla, InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent,
+    ParentElement as _, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    StrikethroughStyle, Styled as _, StyledText, Task, TextLayout, TextRun, UnderlineStyle, Window,
+    canvas, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
@@ -90,6 +90,35 @@ pub enum EmojiPicture {
     Loading,
     /// Ready to draw.
     Ready(Arc<RenderImage>),
+    /// One that moves: its first frame, and what gives the one on show.
+    Moving(Arc<RenderImage>, EmojiFrames),
+}
+
+/// Asks for the frame of a moving emoji that the view given draws now; `None`
+/// while it stands still. Who draws a frame is drawn again for the next one.
+#[derive(Clone)]
+pub struct EmojiFrames(pub Arc<GiveFrame>);
+
+/// See [`EmojiFrames`].
+pub type GiveFrame = dyn Fn(EntityId, &mut App) -> Option<Arc<RenderImage>> + Send + Sync;
+
+impl EmojiPicture {
+    /// What to draw now, and whether it plays; `None` while it loads. Only
+    /// while drawing.
+    pub(crate) fn now(&self, window: &Window, cx: &mut App) -> Option<(Arc<RenderImage>, bool)> {
+        match self {
+            Self::Loading => None,
+            Self::Ready(image) => Some((Arc::clone(image), false)),
+            Self::Moving(still, frames) => {
+                let active = window.is_window_active();
+                let frame = active.then(|| (frames.0)(window.current_view(), cx));
+                Some(match frame.flatten() {
+                    Some(frame) => (frame, true),
+                    None => (Arc::clone(still), false),
+                })
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for EmojiPicture {
@@ -97,6 +126,7 @@ impl std::fmt::Debug for EmojiPicture {
         f.write_str(match self {
             Self::Loading => "Loading",
             Self::Ready(_) => "Ready",
+            Self::Moving(..) => "Moving",
         })
     }
 }
@@ -105,7 +135,9 @@ impl PartialEq for EmojiPicture {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Loading, Self::Loading) => true,
-            (Self::Ready(a), Self::Ready(b)) => Arc::ptr_eq(a, b),
+            (Self::Ready(a), Self::Ready(b)) | (Self::Moving(a, _), Self::Moving(b, _)) => {
+                Arc::ptr_eq(a, b)
+            }
             _ => false,
         }
     }
@@ -1104,13 +1136,13 @@ fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
 /// emoji.
 fn emoji_layer(ctx: &Ctx, b: &LaidBlock, layout: TextLayout) -> Option<AnyElement> {
     let ems = if ctx.jumbo { 1. } else { EMOJI_EMS };
-    let pictures: Vec<(Range<usize>, Arc<RenderImage>)> = b
+    let pictures: Vec<(Range<usize>, EmojiPicture)> = b
         .spans
         .iter()
         .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
         .filter_map(|s| match &s.emoji {
-            Some(EmojiPicture::Ready(image)) => Some((s.range.clone(), Arc::clone(image))),
-            _ => None,
+            Some(EmojiPicture::Loading) | None => None,
+            Some(picture) => Some((s.range.clone(), picture.clone())),
         })
         .collect();
     if pictures.is_empty() {
@@ -1118,10 +1150,13 @@ fn emoji_layer(ctx: &Ctx, b: &LaidBlock, layout: TextLayout) -> Option<AnyElemen
     }
     let layer = canvas(
         |_, _, _| (),
-        move |_, (), window, _| {
+        move |_, (), window, cx| {
             // The element's own text size: a heading's emoji are larger.
             let side = window.text_style().font_size.to_pixels(window.rem_size()) * ems;
-            for (range, image) in pictures {
+            for (range, picture) in pictures {
+                let Some((image, _)) = picture.now(window, cx) else {
+                    continue;
+                };
                 let (Some(from), Some(to)) = (
                     layout.position_for_index(range.start),
                     layout.position_for_index(range.end),

@@ -29,11 +29,16 @@ owncord-platform.workspace = true
 owncord-desktop.workspace = true
 owncord-core.workspace = true
 owncord-parse.workspace = true
+cssparser.workspace = true
+cssparser-color.workspace = true
 image.workspace = true
 jiff.workspace = true
 fastrand.workspace = true
 minisign-verify.workspace = true
 quick_cache.workspace = true
+# The report (support/, D-354).
+regex.workspace = true
+zip.workspace = true
 secrecy.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -43,10 +48,14 @@ thiserror.workspace = true
 symphonia.workspace = true
 rtrb.workspace = true
 opus-pure.workspace = true
+wsola.workspace = true
+base64.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zeroize.workspace = true
 
 [dev-dependencies]
 minisign.workspace = true

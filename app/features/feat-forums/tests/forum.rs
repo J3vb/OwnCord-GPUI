@@ -12,6 +12,8 @@
 mod new_post;
 #[path = "forum/sample.rs"]
 mod sample;
+#[path = "forum/settings.rs"]
+mod settings;
 
 use std::time::Duration;
 

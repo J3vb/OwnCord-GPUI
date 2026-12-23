@@ -46,6 +46,7 @@ mod commands;
 mod dispatch;
 mod dm_requests;
 mod forum_posts;
+mod forward_actions;
 mod handle;
 mod history_fetch;
 mod msg_actions;
@@ -58,6 +59,7 @@ mod warm_save;
 
 use attempt::healthy;
 pub use command::{GroupDmOp, SessionCommand};
+pub use forward_actions::ForwardAction;
 use handle::random_bytes;
 pub use handle::{
     CommandRoom, HeldFiles, SendTicket, ServerSession, SessionHandle, SessionParams, new_request_id,
@@ -380,6 +382,8 @@ struct Task {
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
     presence: crate::presence::PresenceOut,
+    /// The game this device shares.
+    game: crate::game::GameOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
@@ -554,6 +558,7 @@ impl Task {
             video_cap: 0,
             watching: Arc::default(),
             presence: crate::presence::PresenceOut::new(idle_chosen, status_timer),
+            game: crate::game::GameOut::default(),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,

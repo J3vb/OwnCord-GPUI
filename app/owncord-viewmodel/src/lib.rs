@@ -30,7 +30,9 @@ pub mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod forum_pages;
+pub mod forum_settings;
 pub mod forum_view;
+pub mod forward;
 pub mod identity;
 pub mod image_view;
 pub mod invites;
@@ -60,6 +62,7 @@ pub mod settings_tab;
 pub mod sidebar_pins;
 pub mod sign_ins;
 pub mod source;
+pub mod tab_order;
 pub mod thread_pages;
 pub mod threads;
 pub mod tile_pack;
@@ -88,6 +91,7 @@ pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
+pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forum_view::{ForumChoices, ForumLayout};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
@@ -115,6 +119,7 @@ pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use sidebar_pins::SidebarPins;
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
+pub use tab_order::{FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged};
 pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,

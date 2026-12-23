@@ -618,6 +618,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .border_color(c.border)
         .child(member_title(shell, anybody, cx))
         .child(list)
+        .children(shell.contents.under_members())
         .child(shell.room_info.clone())
         .into_any_element()
 }

@@ -38,6 +38,7 @@ pub type BuildForumSettings =
 #[derive(Clone, Default)]
 pub struct ContentParts {
     views: HashMap<MainContent, BuildContent>,
+    under_members: Option<BuildContent>,
     pub(super) forum_settings: Option<BuildForumSettings>,
 }
 
@@ -46,6 +47,13 @@ impl ContentParts {
     #[must_use]
     pub fn with(mut self, content: MainContent, view: BuildContent) -> Self {
         self.views.insert(content, view);
+        self
+    }
+
+    /// Shows `view` under the server's member list.
+    #[must_use]
+    pub fn under_members(mut self, view: BuildContent) -> Self {
+        self.under_members = Some(view);
         self
     }
 
@@ -62,6 +70,14 @@ impl ContentParts {
 pub(crate) struct ContentSlots {
     pub(super) parts: ContentParts,
     views: HashMap<MainContent, AnyView>,
+    under_members: Option<AnyView>,
+}
+
+impl ContentSlots {
+    /// What stands under the member list.
+    pub(super) fn under_members(&self) -> Option<AnyView> {
+        self.under_members.clone()
+    }
 }
 
 impl ServerShell {
@@ -84,7 +100,9 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let under_members = parts.under_members.clone();
         self.contents = ContentSlots {
+            under_members: under_members.map(|build| build(&self.overlay, window, cx)),
             parts,
             views: HashMap::new(),
         };

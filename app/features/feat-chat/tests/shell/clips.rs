@@ -49,6 +49,8 @@ fn the_volume_bar_sets_how_loud_clips_play(cx: &mut TestAppContext) {
         url: None,
         width: None,
         height: None,
+        duration_ms: None,
+        waveform: None,
     }]);
     let appended = DeltaKind::MessagesAppended {
         window: WindowKey(ch(fixtures::GENERAL)),

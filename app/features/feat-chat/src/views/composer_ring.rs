@@ -184,6 +184,11 @@ impl ComposerRing {
         (!left.is_zero()).then_some((left, every))
     }
 
+    /// Whether slow mode holds the viewer back now.
+    pub(super) fn is_slow(&self, cx: &App) -> bool {
+        self.slow(Instant::now(), cx).is_some()
+    }
+
     fn shown(&self, now: Instant, cx: &App) -> Option<Shown> {
         // Over the limit, waiting does not help.
         if self.room < 0 {

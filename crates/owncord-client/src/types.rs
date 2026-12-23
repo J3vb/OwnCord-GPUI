@@ -23,13 +23,13 @@ pub use owncord_core::threads::{
 };
 pub use owncord_core::{
     AlertSink, AnsweredCall, AttemptId, Byline, CallEvent, CallsView, ChannelRow, ConnectionState,
-    Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
-    HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert, MemberRow,
-    MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall, PresenceRow,
-    Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev,
-    RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
-    SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules,
-    WindowKey, rich_of,
+    Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, ForwardAction,
+    GameActivity, HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert,
+    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall,
+    PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
+    RequestSender, Rev, RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest,
+    SearchSort, SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom,
+    VoiceRules, WindowKey, rich_of,
 };
 pub use owncord_core::{
     CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,
@@ -44,11 +44,11 @@ pub use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
     LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
     MAX_POLL_QUESTION_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
-    MIN_POLL_ANSWERS, MessageKind, MessagePoll, MessageSticker, NotificationLevel, POLL_HOURS,
-    PollAnswer, PollCount, PollResults, ReactionAction, ReactionUser, RegistrationMode, SearchHit,
-    SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, ThreadPage, Timestamp,
-    UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow, VoiceWatching,
-    WebhookAuthor, message_too_long,
+    MIN_POLL_ANSWERS, MessageForward, MessageKind, MessagePoll, MessageSticker, NotificationLevel,
+    POLL_HOURS, PollAnswer, PollCount, PollResults, ReactionAction, ReactionUser, RegistrationMode,
+    SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, ThreadPage,
+    Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow,
+    VoiceWatching, WebhookAuthor, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
@@ -56,6 +56,7 @@ pub use owncord_proto::{
 };
 pub use owncord_transport::{
     AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, Unreached, UploadError,
+    VoiceNote,
 };
 pub use owncord_voice_api::{
     AppIcon, Arrived, CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId,

@@ -769,29 +769,39 @@ fn message(
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
+    let media = div()
+        .flex()
+        .flex_col()
+        .on_mouse_down(MouseButton::Left, alt_press_stays)
+        .children(pictures)
+        .children(files)
+        .children(uploads)
+        .children(links);
+    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx);
+    let chip = chip.map(|c| own_click(c.into_any_element()));
+    let said = match &r.row.forward {
+        None => vec![body, media.into_any_element()],
+        Some(from) => {
+            let inside = div().flex().flex_col().child(body).child(media);
+            let (models, shell) = (&ctx.models, &ctx.shell);
+            vec![super::forward_block::framed(
+                inside.into_any_element(),
+                from,
+                ix,
+                ctx.session,
+                models,
+                shell,
+                cx,
+            )]
+        }
+    };
     let body = div()
         .debug_selector(move || format!("message-body-{ix}"))
         .flex()
         .flex_col()
         .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
-        .child(body)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, alt_press_stays)
-                .children(pictures)
-                .children(files)
-                .children(uploads)
-                .children(links)
-                .children(super::thread_panel::thread_chip(
-                    &r.row,
-                    ix,
-                    ctx.session,
-                    &ctx.models,
-                    cx,
-                )),
-        );
+        .children(said)
+        .children(chip);
     let (author, username) = author_names(&r.row, &ctx.names.borrow());
     let picture = starts_group
         .then(|| {
@@ -1317,6 +1327,10 @@ pub fn main_pane(
         .map(|dm| {
             super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
         });
+    // In place of a chat or beside a direct message it would be out of place.
+    let welcome = (dm.is_none() && content.is_none())
+        .then(|| super::welcome::bar(&shell.models, cx))
+        .flatten();
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
@@ -1344,6 +1358,7 @@ pub fn main_pane(
         .border_1()
         .border_color(c.border)
         .overflow_hidden()
+        .children(owncord_services::themes::behind_chat(cx))
         .child(shell.offline.clone())
         .children((!page).then(|| {
             div()
@@ -1361,6 +1376,7 @@ pub fn main_pane(
                 })
                 .children(call_button)
         }))
+        .children(welcome)
         .child(body)
         .children(zone)
 }
