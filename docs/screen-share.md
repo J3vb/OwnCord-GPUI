@@ -202,7 +202,9 @@ out as 3840x1080.
   keyframe that comes out later than asked, an encoder that stops answering.
 - Windows code against test pictures in CI. Its machines have no hardware
   encoder, so there Media Foundation's software encoder stands in. That one
-  answers at once, so CI does not prove the hardware path; step 2 does.
+  answers at once, so CI does not prove the hardware path; step 2 does. Both ways
+  to capture are tried there on Windows' stand-in for a graphics card, which has
+  no video part: scaling is left to step 2 as well.
 - By hand, on a real PC: section 9, step 2. Aims: about 60 new pictures a second
   with a game running, at most 10% CPU, under 50 ms from screen to finished
   video.
