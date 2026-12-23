@@ -34,3 +34,26 @@ fn the_binary_carries_every_size_of_the_app_icon() {
         assert!(found, "an image of {} bytes is missing", image.len());
     }
 }
+
+/// Its version, as Windows shows it, and GPUI's manifest: sharp on every
+/// screen, and the current look of Windows' own dialogs.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-800: the test reads the built binary"
+)]
+fn the_binary_carries_its_version_and_a_manifest() {
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_owncord-native")).unwrap();
+    // The resources are near the end of the file.
+    let end = &exe[exe.len().saturating_sub(16 << 20)..];
+    let find = |text: &[u8]| end.windows(text.len()).position(|part| part == text);
+    let wide = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().chain([0]);
+        units.flat_map(u16::to_le_bytes).collect()
+    };
+    let (name, version) = (wide("ProductVersion"), wide(env!("CARGO_PKG_VERSION")));
+    let value = &end[find(&name).expect("no version") + name.len()..];
+    assert!(value.starts_with(&version) || value[2..].starts_with(&version));
+    assert!(find(b">PerMonitorV2</dpiAwareness>").is_some());
+    assert!(find(b"Microsoft.Windows.Common-Controls").is_some());
+}

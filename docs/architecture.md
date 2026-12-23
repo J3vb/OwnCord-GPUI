@@ -1805,10 +1805,11 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   checksum-verified tarballs; Dependabot weekly with a cooldown (GPUI, gpui-kit
   and LiveKit bumped by hand); `cargo auditable` builds; CycloneDX SBOM plus a
   notice for the C/C++ inside libwebrtc; build provenance attestations.
-- **Packaging.** cargo-packager: per-user NSIS installer on Windows; `.deb`
-  and AppImage on Linux built on the oldest supported distribution; the
-  AppImage bundles no Wayland, Mesa, Vulkan or GL libraries. Flatpak, a signed
-  apt repository and update mirror hosts are phase 5 work.
+- **Packaging (D-364).** Our own scripts in `packaging/`: a per-user NSIS
+  installer on Windows; `.deb` and AppImage on Linux built on the oldest
+  supported distribution; the AppImage bundles no Wayland, Mesa, Vulkan or GL
+  libraries. Flatpak, a signed apt repository and update mirror hosts are
+  phase 5 work.
 - **Updater (UPD-1..6, D-362).** Our own updater on `minisign-verify`:
   - signed `update-manifest.json` per channel with `version`, `sequence`,
     `expires`, `min_supported_version`, `protocol_epoch`, per-target URL, size,
