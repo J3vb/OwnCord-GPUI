@@ -54,6 +54,9 @@ pub const BUILT: &[SettingsTab] = &[
 /// The tab the user bar's settings button opens.
 pub const FIRST: SettingsTab = SettingsTab::Account;
 
+/// The tab shown instead of one about the account while nobody is signed in.
+pub const FIRST_SIGNED_OUT: SettingsTab = SettingsTab::Appearance;
+
 /// The number settings drawn as a slider.
 pub const SLIDERS: &[&str] = &[
     registry::FONT_SIZE,

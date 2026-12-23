@@ -51,6 +51,15 @@ pub struct SignInForm {
     pub auto_login: bool,
 }
 
+/// The Remember password and Auto connect boxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeepChoice {
+    /// Remember the password once the session starts.
+    pub remember: bool,
+    /// Sign in at launch from now on; needs `remember`.
+    pub auto_login: bool,
+}
+
 /// How a server takes registrations, asked before the form is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Registrations {
@@ -184,6 +193,18 @@ enum Keep {
     Saved { auto: bool },
     /// Remember this password, and sign in at launch when `auto`.
     Password { password: SecretString, auto: bool },
+}
+
+impl Keep {
+    fn chosen(choice: KeepChoice, password: &SecretString) -> Self {
+        if !choice.remember {
+            return Self::Nothing;
+        }
+        Self::Password {
+            password: password.clone(),
+            auto: choice.auto_login,
+        }
+    }
 }
 
 /// The saved server and account a live session signed in as.
@@ -489,13 +510,13 @@ impl SignIns {
         })
     }
 
-    /// Starts an attempt at `address` that is not a sign-in with a password:
-    /// nothing of it is remembered but the server and the username.
+    /// Starts an attempt at `address` that is not a sign-in with a password.
     fn begin(
         &self,
         address: String,
         username: Option<String>,
         step: Resume,
+        keep: Keep,
     ) -> impl Future<Output = StepResult> + Send + 'static {
         let this = self.starting();
         self.run(async move {
@@ -504,6 +525,7 @@ impl SignIns {
             this.with(|s| {
                 s.who = username.map(|u| (target.address().to_owned(), u));
                 s.target = Some(target);
+                s.keep = keep;
             });
             this.resume(step).await
         })
@@ -511,7 +533,7 @@ impl SignIns {
 
     /// Asks how the server at `address` takes registrations, as a step.
     pub fn look_up(&self, address: &str) -> impl Future<Output = StepResult> + Send + 'static {
-        self.begin(address.to_owned(), None, Resume::LookUp)
+        self.begin(address.to_owned(), None, Resume::LookUp, Keep::Nothing)
     }
 
     /// The same question outside an attempt; `None` when it got no answer.
@@ -533,9 +555,16 @@ impl SignIns {
         &self,
         address: String,
         registration: Registration,
+        choice: KeepChoice,
     ) -> impl Future<Output = StepResult> + Send + 'static {
         let username = registration.username.clone();
-        self.begin(address, Some(username), Resume::Register(registration))
+        let keep = Keep::chosen(choice, &registration.password);
+        self.begin(
+            address,
+            Some(username),
+            Resume::Register(registration),
+            keep,
+        )
     }
 
     /// Recovers the account of `username` at `address` with a new password.
@@ -545,13 +574,15 @@ impl SignIns {
         username: String,
         secret: SecretString,
         new_password: SecretString,
+        choice: KeepChoice,
     ) -> impl Future<Output = StepResult> + Send + 'static {
+        let keep = Keep::chosen(choice, &new_password);
         let step = Resume::Recover {
             username: username.clone(),
             secret,
             new_password,
         };
-        self.begin(address, Some(username), step)
+        self.begin(address, Some(username), step, keep)
     }
 
     /// For the screen going away: run what this returns when it is gone. It

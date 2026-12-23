@@ -300,7 +300,7 @@ impl RegisterDialog {
 
     /// The registration was taken and waits for an admin.
     pub fn received(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.password.set_value("", window, cx);
+        self.password.clear_password(window, cx);
         self.invite.set_value("", window, cx);
         self.received = true;
         window.focus(&self.to_sign_in, cx);
@@ -351,11 +351,13 @@ impl RegisterDialog {
             screen.update(cx, |v, cx| v.look_up(&address, window, cx));
             return;
         }
+        let keep = screen.read(cx).keep_choice_for(&address, cx);
         let form = RegisterForm {
             address,
             username,
             password: SecretString::from(password.to_string()),
             invite: invite.map(|i| SecretString::from(i.code.as_str().to_owned())),
+            keep,
         };
         screen.update(cx, |v, cx| v.register(form, window, cx));
     }
@@ -525,7 +527,7 @@ impl Render for RegisterDialog {
                 self.username_hint(cx),
                 label(Key::PasswordLabel, cx).into_any_element(),
                 self.password
-                    .render("register-password".into())
+                    .render_password("register-password".into())
                     .into_any_element(),
                 self.password_hint(cx),
             ]);

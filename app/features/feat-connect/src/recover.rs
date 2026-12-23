@@ -132,6 +132,7 @@ impl RecoverDialog {
             username,
             secret: SecretString::from(secret),
             new_password: SecretString::from(password.to_string()),
+            keep: screen.read(cx).keep_choice_for(&self.host, cx),
         };
         screen.update(cx, |v, cx| v.recover(form, window, cx));
     }
@@ -196,7 +197,7 @@ impl Render for RecoverDialog {
                 .into_any_element(),
             label(Key::RecoverPasswordLabel, cx).into_any_element(),
             self.password
-                .render("recover-password".into())
+                .render_password("recover-password".into())
                 .into_any_element(),
             muted(min(Key::PasswordHint)),
         ];

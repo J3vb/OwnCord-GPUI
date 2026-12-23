@@ -1381,3 +1381,25 @@ fn unsaved_profile_edits_come_back_after_the_window_closes(cx: &mut TestAppConte
     assert_eq!(edited.banner_color.as_deref(), Some("#2f6f8f"));
     assert!(vcx.update(|_, cx| again.read(cx).profile(cx).dirty(cx)));
 }
+
+/// Before a sign-in the settings show what is the app's own: no page about
+/// an account, whichever was open last.
+#[gpui::test]
+fn signed_out_settings_have_no_account_pages(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    let tabs = |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, cx| v.visible_tabs(cx));
+    assert!(tabs(&mut vcx).contains(&SettingsTab::Account));
+    vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |s, cx| {
+            s.session_ended(common::session());
+            cx.notify();
+        });
+    });
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert_eq!(tabs(&mut vcx).first(), Some(&SettingsTab::Appearance));
+    let shown = vcx.read_entity(&view, |v, cx| v.shown_tab(cx));
+    assert_eq!(shown, Some(SettingsTab::Appearance));
+    assert!(vcx.debug_bounds("settings-tab-account").is_none());
+    assert!(vcx.debug_bounds("settings-tab-appearance").is_some());
+}

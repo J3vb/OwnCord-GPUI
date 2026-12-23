@@ -14,7 +14,9 @@ mod sign_ins;
 mod steps;
 
 pub(crate) use sign_ins::Live;
-pub use sign_ins::{Registrations, SignInForm, SignInNote, SignIns, Step, StepFailure, StepResult};
+pub use sign_ins::{
+    KeepChoice, Registrations, SignInForm, SignInNote, SignIns, Step, StepFailure, StepResult,
+};
 pub use steps::{SignInSteps, StepFuture};
 
 use std::cmp::Ordering;

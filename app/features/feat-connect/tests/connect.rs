@@ -147,7 +147,8 @@ impl ConnectBackend for Shared {
     }
     fn register(&self, form: RegisterForm, cx: &mut App) -> StepTask {
         self.0.calls.borrow_mut().push(format!(
-            "register {} {} {} {}",
+            "register{} {} {} {} {}",
+            if form.keep.remember { " (kept)" } else { "" },
             form.address,
             form.username,
             form.password.expose_secret(),
@@ -2169,4 +2170,41 @@ fn a_click_on_a_remembered_server_signs_in(cx: &mut TestAppContext) {
     assert_eq!(host.as_ref(), "work:8443");
     click("server-home", &mut vcx);
     assert_eq!(calls(&fake), ["come_back home 7"]);
+}
+
+/// The gear opens the app's settings before any sign-in.
+#[gpui::test]
+fn the_gear_opens_the_settings(cx: &mut TestAppContext) {
+    let (_, models, mut vcx) = open(cx, Rc::new(Fake::default()));
+    let gear = vcx.debug_bounds("connect-settings").expect("the gear");
+    vcx.simulate_click(gear.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let open = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).settings());
+    assert!(open.is_some());
+}
+
+/// The boxes on the form count for an account registered on its server, and
+/// not for one on another server.
+#[gpui::test]
+fn a_registration_takes_the_boxes_of_its_own_server(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Open));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("home:8443");
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_remember(true, cx)));
+    for host in ["home:8443", "work:8443"] {
+        register(&view, &mut vcx, [host, "alice", "long enough", ""]);
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+    }
+    let sent: Vec<_> = (calls(&fake).into_iter())
+        .filter(|c| c.starts_with("register"))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "register (kept) home:8443 alice long enough -",
+            "register work:8443 alice long enough -"
+        ]
+    );
 }

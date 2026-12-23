@@ -648,9 +648,21 @@ impl SettingsWindow {
 
     /// The tab drawn: the open one, or the first built one while the open
     /// one is not built.
-    pub(crate) fn shown_tab(&self, cx: &gpui::App) -> Option<SettingsTab> {
-        self.tab(cx)
-            .map(|t| if BUILT.contains(&t) { t } else { pages::FIRST })
+    pub fn shown_tab(&self, cx: &gpui::App) -> Option<SettingsTab> {
+        self.tab(cx).map(|t| {
+            let t = if BUILT.contains(&t) { t } else { pages::FIRST };
+            if self.offers(t, cx) {
+                t
+            } else {
+                pages::FIRST_SIGNED_OUT
+            }
+        })
+    }
+
+    /// The pages about an account need one: before a sign-in only the app's
+    /// own settings are there.
+    fn offers(&self, tab: SettingsTab, cx: &App) -> bool {
+        tab.group() == SettingsGroup::App || self.active_session_id(cx).is_some()
     }
 
     /// The built tabs the search keeps, in nav order.
@@ -660,6 +672,7 @@ impl SettingsWindow {
         BUILT
             .iter()
             .copied()
+            .filter(|t| self.offers(*t, cx))
             .filter(|t| pages::matches(*t, &q) || self.advanced.matches(*t, &q))
             .collect()
     }
@@ -1470,17 +1483,10 @@ pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<An
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(tab) = self.tab(cx) else {
+        let Some(tab) = self.shown_tab(cx) else {
             return div().id("settings-closed").into_any_element();
         };
         self.follow_zoom(window, cx);
-        // A tab that is not built yet (a deep link, an old state) shows the
-        // first one that is.
-        let tab = if BUILT.contains(&tab) {
-            tab
-        } else {
-            pages::FIRST
-        };
         let t = *Theme::of(cx);
         let c = t.colors;
         let area = window.viewport_size();
