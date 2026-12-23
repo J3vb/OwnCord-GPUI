@@ -1,4 +1,5 @@
-//! This client's camera in a LiveKit room: what it is published with.
+//! This client's camera and shared screen in a LiveKit room: what they are
+//! published with.
 //!
 //! The layers and rates follow the current client (J3vb/OwnCord
 //! `Client/src-tauri/src/native_voice/session/publish_options.rs`,
@@ -7,23 +8,24 @@
 use std::sync::Arc;
 
 use livekit::options::{
-    TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding, VideoPreset,
+    DegradationPreference, TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding,
+    VideoPreset, compute_video_encodings,
 };
 use livekit::prelude::{LocalVideoTrack, Room, TrackSource};
 use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution};
 use livekit::webrtc::video_source::native::NativeVideoSource;
-use owncord_voice_api::{PictureSize, VideoFormat};
+use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
 
 use super::livekit::{Checked, withdraw};
 use super::{BoxFuture, LocalVideo};
-use crate::camera::PictureSink;
+use crate::outlets::PictureSink;
 
-/// How one of this client's videos is published. Another one needs a new
-/// publication: livekit 0.13 changes none of it in place.
+/// How one of this client's videos is sent. Most of it changes in place; what
+/// does not needs a new publication ([`VideoSpec::fits`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct VideoSpec {
-    /// A shared screen, not the camera.
-    pub(crate) screen: bool,
+    /// A shared screen, and what matters most in it; the camera without.
+    pub(crate) screen: Option<ShareMode>,
     pub(crate) format: VideoFormat,
     /// The graphics card encodes it.
     pub(crate) hardware: bool,
@@ -42,13 +44,40 @@ const COPIES: [(u32, u64, f64); 3] = [
     (720, 1_700_000, 30.0),
 ];
 
+/// The one smaller copy of a shared screen, as in [`COPIES`]: the first that
+/// is smaller.
+const SHARE_COPIES: [(u32, u64, f64); 2] = [(720, 1_200_000, 15.0), (360, 450_000, 15.0)];
+
+/// A shared screen under a limit gets no copy unless this much is left for
+/// itself, in bit/s.
+const SHARE_BESIDE_COPY: u64 = 1_000_000;
+
 /// The SDK takes two copies at most, and one for a small picture.
 const TWO_COPIES_FROM: u32 = 960;
 
 impl VideoSpec {
+    /// Whether `other` can go out on a publication made with this one. The
+    /// format and the number of copies are fixed. A window changes its size
+    /// all the time, which its track takes as it is.
+    pub(crate) fn fits(&self, other: &Self) -> bool {
+        let screens = self.screen.is_some() && other.screen.is_some();
+        (self.format, self.hardware) == (other.format, other.hardware)
+            && (screens || (self.screen, self.size) == (other.screen, other.size))
+            && self.copies().len() == other.copies().len()
+    }
+
+    /// Whether a shared screen's copy fits beside it in `budget` bit/s (`0`:
+    /// no limit).
+    pub(crate) fn share_copy_fits(budget: u64) -> bool {
+        let [(_, copy, _), _] = SHARE_COPIES;
+        budget == 0 || budget >= copy + SHARE_BESIDE_COPY
+    }
+
     /// The layers inside one VP9 stream, which replace the copies.
     fn layers(&self) -> Option<&'static str> {
         (self.format == VideoFormat::Vp9).then_some(match self.size.height {
+            // A screen's text is no use smaller.
+            _ if self.screen.is_some() => "L1T3",
             0..=360 => "L1T3",
             361..=720 => "L2T3_KEY",
             _ => "L3T3_KEY",
@@ -62,9 +91,13 @@ impl VideoSpec {
             return Vec::new();
         }
         let short = self.size.height.min(self.size.width);
-        let mut copies: Vec<_> = COPIES
-            .iter()
-            .filter(|(height, ..)| *height < short)
+        let smaller = |(height, ..): &&(u32, u64, f64)| *height < short;
+        let mut copies: Vec<_> = match self.screen {
+            None => COPIES.iter().filter(smaller).collect(),
+            Some(_) => SHARE_COPIES.iter().find(smaller).into_iter().collect(),
+        };
+        let mut copies: Vec<_> = copies
+            .drain(..)
             .map(|&(height, rate, fps)| VideoPreset {
                 width: height * 16 / 9,
                 height,
@@ -83,10 +116,19 @@ impl VideoSpec {
         copies
     }
 
+    /// What gives way when there is too little bandwidth or processor.
+    fn gives_way(&self) -> Option<DegradationPreference> {
+        self.screen.map(|mode| match mode {
+            ShareMode::Motion => DegradationPreference::MaintainFramerate,
+            ShareMode::Detail => DegradationPreference::MaintainResolution,
+        })
+    }
+
     pub(super) fn options(&self) -> TrackPublishOptions {
         let copies = self.copies();
         TrackPublishOptions {
-            source: if self.screen {
+            degradation_preference: self.gives_way(),
+            source: if self.screen.is_some() {
                 TrackSource::Screenshare
             } else {
                 TrackSource::Camera
@@ -120,8 +162,12 @@ impl VideoSpec {
         };
         // Until its first picture, the source feeds the track black ones of
         // its own; the camera's come only through `VideoSink`.
-        let source = NativeVideoSource::new(size, self.screen);
-        let name = if self.screen { "screen" } else { "camera" };
+        let source = NativeVideoSource::new(size, self.screen.is_some());
+        let name = if self.screen.is_some() {
+            "screen"
+        } else {
+            "camera"
+        };
         let track =
             LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source.clone()));
         (track, source)
@@ -153,6 +199,39 @@ impl LiveKitVideo {
 impl LocalVideo for LiveKitVideo {
     fn sink(&self) -> Arc<dyn PictureSink> {
         self.sink.clone()
+    }
+
+    fn follow(&self, spec: &VideoSpec) -> bool {
+        let want = compute_video_encodings(spec.size.width, spec.size.height, &spec.options());
+        let changed = self.sink.track.change_sending(|now| {
+            if now.encodings.len() != want.len() {
+                return false;
+            }
+            let mut changed = false;
+            for (now, want) in now.encodings.iter_mut().zip(&want) {
+                if (now.max_bitrate, now.max_framerate) != (want.max_bitrate, want.max_framerate) {
+                    (now.max_bitrate, now.max_framerate) = (want.max_bitrate, want.max_framerate);
+                    changed = true;
+                }
+                // The copy stays the size its rate is meant for.
+                let scale = want.scale_resolution_down_by;
+                if scale.is_some() && now.scale_resolution_down_by != scale {
+                    now.scale_resolution_down_by = scale;
+                    changed = true;
+                }
+            }
+            if let Some(first) = spec.gives_way()
+                && now.degradation_preference() != Some(first)
+            {
+                now.set_degradation_preference(first);
+                changed = true;
+            }
+            changed
+        });
+        if let Err(e) = &changed {
+            tracing::warn!(target: "owncord_voice", "own video not changed: {e}");
+        }
+        changed.is_ok()
     }
 
     fn is_published(&self) -> bool {
@@ -188,13 +267,11 @@ impl PictureSink for VideoSink {
 
 #[cfg(test)]
 mod tests {
-    use livekit::options::compute_video_encodings;
-
     use super::*;
 
     fn spec(width: u32, height: u32, bitrate: u64) -> VideoSpec {
         VideoSpec {
-            screen: false,
+            screen: None,
             format: VideoFormat::Vp8,
             hardware: false,
             size: PictureSize { width, height },
@@ -251,6 +328,66 @@ mod tests {
                 .collect::<Vec<_>>(),
             [300_000; 3]
         );
+    }
+
+    #[test]
+    fn a_shared_screen_goes_out_with_one_copy_when_asked() {
+        let share = |width, height, copies| VideoSpec {
+            screen: Some(ShareMode::Detail),
+            copies,
+            ..spec(width, height, 3_000_000)
+        };
+        assert_eq!(streams(share(1920, 1080, false)), [(1.0, 3_000_000)]);
+        assert_eq!(
+            streams(share(1920, 1080, true)),
+            [(1.0, 3_000_000), (1.5, 1_200_000)]
+        );
+        assert_eq!(
+            streams(share(1280, 720, true)),
+            [(1.0, 3_000_000), (2.0, 450_000)]
+        );
+        assert_eq!(streams(share(400, 300, true)), [(1.0, 3_000_000)]);
+        let fits = [0, 2_199_999, 2_200_000].map(VideoSpec::share_copy_fits);
+        assert_eq!(fits, [true, false, true]);
+    }
+
+    #[test]
+    fn a_shared_window_keeps_its_track_when_it_changes_size() {
+        let share = VideoSpec {
+            screen: Some(ShareMode::Detail),
+            ..spec(1280, 720, 3_000_000)
+        };
+        let smaller = VideoSpec {
+            size: PictureSize {
+                width: 640,
+                height: 480,
+            },
+            ..share
+        };
+        assert!(share.fits(&smaller));
+        let motion = VideoSpec {
+            screen: Some(ShareMode::Motion),
+            fps: 60,
+            bitrate: 1,
+            ..share
+        };
+        assert!(share.fits(&motion));
+        assert!(spec(1280, 720, 1).fits(&spec(1280, 720, 2)));
+        assert!(!spec(1280, 720, 1).fits(&spec(640, 480, 1)));
+        let format = VideoSpec {
+            format: VideoFormat::H264,
+            ..share
+        };
+        assert!(!share.fits(&format));
+        // A window too small for its copy grows.
+        let tiny = VideoSpec {
+            size: PictureSize {
+                width: 400,
+                height: 300,
+            },
+            ..share
+        };
+        assert!(!tiny.fits(&share));
     }
 
     #[test]

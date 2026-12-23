@@ -3,7 +3,7 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use livekit::webrtc::prelude::VideoBuffer;
+use livekit::webrtc::prelude::{VideoBuffer, VideoFrame};
 use tokio::sync::mpsc;
 
 use super::fake::{COLOURS, FakeCameras};

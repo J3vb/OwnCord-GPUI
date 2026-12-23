@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED;
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
@@ -15,11 +16,15 @@ use super::capture::{Capture, Grab};
 use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
+use super::read::{About, Reader};
 use super::{failed, monitor_of, noted};
+use crate::com::Com;
 use crate::media_foundation;
 use crate::screen::pace::{Due, Pace};
-use crate::screen::rules::{Sizes, Tries};
-use crate::screen::{Event, Link, Method, Request, ScreenProblem, Shape, Size, SourceId, Started};
+use crate::screen::rules::{Sizes, Tries, fit};
+use crate::screen::{
+    Event, Link, Method, Output, Request, ScreenProblem, Shape, Sink, Size, SourceId, Started,
+};
 
 /// The longest sleep, so that the owner sees the thread is alive.
 const NAP: Duration = Duration::from_millis(250);
@@ -30,13 +35,16 @@ const FIRST: Duration = Duration::from_secs(5);
 const BREATH: Duration = Duration::from_millis(500);
 /// How often the graphics card is asked whether it is still there.
 const LOOK: Duration = Duration::from_secs(1);
-
-type Sink = Box<dyn FnMut(Event) + Send>;
+/// Between two looks at a picture the card copies.
+const READ: Duration = Duration::from_millis(2);
 
 pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
     link.alive();
-    let _started = match media_foundation::Started::new() {
-        Ok(started) => started,
+    let _com = Com::start();
+    // Only the encoder needs it, and some editions of Windows lack it.
+    let video = (request.output == Output::Video).then(media_foundation::Started::new);
+    let _video = match video.transpose() {
+        Ok(video) => video,
         Err(why) => {
             let problem = match why {
                 media_foundation::NotStarted::Missing => ScreenProblem::NoEncoder,
@@ -76,17 +84,23 @@ fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(
     if monitor.is_none() {
         return Err(ScreenProblem::Gone);
     }
-    let gpu = Gpu::new(monitor, request.priority).map_err(|e| {
-        // A card, or Windows' stand-in for one, that makes no video.
-        let problem = if e.code() == DXGI_ERROR_UNSUPPORTED {
-            ScreenProblem::NoEncoder
-        } else {
-            ScreenProblem::Failed
+    let (gpu, scales) = match Gpu::new(monitor, request.priority) {
+        // Pictures do not need a card that knows video.
+        Err(_) if request.output == Output::Pictures => (Gpu::without_video(monitor), false),
+        gpu => (gpu, true),
+    };
+    let video = request.output == Output::Video;
+    let gpu = gpu.map_err(|e| {
+        let problem = match e.code() {
+            // A card, or Windows' stand-in for one, that makes no video.
+            DXGI_ERROR_UNSUPPORTED if video => ScreenProblem::NoEncoder,
+            DXGI_ERROR_UNSUPPORTED => ScreenProblem::Unsupported,
+            _ => ScreenProblem::Failed,
         };
         noted("graphics card", problem)(e)
     })?;
     let gpu = Arc::new(gpu);
-    Session::new(request, &gpu, link)?
+    Session::new(request, &gpu, link, scales)?
         .run(link, sink)
         // Everything fails once the driver was restarted: that is no reason
         // to give up on the window or the encoder.
@@ -151,7 +165,12 @@ struct Session<'a> {
     held: Option<Grab>,
     scaled: Option<Rc<Picture>>,
     encoder: Option<Encoder>,
+    reader: Option<Reader>,
+    /// The card scales; else the pictures are given as the screen shows them.
+    scales: bool,
     scaler: Option<Scaler>,
+    /// The size last told.
+    told: Option<Size>,
     skipped: u64,
     captured: u64,
     begun: Instant,
@@ -162,6 +181,7 @@ impl<'a> Session<'a> {
         request: &'a mut Request,
         gpu: &'a Arc<Gpu>,
         link: &Arc<Link>,
+        scales: bool,
     ) -> Result<Self, ScreenProblem> {
         Ok(Self {
             pictures: Pictures::start(request, gpu, link)?,
@@ -172,7 +192,10 @@ impl<'a> Session<'a> {
             held: None,
             scaled: None,
             encoder: None,
+            reader: None,
+            scales,
             scaler: None,
+            told: None,
             skipped: 0,
             captured: 0,
             begun: Instant::now(),
@@ -197,7 +220,8 @@ impl<'a> Session<'a> {
             self.hand_on(sink)?;
             self.look(link)?;
             let now = Instant::now();
-            let room = self.encoder.as_ref().is_none_or(Encoder::room);
+            let room = self.encoder.as_ref().is_none_or(Encoder::room)
+                && self.reader.as_ref().is_none_or(Reader::room);
             match self.pace.due(now, room) {
                 Due::Nothing => {}
                 Due::Skipped => self.skipped += 1,
@@ -207,7 +231,10 @@ impl<'a> Session<'a> {
                 looked = Instant::now();
                 self.gpu.check().map_err(failed("graphics card lost"))?;
             }
-            link.bell.wait(self.pace.wait(Instant::now()).min(NAP));
+            // Nothing rings when a copy is done.
+            let copying = self.reader.as_ref().is_some_and(Reader::busy);
+            let most = if copying { READ } else { NAP };
+            link.bell.wait(self.pace.wait(Instant::now()).min(most));
         }
     }
 
@@ -227,8 +254,13 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Hands on what the encoder finished.
+    /// Hands on what is finished.
     fn hand_on(&mut self, sink: &mut Sink) -> Result<(), ScreenProblem> {
+        if let Some(reader) = &mut self.reader {
+            reader
+                .finished(self.gpu, |picture| sink(Event::Picture(picture)))
+                .map_err(failed("reading a picture"))?;
+        }
         let Some(encoder) = &mut self.encoder else {
             return Ok(());
         };
@@ -275,19 +307,34 @@ impl<'a> Session<'a> {
         let Some(grab) = &self.held else {
             return Ok(());
         };
+        if !self.scales {
+            let (texture, content) = (grab.texture.clone(), grab.content);
+            let size = fit(content, self.request.shape.max);
+            return self.read(&texture, content, size, repeat, sink);
+        }
         let size = self.sizes.of(grab.content, now);
         let (fps, bitrate) = (self.request.shape.fps, self.request.shape.bitrate);
         let picture = match self.scaled.take().filter(|_| self.scaled_fits(size)) {
             Some(picture) => picture,
-            None => match self.scale(size, fps)? {
-                Some(picture) => picture,
-                None => {
+            None => match self.scale(size, fps) {
+                Ok(Some(picture)) => picture,
+                Ok(None) => {
                     self.skipped += 1;
                     return Ok(());
                 }
+                Err(_) if self.request.output == Output::Pictures && self.gpu.check().is_ok() => {
+                    tracing::info!(target: "owncord_platform", "the card does not scale");
+                    self.scales = false;
+                    self.pace.again(repeat, key);
+                    return Ok(());
+                }
+                Err(problem) => return Err(problem),
             },
         };
         self.scaled = Some(Rc::clone(&picture));
+        if self.request.output == Output::Pictures {
+            return self.read(&picture.texture, size, size, repeat, sink);
+        }
         let same = |e: &Encoder| (e.want.size, e.want.fps) == (size, fps);
         if !self.encoder.as_ref().is_some_and(same) {
             // The old one goes first: some cards run only a few at a time.
@@ -295,14 +342,7 @@ impl<'a> Session<'a> {
             let want = Want { size, fps, bitrate };
             let encoder = Encoder::new(self.gpu, want, link)
                 .map_err(noted("encoder", ScreenProblem::NoEncoder))?;
-            sink(Event::Started(Started {
-                card: self.gpu.name.clone(),
-                encoder: encoder.name.clone(),
-                duplication: matches!(self.pictures, Pictures::Duplication(_)),
-                priority: self.gpu.priority,
-                source: self.pictures.size(),
-                size,
-            }));
+            sink(Event::Started(self.started(size, Some(&encoder))));
             self.encoder = Some(encoder);
         }
         let (Some(encoder), Some(grab)) = (&mut self.encoder, &self.held) else {
@@ -319,6 +359,46 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    fn started(&self, size: Size, encoder: Option<&Encoder>) -> Started {
+        Started {
+            card: self.gpu.name.clone(),
+            encoder: encoder.map(|e| e.name.clone()),
+            duplication: matches!(self.pictures, Pictures::Duplication(_)),
+            priority: self.gpu.priority,
+            source: self.pictures.size(),
+            size,
+        }
+    }
+
+    /// Starts reading the `content` part of `texture`, which is to be sent at
+    /// `size`.
+    fn read(
+        &mut self,
+        texture: &ID3D11Texture2D,
+        content: Size,
+        size: Size,
+        repeat: bool,
+        sink: &mut Sink,
+    ) -> Result<(), ScreenProblem> {
+        if self.told != Some(size) {
+            self.told = Some(size);
+            sink(Event::Started(self.started(size, None)));
+        }
+        // What is still copied in the old size is left out.
+        let scaled = self.scales;
+        let mut reader = match self.reader.take().filter(|r| r.fits(content, scaled)) {
+            Some(reader) => reader,
+            None => Reader::new(content, scaled),
+        };
+        let at = self.held.as_ref().map_or_else(Instant::now, |g| g.at);
+        let about = About { size, at, repeat };
+        let given = reader
+            .give(self.gpu, texture, about)
+            .map_err(failed("copying a picture"));
+        self.reader = Some(reader);
+        given
+    }
+
     fn scaled_fits(&self, size: Size) -> bool {
         self.scaler.as_ref().is_some_and(|s| s.to == size)
     }
@@ -330,7 +410,8 @@ impl<'a> Session<'a> {
         let from = size_of_texture(&grab.texture);
         let mut scaler = match self.scaler.take().filter(|s| s.fits(from, size)) {
             Some(scaler) => scaler,
-            None => Scaler::new(self.gpu, from, size, fps).map_err(failed("scaler"))?,
+            None => Scaler::new(self.gpu, from, size, fps, self.request.output)
+                .map_err(failed("scaler"))?,
         };
         let start = Instant::now();
         let picture = scaler

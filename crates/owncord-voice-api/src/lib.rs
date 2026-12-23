@@ -46,10 +46,11 @@ pub use types::{
     CameraState, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole, MicLevel,
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    PinWrite, Sensitivity, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundShareState,
-    SoundSource, SoundTarget, TalkGate, Traffic, VideoFormat, VideoSettings, VoiceDirective,
-    VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceStats, VoiceToken,
+    PinWrite, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, Sensitivity,
+    ShareMode, ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem,
+    SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoFormat, VideoSettings,
+    VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };
 pub use video::{
     Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,

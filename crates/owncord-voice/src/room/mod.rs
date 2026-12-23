@@ -136,10 +136,13 @@ pub(crate) trait LocalMic: Send + Sync + 'static {
     fn withdraw(self: Box<Self>) -> BoxFuture<()>;
 }
 
-/// This client's published camera track.
+/// This client's published camera or screen.
 pub(crate) trait LocalVideo: Send + Sync + 'static {
     /// Where the pictures go: the track's source.
-    fn sink(&self) -> Arc<dyn crate::camera::PictureSink>;
+    fn sink(&self) -> Arc<dyn crate::outlets::PictureSink>;
+    /// Sends it as `spec` from now on, which fits what it was published with
+    /// ([`VideoSpec::fits`]). Whether that worked.
+    fn follow(&self, spec: &VideoSpec) -> bool;
     /// Whether the room still holds its publication (see
     /// [`LocalMic::is_published`]).
     fn is_published(&self) -> bool;
@@ -165,6 +168,7 @@ pub(crate) trait LocalSound: Send + Sync + 'static {
 pub(crate) struct Rights {
     pub(crate) microphone: bool,
     pub(crate) camera: bool,
+    pub(crate) screen: bool,
     /// The sound of a screen, and music.
     pub(crate) shared_sound: bool,
 }
@@ -173,6 +177,7 @@ impl Rights {
     pub(crate) const ALL: Self = Self {
         microphone: true,
         camera: true,
+        screen: true,
         shared_sound: true,
     };
 }

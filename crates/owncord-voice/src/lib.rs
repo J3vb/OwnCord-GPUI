@@ -15,9 +15,11 @@ pub mod audio;
 pub mod camera;
 pub mod e2ee;
 mod engine;
+mod outlets;
 mod room;
+pub mod screen;
 mod unavailable;
 mod video;
 
-pub use engine::{LiveKitEngine, SessionServers};
+pub use engine::{Devices, LiveKitEngine, SessionServers};
 pub use unavailable::UnavailableEngine;

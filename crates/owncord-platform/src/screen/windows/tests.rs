@@ -13,7 +13,7 @@ use super::encoder::{Encoder, Input, Want, vendor_id};
 use super::gpu::Gpu;
 use super::*;
 use crate::media_foundation::Started as Running;
-use crate::screen::{Bell, Encoded, Method, Shape, Share};
+use crate::screen::{Bell, Encoded, Event, Method, Output, Picture, Pixels, Shape, Share};
 use std::time::{Duration, Instant};
 
 fn link() -> Arc<Link> {
@@ -28,6 +28,7 @@ fn link() -> Arc<Link> {
 fn request(source: SourceId) -> Request {
     Request {
         source,
+        output: Output::Video,
         shape: Shape {
             max: Size {
                 width: 1280,
@@ -64,11 +65,43 @@ fn the_list_leaves_out_this_process() {
     }
 }
 
+/// What a share told.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Started(Size),
+    Video(Encoded),
+    Picture(Size),
+    Ended(ScreenProblem),
+}
+
+/// Whether there is a pixel for every place.
+fn whole(picture: &Picture<'_>) -> bool {
+    let of = |size: Size| (size.width as usize, size.height as usize);
+    match picture.pixels {
+        Pixels::Nv12 { y, uv, stride } => {
+            let (width, height) = of(picture.size);
+            y.len() == stride * height && uv.len() == stride * (height / 2 - 1) + width
+        }
+        Pixels::Bgra { bgra, stride, size } => {
+            let (width, height) = of(size);
+            bgra.len() == stride * (height - 1) + width * 4
+        }
+    }
+}
+
 /// Everything a share tells within ten seconds, up to its end.
-fn told(request: Request, until: impl Fn(&Event) -> bool) -> Vec<Event> {
+fn told(request: Request, until: impl Fn(&Told) -> bool) -> Vec<Told> {
     let (tell, hear) = sync_channel(1024);
     let share = Share::start(request, move |event| {
-        let _ = tell.try_send(event);
+        let _ = tell.try_send(match event {
+            Event::Started(started) => Told::Started(started.size),
+            Event::Encoded(encoded) => Told::Video(encoded),
+            Event::Picture(picture) => {
+                assert!(whole(&picture), "{picture:?}");
+                Told::Picture(picture.size)
+            }
+            Event::Ended(problem) => Told::Ended(problem),
+        });
     })
     .unwrap();
     let start = Instant::now();
@@ -106,15 +139,41 @@ fn a_share_runs_or_says_why_not() {
         return;
     };
     let events = told(request(SourceId::Screen { monitor: screen }), |event| {
-        matches!(event, Event::Encoded(_))
+        matches!(event, Told::Video(_))
     });
     eprintln!("a share of the first screen: {events:?}");
     match events.last() {
-        Some(Event::Encoded(first)) => {
+        Some(Told::Video(first)) => {
             assert!(first.key);
-            assert!(matches!(events.first(), Some(Event::Started(_))));
+            assert!(matches!(events.first(), Some(Told::Started(_))));
         }
-        last => assert!(matches!(last, Some(Event::Ended(_))), "{last:?}"),
+        last => assert!(matches!(last, Some(Told::Ended(_))), "{last:?}"),
+    }
+}
+
+/// Every computer that can capture can give pictures, also without a card
+/// that makes video.
+#[test]
+fn a_screen_comes_as_pictures_without_an_encoder() {
+    let _com = Com::start();
+    let Some(screen) = monitors().into_iter().next() else {
+        return;
+    };
+    let monitor = number(screen.handle.0);
+    let request = Request {
+        output: Output::Pictures,
+        ..request(SourceId::Screen { monitor })
+    };
+    let events = told(request, |event| matches!(event, Told::Picture(_)));
+    eprintln!("the first screen as pictures: {events:?}");
+    match &events[..] {
+        [Told::Started(started), Told::Picture(size)] => {
+            assert_eq!(started, size);
+            assert!(size.width <= 1280 && size.height <= 720, "{size:?}");
+        }
+        // No capture here at all.
+        [Told::Ended(ScreenProblem::Unsupported | ScreenProblem::Failed)] => {}
+        other => panic!("{other:?}"),
     }
 }
 

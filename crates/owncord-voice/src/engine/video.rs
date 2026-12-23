@@ -21,10 +21,33 @@ use crate::video::{Painter, TrackFrames};
 /// nothing. More is asked for at once.
 pub(crate) const LESS_AFTER: Duration = Duration::from_millis(500);
 
-/// The painter's names for the two tracks that come from this computer: no
-/// track id of a room.
-const OWN_CAMERA: &str = "own camera";
+/// The painter's name for a track that comes from this computer: no track id
+/// of a room.
 const PREVIEW: &str = "preview";
+
+/// One of this client's own videos in the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Own {
+    Camera,
+    Screen,
+}
+
+impl Own {
+    /// As [`PREVIEW`].
+    fn name(self) -> &'static str {
+        match self {
+            Self::Camera => "own camera",
+            Self::Screen => "own screen",
+        }
+    }
+
+    fn kind(self) -> VideoKind {
+        match self {
+            Self::Camera => VideoKind::Camera,
+            Self::Screen => VideoKind::Screen,
+        }
+    }
+}
 
 /// Sizes are asked for in steps of this many pixels.
 const SIZE_STEP: u32 = 32;
@@ -262,19 +285,18 @@ impl Video {
         }
     }
 
-    /// Shows `me`'s own camera, for as long as [`Self::no_own_camera`] is not
-    /// called.
-    pub(super) fn own_camera(&mut self, session: SessionId, me: UserId) -> TrackFrames {
+    /// Shows `me`'s own video, for as long as [`Self::no_own`] is not called.
+    pub(super) fn own(&mut self, session: SessionId, me: UserId, own: Own) -> TrackFrames {
         let source = VideoSource {
             user: me,
-            kind: VideoKind::Camera,
+            kind: own.kind(),
         };
         let feed = self.stage.feed(session, source);
-        self.painter.add(OWN_CAMERA.into(), feed)
+        self.painter.add(own.name().into(), feed)
     }
 
-    pub(super) fn no_own_camera(&self) {
-        self.painter.remove(OWN_CAMERA);
+    pub(super) fn no_own(&self, own: Own) {
+        self.painter.remove(own.name());
     }
 
     /// Whether the screen shows a preview of the camera.
