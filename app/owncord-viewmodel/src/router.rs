@@ -906,13 +906,15 @@ impl ViewModels {
                     out.tree |= held.voice_text_chat != policies.voice_text_chat
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
                         || held.threads != policies.threads;
-                    let uploads = held.upload != policies.upload;
+                    let followed = held.upload != policies.upload
+                        || held.shows_games() != policies.shows_games();
                     let level = held.notification_default;
                     chat |= held.voice_text_chat != policies.voice_text_chat;
                     self.policies.insert(session, Arc::clone(policies));
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
-                    // The composers follow the upload policy.
-                    if uploads {
+                    // The composers follow the upload policy, and
+                    // the shared game whether the server shows one.
+                    if followed {
                         self.servers.update(cx, |_, cx| cx.notify());
                     }
                     if level != policies.notification_default {

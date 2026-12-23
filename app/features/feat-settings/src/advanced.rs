@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, Task, Window, div, px,
 };
+use owncord_client::games::SEES_GAMES;
 use owncord_client::settings::registry;
 use owncord_ui::import_card::{self, ImportCard, ImportServer};
 use owncord_ui::{Button, ButtonKind, Key, Text};
@@ -51,8 +52,8 @@ const CLEARS: [(Clear, Setting); 3] = [
     ),
 ];
 
-/// The page's rows, for the search.
-pub const SETTINGS: &[Setting] = &[
+const ALL: &[Setting] = &[
+    crate::your_games::SHARE,
     DEVELOPER_MODE,
     LAUNCH_AT_LOGIN,
     CLOSE_TO_TRAY,
@@ -62,6 +63,10 @@ pub const SETTINGS: &[Setting] = &[
     CLEARS[1].1,
     CLEARS[2].1,
 ];
+
+/// The page's rows, for the search. Where games cannot be found there is no
+/// row to share one.
+pub const SETTINGS: &[Setting] = if SEES_GAMES { ALL } else { ALL.split_at(1).1 };
 
 /// How long the clear button shows its result.
 pub const RESULT_SHOWN: Duration = Duration::from_secs(2);
@@ -332,7 +337,9 @@ impl SettingsWindow {
             .chain(self.login_row(window, cx))
             .chain([switch(CLOSE_TO_TRAY, cx), switch(START_MINIMIZED, cx)])
             .collect();
+        let games = self.games_sections(window, cx);
         std::iter::once(section(Key::AdvancedGeneral, rows, cx))
+            .chain(games)
             .chain(self.import_section(cx))
             .chain([self.storage_section(cx)])
             .collect()
