@@ -5,6 +5,7 @@
 //! Contents as the current client's own-profile card
 //! (`Client/src/features/profiles/SelfProfileCard.ts` in J3vb/OwnCord).
 
+use owncord_ui::dialog::popup;
 use std::sync::Arc;
 
 use gpui::{
@@ -291,17 +292,11 @@ pub fn status_menu(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
             .position(point(px(0.), px(-4.)))
             .snap_to_window()
             .child(
-                div()
+                popup(&t)
                     .id("status-menu")
                     .debug_selector(|| "status-menu".into())
-                    .occlude()
                     .w(px(260.))
                     .p(t.space.s2)
-                    .rounded(t.radius.md)
-                    .bg(c.bg_secondary)
-                    .border_1()
-                    .border_color(c.border)
-                    .shadow_lg()
                     .text_size(t.text.sm)
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.status_menu = false;

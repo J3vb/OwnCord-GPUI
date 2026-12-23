@@ -8,9 +8,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, WeakEntity,
-    Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::DmError;
 use owncord_client::types::{SessionId, UserId};
@@ -18,11 +18,11 @@ use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::direct::DirectDock;
-use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
 use super::group_dm::{MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error};
 use super::people_pick::{PeoplePick, PickEvent, candidates};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 
 /// Most people one can pick: a group holds ten, the viewer included.
 const MAX_PICKS: usize = MAX_GROUP_MEMBERS - 1;
@@ -51,7 +51,6 @@ pub(crate) struct NewMessageDialog {
     dock: WeakEntity<DirectDock>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     /// The server the picker was opened for: every request goes there, and
     /// the picker closes when the viewer leaves it.
     session: SessionId,
@@ -129,7 +128,7 @@ impl NewMessageDialog {
                 cx.observe(&members, |_, _, cx| cx.notify()),
                 cx.observe(&navigator, |this, _, cx| {
                     if !this.on_session(cx) {
-                        close_later(&this.host, this.window, this.back.clone(), cx);
+                        close_later(&this.host, cx.entity_id(), this.window, cx);
                     }
                 }),
             ];
@@ -139,7 +138,6 @@ impl NewMessageDialog {
                 dock,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 session,
                 people,
                 name,
@@ -148,9 +146,8 @@ impl NewMessageDialog {
                 _subscriptions: subs,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.people.read(cx).search().focus(window, cx);
         });
         dialog
@@ -198,7 +195,7 @@ impl NewMessageDialog {
         }
         // The viewer may have left the server under the picker: send nothing.
         if !self.on_session(cx) {
-            close_later(&self.host, self.window, self.back.clone(), cx);
+            close_later(&self.host, cx.entity_id(), self.window, cx);
             return;
         }
         // Whoever left the server since is not asked for.
@@ -208,7 +205,7 @@ impl NewMessageDialog {
             [] => {}
             [user] => {
                 self.chat.open_dm(session, user, cx);
-                close_later(&self.host, self.window, self.back.clone(), cx);
+                close_later(&self.host, cx.entity_id(), self.window, cx);
             }
             _ => self.create(picked, cx),
         }
@@ -251,7 +248,7 @@ impl NewMessageDialog {
                     });
                     drop(me.update(cx, |d, cx| {
                         d.set_busy(false, cx);
-                        close_later(&d.host, d.window, d.back.clone(), cx);
+                        close_later(&d.host, cx.entity_id(), d.window, cx);
                     }));
                 }
                 Err(e) => drop(me.update(cx, |d, cx| d.refused(e, cx))),
@@ -281,7 +278,7 @@ impl Render for NewMessageDialog {
         let is_group = picks >= 2;
         let me = cx.entity().downgrade();
         let (cancel, create) = (me.clone(), me);
-        let (host, window, back) = (self.host.clone(), self.window, self.back.clone());
+        let (host, window) = (self.host.clone(), self.window);
         frame(&t, Text::new(Key::PickerTitle))
             .child(help(
                 &t,
@@ -323,7 +320,7 @@ impl Render for NewMessageDialog {
                 picks > 0,
                 self.busy,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |_, cx| {
                     drop(create.update(cx, |d, cx| d.confirm(cx)));

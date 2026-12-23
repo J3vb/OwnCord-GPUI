@@ -6,6 +6,7 @@
 //! `Client/src/features/channels/sidebar/volumeMenu.ts`
 //! (`appendModerationSection`).
 
+use owncord_ui::dialog::popup;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -201,19 +202,13 @@ impl ModeratorLines {
             })
             .collect();
         let bounds = Rc::clone(&self.list);
-        let list = div()
+        let list = popup(&t)
             .id("moderator-channels")
             .debug_selector(|| "moderator-channels".into())
-            .occlude()
             .w(px(190.))
             .max_h(px(320.))
             .overflow_y_scroll()
             .p(t.space.s1)
-            .rounded(t.radius.md)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-            .shadow_lg()
             .text_size(t.text.sm)
             .text_color(c.text_normal)
             .children(rows);

@@ -3,6 +3,7 @@
 //! click on their row in the channel tree opens it where the pointer is.
 //! Both are saved per server and reach the running call at once.
 
+use owncord_ui::dialog::popup;
 use std::rc::Rc;
 
 use gpui::{
@@ -192,18 +193,12 @@ impl Render for VolumeMenu {
             .text_size(t.text.xs)
             .text_color(c.text_muted)
             .children(["0", "100", "200"]);
-        let menu = div()
+        let menu = popup(&t)
             .id("volume-menu")
             .debug_selector(|| "volume-menu".into())
             .track_focus(&self.focus)
-            .occlude()
             .w(px(260.))
             .p(t.space.s2)
-            .rounded(t.radius.md)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-            .shadow_lg()
             .text_size(t.text.sm)
             .text_color(c.text_normal)
             .on_mouse_down_out(move |ev, window, cx| {

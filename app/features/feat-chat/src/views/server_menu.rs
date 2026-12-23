@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
@@ -22,9 +22,9 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{ComeBack, OnConnect, SettingsTab, ViewModels};
 
-use super::group_dialogs::{buttons, close_later, error_line, frame, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 
 /// Shows the sign-in screen for `to`.
 fn go_to_connect(models: &Entity<ViewModels>, to: OnConnect, cx: &mut App) {
@@ -323,7 +323,6 @@ pub(crate) struct JoinDialog {
     models: Entity<ViewModels>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     field: TextField,
     /// The text that turned out to be no invite.
     invalid: Option<SharedString>,
@@ -350,15 +349,13 @@ impl JoinDialog {
                 models,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 field,
                 invalid: None,
                 _field_events: sub,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.field.focus(window, cx);
         });
     }
@@ -370,7 +367,7 @@ impl JoinDialog {
             cx.notify();
             return;
         };
-        close_later(&self.host, self.window, self.back.clone(), cx);
+        close_later(&self.host, cx.entity_id(), self.window, cx);
         // After the dialog closed: what opens next takes the focus.
         let models = self.models.clone();
         cx.defer(move |cx| {
@@ -383,7 +380,7 @@ impl Render for JoinDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let me = cx.entity().downgrade();
-        let (host, window, back) = (self.host.clone(), self.window, self.back.clone());
+        let (host, window, view) = (self.host.clone(), self.window, cx.entity_id());
         frame(&t, Text::new(Key::AddMenuJoin))
             .debug_selector(|| "join-dialog".into())
             .child(
@@ -404,7 +401,7 @@ impl Render for JoinDialog {
                 Text::new(Key::JoinContinue),
                 true,
                 false,
-                move |_, cx| close_later(&host, window, back.clone(), cx),
+                move |_, cx| close_later(&host, view, window, cx),
                 move |_, cx| drop(me.update(cx, |d, cx| d.submit(cx))),
             ))
     }

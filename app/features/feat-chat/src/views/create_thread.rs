@@ -8,9 +8,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, MessageId, MessageRow, SessionId,
@@ -20,9 +20,9 @@ use owncord_ui::errors::refusal;
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::search::{breaks_line, plain_lines};
 
-use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 
 /// The default name for a thread started on `content`: the first line of its
 /// text with words in it, cut to fit. A name is read by everyone, so it has
@@ -72,7 +72,6 @@ pub(crate) struct CreateThreadDialog {
     chat: Rc<dyn ChatActions>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     session: SessionId,
     channel: ChannelId,
     message: MessageId,
@@ -117,7 +116,6 @@ impl CreateThreadDialog {
                 chat,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 session,
                 channel,
                 message,
@@ -128,9 +126,8 @@ impl CreateThreadDialog {
                 _field_events: sub,
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.field.focus(window, cx);
         });
         Some(dialog)
@@ -158,7 +155,7 @@ impl CreateThreadDialog {
             })
             .unwrap_or(false);
         if !there {
-            close_later(&self.host, self.window, self.back.clone(), cx);
+            close_later(&self.host, cx.entity_id(), self.window, cx);
             return;
         }
         self.busy = true;
@@ -191,7 +188,7 @@ impl CreateThreadDialog {
                 drop(self.shell.update(cx, |s, cx| {
                     s.open_started_thread(session, channel, message, cx);
                 }));
-                close_later(&self.host, self.window, self.back.clone(), cx);
+                close_later(&self.host, cx.entity_id(), self.window, cx);
             }
             Some(key) => {
                 self.error = Some(Text::new(key));
@@ -206,7 +203,7 @@ impl Render for CreateThreadDialog {
         let t = *Theme::of(cx);
         let (cancel, create) = (cx.entity().downgrade(), cx.entity().downgrade());
         let host = self.host.clone();
-        let (window, back) = (self.window, self.back.clone());
+        let window = self.window;
         frame(&t, Text::new(Key::ThreadCreateTitle))
             .debug_selector(|| "create-thread".into())
             .child(
@@ -240,7 +237,7 @@ impl Render for CreateThreadDialog {
                 true,
                 self.busy,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |window, cx| {
                     drop(create.update(cx, |d, cx| d.submit(window, cx)));

@@ -10,6 +10,7 @@
 //! Contents as the current client's `EmojiPicker.ts`: the server's own emoji
 //! follow Recent.
 
+use owncord_ui::dialog::popup;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -731,19 +732,13 @@ impl Render for ReactionPicker {
                 .position(self.at)
                 .snap_to_window_with_margin(px(8.))
                 .child(
-                    div()
+                    popup(&t)
                         .id("emoji-picker")
                         .debug_selector(|| "emoji-picker".into())
-                        .occlude()
                         .w(px(WIDTH))
                         .h(px(420.))
                         .flex()
                         .flex_col()
-                        .rounded(t.radius.md)
-                        .bg(c.bg_secondary)
-                        .border_1()
-                        .border_color(c.border)
-                        .shadow_lg()
                         .on_mouse_down_out(move |ev, window, cx| {
                             drop(me.update(cx, |p, cx| {
                                 drop(p.shell.update(cx, |s, cx| {

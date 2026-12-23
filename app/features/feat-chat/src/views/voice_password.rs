@@ -6,17 +6,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::SecretString;
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::{PasswordProblem, VoiceCall};
 
-use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
 use super::shell::ServerShell;
 use crate::ChatActions;
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 
 /// The server's longest channel password; a longer one is wrong for sure.
 const MAX_PASSWORD_CHARS: usize = 64;
@@ -37,7 +37,6 @@ pub(crate) struct VoicePasswordDialog {
     chat: Rc<dyn ChatActions>,
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
-    back: Option<FocusHandle>,
     field: TextField,
     _subscriptions: [gpui::Subscription; 3],
 }
@@ -57,7 +56,7 @@ impl VoicePasswordDialog {
             });
             let asked = cx.observe(&voice, |this, voice, cx| {
                 if voice.read(cx).password_ask().is_none() {
-                    close_later(&this.host, this.window, this.back.clone(), cx);
+                    close_later(&this.host, cx.entity_id(), this.window, cx);
                 }
                 cx.notify();
             });
@@ -70,14 +69,12 @@ impl VoicePasswordDialog {
                 chat,
                 host: host.downgrade(),
                 window: handle,
-                back: None,
                 field,
                 _subscriptions: [typed, asked, gone],
             }
         });
-        let back = present(&host, &dialog, window, cx);
+        present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
-            d.back = back;
             d.field.focus(window, cx);
         });
         dialog
@@ -124,7 +121,7 @@ impl Render for VoicePasswordDialog {
         let sent = ask.is_some_and(|a| a.sent);
         let (cancel, join) = (cx.entity().downgrade(), cx.entity().downgrade());
         let host = self.host.clone();
-        let (window, back) = (self.window, self.back.clone());
+        let window = self.window;
         frame(&t, Text::new(Key::VoicePasswordTitle))
             .debug_selector(|| "voice-password".into())
             .child(help(
@@ -155,7 +152,7 @@ impl Render for VoicePasswordDialog {
                 !self.field.value(cx).is_empty(),
                 sent,
                 move |_, cx| {
-                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                    drop(cancel.update(cx, |_, cx| close_later(&host, cx.entity_id(), window, cx)));
                 },
                 move |_, cx| {
                     drop(join.update(cx, |d, cx| d.submit(cx)));

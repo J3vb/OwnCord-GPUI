@@ -8,6 +8,7 @@
 //! What the list holds and marks follows the current client's
 //! `features/navigation/QuickSwitcher.ts` (J3vb/OwnCord, AGPL-3.0).
 
+use owncord_ui::dialog::popup;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -492,17 +493,11 @@ pub fn search_field(
                 .position(point(px(0.), px(0.)))
                 .snap_to_window()
                 .child(
-                    div()
+                    popup(&t)
                         .id("jump-results")
                         .debug_selector(|| "jump-results".into())
-                        .occlude()
                         .w(px(360.))
                         .p(t.space.s2)
-                        .rounded(t.radius.md)
-                        .bg(c.bg_secondary)
-                        .border_1()
-                        .border_color(c.border)
-                        .shadow_lg()
                         .text_size(t.text.sm)
                         .child(
                             div()
