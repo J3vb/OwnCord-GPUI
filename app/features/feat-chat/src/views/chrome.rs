@@ -410,6 +410,7 @@ pub fn top_bar(
                 .child(tabs),
         )
         .child(super::search::search_field(shell, window, cx))
+        .children(owncord_ui::chrome::in_top_bar(cx))
         .child(
             div()
                 .flex()

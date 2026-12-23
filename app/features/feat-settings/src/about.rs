@@ -20,7 +20,7 @@ use crate::controls::{SetSwitch, on_off};
 use crate::pages::{Setting, row, section};
 use crate::release_notes::{self, REPO_URL, Release, is_release, release_url};
 use crate::search::marked;
-use crate::update_bar::{failure_text, open_page, progress_text, tile};
+use crate::update_button::{failure_text, open_page, progress_text, tile};
 
 const CHECKS: Setting = Setting::noted(
     registry::UPDATE_CHECKS,

@@ -1,4 +1,4 @@
-//! The update bar, the About page and what shows once after an update
+//! The update button, the card of the first start, the About page and what shows once after an update
 //! (UI-130, UI-131).
 
 #![allow(
@@ -10,18 +10,21 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use common::fake_updates::Host;
 use common::*;
-use feat_settings::{UpdateBar, WhatsNew, release_notes};
+use feat_settings::{FirstStart, UpdateButton, WhatsNew, release_notes};
 use gpui::{App, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size,
+};
 use owncord_client::SettingsStore;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
-use owncord_services::updates::{Updates, init_updates};
+use owncord_services::updates::{Progress, Updates, init_updates};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 
 const PAGE: &str = "https://github.com/J3vb/OwnCord-GPUI/releases/tag/v1.1.0";
@@ -64,50 +67,131 @@ fn shows(vcx: &mut VisualTestContext, name: &'static str) -> bool {
 /// One view over the whole window.
 struct Over(gpui::AnyView);
 
+/// The update button where the top bar has it.
+struct InBar(Entity<UpdateButton>);
+
+impl Render for InBar {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(div().flex().justify_end().child(self.0.clone()))
+    }
+}
+
 impl Render for Over {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         div().relative().size_full().child(self.0.clone())
     }
 }
 
+/// The update button at the right of a window's top.
+fn button(cx: &mut TestAppContext, updates: Entity<Updates>) -> VisualTestContext {
+    let (_, _, vcx) =
+        owncord_ui::testing::open_window(cx, size(px(900.), px(400.)), move |_, cx| {
+            let button = UpdateButton::new(updates, cx);
+            cx.new(|_| InBar(button))
+        });
+    vcx
+}
+
 #[gpui::test]
-fn the_bar_offers_downloads_and_can_be_closed(cx: &mut TestAppContext) {
+fn the_button_stays_and_opens_a_card(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let (host, all) = cx.update(updates);
-    let a = all.clone();
-    let (_, _, mut vcx) =
-        owncord_ui::testing::open_window(cx, size(px(900.), px(400.)), move |_, cx| {
-            let bar = UpdateBar::new(a, cx);
-            cx.new(|_| Over(bar.into()))
-        });
-    assert!(!shows(&mut vcx, "update-bar"), "nothing to offer");
+    let mut vcx = button(cx, all.clone());
+    assert!(!shows(&mut vcx, "update-button"), "nothing to offer");
     found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
-    assert!(shows(&mut vcx, "update-bar"));
+    assert!(shows(&mut vcx, "update-button"));
+    assert!(!shows(&mut vcx, "update-card"), "it opens by a click");
+    click(&mut vcx, "update-button");
+    let card = vcx.debug_bounds("update-card").unwrap();
+    assert!(card.right() <= px(900.), "{card:?}");
     click(&mut vcx, "update-see-new");
     assert_eq!(vcx.opened_url().as_deref(), Some(PAGE));
-    click(&mut vcx, "update-later");
-    assert!(!shows(&mut vcx, "update-bar"));
 
-    // One that fails says so, and the same bar tries again.
+    // Every way to close it leaves the button.
+    click(&mut vcx, "update-later");
+    assert!(!shows(&mut vcx, "update-card"));
+    click(&mut vcx, "update-button");
+    click(&mut vcx, "update-button");
+    assert!(!shows(&mut vcx, "update-card"), "the button closes it too");
+    click(&mut vcx, "update-button");
+    vcx.simulate_keystrokes("escape");
+    assert!(!shows(&mut vcx, "update-card"));
+    click(&mut vcx, "update-button");
+    vcx.simulate_click(point(px(20.), px(380.)), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shows(&mut vcx, "update-card"));
+    assert!(shows(&mut vcx, "update-button"));
+}
+
+/// Edge cases: a download that fails while the card is closed waits in it,
+/// and an install that is updated another way only opens the page.
+#[gpui::test]
+fn the_card_downloads_and_says_what_went_wrong(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
     found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
     host.fails.set(Some(UpdateError::Network));
+    vcx.update(|_, cx| all.update(cx, Updates::update_now));
+    vcx.run_until_parked();
+    click(&mut vcx, "update-button");
+    let failed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| matches!(all.read(cx).progress(), Progress::Failed(_)))
+    };
+    assert!(failed(&mut vcx));
+    click(&mut vcx, "update-later");
+    assert!(!failed(&mut vcx), "seen");
+    click(&mut vcx, "update-button");
     click(&mut vcx, "update-now");
-    assert!(shows(&mut vcx, "update-later"), "it can be dismissed");
-    click(&mut vcx, "update-now");
-    assert!(shows(&mut vcx, "update-bar"));
+    assert!(shows(&mut vcx, "update-card"));
     assert!(!shows(&mut vcx, "update-now"), "it downloads");
-
-    // This install is updated another way: only its page opens.
+    // The version is gone: so is the card, and the next one starts closed.
     let (host, all) = vcx.update(|_, cx| updates(cx));
-    let bar = all.clone();
-    let (_, _, mut vcx) =
-        owncord_ui::testing::open_window(cx, size(px(900.), px(400.)), move |_, cx| {
-            let bar = UpdateBar::new(bar, cx);
-            cx.new(|_| Over(bar.into()))
-        });
+    let mut vcx = button(cx, all.clone());
     found(&host, &all, Ok(Verdict::Offer(offer(false))), &mut vcx);
+    click(&mut vcx, "update-button");
     click(&mut vcx, "update-now");
     assert!(shows(&mut vcx, "update-later"), "nothing downloads");
+    found(&host, &all, Ok(Verdict::UpToDate), &mut vcx);
+    assert!(!shows(&mut vcx, "update-button"));
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    assert!(!shows(&mut vcx, "update-card"));
+}
+
+#[gpui::test]
+fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let store = Arc::new(SettingsStore::new());
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let saved = Rc::new(Cell::new(false));
+    let open = |cx: &mut TestAppContext| {
+        let (s, m, saved) = (Arc::clone(&store), models.clone(), Rc::clone(&saved));
+        let (_, _, vcx) =
+            owncord_ui::testing::open_window(cx, size(px(900.), px(400.)), move |_, cx| {
+                let card = FirstStart::new(s, m, move || !saved.get(), cx);
+                cx.new(|_| Over(card.into()))
+            });
+        vcx
+    };
+    saved.set(true);
+    assert!(!shows(&mut open(cx), "first-start"), "servers from before");
+    saved.set(false);
+    let mut vcx = open(cx);
+    assert!(shows(&mut vcx, "first-start"));
+    click(&mut vcx, "first-start-off");
+    assert!(!store.bool(registry::UPDATE_CHECKS));
+    assert!(!shows(&mut vcx, "first-start"));
+    assert!(!shows(&mut open(cx), "first-start"), "the next start");
+
+    for key in [registry::UPDATE_CHECKS, registry::UPDATE_NOTICE] {
+        store.reset(key).unwrap();
+    }
+    let mut vcx = open(cx);
+    click(&mut vcx, "first-start-ok");
+    assert!(store.bool(registry::UPDATE_CHECKS));
+    assert!(!shows(&mut vcx, "first-start"));
 }
 
 #[gpui::test]

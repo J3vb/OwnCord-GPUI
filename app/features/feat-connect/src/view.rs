@@ -1891,7 +1891,6 @@ impl ConnectView {
                     }),
             )
             .child(self.account_links(cx))
-            .children(owncord_ui::chrome::under_sign_in(cx))
             .into_any_element()
     }
 
@@ -2246,7 +2245,13 @@ impl Render for ConnectView {
             .flex_col()
             .bg(bg)
             .text_color(fg)
-            .child(TopBar::new().h(bar_h).bg(bar_bg))
+            .child(
+                TopBar::new()
+                    .h(bar_h)
+                    .bg(bar_bg)
+                    .child(div().flex_1())
+                    .children(owncord_ui::chrome::in_top_bar(cx)),
+            )
             .child(
                 div()
                     .flex_1()

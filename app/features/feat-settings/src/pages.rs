@@ -524,7 +524,8 @@ mod tests {
         registry::FORUM_GUIDELINES,
         // Set in the file only, for development servers.
         registry::ALLOW_PLAIN_LOOPBACK,
-        // What an update shows once.
+        // What the first start and an update show once.
+        registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,
         registry::FEEDBACK,
     ];

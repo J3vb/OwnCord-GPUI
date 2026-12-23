@@ -81,7 +81,7 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(host.checks.get(), 1, "asked as the page opened");
-    assert!(vcx.update(|_, cx| updates.read(cx).in_bar().is_none()));
+    assert!(vcx.update(|_, cx| updates.read(cx).offer().is_none()));
     click(&mut vcx, "ended-update");
     assert_eq!(host.downloads.get(), 1);
     assert!(vcx.update(|_, cx| Updates::global(cx).unwrap().read(cx).offer().is_some()));
