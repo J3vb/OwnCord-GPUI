@@ -711,7 +711,7 @@ fn a_press_on_a_dialog_over_the_popup_keeps_it(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     let profiles = Arc::new(owncord_client::ProfileStore::new(None));
     r.vcx.update(|_, cx| {
-        feat_chat::init_external_content(owncord_client::Consent::over(profiles), cx)
+        owncord_services::init_external_content(owncord_client::Consent::over(profiles), cx)
     });
     r.open_tab(0);
     let rows = fixtures::messages_with(DM, &["https://pics.example/a.png"]);

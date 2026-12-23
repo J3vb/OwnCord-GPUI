@@ -23,7 +23,7 @@ use super::gif::{Place, player};
 use super::pictures::{Press, picture_box};
 use super::shell::ServerShell;
 use super::viewer::{Opener, Target};
-use crate::{ExternalContent, Pictures};
+use owncord_services::{ExternalContent, Pictures};
 use owncord_ui::dialog::{frame, help, present};
 
 /// One item from another site under a message: the Load button while it is

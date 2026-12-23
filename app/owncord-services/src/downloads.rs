@@ -24,7 +24,19 @@ use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::media_layout::is_picture;
 
 use crate::Pictures;
-use crate::views::files::failure_text;
+
+/// Why a download did not finish.
+pub fn failure_text(why: SaveError) -> Text {
+    match why {
+        SaveError::Network(Some(status)) => {
+            Text::new(Key::DownloadFailedStatus).arg("status", status.to_string())
+        }
+        SaveError::Network(None) | SaveError::NoSession => Text::new(Key::DownloadNoConnection),
+        SaveError::TooLarge => Text::new(Key::DownloadTooLarge),
+        SaveError::Disk => Text::new(Key::DownloadNotWritten),
+        SaveError::NotAFile => Text::new(Key::DownloadFailed),
+    }
+}
 
 /// How often a card redraws its progress while a download runs.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -147,7 +159,7 @@ impl Downloads {
     }
 
     /// Whether the last download of attachment `id` was a save.
-    pub(crate) fn saving(session: SessionId, id: &str, cx: &App) -> bool {
+    pub fn saving(session: SessionId, id: &str, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|d| d.jobs.read(cx).saves.contains(&(session, Arc::from(id))))
     }

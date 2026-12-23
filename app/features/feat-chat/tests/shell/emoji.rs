@@ -41,7 +41,7 @@ fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppCon
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(Arc::new(EmojiServer), cx);
+        owncord_services::init_pictures(Arc::new(EmojiServer), cx);
     });
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let mut row = (*fixtures::messages_with(fixtures::GENERAL, &["x"; 13])[12]).clone();
@@ -78,7 +78,7 @@ fn a_message_of_only_emoji_is_large(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(Arc::new(EmojiServer), cx);
+        owncord_services::init_pictures(Arc::new(EmojiServer), cx);
     });
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     set_emoji(&models, &mut vcx, 2, &[(3, "wave"), (4, "lost")]);

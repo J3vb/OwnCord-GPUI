@@ -261,7 +261,7 @@ fn the_viewer_decodes_pictures_that_do_not_all_fit_only_once(cx: &mut TestAppCon
     let (shell, mut vcx, _, pics, _) = with_pictures(cx, "trip", &["big0", "big1", "big2"], 0);
     vcx.simulate_resize(size(px(1920.), px(1200.)));
     // Half the budget, so three photos of a test's size are too many.
-    vcx.update(|_, cx| feat_chat::set_pictures_in_view(false, cx));
+    vcx.update(|_, cx| owncord_services::set_pictures_in_view(false, cx));
     assert!(drawn_soon(&mut vcx, "picture-12-1"));
     click(&mut vcx, "picture-12-1");
     assert_eq!(viewer(&shell, &mut vcx), Some((1, 3)));
