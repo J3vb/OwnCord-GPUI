@@ -30,8 +30,26 @@ fn hit(vcx: &mut VisualTestContext, text: &str) -> Option<gpui::Bounds<gpui::Pix
 }
 
 /// Every literal of the text catalog.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "D-442: reads every area file of the text table"
+)]
 fn catalog() -> Vec<String> {
-    include_str!("../../../owncord-ui/src/text.rs")
+    let areas = concat!(env!("CARGO_MANIFEST_DIR"), "/../../owncord-ui/src/text");
+    let mut files: Vec<_> = std::fs::read_dir(areas)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    let source: String = files
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap())
+        .collect();
+    let code: Vec<_> = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    code.join("\n")
         .split('"')
         .skip(1)
         .step_by(2)

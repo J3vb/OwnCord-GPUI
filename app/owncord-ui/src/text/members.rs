@@ -1,0 +1,60 @@
+//! The member list, typing, moderation and room status.
+
+keys! {
+    /// The member list heading.
+    MembersHeading = "MEMBERS";
+    /// A role group's header: "{role} — {count}" (UI-13).
+    MembersRoleGroup = "{role} \u{2014} {count}";
+    /// "ONLINE — {count}".
+    MembersOnlineGroup = "ONLINE \u{2014} {count}";
+    /// "OFFLINE — {count}".
+    MembersOfflineGroup = "OFFLINE \u{2014} {count}";
+    /// The member list with nobody in it.
+    MembersEmpty = "No members online";
+    /// A member's game line: "Playing {game}".
+    MemberPlaying = "Playing {game}";
+    /// "Listening to {song}".
+    MemberListening = "Listening to {song}";
+    /// "In a voice channel" (the speaker icon's tooltip).
+    MemberInVoice = "In a voice channel";
+    /// "MODERATION" (a person's menu in voice, UI-64).
+    ModeratorHeading = "MODERATION";
+    /// "Server mute".
+    ModeratorMute = "Server mute";
+    /// "Server unmute".
+    ModeratorUnmute = "Server unmute";
+    /// "Server deafen".
+    ModeratorDeafen = "Server deafen";
+    /// "Server undeafen".
+    ModeratorUndeafen = "Server undeafen";
+    /// "Move to".
+    ModeratorMoveTo = "Move to";
+    /// "Disconnect".
+    ModeratorDisconnect = "Disconnect";
+    /// Why the lines are grey while the connection is won back.
+    ModeratorReconnecting = "Reconnecting. These work again once you are connected.";
+    /// Why the lines are grey without a connection.
+    ModeratorNotConnected = "Not connected. These need a connection to the server.";
+    /// The AFK channel's tooltip.
+    RoomAfkHint = "AFK channel: people who are idle are moved here and can only listen";
+    /// "Set a channel status" (voice channel without one, UI-65).
+    RoomStatusSet = "Set a channel status";
+    /// Its tooltip.
+    RoomStatusSetTip = "Set a status everyone sees under this channel";
+    /// "{text} (set by {name})".
+    RoomStatusBy = "{text} (set by {name})";
+    /// "Channel status" (the empty field).
+    RoomStatusPlaceholder = "Channel status";
+    /// What Enter and Escape do in the status field.
+    RoomStatusHint = "Enter to save, Esc to cancel. Leave it empty to clear.";
+    /// "{name} is typing...".
+    TypingOne = "{name} is typing...";
+    /// "{first} and {second} are typing...".
+    TypingTwo = "{first} and {second} are typing...";
+    /// "{first}, {second}, and {third} are typing...".
+    TypingThree = "{first}, {second}, and {third} are typing...";
+    /// "Several people are typing...".
+    TypingMany = "Several people are typing...";
+    /// A typist whose name is not known yet.
+    TypingSomeone = "Someone";
+}

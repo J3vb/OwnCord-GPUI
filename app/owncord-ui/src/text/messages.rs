@@ -1,0 +1,224 @@
+//! The message list and what acts on a message.
+
+keys! {
+    /// "Message #{channel}".
+    ComposerPlaceholder = "Message #{channel}";
+    /// "Today at {time}".
+    DateToday = "Today at {time}";
+    /// "Yesterday at {time}".
+    DateYesterday = "Yesterday at {time}";
+    /// "Welcome to #{channel}" (an empty channel).
+    ChannelWelcome = "Welcome to #{channel}";
+    /// "This is the start of the channel. Say hi!".
+    ChannelWelcomeHint = "This is the start of the channel. Say hi!";
+    /// "Today" (a day divider).
+    DayToday = "Today";
+    /// "Yesterday" (a day divider).
+    DayYesterday = "Yesterday";
+    /// "Message pinned".
+    ToastPinned = "Message pinned";
+    /// "Message unpinned".
+    ToastUnpinned = "Message unpinned";
+    /// "Failed to pin message".
+    ToastPinFailed = "Failed to pin message";
+    /// "Failed to unpin message".
+    ToastUnpinFailed = "Failed to unpin message";
+    /// "Couldn't delete the message".
+    ToastDeleteFailed = "Couldn't delete the message";
+    /// "Couldn't edit the message".
+    ToastEditFailed = "Couldn't edit the message";
+    /// No save dialog can be opened.
+    SaveUnavailable = "This system has no save dialog, so the file was not saved";
+    /// An edit got no answer and the reader has moved on.
+    ToastEditUnconfirmed = "Your edit was not confirmed. Edit the message again to check it.";
+    /// The message being edited was deleted.
+    ToastEditDeleted = "The message you were editing was deleted";
+    /// The row of the message being edited was let go.
+    ToastEditRowGone = "The message you were editing is no longer shown. Your text is kept.";
+    /// "This message has reached the reaction limit (20)".
+    ReactionLimit = "This message has reached the reaction limit (20)";
+    /// "Slow down! Please wait before reacting again."
+    ReactionSlowDown = "Slow down! Please wait before reacting again.";
+    /// "Couldn't change your reaction".
+    ReactionFailed = "Couldn't change your reaction";
+    /// "You can't add reactions in this channel".
+    ReactionChannelLocked = "You can't add reactions in this channel";
+    /// "You can't add reactions until {time}".
+    ReactionTimedOut = "You can't add reactions until {time}";
+    /// "Too many Mark Unread requests. Slow down."
+    MarkUnreadSlowDown = "Too many Mark Unread requests. Slow down.";
+    /// "Couldn't mark it unread."
+    MarkUnreadFailed = "Couldn't mark it unread.";
+    /// "Couldn't mark it unread. Check your connection."
+    MarkUnreadNotSent = "Couldn't mark it unread. Check your connection.";
+    /// A jump to a channel that is gone or hidden.
+    JumpChannelGone = "That channel isn't available";
+    /// A jump to a message that was deleted.
+    JumpGone = "That message no longer exists";
+    /// A jump whose history could not be read.
+    JumpFailed = "Couldn't jump to that message";
+    /// "User ID copied".
+    ToastUserIdCopied = "User ID copied";
+    /// "@unknown-user": a user mention that resolves to no member.
+    MentionUnknownUser = "@unknown-user";
+    /// "@deleted-role": a role mention that resolves to no role.
+    MentionDeletedRole = "@deleted-role";
+    /// "Copy" on a code block.
+    CodeCopy = "Copy";
+    /// "Copied!" on a code block, just after the click.
+    CodeCopied = "Copied!";
+    /// "Go to {channel}": the tooltip of a channel mention.
+    ChannelGoTo = "Go to {channel}";
+    /// "Jump to message in {channel}": the tooltip of a pasted message link.
+    MessageJumpIn = "Jump to message in {channel}";
+    /// "{channel} › Jump": a pasted message link.
+    MessageLinkJump = "{channel} › Jump";
+    /// "now" (`<t:..:R>`).
+    RelNow = "now";
+    /// "in {amount}" (`<t:..:R>`).
+    RelIn = "in {amount}";
+    /// "{amount} ago" (`<t:..:R>`).
+    RelAgo = "{amount} ago";
+    /// "1 second" (`<t:..:R>`).
+    RelSecond = "1 second";
+    /// "{n} seconds" (`<t:..:R>`).
+    RelSeconds = "{n} seconds";
+    /// "1 minute" (`<t:..:R>`).
+    RelMinute = "1 minute";
+    /// "{n} minutes" (`<t:..:R>`).
+    RelMinutes = "{n} minutes";
+    /// "1 hour" (`<t:..:R>`).
+    RelHour = "1 hour";
+    /// "{n} hours" (`<t:..:R>`).
+    RelHours = "{n} hours";
+    /// "1 day" (`<t:..:R>`).
+    RelDay = "1 day";
+    /// "{n} days" (`<t:..:R>`).
+    RelDays = "{n} days";
+    /// "1 month" (`<t:..:R>`).
+    RelMonth = "1 month";
+    /// "{n} months" (`<t:..:R>`).
+    RelMonths = "{n} months";
+    /// "1 year" (`<t:..:R>`).
+    RelYear = "1 year";
+    /// "{n} years" (`<t:..:R>`).
+    RelYears = "{n} years";
+    /// A reply whose original is gone or not loaded (UI-26).
+    ReplyDeleted = "Original message was deleted";
+    /// A reply to a message with attachments and no text, "Attachment" (UI-26).
+    ReplyAttachment = "Attachment";
+    /// The hover bar's Reply.
+    ActionReply = "Reply";
+    /// After an edited message's text.
+    MessageEdited = "(edited)";
+    /// The line under a message that was not sent: "Not sent. {why}".
+    SendNotSent = "Not sent. {why}";
+    /// The label beside a webhook's name.
+    TagWebhook = "BOT";
+    /// Its tooltip.
+    TagWebhookTitle = "Posted by a webhook";
+    /// The label beside the name of an imported message's author.
+    TagImported = "IMPORTED";
+    /// Its tooltip.
+    TagImportedTitle = "Imported from Discord";
+    /// Drops the message that was not sent.
+    SendDelete = "Delete";
+    /// The label on the line above the first unread message (UI-51).
+    NewLine = "NEW";
+    /// The unread bar: "{count} new messages since {time}".
+    UnreadSince = "{count} new messages since {time}";
+    /// The same, for one message: "1 new message since {time}".
+    UnreadSinceOne = "{count} new message since {time}";
+    /// The unread bar with more than the server counts.
+    UnreadMany = "{count} new messages";
+    /// The unread bar's button.
+    UnreadMarkRead = "Mark as read";
+    /// The round button back to the newest message.
+    ToNewest = "Scroll to bottom";
+    /// The pill over old history.
+    JumpToPresent = "Jump to Present";
+    /// The hover bar's React button: "React".
+    ActionReact = "React";
+    /// The menu's "Add Reaction", also the + chip's name.
+    MenuAddReaction = "Add Reaction";
+    /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
+    PinRow = "{author} pinned {message} to this channel. See all {pins}.";
+    /// A pin row's "a message".
+    PinRowMessage = "a message";
+    /// A pin row's "pinned messages", which opens the pins panel.
+    PinRowPins = "pinned messages";
+    /// The hover bar's Edit (own messages).
+    ActionEdit = "Edit";
+    /// The message menu's Edit Message.
+    MenuEdit = "Edit Message";
+    /// The edit field's label (UI-28).
+    EditLabel = "Edit message";
+    /// The edit hint: "escape to" before the cancel link.
+    EditEscapeTo = "escape to";
+    /// The edit hint's cancel link.
+    EditCancel = "cancel";
+    /// The edit hint's separator.
+    EditSeparator = "\u{2022}";
+    /// The edit hint's save link.
+    EditSave = "save";
+    /// An edit over the length limit: "{max}".
+    EditTooLong = "Messages are limited to {max} characters";
+    /// Under the edit field: the server did not take the edit.
+    EditFailed = "Couldn't edit the message. Your text is still here.";
+    /// Under the edit field: no answer to the edit came.
+    EditUnconfirmed = "The edit was not confirmed. Your text is still here.";
+    /// The hover bar's Pin.
+    ActionPin = "Pin";
+    /// The hover bar's Unpin.
+    ActionUnpin = "Unpin";
+    /// The hover bar's Delete.
+    ActionDelete = "Delete";
+    /// The hover bar's More (opens the message menu).
+    ActionMore = "More";
+    /// A quick reaction's tooltip.
+    ActionReactWith = "React with {name}";
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId = "Copy Message ID";
+    /// The message menu's Copy Text.
+    MenuCopyText = "Copy Text";
+    /// Message menu: copies the selected part.
+    MenuCopySelection = "Copy";
+    /// Message menu: makes it and later messages unread again.
+    MenuMarkUnread = "Mark Unread";
+    /// Message menu: copies the message's link.
+    MenuCopyMessageLink = "Copy Message Link";
+    /// The menu entry that copies the link under the pointer.
+    MenuCopyWebLink = "Copy Link";
+    /// The menu entry that opens the link under the pointer.
+    MenuOpenLink = "Open Link";
+    /// The Delete key's name on a menu entry.
+    MenuKeyDelete = "Del";
+    /// The channel menu's entry that copies a link to it.
+    MenuCopyLink = "Copy Link";
+    /// The delete dialog's title (UI-28).
+    DeleteTitle = "Delete message?";
+    /// The delete dialog's text.
+    DeleteBody = "This message will be permanently deleted for everyone.";
+    /// The delete dialog's tip.
+    DeleteShiftTip = "Tip: hold Shift when you click Delete to skip this.";
+    /// The message the delete dialog asks about: "{author}: {text}".
+    DeletePreview = "{author}: {text}";
+    /// A welcome row's greetings, one per row by its id.
+    Welcome0 = "{name} just joined. Say hi!";
+    /// The second greeting.
+    Welcome1 = "Welcome, {name}. We hope you brought snacks.";
+    /// The third greeting.
+    Welcome2 = "{name} just showed up.";
+    /// The fourth greeting.
+    Welcome3 = "Everyone welcome {name}!";
+    /// The fifth greeting.
+    Welcome4 = "Glad you're here, {name}.";
+    /// A welcome row's button.
+    Wave = "👋 Wave to say hi!";
+    /// The button once the viewer waved.
+    Waved = "👋 Waved";
+    /// History that could not be read.
+    MessagesLoadFailed = "Couldn't load messages";
+    /// Reads it again.
+    MessagesRetry = "Retry";
+}

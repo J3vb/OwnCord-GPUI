@@ -1,0 +1,115 @@
+//! The window around the chat: connection state, status, toasts, tray and notices.
+
+keys! {
+    /// "Connection lost. Retrying in {seconds} s".
+    OfflineRetryIn = "Connection lost. Retrying in {seconds} s";
+    /// "Connection lost. Reconnecting…".
+    OfflineReconnecting = "Connection lost. Reconnecting…";
+    /// "The server is restarting. Retrying in {seconds} s".
+    OfflineRestart = "The server is restarting. Retrying in {seconds} s";
+    /// Offline banner, before an announced restart. Argument: seconds.
+    RestartIn = "Server restarting in {seconds} seconds…";
+    /// Offline banner, at the end of the restart countdown.
+    RestartNow = "Server restarting…";
+    /// "The server is busy. Reconnecting soon".
+    OfflineBusy = "The server is busy. Reconnecting soon";
+    /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
+    OfflineUnreadable =
+        "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s";
+    /// "Retry now".
+    OfflineRetryNow = "Retry now";
+    /// The narrow layout's menu button for the channel list (UI-10).
+    ChannelsMenu = "Channels";
+    /// "Member List".
+    MemberListToggle = "Member List";
+    /// "Connected".
+    Connected = "Connected";
+    /// "Connecting…".
+    Connecting = "Connecting…";
+    /// "Reconnecting…".
+    Reconnecting = "Reconnecting…";
+    /// "Offline".
+    Offline = "Offline";
+    /// "Online".
+    Online = "Online";
+    /// A count past 99: "99+".
+    CountOver99 = "99+";
+    /// "Idle" (UI-14 status menu).
+    StatusIdle = "Idle";
+    /// "Do Not Disturb".
+    StatusDnd = "Do Not Disturb";
+    /// "Invisible".
+    StatusInvisible = "Invisible";
+    /// Settings > Account: heading of the status section.
+    StatusHeading = "Status";
+    /// Row: the status others see.
+    StatusShowMeAs = "Show me as";
+    /// Note under it.
+    StatusShowMeAsNote = "Do Not Disturb also silences desktop notifications";
+    /// The note under Do Not Disturb.
+    StatusDndNote = "You will not receive desktop notifications";
+    /// The note under Invisible.
+    StatusInvisibleNote = "You will appear offline";
+    /// The custom status field's placeholder.
+    StatusCustomPlaceholder = "Set a custom status";
+    /// Clears the custom status.
+    StatusClearCustom = "Clear custom status";
+    /// Opens the status menu (the user bar's tooltip).
+    StatusChange = "Change status";
+    /// "Copy User ID".
+    CopyUserId = "Copy User ID";
+    /// "Close".
+    Close = "Close";
+    /// "Dismiss notification" (a toast's close button).
+    ToastDismiss = "Dismiss notification";
+    /// "Copied" (a message's text).
+    ToastCopied = "Copied";
+    /// "Link copied" (a web link's address).
+    ToastLinkCopied = "Link copied";
+    /// "Show/Hide" (tray menu).
+    TrayShowHide = "Show/Hide";
+    /// "Quit" (tray menu).
+    TrayQuit = "Quit";
+    /// "OwnCord" (tray tooltip).
+    TrayTooltip = "OwnCord";
+    /// "OwnCord — 1 unread mention".
+    TrayTooltipUnreadOne = "OwnCord \u{2014} 1 unread mention";
+    /// "OwnCord — {count} unread mentions".
+    TrayTooltipUnread = "OwnCord \u{2014} {count} unread mentions";
+    /// "{author} in {place}" (notification title).
+    NoticeInPlace = "{author} in {place}";
+    /// "{author} mentioned you in {place}" (notification title).
+    NoticeMentioned = "{author} mentioned you in {place}";
+    /// "New message in {place}" (notification title without an author).
+    NoticeNewIn = "New message in {place}";
+    /// "You were mentioned in {place}" (notification title without an author).
+    NoticeMentionedIn = "You were mentioned in {place}";
+    /// "{channel} › {thread}" (a followed thread's place).
+    NoticeInThread = "{channel} \u{203a} {thread}";
+    /// "Channel {id}": the name of a channel the client does not know.
+    NoticeChannelFallback = "Channel {id}";
+    /// "Spoiler": what a hidden spoiler shows in a notification
+    /// body and in a search result.
+    NoticeSpoiler = "Spoiler";
+    /// "(spoiler)": what a hidden spoiler shows in a list's one-line
+    /// preview.
+    SpoilerHidden = "(spoiler)";
+    /// "sent an attachment" (notification body).
+    NoticeAttachmentOne = "sent an attachment";
+    /// "sent {count} attachments" (notification body).
+    NoticeAttachmentOther = "sent {count} attachments";
+    /// "OwnCord" (notification title in streamer mode).
+    NoticeStreamerTitle = "OwnCord";
+    /// "New message" (notification body in streamer mode).
+    NoticeStreamerBody = "New message";
+    /// "{name} (BOT)": a webhook's byline in a notification title.
+    NoticeWebhookTagged = "{name} (BOT)";
+    /// "Webhook": the byline of a webhook whose name is empty.
+    NoticeWebhookUnknown = "Webhook";
+    /// "{name} is calling you": the notification of a call that rings.
+    NoticeCalling = "{name} is calling you";
+    /// "Missed call from {name}": a notification, and a toast.
+    NoticeMissedCall = "Missed call from {name}";
+    /// "Open" (the click action of a notification).
+    NoticeOpen = "Open";
+}
