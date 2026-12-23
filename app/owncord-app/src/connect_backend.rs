@@ -571,6 +571,8 @@ mod tests {
         sessions: Mutex<VecDeque<Session>>,
         password: Mutex<VecDeque<Password>>,
         connect: Mutex<VecDeque<Connect>>,
+        /// How many sessions `connect` started: each has an id of its own.
+        started: Mutex<u64>,
         trusted: Mutex<Vec<String>>,
         forgotten: Mutex<Vec<(String, Vec<i64>)>>,
         /// Passwords the password step was given.
@@ -603,6 +605,7 @@ mod tests {
                 sessions: Mutex::default(),
                 password: Mutex::new(password.into()),
                 connect: Mutex::new(connect.into()),
+                started: Mutex::default(),
                 trusted: Mutex::default(),
                 forgotten: Mutex::default(),
                 typed: Mutex::default(),
@@ -776,7 +779,11 @@ mod tests {
                 match next {
                     Some(Connect::Ok) => Ok(Connected {
                         has_keychain: true,
-                        session: SessionId::new(1).unwrap(),
+                        session: {
+                            let mut started = self.started.lock().unwrap();
+                            *started += 1;
+                            SessionId::new(*started).unwrap()
+                        },
                         server: "chat.example:443".to_owned(),
                         user: UserId::new(7),
                         user_name: None,
@@ -1882,19 +1889,21 @@ mod tests {
             ),
         );
         let key = s.backend.profiles.add("", "chat.example").unwrap();
-        let session = SessionId::new(1).unwrap();
         let sign_in = |cx: &mut TestAppContext| {
             let b = s.backend.clone();
-            assert!(run(cx, |cx| b.sign_in(remembering(true), cx)).is_ok());
+            match run(cx, |cx| b.sign_in(remembering(true), cx)) {
+                Ok(BackendStep::Connected(done)) => done.session,
+                step => panic!("not signed in: {step:?}"),
+            }
         };
-        sign_in(cx);
+        let session = sign_in(cx);
         cx.update(|cx| s.backend.close_server(session, cx));
         cx.run_until_parked();
         assert!(s.backend.client.live_sign_ins() == 0);
         assert_eq!(s.backend.saved_servers()[0].remembered, UserId::new(7));
         assert_eq!(kept(&s), [((key, 7), "password".to_owned())]);
 
-        sign_in(cx);
+        let session = sign_in(cx);
         cx.update(|cx| s.backend.remove_server(session, cx));
         cx.run_until_parked();
         assert!(s.backend.client.live_sign_ins() == 0);
