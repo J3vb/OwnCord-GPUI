@@ -14,7 +14,7 @@ use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoReso
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use owncord_voice_api::{PictureSize, VideoFormat};
 
-use super::livekit::{Checked, unpublish};
+use super::livekit::{Checked, withdraw};
 use super::{BoxFuture, LocalVideo};
 use crate::camera::PictureSink;
 
@@ -164,9 +164,8 @@ impl LocalVideo for LiveKitVideo {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let sid = self.sink.track.sid();
-            self.sink.checked.remove(&sid);
-            unpublish(&self.room, &sid).await;
+            let VideoSink { track, checked, .. } = &*self.sink;
+            withdraw(&self.room, checked, track.sid()).await;
         })
     }
 }

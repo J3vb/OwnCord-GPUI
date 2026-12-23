@@ -198,6 +198,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask all
+      - name: Protocol copy matches the pinned OwnCord commit
+        run: scripts/update-protocol.sh --check
       - name: Patched crates match upstream + patch
         run: bash patches/verify.sh
 

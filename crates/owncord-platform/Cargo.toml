@@ -36,6 +36,8 @@ x11rb = { version = "=0.13.2", default-features = false, features = ["xinput"] }
 gstreamer = "=0.25.4"
 gstreamer-app = "=0.25.2"
 gstreamer-video = "=0.25.4"
+# The sound of other apps (app_sound/linux/): the protocol cpal already uses.
+pulseaudio = "=0.3.2"
 
 # Open flags (O_NOFOLLOW, O_NONBLOCK) for owner-only permissions on Unix.
 [target.'cfg(unix)'.dependencies]
@@ -49,7 +51,7 @@ windows-registry = "=0.6.1"
 # already builds.
 # The Windows tray (tray/windows.rs); Linux uses ksni directly (G-263).
 tray-icon = { version = "=0.28.0", default-features = false }
-windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Ole", "Win32_System_Performance", "Wdk_System_SystemServices", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
 # YouTube's player (player/windows.rs, D-455): the bindings of WebView2, at the
 # version our patched gpui_platform_windows uses.
 webview2-com = "=0.39.1"

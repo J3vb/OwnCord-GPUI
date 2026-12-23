@@ -19,13 +19,17 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod app_sound;
 pub mod autostart;
 pub mod camera;
+#[cfg(windows)]
+mod com;
 #[cfg(target_os = "linux")]
 mod desktop_file;
 pub mod global_keys;
 pub mod graphics;
 pub mod idle;
+pub mod install;
 pub mod instance;
 pub mod keychain;
 #[cfg(windows)]

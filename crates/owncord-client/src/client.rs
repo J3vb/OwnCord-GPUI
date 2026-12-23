@@ -53,7 +53,8 @@ use owncord_transport::{
 };
 use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
-    VideoSettings, VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
+    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -1217,6 +1218,17 @@ impl ClientHandle {
         let reg = lock(&self.inner.registry);
         let entry = reg.sessions.get(&session)?;
         Some(crate::gifs::Gifs::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+        ))
+    }
+
+    /// The calls about the files in `session`'s channels; `None` as for
+    /// [`Self::account`].
+    pub fn channel_media(&self, session: SessionId) -> Option<crate::channel_media::ChannelMedia> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::channel_media::ChannelMedia::new(
             Arc::clone(entry.media.as_ref()?),
             entry.token.clone(),
         ))

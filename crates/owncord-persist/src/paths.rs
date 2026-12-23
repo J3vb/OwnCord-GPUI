@@ -157,6 +157,18 @@ impl AppPaths {
         self.data.join("graphics-card.try")
     }
 
+    /// `<data>/update_state.json`: what the updater has seen (D-362).
+    #[must_use]
+    pub fn update_state_file(&self) -> PathBuf {
+        self.data.join("update_state.json")
+    }
+
+    /// `<cache>/updates`: an installer while it is downloaded and checked.
+    #[must_use]
+    pub fn updates_dir(&self) -> PathBuf {
+        self.cache.join("updates")
+    }
+
     /// `<data>/pins.json` (TLS-12).
     #[must_use]
     pub fn pins_file(&self) -> PathBuf {

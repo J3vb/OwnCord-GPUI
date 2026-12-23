@@ -8,6 +8,7 @@ pub mod call_card;
 pub mod call_panel;
 mod categories;
 mod channel_menu;
+mod channel_moves;
 pub mod chat_bar;
 pub mod chrome;
 pub(crate) mod composer_ring;

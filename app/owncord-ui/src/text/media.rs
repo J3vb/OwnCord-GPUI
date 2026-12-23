@@ -13,6 +13,8 @@ keys! {
     ImageUnavailable = "Image unavailable";
     /// A picture over the size the client draws.
     ImageTooLarge = "Too large to show here";
+    /// A picture whose file the client cannot draw.
+    ImageNotShown = "Couldn't show this image";
     /// "Retry image": loads a failed picture again.
     RetryImage = "Retry image";
     /// "Download" (a file card's button and name, UI-19).
@@ -43,7 +45,8 @@ keys! {
     PictureCopyFailed = "Couldn't copy the image";
     /// Notice after Copy Link.
     PictureLinkCopied = "Link copied";
-    /// "Spoiler": the cover of a picture marked as one.
+    /// "Spoiler": the cover of a picture or video marked as one, and the
+    /// mark on another file's card.
     PictureSpoiler = "Spoiler";
     /// "GIF": the mark on an animated picture.
     GifMark = "GIF";

@@ -81,6 +81,8 @@
 //! of the saved volumes ([`ServerVolumes`]) is a leaf taken under the state
 //! lock.
 
+mod sounds;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -99,9 +101,9 @@ use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceReport, DeviceSelection,
     DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal,
-    PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, Traffic, VoiceDirective,
-    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceToken,
+    PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, SharedSound, SoundShareProblem,
+    SoundShareState, SoundSource, Traffic, VoiceDirective, VoiceEngine, VoiceError,
+    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -160,6 +162,12 @@ pub struct CallMedia {
     pub own_safety: Option<Arc<str>>,
     /// This user's camera.
     pub camera: CameraState,
+    /// The sound of this user's shared screen.
+    pub share_sound: SoundShareState,
+    /// The music this user shares.
+    pub music: SoundShareState,
+    /// The music and screen sounds the others share, in order.
+    pub shared_sounds: Arc<[SoundSource]>,
 }
 
 impl CallMedia {
@@ -205,6 +213,9 @@ impl CallMedia {
             }
             VoiceOutputKind::PeerGone(user) => self.peer_left(*user),
             VoiceOutputKind::Camera(state) => self.camera = *state,
+            VoiceOutputKind::SoundShare(SharedSound::Stream, state) => self.share_sound = *state,
+            VoiceOutputKind::SoundShare(SharedSound::Music, state) => self.music = *state,
+            VoiceOutputKind::SharedSounds(sounds) => self.shared_sounds = sounds.clone(),
             _ => {}
         }
     }
@@ -280,6 +291,8 @@ pub enum VoiceNotice {
     },
     /// The camera went off by itself.
     Camera(CameraProblem),
+    /// A sound this user shared stopped by itself.
+    SoundShare(SharedSound, SoundShareProblem),
     /// The server did not take the camera, which is off again; the call
     /// goes on.
     CameraRefused {
@@ -377,7 +390,7 @@ struct Told {
     muted: Option<bool>,
     deafened: Option<bool>,
     camera: Option<bool>,
-    watching: Option<Vec<UserId>>,
+    watching: Option<(Vec<UserId>, Option<UserId>)>,
 }
 
 /// The server takes at most this many `voice_mute`, as many `voice_deafen`
@@ -572,7 +585,8 @@ struct State {
     /// order; nothing is handed to the engine before them. At most the
     /// `Disconnect` of a call the engine joined, then the `Connect`, one
     /// `Resumed`, one `RefreshToken`, one `SetMicBitrate`, one `SetMuted`,
-    /// one `SetDeafened`, one `SetVideoCap`, one `SetCamera`, one
+    /// one `SetDeafened`, one `SetVideoCap`, one `SetCamera`, one `Hear`,
+    /// one `ShareSound` per sound, one
     /// `SetPeerVolumes` and one `SetPeerVolume` and `PinsChanged` per peer
     /// changed since of the current call.
     pending: VecDeque<VoiceDirective>,
@@ -602,6 +616,7 @@ struct State {
     watch_budget: SelfBudget,
     /// Whose shared screen the user watches in the held call, by id.
     watching: Vec<UserId>,
+    sounds: sounds::HeldSounds,
     /// The last `voice_camera` queued for the held call: a refusal of an
     /// older one says nothing any more.
     camera_frame: Option<(RequestId, bool)>,
@@ -865,6 +880,7 @@ impl VoiceOrchestrator {
                 camera_budget: SelfBudget::default(),
                 watch_budget: SelfBudget::default(),
                 watching: Vec::new(),
+                sounds: sounds::HeldSounds::default(),
                 camera_frame: None,
                 camera_off_tries: 0,
                 camera_back: false,
@@ -1113,6 +1129,8 @@ impl VoiceOrchestrator {
                     | VoiceDirective::PinsChanged { owner: o, .. }
                     | VoiceDirective::SetVideoCap { owner: o, .. }
                     | VoiceDirective::SetCamera { owner: o, .. }
+                    | VoiceDirective::Hear { owner: o, .. }
+                    | VoiceDirective::ShareSound { owner: o, .. }
                     | VoiceDirective::SetPeerVolumes { owner: o, .. }
                     | VoiceDirective::SetPeerVolume { owner: o, .. } => *o != owner,
                     _ => true,
@@ -1161,6 +1179,18 @@ impl VoiceOrchestrator {
                 st.pending.retain(
                     |p| !matches!(p, VoiceDirective::SetCamera { owner: o, .. } if *o == owner),
                 );
+            }
+            VoiceDirective::Hear { owner, .. } => {
+                let owner = *owner;
+                st.pending
+                    .retain(|p| !matches!(p, VoiceDirective::Hear { owner: o, .. } if *o == owner));
+            }
+            VoiceDirective::ShareSound { owner, sound, .. } => {
+                let (owner, sound) = (*owner, *sound);
+                st.pending.retain(|p| {
+                    !matches!(p, VoiceDirective::ShareSound { owner: o, sound: s, .. }
+                        if *o == owner && *s == sound)
+                });
             }
             VoiceDirective::SetPeerVolumes { owner, .. } => {
                 let owner = *owner;
@@ -1548,6 +1578,7 @@ impl VoiceOrchestrator {
         if let Some(owner) = st.held {
             st.watching = users;
             self.sync_self(&mut st, owner);
+            self.sync_heard(&mut st, owner);
         }
         self.release(st);
     }
@@ -1654,15 +1685,16 @@ impl VoiceOrchestrator {
         }
         // The server starts every join with nobody watched, and keeps the
         // list over a resume.
-        if st.told.watching.as_deref().unwrap_or_default() != st.watching {
+        let watching = (st.watching.clone(), st.sounds.listening());
+        if st.told.watching.clone().unwrap_or_default() != watching {
             match st.watch_budget.check(now) {
                 Ok(()) => {
                     let watch = VoiceWatch {
-                        user_ids: st.watching.clone(),
-                        music_id: None,
+                        user_ids: watching.0.clone(),
+                        music_id: watching.1,
                     };
                     if self.send_self_frame(st, owner, VoiceFrame::Watch(watch)) {
-                        st.told.watching = Some(st.watching.clone());
+                        st.told.watching = Some(watching);
                         st.watch_budget.spend(now);
                     }
                 }
@@ -1797,6 +1829,7 @@ impl VoiceOrchestrator {
         if std::mem::take(&mut st.camera_back) {
             self.submit(st, VoiceDirective::SetCamera { owner, on: true });
         }
+        self.start_sounds(st, owner);
         self.send_volumes(st, owner);
     }
 
@@ -1905,6 +1938,7 @@ impl VoiceOrchestrator {
         st.attempt = st.attempt.next();
         let attempt = st.attempt;
         st.camera_back &= why == JoinWhy::Lost;
+        st.sounds.joining(why == JoinWhy::Lost);
         if let Some(s) = st.sessions.get_mut(&session) {
             s.note_stay(request, channel);
             s.outstanding = Some(Outstanding {
@@ -1935,6 +1969,7 @@ impl VoiceOrchestrator {
             st.camera_back = why == JoinWhy::Lost
                 && st.media_owner == Some(owner)
                 && st.media.camera != CameraState::Off;
+            st.sounds.lost(why == JoinWhy::Lost);
             let reason = match why {
                 JoinWhy::Lost => DisconnectReason::ConnectionLost,
                 JoinWhy::User | JoinWhy::Moved => DisconnectReason::Other(Arc::from("moved")),
@@ -2163,6 +2198,13 @@ impl VoiceOrchestrator {
                 VoiceOutputKind::Peer(peer) => self.tell_new_key(&mut st, output.owner, peer),
                 VoiceOutputKind::Error(VoiceError::Camera(problem)) => {
                     self.notify_user(VoiceNotice::Camera(*problem));
+                }
+                VoiceOutputKind::Error(VoiceError::SoundShare(sound, problem)) => {
+                    st.sounds.runs(*sound, false);
+                    self.notify_user(VoiceNotice::SoundShare(*sound, *problem));
+                }
+                VoiceOutputKind::SoundShare(sound, state) if *state != SoundShareState::Off => {
+                    st.sounds.runs(*sound, true);
                 }
                 VoiceOutputKind::Camera(_) => self.sync_self(&mut st, output.owner),
                 VoiceOutputKind::State(EngineState::Disconnected(_)) => {

@@ -18,14 +18,14 @@ use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
     HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
 };
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, Error, PCWSTR, factory};
+
+use crate::com::{Com, pointer, process_of, size, written};
 
 use super::listing::{Facts, shareable};
 use super::{Event, Link, Request, ScreenProblem, Size, Source, SourceId};
@@ -50,30 +50,6 @@ fn noted(step: &'static str, problem: ScreenProblem) -> impl Fn(Error) -> Screen
     }
 }
 
-/// COM on this thread, for as long as this lives.
-struct Com {
-    /// It stays on its thread.
-    _thread: std::marker::PhantomData<*const ()>,
-}
-
-impl Com {
-    /// `None` when the thread runs COM in another mode, where it works too.
-    fn start() -> Option<Self> {
-        // SAFETY: a plain call; undone in `Drop` when it succeeded.
-        let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        started.is_ok().then_some(Self {
-            _thread: std::marker::PhantomData,
-        })
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        // SAFETY: matches the successful start on the same thread.
-        unsafe { CoUninitialize() };
-    }
-}
-
 /// A screen.
 struct Monitor {
     handle: HMONITOR,
@@ -85,10 +61,6 @@ struct Monitor {
 /// A handle as the number the ids carry.
 fn number(handle: *mut c_void) -> u64 {
     handle.addr() as u64
-}
-
-fn pointer(number: u64) -> *mut c_void {
-    std::ptr::with_exposed_provenance_mut(usize::try_from(number).unwrap_or(0))
 }
 
 /// Room in the lists a callback fills: more windows than anybody has open.
@@ -118,14 +90,9 @@ fn monitors() -> Vec<Monitor> {
     monitors
 }
 
-/// Size of a structure, as its first field says.
-fn own_size<T>() -> u32 {
-    u32::try_from(size_of::<T>()).unwrap_or(0)
-}
-
 fn monitor(handle: HMONITOR) -> Option<Monitor> {
     let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = own_size::<MONITORINFOEXW>();
+    info.monitorInfo.cbSize = size::<MONITORINFOEXW>();
     // SAFETY: the structure says its size, which tells the call that it is
     // the longer of the two it takes.
     let known = unsafe { GetMonitorInfoW(handle, (&raw mut info).cast::<MONITORINFO>()) };
@@ -200,19 +167,6 @@ fn windows() -> Vec<Source> {
         .collect()
 }
 
-fn process_of(window: HWND) -> u32 {
-    let mut process = 0;
-    // SAFETY: `process` is valid for the call; a dead window gives 0.
-    unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
-    process
-}
-
-/// What a call wrote into `buffer`.
-fn written(buffer: &[u16], length: i32) -> String {
-    let length = usize::try_from(length).unwrap_or(0);
-    String::from_utf16_lossy(buffer.get(..length).unwrap_or(buffer))
-}
-
 fn facts(window: HWND) -> Facts {
     let (mut title, mut class) = ([0; 512], [0; 256]);
     // SAFETY: the buffer and its length go together; a dead window gives 0.
@@ -230,7 +184,7 @@ fn facts(window: HWND) -> Facts {
             window,
             DWMWA_CLOAKED,
             (&raw mut cloaked).cast(),
-            own_size::<u32>(),
+            size::<u32>(),
         )
     };
     // SAFETY: a plain question; a dead window gives 0.

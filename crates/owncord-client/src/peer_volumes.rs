@@ -218,6 +218,11 @@ impl ServerVolumes {
         Arc::new(PeerVolumeStore::default()).server("")
     }
 
+    /// The key of the server they are of.
+    pub(crate) fn key(&self) -> Arc<str> {
+        self.server.clone()
+    }
+
     /// How `user` plays.
     #[must_use]
     pub fn get(&self, user: UserId) -> PeerSound {

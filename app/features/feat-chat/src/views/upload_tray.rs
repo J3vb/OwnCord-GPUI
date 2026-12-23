@@ -27,7 +27,7 @@ use owncord_client::images::bmp_to_png;
 use owncord_client::types::{ReplyTo, UploadError, UploadPolicy};
 use owncord_client::uploads::{
     AddRefusal, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, are_files, files_of_uri_list, is_spoiler_name,
+    UploadItem, UploadState, are_files, files_of_uri_list, is_spoiler_name, plain_name,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
@@ -131,18 +131,9 @@ fn megabytes(bytes: u64) -> String {
     (bytes / (1024 * 1024)).to_string()
 }
 
-/// A file's name without the spoiler mark.
-fn shown_name(name: &str) -> &str {
-    if is_spoiler_name(name) {
-        name.split_once('_').map_or(name, |(_, rest)| rest)
-    } else {
-        name
-    }
-}
-
 /// Why the file `name` has no upload, as a sentence.
 pub(crate) fn failure_text(name: &str, why: &UploadFailure, policy: &UploadPolicy) -> Text {
-    let named = |key| Text::new(key).arg("filename", shown_name(name).to_owned());
+    let named = |key| Text::new(key).arg("filename", plain_name(name).to_owned());
     let too_large = |max| named(Key::UploadTooLarge).arg("limit", megabytes(max));
     let detail =
         |key: Key| Text::new(Key::UploadFailedDetail).arg("detail", Text::new(key).resolve());
@@ -806,7 +797,7 @@ impl UploadTray {
         let t = *Theme::of(cx);
         let c = t.colors;
         let thumb = desk.board.update(cx, |b, cx| b.thumb(at, file, cx));
-        let name = SharedString::from(shown_name(&file.name).to_owned());
+        let name = SharedString::from(plain_name(&file.name).to_owned());
         let kind = kind_of_name(&name);
         let spoiler = is_spoiler_name(&file.name);
         let failure = match &file.state {
@@ -876,7 +867,7 @@ impl UploadTray {
                             .child(Text::new(Key::UploadRetry).resolve())
                     }),
             );
-        let toggle = (kind == FileKind::Image).then(|| {
+        let toggle = matches!(kind, FileKind::Image | FileKind::Video).then(|| {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
             div()
                 .id(id("spoiler"))

@@ -247,6 +247,7 @@ listed workspace crates may name them):
 | `rusty-leveldb`, `rusqlite` | `owncord-persist` (reading the current client's webview storage for the import, D-183) |
 | `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `webview2-com` (YouTube's player, D-456), `libc`, `nix` | `owncord-platform` |
 | `image` and format decoder crates, `quick_cache` | `owncord-client` |
+| `minisign-verify`, `semver` (D-362) | `owncord-client` |
 | `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
 
 Enforcement:
@@ -896,12 +897,12 @@ has 44 client-to-server and 78 server-to-client types.
 ### 5.4 Keeping in step with OwnCord
 
 - `scripts/update-protocol.sh <sha>` copies schema, fixtures and URL vectors
-  from that commit, writes `schema/OWNCORD_COMMIT`, updates the `owncord-parse` rev,
-  and prints the fixture diff for frame-by-frame review.
-- `scripts/update-protocol.sh --check` (PR gate): re-fetches the pinned commit
-  and fails on any byte difference, and if the fixtures folder epoch differs
-  from `protocol_epoch`.
-- A weekly scheduled job compares the pin with OwnCord `dev` and reports drift.
+  from that commit, writes `schema/OWNCORD_COMMIT` and the `owncord-parse` rev;
+  the diff is then reviewed frame by frame.
+- `scripts/update-protocol.sh --check` (PR gate, the `xtask` job): re-fetches
+  the pinned commit and fails on any byte difference, the fixtures folder of
+  the schema's `protocol_epoch` included.
+- The nightly real-server scenarios against OwnCord `dev` report drift.
 - Contract tests: every s2c type in the fixtures is known or on a reviewed
   ignore list; every modelled frame decodes after placeholder substitution;
   c2s frames we build match fixture key sets and types; a coverage meter
@@ -916,8 +917,7 @@ Every server-to-client type at the pinned commit (78) and its owner in core.
 Each type's delivery class (sequenced and replayable, unsequenced, or a direct
 reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 `docs/protocol.md` at the pinned commit; the checked copy is
-`owncord-proto/tests/classes.rs`, and a contract test fails when a type is
-missing from it.
+`owncord-proto/tests/classes.rs`, which fails when a type is missing from it.
 
 | Domain (reducer) | Types | Notes |
 | --- | --- | --- |
@@ -1315,10 +1315,10 @@ map, section 17), copied with source path and licence header, stripped of the
 command layer. Windows uses the same code with Windows device and capture
 backends.
 
-LiveKit version: `livekit =0.13.0` unpatched for audio-only voice. If the E2EE
-interop probe fails on 0.13, fall back to the version the current client ships,
-with its patch (D-07). The stereo publish patch is vendored only when
-screen-share audio lands, and offered upstream.
+LiveKit version: `livekit =0.13.0`. If the E2EE interop probe fails on
+0.13, fall back to the version the current client ships,
+with its patch (D-07). Shared music and share sound need stereo, which 0.13.0
+cannot negotiate, so the crate carries a small patch (D-291).
 
 ### 9.2 Call ownership and routing
 
@@ -1801,7 +1801,7 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   and AppImage on Linux built on the oldest supported distribution; the
   AppImage bundles no Wayland, Mesa, Vulkan or GL libraries. Flatpak, a signed
   apt repository and update mirror hosts are phase 5 work.
-- **Updater (UPD-1..6).** Our own updater on `minisign-verify`:
+- **Updater (UPD-1..6, D-362).** Our own updater on `minisign-verify`:
   - signed `update-manifest.json` per channel with `version`, `sequence`,
     `expires`, `min_supported_version`, `protocol_epoch`, per-target URL, size,
     SHA-256; each artifact signed with version and target bound;
@@ -1953,7 +1953,7 @@ are edited in place; no new rows are added.
 | D-04 | One thin platform crate owns all `unsafe` and OS API crates; safe OS-feature logic lives in `owncord-desktop` | Small audited surface without trapping logic in it |
 | D-05 | rustls with aws-lc-rs, installed once; the rustls `ring` feature banned. Fallback if the link probe fails: ring for TLS only, RustCrypto for E2EE | rustls default; ring's provider is deprecated and its ECDH key is single-use |
 | D-06 | `reqwest =0.13.x` with `rustls-no-provider`, `tokio-tungstenite =0.30.0` | Current lines; we install the provider |
-| D-07 | `livekit =0.13.0` unpatched for voice; fallback to the current client's pinned version and patch if interop fails | Newest SDK with E2EE fixes |
+| D-07 | `livekit =0.13.0` (patched for stereo since D-291); fallback to the current client's pinned version and patch if interop fails | Newest SDK with E2EE fixes |
 | D-08 | Bounded channels everywhere; reducer-to-UI is a non-blocking accumulator; mailboxes only for media-rate signals | Bounded memory; the socket is never paused |
 | D-09 | Own tokio-GPUI bridge crate | No published bridge supports gpui 0.3 |
 | D-10 | Authoritative state on the tokio side; deltas carry `Arc` rows and a revision | No UI-thread parsing; no reads of newer state |

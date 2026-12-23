@@ -67,6 +67,13 @@ pub struct ProfileEntry {
         deserialize_with = "short_text"
     )]
     pub icon: Option<String>,
+    /// The protocol epoch the server last said it speaks: an update that
+    /// speaks another waits for it (D-362).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_epoch: Option<u32>,
+    /// Unix seconds when that was heard first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_since: Option<i64>,
 }
 
 /// A string of at most [`MAX_PROFILE_FIELD_BYTES`]; anything else is `None`.
@@ -151,6 +158,8 @@ mod tests {
             external_content: Some("ask".into()),
             own_name: "Friends".into(),
             icon: Some("0123456789abcdef".into()),
+            last_known_epoch: Some(2),
+            epoch_since: Some(1_700_000_000),
         }
     }
 

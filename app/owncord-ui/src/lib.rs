@@ -24,6 +24,7 @@ pub mod kit;
 pub mod logo;
 pub mod message_list;
 pub mod message_row;
+pub mod moderation_words;
 pub mod overlay;
 pub mod qr;
 pub mod rich_text;

@@ -1,0 +1,97 @@
+diff -ruN a/livekit-0.13.0/src/room/options.rs b/livekit-0.13.0/src/room/options.rs
+--- a/livekit-0.13.0/src/room/options.rs
++++ b/livekit-0.13.0/src/room/options.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: stereo sound. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -301,6 +302,10 @@
+     /// - Screen share: `MaintainResolution` (clarity is critical for text/UI)
+     /// - Other/unknown: `Balanced`
+     pub degradation_preference: Option<DegradationPreference>,
++    /// Audio only: asks the server to negotiate stereo Opus for this track.
++    /// Without it the server takes `stereo=1` out of its answer, and the
++    /// encoder mixes both channels into one.
++    pub stereo: bool,
+ }
+ 
+ impl Default for TrackPublishOptions {
+@@ -321,6 +326,7 @@
+             fec: FecProtection::DISABLED,
+             scalability_mode: None,
+             degradation_preference: None,
++            stereo: false,
+         }
+     }
+ }
+diff -ruN a/livekit-0.13.0/src/room/participant/local_participant.rs b/livekit-0.13.0/src/room/participant/local_participant.rs
+--- a/livekit-0.13.0/src/room/participant/local_participant.rs
++++ b/livekit-0.13.0/src/room/participant/local_participant.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: stereo sound. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -58,6 +59,16 @@
+ type LocalTrackPublishedHandler = Box<dyn Fn(LocalParticipant, LocalTrackPublication) + Send>;
+ type LocalTrackUnpublishedHandler = Box<dyn Fn(LocalParticipant, LocalTrackPublication) + Send>;
+ 
++/// Marks an audio track as stereo in both ways livekit-client does: servers
++/// read either the feature or the older field.
++#[allow(deprecated)]
++fn ask_for_stereo(req: &mut proto::AddTrackRequest, options: &TrackPublishOptions, audio: bool) {
++    if options.stereo && audio {
++        req.stereo = true;
++        req.audio_features.push(proto::AudioTrackFeature::TfStereo as i32);
++    }
++}
++
+ /// Builds the [`proto::AddTrackRequest`] and send encodings for publishing `track`.
+ pub(crate) fn prepare_publish(
+     track: &LocalTrack,
+@@ -84,6 +95,8 @@
+         req.audio_features.push(proto::AudioTrackFeature::TfPreconnectBuffer as i32);
+     }
+ 
++    ask_for_stereo(&mut req, options, matches!(track, LocalTrack::Audio(_)));
++
+     req.packet_trailer_features =
+         options.frame_metadata_features.to_proto().into_iter().map(|f| f as i32).collect();
+ 
+@@ -554,6 +567,12 @@
+         Ok(self.complete_publish(track, options, track_info))
+     }
+ 
++    /// Asks for one more negotiation of what this participant sends, as a new
++    /// track would.
++    pub fn renegotiate_publisher(&self) {
++        self.inner.rtc_engine.publisher_negotiation_needed();
++    }
++
+     /// Finishes publishing `track` once its sender is attached and the server has confirmed it
+     /// with `track_info`: registers the publication and notifies listeners.
+     pub(crate) fn complete_publish(
+diff -ruN a/livekit-0.13.0/src/rtc_engine/peer_transport.rs b/livekit-0.13.0/src/rtc_engine/peer_transport.rs
+--- a/livekit-0.13.0/src/rtc_engine/peer_transport.rs
++++ b/livekit-0.13.0/src/rtc_engine/peer_transport.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: stereo sound. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -223,6 +224,14 @@
+         let answer = Self::munge_opus_nack_for_answer(&answer.to_string(), &offer_sdp)
+             .and_then(|munged| Self::parse_munged(&munged, answer.sdp_type()))
+             .unwrap_or(answer);
++        // Only the subscriber answers, and its sound is only received: without
++        // `stereo=1` here the decoder mixes both channels into one. A mono
++        // track sounds the same with it.
++        let answer = Self::parse_munged(
++            &Self::munge_stereo_for_audio(&answer.to_string()),
++            answer.sdp_type(),
++        )
++        .unwrap_or(answer);
+         self.peer_connection().set_local_description(answer.clone()).await?;
+ 
+         Ok(answer)

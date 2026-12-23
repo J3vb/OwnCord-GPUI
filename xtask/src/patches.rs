@@ -12,7 +12,7 @@ use crate::workspace::Workspace;
 /// First line of the change notice every modified upstream file carries.
 pub const NOTICE: &str = "// Modified for OwnCord-GPUI";
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchedCrate {
     pub name: String,
     pub version: String,
@@ -99,6 +99,25 @@ pub fn check_probe_manifest(crates: &[PatchedCrate], cargo_toml: &str) -> Result
     check_root_manifest(crates, &text)
 }
 
+/// The patched crates a lock file mentions at all, in any version.
+pub fn used_by(crates: &[PatchedCrate], cargo_lock: &str) -> Result<Vec<PatchedCrate>> {
+    let table: toml::Table = toml::from_str(cargo_lock).context("parsing Cargo.lock")?;
+    let packages = table
+        .get("package")
+        .and_then(|p| p.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    Ok(crates
+        .iter()
+        .filter(|c| {
+            packages
+                .iter()
+                .any(|p| p.get("name").and_then(|n| n.as_str()) == Some(c.name.as_str()))
+        })
+        .cloned()
+        .collect())
+}
+
 /// The lock file must resolve every patched crate from its path.
 pub fn check_lock(crates: &[PatchedCrate], cargo_lock: &str) -> Result<Vec<String>> {
     let table: toml::Table = toml::from_str(cargo_lock).context("parsing Cargo.lock")?;
@@ -154,14 +173,17 @@ pub fn run(ws: &Workspace) -> Result<Vec<String>> {
     let crates = parse_manifest(&read("patches/patches.toml")?)?;
     let mut problems = check_root_manifest(&crates, &read("Cargo.toml")?)?;
     problems.extend(check_lock(&crates, &read("Cargo.lock")?)?);
-    // The IME probe builds against the same patches with its own lock file.
+    // The IME probe builds against the same patches with its own lock file;
+    // it has no voice.
+    let probe_lock = read("probes/ime/Cargo.lock")?;
+    let probe_crates = used_by(&crates, &probe_lock)?;
     problems.extend(
-        check_probe_manifest(&crates, &read("probes/ime/Cargo.toml")?)?
+        check_probe_manifest(&probe_crates, &read("probes/ime/Cargo.toml")?)?
             .into_iter()
             .map(|p| format!("probes/ime: {p}")),
     );
     problems.extend(
-        check_lock(&crates, &read("probes/ime/Cargo.lock")?)?
+        check_lock(&probe_crates, &probe_lock)?
             .into_iter()
             .map(|p| format!("probes/ime: {p}")),
     );
@@ -242,6 +264,15 @@ mod tests {
         let lock =
             "version = 4\n\n[[package]]\nname = \"gpui_platform_linux\"\nversion = \"0.3.0\"\n";
         assert!(check_lock(&one(), lock).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_lock_without_the_crate_does_not_use_it() {
+        let other = "version = 4\n\n[[package]]\nname = \"gpui\"\nversion = \"0.3.0\"\n";
+        assert!(used_by(&one(), other).unwrap().is_empty());
+        // Another version still counts, so that a stale patch is reported.
+        let newer = other.replace("\"gpui\"", "\"gpui_platform_linux\"");
+        assert_eq!(used_by(&one(), &newer).unwrap(), one());
     }
 
     #[test]

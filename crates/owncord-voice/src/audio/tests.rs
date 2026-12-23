@@ -19,10 +19,12 @@ use super::capture::{CaptureShared, CaptureStage, FrameSink, PassThrough, Sender
 use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER,
 };
-use super::mixer::{MAX_LANES, mixer};
+use super::mixer::{MAX_LANES, Sound, mixer};
 use super::process::{Processing, Processor};
 use super::system::{MAX_BREAKS, REFUSE_EXPIRY};
 use super::{AudioEvent, AudioIo, SystemAudio};
+
+const MUSIC: Sound = Sound::Shared(owncord_voice_api::SharedSound::Music);
 
 // ── Framer ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +76,7 @@ fn level(v: i16) -> f32 {
 #[test]
 fn a_ring_plays_only_once_primed_and_primes_again_after_running_dry() {
     let (m, mut ctl, _) = mixer();
-    let mut feed = ctl.add(Some(uid(1)));
+    let mut feed = ctl.add(Some(uid(1)), Sound::Voice);
     feed.push(&vec![1000; PRIME - 1]);
     assert!(pull(&m).iter().all(|s| *s == 0.0), "not primed yet");
     feed.push(&[1000]);
@@ -94,7 +96,7 @@ fn a_ring_plays_only_once_primed_and_primes_again_after_running_dry() {
 #[test]
 fn a_ring_over_its_cap_drops_its_oldest_audio_back_to_the_prime() {
     let (m, mut ctl, _) = mixer();
-    let mut feed = ctl.add(None);
+    let mut feed = ctl.add(None, Sound::Voice);
     // 230 ms: older audio is 1, the newest 30 ms is 2.
     let old = MAX_QUEUED + FRAME * 3 - PRIME;
     feed.push(&vec![1; old]);
@@ -107,10 +109,54 @@ fn a_ring_over_its_cap_drops_its_oldest_audio_back_to_the_prime() {
     m.with(|mx| assert_eq!(mx.lanes(), 1));
 }
 
+/// `frames` stereo frames with these two samples.
+fn stereo(left: i16, right: i16, frames: usize) -> Vec<i16> {
+    [left, right].repeat(frames)
+}
+
+#[test]
+fn stereo_sound_keeps_its_sides_and_its_own_volume() {
+    let (m, mut ctl, mut played) = mixer();
+    ctl.set_gain(uid(1), MUSIC, 0.5);
+    let mut music = ctl.add(Some(uid(1)), MUSIC);
+    let mut voice = ctl.add(Some(uid(1)), Sound::Voice);
+    music.push(&stereo(8_000, 2_000, PRIME));
+    voice.push(&vec![1_000; PRIME]);
+    let mut out = vec![0.0; FRAME * 2];
+    m.render(&mut out, 2);
+    for frame in out.as_chunks::<2>().0 {
+        assert!((frame[0] - level(5_000)).abs() < 1e-6, "{frame:?}");
+        assert!((frame[1] - level(2_000)).abs() < 1e-6, "{frame:?}");
+    }
+    // The echo canceller hears both sides.
+    assert_eq!(played.pop(), Ok(3_500));
+    // One speaker plays both sides too.
+    let out = pull(&m);
+    assert!(out.iter().all(|s| (*s - level(3_500)).abs() < 1e-6));
+}
+
+#[test]
+fn a_full_stereo_ring_never_swaps_left_and_right() {
+    let (m, mut ctl, _) = mixer();
+    let mut music = ctl.add(None, MUSIC);
+    assert_eq!(music.push(&stereo(3_000, 1_000, PEER_RING - 1)), 0);
+    // Room for one frame, not for the half one after it.
+    assert_eq!(music.push(&[3_000, 1_000, 3_000]), 1);
+    assert_eq!(music.push(&[3_000]), 1);
+    for _ in 0..5 {
+        let mut out = vec![0.0; FRAME * 2];
+        m.render(&mut out, 2);
+        for frame in out.as_chunks::<2>().0 {
+            assert!((frame[0] - level(3_000)).abs() < 1e-6, "{frame:?}");
+        }
+        music.push(&stereo(3_000, 1_000, FRAME));
+    }
+}
+
 #[test]
 fn a_full_ring_drops_the_newest_audio_when_nothing_plays() {
     let (_m, mut ctl, _) = mixer();
-    let mut feed = ctl.add(None);
+    let mut feed = ctl.add(None, Sound::Voice);
     assert_eq!(feed.push(&vec![1; PEER_RING]), 0);
     assert_eq!(feed.push(&[1; 10]), 10);
 }
@@ -118,7 +164,7 @@ fn a_full_ring_drops_the_newest_audio_when_nothing_plays() {
 #[test]
 fn a_backlog_that_stays_two_seconds_is_trimmed_to_the_prime() {
     let (m, mut ctl, _) = mixer();
-    let mut feed = ctl.add(None);
+    let mut feed = ctl.add(None, Sound::Voice);
     // A steady backlog: 100 ms queued, refilled by each pull's size.
     feed.push(&vec![5; FRAME * 10]);
     let mut pulls = 0;
@@ -140,7 +186,7 @@ fn a_backlog_that_stays_two_seconds_is_trimmed_to_the_prime() {
     );
     // Before two seconds nothing is trimmed: a short burst keeps its audio.
     let (m2, mut ctl2, _) = mixer();
-    let mut feed2 = ctl2.add(None);
+    let mut feed2 = ctl2.add(None, Sound::Voice);
     feed2.push(&vec![5; FRAME * 10]);
     for _ in 0..10 {
         pull(&m2);
@@ -154,9 +200,9 @@ fn a_backlog_that_stays_two_seconds_is_trimmed_to_the_prime() {
 #[test]
 fn volume_peer_mute_and_deafen_shape_the_mix() {
     let (m, mut ctl, _) = mixer();
-    ctl.set_gain(uid(1), 0.5);
-    let mut a = ctl.add(Some(uid(1)));
-    let mut b = ctl.add(Some(uid(2)));
+    ctl.set_gain(uid(1), Sound::Voice, 0.5);
+    let mut a = ctl.add(Some(uid(1)), Sound::Voice);
+    let mut b = ctl.add(Some(uid(2)), Sound::Voice);
     a.push(&vec![10_000; PRIME]);
     b.push(&vec![2_000; PRIME]);
     let out = pull(&m);
@@ -164,12 +210,12 @@ fn volume_peer_mute_and_deafen_shape_the_mix() {
     assert!(out.iter().all(|s| (*s - want).abs() < 1e-6), "{}", out[0]);
 
     // A peer at 0 % is muted locally; its ring keeps draining.
-    ctl.set_gain(uid(2), 0.0);
+    ctl.set_gain(uid(2), Sound::Voice, 0.0);
     let out = pull(&m);
     assert!(out.iter().all(|s| (*s - level(10_000) * 0.5).abs() < 1e-6));
 
     // 200 % doubles.
-    ctl.set_gain(uid(1), 2.0);
+    ctl.set_gain(uid(1), Sound::Voice, 2.0);
     let out = pull(&m);
     assert!(out.iter().all(|s| (*s - level(10_000) * 2.0).abs() < 1e-6));
 
@@ -186,7 +232,7 @@ fn volume_peer_mute_and_deafen_shape_the_mix() {
 #[test]
 fn stereo_devices_get_the_mix_on_the_front_pair_only() {
     let (m, mut ctl, _) = mixer();
-    let mut a = ctl.add(None);
+    let mut a = ctl.add(None, Sound::Voice);
     a.push(&vec![8_000; PRIME]);
     let mut out = vec![0.0; FRAME * 4];
     m.render(&mut out, 4);
@@ -203,7 +249,7 @@ fn stereo_devices_get_the_mix_on_the_front_pair_only() {
 #[test]
 fn a_track_ending_while_its_ring_is_read_frees_its_lane() {
     let (m, mut ctl, _) = mixer();
-    let mut a = ctl.add(Some(uid(1)));
+    let mut a = ctl.add(Some(uid(1)), Sound::Voice);
     let key = a.key();
     a.push(&vec![3_000; PRIME + FRAME / 2]);
     pull(&m);
@@ -221,7 +267,9 @@ fn a_track_ending_while_its_ring_is_read_frees_its_lane() {
     pull(&m);
     m.with(|mx| assert_eq!(mx.lanes(), 0));
     // Every lane can be used again, past the bound too.
-    let mut feeds: Vec<_> = (0..MAX_LANES + 1).map(|_| ctl.add(None)).collect();
+    let mut feeds: Vec<_> = (0..MAX_LANES + 1)
+        .map(|_| ctl.add(None, Sound::Voice))
+        .collect();
     pull(&m);
     m.with(|mx| assert_eq!(mx.lanes(), MAX_LANES));
     for f in &mut feeds {
@@ -235,12 +283,16 @@ fn a_track_ending_while_its_ring_is_read_frees_its_lane() {
 fn mixer_commands_wait_while_no_output_plays_and_none_is_lost() {
     let (m, mut ctl, _) = mixer();
     let mut feeds: Vec<_> = (0..MAX_LANES)
-        .map(|n| ctl.add(Some(uid(n as i64 + 1))))
+        .map(|n| ctl.add(Some(uid(n as i64 + 1)), Sound::Voice))
         .collect();
     // 200 adds, then gains far past the ring's room.
     for round in 0..10 {
         for n in 0..MAX_LANES {
-            ctl.set_gain(uid(n as i64 + 1), if round == 9 { 0.5 } else { 2.0 });
+            ctl.set_gain(
+                uid(n as i64 + 1),
+                Sound::Voice,
+                if round == 9 { 0.5 } else { 2.0 },
+            );
         }
     }
     // Two tracks end while their adds may still be waiting.
@@ -275,8 +327,8 @@ fn mixer_commands_wait_while_no_output_plays_and_none_is_lost() {
 fn the_output_volume_scales_the_mix_and_what_was_played_is_kept_for_echo() {
     let (m, mut ctl, mut played) = mixer();
     ctl.set_master(0.5);
-    ctl.set_gain(uid(1), 0.5);
-    let mut feed = ctl.add(Some(uid(1)));
+    ctl.set_gain(uid(1), Sound::Voice, 0.5);
+    let mut feed = ctl.add(Some(uid(1)), Sound::Voice);
     feed.push(&vec![8_000; PRIME]);
     let mut out = vec![0.0; FRAME * 2];
     m.render(&mut out, 2);
@@ -289,7 +341,7 @@ fn the_output_volume_scales_the_mix_and_what_was_played_is_kept_for_echo() {
     assert_eq!(played.pop(), Ok(0));
     // The end of a call keeps the volume for the next one.
     ctl.reset();
-    let mut feed = ctl.add(Some(uid(1)));
+    let mut feed = ctl.add(Some(uid(1)), Sound::Voice);
     feed.push(&vec![8_000; PRIME]);
     m.render(&mut out, 2);
     assert!((out[0] - level(4_000)).abs() < 1e-4, "{}", out[0]);
@@ -1028,9 +1080,15 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     assert!(started.elapsed() >= Duration::from_millis(3_750));
     let spk2 = |r: &Rig| r.opened.iter().filter(|(_, d)| d == "spk-2").count();
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS);
+    // The switch is reported just after the default has opened (G-720).
+    let mut told = None;
+    wait_until("the switch is reported", || {
+        told = events.try_recv().ok();
+        told.is_some()
+    });
     assert!(matches!(
-        events.try_recv(),
-        Ok(AudioEvent::Device {
+        told,
+        Some(AudioEvent::Device {
             report: DeviceReport {
                 kind: DeviceKind::AudioOutput,
                 status: DeviceStatus::Switched
@@ -1447,7 +1505,7 @@ fn processing_settings_apply_and_the_level_survives_a_muted_call() {
     let half = level(5_000);
     a.start_call(1);
     a.set_muted(true);
-    let mut feed = a.add_peer(None).unwrap();
+    let mut feed = a.add_peer(None, Sound::Voice).unwrap();
     feed.push(&vec![10_000; PRIME]);
     let out = pull(a.mixer());
     assert!((out[0] - half).abs() < 1e-3, "{}", out[0]);
@@ -1460,13 +1518,13 @@ fn processing_settings_apply_and_the_level_survives_a_muted_call() {
 fn the_call_end_closes_everything_and_forgets_volumes() {
     let rig = rig();
     let (a, _frames) = start(&rig);
-    a.set_volume(uid(1), PeerVolume::new(0));
+    a.set_volume(uid(1), Sound::Voice, PeerVolume::new(0));
     a.end_call();
     wait_until("streams closed", || {
         open_input(&rig).is_none() && open_output(&rig).is_none()
     });
     // A track of the next call plays at unity.
-    let mut feed = a.add_peer(Some(uid(1))).unwrap();
+    let mut feed = a.add_peer(Some(uid(1)), Sound::Voice).unwrap();
     feed.push(&vec![1_000; PRIME]);
     let out = pull(a.mixer());
     assert!(out.iter().all(|s| (*s - level(1_000)).abs() < 1e-6));
@@ -1476,7 +1534,7 @@ fn the_call_end_closes_everything_and_forgets_volumes() {
 fn playout_renders_the_mixer_into_the_open_output() {
     let rig = rig();
     let (a, _frames) = start(&rig);
-    let mut feed = a.add_peer(Some(uid(3))).unwrap();
+    let mut feed = a.add_peer(Some(uid(3)), Sound::Voice).unwrap();
     feed.push(&vec![4_000; PRIME]);
     let mut out = vec![0.0; FRAME * 2];
     {

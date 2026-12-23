@@ -616,6 +616,8 @@ async fn calls_and_voice_moderation() {
     alice.h().set_voice_camera(true);
     alice.h().set_voice_camera(false);
     alice.h().set_voice_watching(vec![bob_id]);
+    alice.h().listen_to_music(Some(bob_id));
+    alice.h().listen_to_music(None);
 
     let status = CallAction::Status {
         channel: voice,
@@ -702,6 +704,12 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "take_voice_notices",
     // A join with a password takes the path of a join without one.
     "join_voice_with_password",
+    // Shared sounds go through the media server; the interop tests hear them
+    // there.
+    "share_sound",
+    "sound_apps",
+    "set_shared_sound",
+    "shared_sound",
 ];
 
 #[test]
