@@ -67,6 +67,8 @@ pub mod voice;
 pub mod voice_channel;
 pub mod voice_sounds;
 
+pub use owncord_text::slash;
+
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocks::Blocks;
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};

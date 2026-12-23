@@ -1,5 +1,6 @@
 //! The composer's autocomplete list (UI-30): `@` members, roles,
-//! `@everyone` and `@here`; `#` channels; `:` emoji. It sits above the
+//! `@everyone` and `@here`; `#` channels; `:` emoji; `/` the built-in
+//! commands (UI-103). It sits above the
 //! composer at its full width with headed sections and a key hint. Up and
 //! Down move, Tab or Enter picks, Escape closes it until the token changes.
 //! A picked member or role is sent as its id token while its `@name` stays
@@ -22,8 +23,9 @@ use owncord_ui::{Key, Text, Theme, parse_hex};
 use owncord_viewmodel::EmojiCatalog;
 use owncord_viewmodel::autocomplete::{
     EmojiSuggestion, MentionSource, MentionSuggestion, PickedMention, Token, Trigger, active_token,
-    channel_suggestions, emoji_suggestions, mention_matches, mention_suggestions,
+    channel_suggestions, command_token, emoji_suggestions, mention_matches, mention_suggestions,
 };
+use owncord_viewmodel::slash::SlashCommand;
 
 use super::message_box::MessageBox;
 use super::messages::EMOJI_DECODE;
@@ -37,6 +39,7 @@ pub(crate) enum Item {
     Mention(MentionSuggestion),
     Channel(Arc<ChannelRow>),
     Emoji(EmojiSuggestion),
+    Command(SlashCommand),
 }
 
 impl Item {
@@ -47,6 +50,7 @@ impl Item {
             Self::Channel(c) => format!("#{} ", c.name),
             Self::Emoji(EmojiSuggestion::Custom(code)) => format!(":{code}: "),
             Self::Emoji(EmojiSuggestion::Unicode { ch, .. }) => format!("{ch} "),
+            Self::Command(c) => format!("/{} ", c.name()),
         }
     }
 
@@ -165,6 +169,11 @@ impl MessageBox {
     fn find_token(&self, window: &mut Window, cx: &mut App) -> Option<(Token, Vec<Item>)> {
         let (session, channel) = self.place()?;
         let before = self.composer.text_before_caret(window, cx)?;
+        if let Some(token) = command_token(&self.composer.value(cx), &before) {
+            let found = SlashCommand::matching(&token.query);
+            let items: Vec<_> = found.into_iter().map(Item::Command).collect();
+            return (!items.is_empty()).then_some((token, items));
+        }
         // No trigger character, no token: nothing below is worth doing.
         if !before.contains(['@', '#', ':']) {
             return None;
@@ -239,6 +248,7 @@ impl MessageBox {
                     .map(|e| Item::Emoji(e.toned(tone)))
                     .collect()
             }
+            Trigger::Command => Vec::new(),
         };
         (!items.is_empty()).then_some((token, items))
     }
@@ -350,6 +360,17 @@ pub(crate) fn kind_label(kind: ChannelKind) -> (IconName, Key) {
     }
 }
 
+/// What a command does, in one line.
+fn command_hint(command: SlashCommand) -> Key {
+    match command {
+        SlashCommand::Shrug => Key::SlashShrug,
+        SlashCommand::Tableflip => Key::SlashTableflip,
+        SlashCommand::Unflip => Key::SlashUnflip,
+        SlashCommand::Spoiler => Key::SlashSpoiler,
+        SlashCommand::Me => Key::SlashMe,
+    }
+}
+
 /// The list above the composer, `None` while closed. `rows` is the most
 /// height its rows take.
 pub(super) fn autocomplete_list(
@@ -381,6 +402,7 @@ pub(super) fn autocomplete_list(
         Trigger::Emoji => Text::new(Key::AcEmojiMatching)
             .arg("query", list.token.query.clone())
             .resolve(),
+        Trigger::Command => Text::new(Key::AcCommands).resolve(),
     };
     let mut children: Vec<AnyElement> = vec![heading(first, cx)];
     let me = cx.entity().downgrade();
@@ -468,6 +490,17 @@ pub(super) fn autocomplete_list(
                     format!(":{name}:").into(),
                     c.text_normal,
                     None,
+                ),
+                Item::Command(command) => (
+                    div()
+                        .w(px(16.))
+                        .text_color(c.text_muted)
+                        .text_center()
+                        .child("/")
+                        .into_any_element(),
+                    command.name().into(),
+                    c.text_normal,
+                    Some(Text::new(command_hint(*command)).resolve()),
                 ),
                 Item::Emoji(EmojiSuggestion::Custom(code)) => (
                     div()

@@ -17,6 +17,7 @@ use owncord_client::types::{
 use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
+use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
 use super::autocomplete::{Autocomplete, autocomplete_list};
@@ -109,17 +110,23 @@ impl MessageBox {
     }
 
     /// The composer's text as it goes out: typed shortcodes as their emoji,
-    /// picked mentions as id tokens.
-    fn outgoing(&self, session: SessionId, cx: &App) -> String {
+    /// picked mentions as id tokens, and rewritten by the built-in command
+    /// it starts with (UI-103); the command that lacks its text otherwise.
+    fn outgoing(&self, session: SessionId, cx: &App) -> Result<String, SlashCommand> {
         let typed = self.composer.value(cx);
         let typed = self.models.read(cx).with_emoji(session, &typed, cx);
-        apply_picked_mentions(&typed, &self.autocomplete.picks)
+        let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
+        match slash::apply(&text) {
+            None => Ok(text),
+            Some(Slashed::Text(text)) => Ok(text),
+            Some(Slashed::NeedsText(command)) => Err(command),
+        }
     }
 
     /// Tells the ring what the box holds.
     fn measure(&mut self, cx: &mut Context<Self>) {
         let text = match self.at {
-            Some((session, _)) => self.outgoing(session, cx),
+            Some((session, _)) => self.outgoing(session, cx).unwrap_or_default(),
             None => String::new(),
         };
         if self.ring.update(cx, |r, cx| r.typed(&text, cx)) {
@@ -348,7 +355,14 @@ impl MessageBox {
         let Some((session, channel)) = self.at else {
             return false;
         };
-        let text = self.outgoing(session, cx);
+        let text = match self.outgoing(session, cx) {
+            Ok(text) => text,
+            Err(command) => {
+                self.ring.update(cx, |r, cx| r.needs_text(command, cx));
+                cx.notify();
+                return false;
+            }
+        };
         let nothing = text.trim().is_empty();
         if nothing && !tray.read(cx).has_files(cx) {
             return false;

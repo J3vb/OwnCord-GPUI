@@ -9,7 +9,7 @@
 
 mod blocks;
 mod inline;
-mod js;
+pub(crate) mod js;
 pub(crate) mod scan;
 mod tokens;
 
