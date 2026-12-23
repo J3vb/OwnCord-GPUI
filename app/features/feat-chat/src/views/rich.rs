@@ -415,7 +415,9 @@ impl Resolve for ChatResolve<'_> {
         if key.is_some_and(|k| self.index.servers.contains(k.as_str())) {
             return Text::new(Key::InviteAlreadyIn).resolve();
         }
-        NoResolve.invite(host)
+        // While streaming the chip does not say which server it is.
+        let streaming = (self.emoji).is_some_and(|(cx, _)| owncord_ui::streamer::on(cx));
+        NoResolve.invite(host.filter(|_| !streaming))
     }
 
     fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
@@ -524,6 +526,27 @@ mod tests {
             r.user_by_name("BOB.", &[bob]),
             Some((bob, SharedString::from("@Bobby.")))
         );
+    }
+
+    /// While streaming a pasted invite does not name its server.
+    #[gpui::test]
+    fn an_invite_names_its_server_unless_streaming(cx: &mut gpui::TestAppContext) {
+        let index = NameIndex::default();
+        let host = LinkHost::new("chat.example").unwrap();
+        let reads = |cx: &App| {
+            ChatResolve {
+                index: &index,
+                tz: &TimeZone::UTC,
+                times: &TimeFormats::default(),
+                now: 0,
+                emoji: Some((cx, 1)),
+                soonest: Cell::default(),
+            }
+            .invite(Some(&host))
+        };
+        assert_eq!(cx.update(|cx| reads(cx)), "Join chat.example");
+        cx.update(|cx| owncord_ui::streamer::set(true, cx));
+        assert_eq!(cx.update(|cx| reads(cx)), "Join with an invite");
     }
 
     #[test]

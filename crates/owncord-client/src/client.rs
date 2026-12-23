@@ -19,6 +19,7 @@ mod dms;
 mod forums;
 mod messages;
 mod moderation;
+mod polls;
 mod profile;
 mod voice;
 
@@ -987,6 +988,12 @@ impl ClientHandle {
             reg.sign_ins.remove(session);
         }
         sessions
+    }
+
+    /// Whether the saved server `key` has a live sign-in.
+    pub(crate) fn is_signed_in_to(&self, key: &str) -> bool {
+        let reg = lock(&self.inner.registry);
+        reg.sign_ins.values().any(|l| l.key == key)
     }
 
     /// How many sign-ins are live (tests).

@@ -37,6 +37,11 @@ thread_local! {
 struct Sent {
     sends: RefCell<Vec<(SessionId, ChannelId, String)>>,
     reject: Cell<Option<SendRejected>>,
+    /// Poll asks, in order, and how each one ends (`None`: not sent).
+    polls: RefCell<Vec<owncord_client::types::PollAction>>,
+    poll_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// How many message ids were asked for.
+    message_ids: Cell<u8>,
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     paging: RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
@@ -203,6 +208,27 @@ impl ChatActions for Chat {
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.typing.borrow_mut().push(channel);
+    }
+    fn poll_action(
+        &self,
+        _: SessionId,
+        action: owncord_client::types::PollAction,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.polls.borrow_mut().push(action);
+        gpui::Task::ready(self.0.poll_outcome.get())
+    }
+    fn new_message_id(
+        &self,
+        _: SessionId,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        let n = self.0.message_ids.get() + 1;
+        self.0.message_ids.set(n);
+        gpui::Task::ready(owncord_client::types::ClientMessageId::new(
+            1_773_484_200_000,
+            [n; 16],
+        ))
     }
     fn thread_action(
         &self,
@@ -1233,6 +1259,8 @@ mod keys;
 #[path = "shell/select.rs"]
 mod select;
 
+#[path = "shell/moderation.rs"]
+mod moderation;
 #[path = "shell/row_keys.rs"]
 mod row_keys;
 #[path = "shell/server_buttons.rs"]
@@ -1268,6 +1296,8 @@ mod composer;
 mod content;
 #[path = "shell/create_channel.rs"]
 mod create_channel;
+#[path = "shell/edit_channel.rs"]
+mod edit_channel;
 #[path = "shell/edit_room.rs"]
 mod edit_room;
 #[path = "shell/editing.rs"]
@@ -1288,6 +1318,8 @@ mod invites;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/leaving.rs"]
+mod leaving;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/members.rs"]
@@ -1298,6 +1330,8 @@ mod mentions;
 mod menus;
 #[path = "shell/message_actions.rs"]
 mod message_actions;
+#[path = "shell/message_pick.rs"]
+mod message_pick;
 #[path = "shell/navigation.rs"]
 mod navigation;
 #[path = "shell/own_status.rs"]
@@ -1308,6 +1342,8 @@ mod panels;
 mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
+#[path = "shell/polls.rs"]
+mod polls;
 #[path = "shell/post_tags.rs"]
 mod post_tags;
 #[path = "shell/posting.rs"]

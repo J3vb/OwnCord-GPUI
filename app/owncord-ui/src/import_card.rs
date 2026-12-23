@@ -143,7 +143,10 @@ fn server_line(server: &ImportServer, mark: Option<(Key, Hsla)>, cx: &App) -> An
                         .truncate()
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(UserText::new(server.address.clone()).0),
+                        .child(crate::streamer::cover(
+                            UserText::new(server.address.clone()).0,
+                            cx,
+                        )),
                 ),
         )
         .when_some(mark, |d, (key, colour)| {

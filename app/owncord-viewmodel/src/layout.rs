@@ -163,6 +163,22 @@ impl Layout {
         self.replace(next)
     }
 
+    /// The server shown last, by key.
+    #[must_use]
+    pub fn shown_server(&self) -> Option<&str> {
+        self.file.shown_server.as_deref()
+    }
+
+    /// The server `server` is shown now. Returns whether anything changed.
+    pub fn set_shown_server(&mut self, server: &str) -> bool {
+        if self.file.shown_server.as_deref() == Some(server) {
+            return false;
+        }
+        let mut next = self.file.clone();
+        next.shown_server = Some(server.to_owned());
+        self.replace(next)
+    }
+
     /// The DM tabs `user` had on `server`, newest first; none while the
     /// saved ones are another account's.
     #[must_use]

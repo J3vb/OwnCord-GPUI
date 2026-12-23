@@ -14,7 +14,7 @@ use gpui::{
 use owncord_client::types::{ExposeSecret as _, SecretString};
 use owncord_ui::dialog::modal;
 use owncord_ui::theme::MONO_FONT;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use crate::account::{AccountPage, Hold};
 
@@ -162,7 +162,10 @@ pub(crate) fn code_box(name: &'static str, value: &str, cx: &App) -> AnyElement 
         .font_family(MONO_FONT)
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
-        .children(value.lines().map(|l| div().child(l.to_owned())))
+        .child(streamer::cover(
+            div().children(value.lines().map(|l| div().child(l.to_owned()))),
+            cx,
+        ))
         .into_any_element()
 }
 

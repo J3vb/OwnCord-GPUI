@@ -140,7 +140,9 @@ gpui_kit::assets::icon_assets!(
         Paperclip,
         Upload,
         SendHorizontal,
-        Sticker
+        Sticker,
+        SquareCheck,
+        ChartBar
     ]
 );
 
@@ -331,6 +333,19 @@ impl TextField {
         Self { state }
     }
 
+    /// The field shows dots while streamer mode is on.
+    #[must_use]
+    pub fn sensitive(self, window: &mut Window, cx: &mut App) -> Self {
+        self.state.update(cx, |s, cx| {
+            s.set_masked(crate::streamer::on(cx), window, cx);
+            cx.observe_global_in::<crate::streamer::Streaming>(window, |s, window, cx| {
+                s.set_masked(crate::streamer::on(cx), window, cx);
+            })
+            .detach();
+        });
+        self
+    }
+
     /// The current text.
     pub fn value(&self, cx: &App) -> SharedString {
         self.state.read(cx).value()
@@ -457,6 +472,29 @@ impl TextField {
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
+    }
+
+    /// The field with how many of its `max` characters are used at the end,
+    /// red past them.
+    pub fn render_counted(
+        &self,
+        id: ElementId,
+        used: usize,
+        max: usize,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        let color = if used > max {
+            t.colors.text_danger
+        } else {
+            t.colors.text_muted
+        };
+        Input::new(&self.state).id(id).large().suffix(
+            gpui::div()
+                .text_size(t.text.xs)
+                .text_color(color)
+                .child(format!("{used}/{max}")),
+        )
     }
 
     /// The field of a list's search: a magnifier before the text.
@@ -1266,6 +1304,11 @@ impl MenuItem {
         self
     }
 
+    /// Whether `k` is the key that runs the entry.
+    pub fn has_key(&self, k: &gpui::Keystroke) -> bool {
+        self.key.is_some_and(|key| key.matches(k))
+    }
+
     /// The entry's label ("" for a separator).
     pub fn label(&self) -> &str {
         &self.label
@@ -1634,6 +1677,12 @@ impl Button {
             })
             .on_open_change(move |open, w, cx| on_open(*open, w, cx))
     }
+}
+
+/// Opens the [`context_menu`] of what has the focus.
+pub fn open_menu(window: &mut Window, cx: &mut App) {
+    use gpui_kit::component::menu::ShowContextMenu;
+    window.dispatch_action(Box::new(ShowContextMenu), cx);
 }
 
 /// Opens the menu `items` builds on a right click (or Shift+F10) on `el`.

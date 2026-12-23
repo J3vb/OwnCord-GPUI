@@ -2,17 +2,17 @@
 //! buttons while the pointer is on it.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, black, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, black, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{UserId, VideoKind, VideoSource, VideoState};
-use owncord_services::{Spot, avatar_picture};
+use owncord_services::{Person, Spot, avatar_picture, open_profile, opens_profile, person_menu};
 use owncord_ui::Avatar;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText};
+use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText, opens_person};
 use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
 
 use crate::call_view::CallView;
@@ -110,10 +110,7 @@ impl CallView {
             TileKey::Video(source) => source,
             TileKey::Music(user) => return self.music_tile(user, low, cx),
             TileKey::Person(user) => {
-                return self
-                    .person_card(user, 36., cx)
-                    .size_full()
-                    .into_any_element();
+                return self.person_card(user, 36., None, cx);
             }
         };
         let grid = self.grid(cx);
@@ -412,24 +409,46 @@ impl CallView {
             .into_any_element()
     }
 
-    /// Somebody without video.
-    fn person_card(&self, user: UserId, size: f32, cx: &mut Context<Self>) -> gpui::Div {
+    /// Somebody without video, as large as `area` or its parent. A click
+    /// opens their profile, a right click their menu.
+    fn person_card(
+        &self,
+        user: UserId,
+        size: f32,
+        area: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let person = self.grid(cx).person(user).cloned();
         let speaking = person.as_ref().is_some_and(|p| p.speaking);
-        let selector = tile_id(TileKey::Person(user));
-        div()
+        let id = tile_id(TileKey::Person(user));
+        let selector = id.clone();
+        let card = div()
+            .id(id)
             .debug_selector(move || format!("tile-{selector}"))
             .relative()
             .flex_none()
+            .map(|d| match area {
+                Some((w, h)) => d.w(px(w)).h(px(h)),
+                None => d.size_full(),
+            })
             .rounded(t.radius.md)
             .overflow_hidden()
             .bg(c.bg_secondary)
             .border_2()
             .border_color(if speaking { c.green } else { c.border })
             .child(self.face(person.as_ref(), size, cx))
-            .child(name_plate(person.as_ref(), false, cx))
+            .child(name_plate(person.as_ref(), false, cx));
+        let Some((session, _)) = self.grid(cx).place() else {
+            return card.into_any_element();
+        };
+        let person = Person { session, user };
+        let card = opens_person(
+            card.hover(move |s| s.border_color(c.border_strong)),
+            opens_profile(person),
+        );
+        context_menu(card, move |cx| person_menu(person, cx)).into_any_element()
     }
 
     /// Everybody as cards: nobody shows video.
@@ -447,11 +466,7 @@ impl CallView {
             .justify_center()
             .content_center()
             .gap(t.space.s2)
-            .children(users.into_iter().map(|u| {
-                self.person_card(u, 56., cx)
-                    .w(px(BIG_CARD.0))
-                    .h(px(BIG_CARD.1))
-            }))
+            .children((users.into_iter()).map(|u| self.person_card(u, 56., Some(BIG_CARD), cx)))
             .into_any_element()
     }
 
@@ -466,7 +481,7 @@ impl CallView {
         let users: Vec<UserId> = self.grid(cx).without_video().map(|p| p.user).collect();
         let cards: Vec<_> = users
             .into_iter()
-            .map(|u| self.person_card(u, 36., cx).w(px(CARD.0)).h(px(CARD.1)))
+            .map(|u| self.person_card(u, 36., Some(CARD), cx))
             .collect();
         div()
             .id("call-strip")
@@ -508,12 +523,24 @@ impl CallView {
             })
         };
         let mut items = Vec::new();
+        // Over the whole screen there is no room for a profile beside it.
+        if self.full_screen().is_none() {
+            items.push(item(Key::PersonOpenProfile, |v, s, window, cx| {
+                if let Some((session, _)) = v.grid(cx).place() {
+                    let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+                    let user = s.user;
+                    open_profile(Person { session, user }, at, window, cx);
+                }
+            }));
+        }
         if !own {
             items.push(item(Key::CallMessage, |v, s, _, cx| {
                 if let Some((session, _)) = v.grid(cx).place() {
                     v.actions.open_dm(session, s.user, cx);
                 }
             }));
+        }
+        if !items.is_empty() {
             items.push(MenuItem::separator());
         }
         let popped = grid.popped(source);

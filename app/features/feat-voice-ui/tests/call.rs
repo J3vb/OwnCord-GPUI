@@ -12,6 +12,8 @@
 mod mini;
 #[path = "call/music.rs"]
 mod music;
+#[path = "call/people.rs"]
+mod people;
 #[path = "call/popout.rs"]
 mod popout;
 #[path = "call/share.rs"]

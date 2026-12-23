@@ -74,10 +74,17 @@ enum Slot {
     Mute,
     Deafen,
     Disconnect,
+    Streamer,
 }
 
 impl Slot {
-    const ALL: [Self; 4] = [Self::Talk, Self::Mute, Self::Deafen, Self::Disconnect];
+    const ALL: [Self; 5] = [
+        Self::Talk,
+        Self::Mute,
+        Self::Deafen,
+        Self::Disconnect,
+        Self::Streamer,
+    ];
 
     fn setting(self) -> &'static str {
         match self {
@@ -85,6 +92,7 @@ impl Slot {
             Self::Mute => registry::MUTE_KEY,
             Self::Deafen => registry::DEAFEN_KEY,
             Self::Disconnect => registry::DISCONNECT_KEY,
+            Self::Streamer => registry::STREAMER_KEY,
         }
     }
 
@@ -94,6 +102,7 @@ impl Slot {
             Self::Mute => Key::Mute,
             Self::Deafen => Key::Deafen,
             Self::Disconnect => Key::VoiceKeyDisconnect,
+            Self::Streamer => Key::StreamerKey,
         }
     }
 
@@ -104,7 +113,13 @@ impl Slot {
             Self::Mute => "mute",
             Self::Deafen => "deafen",
             Self::Disconnect => "disconnect",
+            Self::Streamer => "streamer",
         }
+    }
+
+    /// Works only while the app is in front, and has no key at first.
+    const fn here_only(self) -> bool {
+        matches!(self, Self::Disconnect | Self::Streamer)
     }
 
     /// The code it has at first; 0 is no key.
@@ -119,7 +134,7 @@ impl Slot {
         let code = i32::try_from(code).ok()?;
         match self {
             Self::Talk => KeyCode::push_to_talk(code),
-            Self::Mute | Self::Deafen | Self::Disconnect => KeyCode::shortcut(code),
+            _ => KeyCode::shortcut(code),
         }
     }
 }
@@ -158,12 +173,12 @@ fn named(
             Slot::Talk => &status.triggers.push_to_talk,
             Slot::Mute => &status.triggers.mute,
             Slot::Deafen => &status.triggers.deafen,
-            Slot::Disconnect => &None,
+            Slot::Disconnect | Slot::Streamer => &None,
         };
         if let Some(name) = theirs {
             return Some(SharedString::from(name.to_string()));
         }
-        if status.unnamed && slot != Slot::Disconnect {
+        if status.unnamed && !slot.here_only() {
             return Some(Text::new(Key::VoiceKeySetInDesktop).resolve());
         }
         if slot == Slot::Talk {
@@ -211,6 +226,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting::new(registry::DEAFEN_KEY, Key::Deafen),
     Setting::new(registry::PUSH_TO_TALK_RELEASE_MS, Key::VoiceKeyRelease),
     Setting::new(registry::DISCONNECT_KEY, Key::VoiceKeyDisconnect),
+    Setting::new(registry::STREAMER_KEY, Key::StreamerKey),
 ];
 
 /// Its headings and notes, matched too.
@@ -227,7 +243,7 @@ pub struct VoiceKeys {
     now: Entity<KeysNow>,
     release: SliderField,
     /// The links of each slot, in [`Slot::ALL`] order.
-    focus: [[FocusHandle; 2]; 4],
+    focus: [[FocusHandle; 2]; 5],
     picking: Option<Picking>,
     /// Why the last pick changed nothing.
     problem: Option<SharedString>,
@@ -380,7 +396,7 @@ impl VoiceKeys {
         let key = match slot {
             Slot::Talk if self.portal(cx) => KeyCode::function_key(name),
             Slot::Talk => None,
-            Slot::Mute | Slot::Deafen | Slot::Disconnect => KeyCode::from_key_name(name),
+            _ => KeyCode::from_key_name(name),
         };
         let Some(key) = key else {
             return;
@@ -473,8 +489,8 @@ impl VoiceKeys {
         cx.notify();
     }
 
-    /// Back to the key `slot` had at first (push-to-talk and Disconnect:
-    /// none), unless another has it now.
+    /// Back to the key `slot` had at first (push-to-talk, Disconnect and
+    /// streamer mode: none), unless another has it now.
     fn reset(&mut self, slot: Slot, cx: &mut Context<Self>) {
         self.stop(cx);
         self.problem = None;
@@ -539,14 +555,14 @@ impl VoiceKeys {
         let (change, back) = match slot {
             Slot::Talk => (Key::VoiceKeyChange, Key::VoiceKeyClear),
             Slot::Mute | Slot::Deafen => (Key::VoiceKeyChange, Key::VoiceKeyReset),
-            Slot::Disconnect if set => (Key::VoiceKeyChange, Key::VoiceKeyClear),
-            Slot::Disconnect => (Key::VoiceKeySet, Key::VoiceKeyClear),
+            _ if set => (Key::VoiceKeyChange, Key::VoiceKeyClear),
+            _ => (Key::VoiceKeySet, Key::VoiceKeyClear),
         };
         let mut links = vec![self.link(slot, 0, change, true, cx, move |this, cx| {
             this.pick(slot, cx);
         })];
         let differs = self.int(slot.setting()) != slot.default_code();
-        if differs || slot != Slot::Disconnect {
+        if differs || !slot.here_only() {
             links.push(self.link(slot, 1, back, differs, cx, move |this, cx| {
                 this.reset(slot, cx);
             }));
@@ -606,7 +622,7 @@ impl VoiceKeys {
             && match slot {
                 Slot::Mute => status.triggers.mute.is_some() || status.unnamed,
                 Slot::Deafen => status.triggers.deafen.is_some() || status.unnamed,
-                Slot::Talk | Slot::Disconnect => false,
+                _ => false,
             };
         let (dot, light, light_text) = match (usable, down) {
             (false, _) => (c.bg_active, Key::VoiceKeyUnavailable, c.text_muted),
@@ -798,28 +814,10 @@ impl VoiceKeys {
             release,
             cx,
         );
-        let picking = (self.picking.as_ref()).is_some_and(|p| p.slot == Slot::Disconnect);
-        let leave = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(if picking {
-                Text::new(Key::VoiceKeyPress).resolve().into_any_element()
-            } else if self.key(Slot::Disconnect).is_some() {
-                crate::pages::key_chip(self.combo(Slot::Disconnect, " + ", cx), cx)
-            } else {
-                Text::new(Key::VoiceKeyNotSet).resolve().into_any_element()
-            })
-            .children(self.links(Slot::Disconnect, cx));
-        let leave = row(
-            Key::VoiceKeyDisconnect,
-            Some(Text::new(Key::VoiceKeyDisconnectDesc).resolve()),
-            leave,
-            cx,
-        );
-        let mut call = vec![leave];
+        let mut call = vec![
+            self.line(Slot::Disconnect, cx),
+            self.line(Slot::Streamer, cx),
+        ];
         let shortcuts = crate::keybinds::GROUPS.iter();
         for group in shortcuts.filter(|g| g.title == Key::KeybindsCommunication) {
             call.extend(crate::window::shortcut_rows(group, cx));
@@ -828,5 +826,31 @@ impl VoiceKeys {
             section(Key::VoiceKeysHeading, [tiles, release], cx),
             section(Key::KeybindsCommunication, call, cx),
         ]
+    }
+
+    /// The row of a key that works only while the app is in front.
+    fn line(&self, slot: Slot, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let picking = (self.picking.as_ref()).is_some_and(|p| p.slot == slot);
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(t.text.sm)
+            .text_color(t.colors.text_muted)
+            .child(if picking {
+                Text::new(Key::VoiceKeyPress).resolve().into_any_element()
+            } else if self.key(slot).is_some() {
+                crate::pages::key_chip(self.combo(slot, " + ", cx), cx)
+            } else {
+                Text::new(Key::VoiceKeyNotSet).resolve().into_any_element()
+            })
+            .children(self.links(slot, cx));
+        row(
+            slot.label(),
+            Some(Text::new(Key::VoiceKeyDisconnectDesc).resolve()),
+            control,
+            cx,
+        )
     }
 }

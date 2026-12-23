@@ -233,7 +233,7 @@ fn on_screen(m: &ViewModels, session: SessionId, dm: ChannelId, cx: &App) -> boo
     let nav = m.navigator.read(cx);
     nav.session() == Some(session)
         && nav.settings().is_none()
-        && (nav.main_channel() == Some(dm) || nav.open_dm() == Some(dm))
+        && (nav.main_channel_shown() == Some(dm) || nav.open_dm() == Some(dm))
 }
 
 /// Says that the server refused to ring in `dm`: the other person has not

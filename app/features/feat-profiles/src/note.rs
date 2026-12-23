@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div, px,
+    Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 use owncord_client::{MAX_NOTE_CHARS, PrivacyError};
 use owncord_services::Person;
@@ -19,6 +19,11 @@ use crate::ProfileActions;
 
 /// The quiet time after the last key before the note is sent.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
+
+/// The server took this note.
+pub(crate) struct NoteSaved(pub(crate) String);
+
+impl EventEmitter<NoteSaved> for NoteField {}
 
 /// The field.
 pub struct NoteField {
@@ -94,6 +99,16 @@ impl NoteField {
         self.editor.insert(&note, window, cx);
     }
 
+    /// Another field saved `note` about the same person: it shows here too,
+    /// unless something else was typed here.
+    pub(crate) fn follow(&mut self, note: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || self.editor.is_locked() || self.unsaved(cx).is_some() {
+            return;
+        }
+        note.clone_into(&mut self.saved);
+        self.editor.set_value(note.to_owned(), window, cx);
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         self.due = None;
@@ -142,6 +157,7 @@ impl NoteField {
                 me.update(cx, |this, cx| {
                     this.problem = failed.then_some(Key::PersonNoteNotSaved);
                     if !failed {
+                        cx.emit(NoteSaved(text.clone()));
                         this.saved = text;
                     }
                     cx.notify();

@@ -48,7 +48,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
-    let open = shell.shown_channel(cx);
+    // The Moderation Center stands for no channel.
+    let open = (shell.shown_channel(cx)).filter(|_| !m.navigator.read(cx).moderation_open());
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())

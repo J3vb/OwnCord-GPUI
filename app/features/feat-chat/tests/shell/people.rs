@@ -2,18 +2,49 @@
 //! the message box.
 
 use owncord_client::types::UserId;
-use owncord_services::{People, Person, init_people, people_chat};
+use owncord_services::{HidePanel, People, Person, init_people, people_chat};
+
+use gpui::{InteractiveElement as _, Styled as _};
 
 use super::*;
 
 #[derive(Default)]
-struct Opened(RefCell<Vec<(Person, Bounds<Pixels>)>>);
+struct Opened {
+    cards: RefCell<Vec<(Person, Bounds<Pixels>)>>,
+    /// Whose panel was asked for last, and what hides it.
+    panel: RefCell<Option<(Person, HidePanel)>>,
+}
+
+struct FakePanel;
+
+impl gpui::Render for FakePanel {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+            .debug_selector(|| "profile-panel".into())
+            .size_full()
+    }
+}
 
 struct FakePeople(Rc<Opened>);
 
 impl People for FakePeople {
     fn open(&self, person: Person, beside: Bounds<Pixels>, _: &mut gpui::Window, _: &mut App) {
-        self.0.0.borrow_mut().push((person, beside));
+        self.0.cards.borrow_mut().push((person, beside));
+    }
+
+    fn panel(
+        &self,
+        person: Person,
+        hide: HidePanel,
+        _: &mut gpui::Window,
+        cx: &mut App,
+    ) -> Option<gpui::AnyView> {
+        *self.0.panel.borrow_mut() = Some((person, hide));
+        Some(cx.new(|_| FakePanel).into())
     }
 
     fn menu(&self, person: Person, _: &App) -> Vec<owncord_ui::MenuItem> {
@@ -21,7 +52,7 @@ impl People for FakePeople {
         vec![owncord_ui::MenuItem::new(
             owncord_ui::Text::new(owncord_ui::Key::PersonOpenProfile),
             move |_, _| {
-                opened.0.borrow_mut().push((person, Bounds::default()));
+                opened.cards.borrow_mut().push((person, Bounds::default()));
             },
         )]
     }
@@ -42,7 +73,7 @@ fn watched(vcx: &mut VisualTestContext) -> Rc<Opened> {
 }
 
 fn last(opened: &Opened) -> Option<(Person, Bounds<Pixels>)> {
-    opened.0.borrow_mut().pop()
+    opened.cards.borrow_mut().pop()
 }
 
 /// A click on a member's row, or on a message's name or picture, opens that
@@ -77,14 +108,17 @@ fn a_member_has_a_menu(cx: &mut TestAppContext) {
     assert_eq!(last(&opened).unwrap().0, someone(4));
 }
 
-/// The name above a direct message opens the profile; a group's does not.
+/// Beside a 1:1 direct message stands the profile of the other person in
+/// place of the member list; the name above it, the top bar's button and the
+/// panel's own close hide it (UI-87). A group and a channel keep their lists.
 #[gpui::test]
-fn the_name_above_a_dm_opens_the_profile(cx: &mut TestAppContext) {
+fn a_dm_has_the_profile_beside_it(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let opened = watched(&mut vcx);
     vcx.update(|_, cx| {
         let dms = vec![
             fixtures::dm(70, "fox", 2, "hi"),
+            fixtures::dm(72, "gone", 99, "hi"),
             fixtures::group(71, "Hikers", Some(1), &[2, 3], "hello"),
         ];
         fixtures::set_dms(&models, session(), dms, cx);
@@ -100,12 +134,62 @@ fn the_name_above_a_dm_opens_the_profile(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         assert_eq!(open_channel(&shell, vcx), Some(ch(channel)));
     };
+    let shown = |vcx: &mut VisualTestContext| {
+        ["profile-panel", "member-list"].map(|part| vcx.debug_bounds(part).is_some())
+    };
+    assert_eq!(shown(&mut vcx), [false, true]);
     show(&mut vcx, 70);
+    assert_eq!(shown(&mut vcx), [true, false]);
+    let (person, hide) = opened.panel.borrow().clone().unwrap();
+    assert_eq!(person, someone(2));
+    assert_eq!(bounds(&mut vcx, "profile-panel").size.width, px(340.));
+
     click(&mut vcx, "main-title");
-    assert_eq!(last(&opened).unwrap().0, someone(2));
+    assert_eq!(shown(&mut vcx), [false, false]);
+    click(&mut vcx, "toggle-members");
+    assert_eq!(shown(&mut vcx), [true, false]);
+    vcx.update(|window, cx| hide(window, cx));
+    vcx.run_until_parked();
+    assert_eq!(shown(&mut vcx), [false, false]);
+    click(&mut vcx, "main-title");
+
     show(&mut vcx, 71);
-    click(&mut vcx, "main-title");
+    assert_eq!(shown(&mut vcx), [false, true]);
+    // Somebody who left the server has no profile to show.
+    show(&mut vcx, 72);
+    assert_eq!(shown(&mut vcx), [false, true]);
     assert_eq!(last(&opened), None);
+}
+
+/// In a narrow window the profile lies over the messages, and hiding it
+/// leaves the choice for wide windows alone.
+#[gpui::test]
+fn the_profile_folds_like_the_member_list(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1000.), px(720.)));
+    let opened = watched(&mut vcx);
+    vcx.update(|_, cx| {
+        fixtures::set_dms(
+            &models,
+            session(),
+            vec![fixtures::dm(70, "fox", 2, "hi")],
+            cx,
+        );
+        let n = models.read(cx).navigator.clone();
+        n.update(cx, |n, cx| {
+            n.open_channel(session(), ch(70));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("profile-panel").is_none());
+    click(&mut vcx, "main-title");
+    assert!(vcx.debug_bounds("profile-panel").is_some());
+    let (_, hide) = opened.panel.borrow().clone().unwrap();
+    vcx.update(|window, cx| hide(window, cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("profile-panel").is_none());
+    let wide = |cx: &App| models.read(cx).navigator.read(cx).members_open();
+    assert!(vcx.update(|_, cx| wide(cx)));
 }
 
 /// A mention goes in at the caret, a space apart, and is sent as that very

@@ -19,6 +19,7 @@ use super::group_dm::group_view;
 use super::rich::NameIndex;
 use super::shell::ServerShell;
 use super::status_menu::status_name;
+use crate::actions::ToggleMembers;
 
 pub(crate) struct DmHeading {
     line: ChatLine,
@@ -27,6 +28,8 @@ pub(crate) struct DmHeading {
     below: SharedString,
     /// Who a 1:1 DM is with.
     person: Option<Person>,
+    /// Their profile stands beside the messages: the name shows and hides it.
+    beside: bool,
 }
 
 impl DmHeading {
@@ -66,6 +69,7 @@ impl DmHeading {
             line,
             below,
             person,
+            beside: false,
         })
     }
 
@@ -82,7 +86,8 @@ impl DmHeading {
     }
 
     /// The picture and the two lines. `name` is the title's selector; a
-    /// click on a group's title renames the group.
+    /// click on a group's title renames the group, one on a person's shows
+    /// their profile.
     pub(super) fn render(
         &self,
         name: &'static str,
@@ -92,6 +97,7 @@ impl DmHeading {
         let t = *Theme::of(cx);
         let c = t.colors;
         let channel = self.line.id;
+        let (rename, beside) = (shell.clone(), self.beside);
         let title = div()
             .id(name)
             .debug_selector(move || name.into())
@@ -109,11 +115,19 @@ impl DmHeading {
                         Text::new(Key::DmRenameGroup).resolve(),
                     ))
                     .on_click(move |_, window, cx| {
-                        drop(shell.update(cx, |s, cx| s.open_rename(channel, window, cx)));
+                        drop(rename.update(cx, |s, cx| s.open_rename(channel, window, cx)));
                     })
             })
             .when_some(self.person, |d, person| {
-                opens_person(d.hover(gpui::Styled::underline), opens_profile(person))
+                let d = d.hover(gpui::Styled::underline);
+                if beside {
+                    d.cursor_pointer().on_click(move |_, window, cx| {
+                        let toggle = &ToggleMembers;
+                        drop(shell.update(cx, |s, cx| s.toggle_members(toggle, window, cx)));
+                    })
+                } else {
+                    opens_person(d, opens_profile(person))
+                }
             });
         let pictures = DmPictures::of(&self.line, [name, "dm-heading-2"]);
         play_on_hover(div().id("dm-heading"), pictures.all())
@@ -165,13 +179,11 @@ impl ServerShell {
     /// The heading of the main pane's DM, `None` for a channel.
     pub(super) fn dm_heading(&self, cx: &App) -> Option<DmHeading> {
         let open = self.open.as_ref()?;
-        DmHeading::of(
-            self.models.read(cx),
-            open.session,
-            open.channel,
-            &self.names.borrow(),
-            cx,
-        )
+        let names = self.names.borrow();
+        let (session, channel) = (open.session, open.channel);
+        let mut heading = DmHeading::of(self.models.read(cx), session, channel, &names, cx)?;
+        heading.beside = self.dm_partner(cx).is_some();
+        Some(heading)
     }
 
     /// The two lines above the main pane's DM (tests).

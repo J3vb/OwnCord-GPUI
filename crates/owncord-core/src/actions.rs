@@ -198,7 +198,7 @@ pub struct Affordances {
 /// thread's row the thread's parent, whose verdicts hold in the thread (a
 /// thread has none of its own); `None` for a DM, which
 /// carries no verdicts: a participant may react and pin, and deletes only
-/// their own messages. A sticker message has no text to edit.
+/// their own messages. A sticker or a poll has no text to edit.
 pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
     if row.state != RowState::Delivered || row.server_id().is_none() {
         return Affordances::default();
@@ -208,6 +208,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
     let mine = row.author == me && row.byline == Byline::Member;
     let own = user_row && mine;
     let report = user_row && !mine && !matches!(row.byline, Byline::Imported { .. });
+    let has_text = row.sticker.is_none() && row.poll.is_none();
     // Of the server-written rows, only "pinned a message" and the welcome
     // row may be deleted, under the ordinary rule (as the server allows).
     let deletable = user_row
@@ -221,7 +222,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
-            edit: own && row.sticker.is_none() && allowed(c.can_send),
+            edit: own && has_text && allowed(c.can_send),
             delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
@@ -235,7 +236,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
         None => Affordances {
             reply: user_row,
             react: true,
-            edit: own && row.sticker.is_none(),
+            edit: own && has_text,
             delete: deletable && mine,
             pin: user_row,
             create_thread: false,

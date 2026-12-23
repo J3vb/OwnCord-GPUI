@@ -48,6 +48,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         group_event: None,
         call: None,
         sticker: None,
+        poll: None,
         state: RowState::Delivered,
     })
 }

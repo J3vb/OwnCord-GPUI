@@ -50,6 +50,7 @@ use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
 use crate::standing::Standing;
+use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
 
@@ -103,6 +104,8 @@ pub struct SettingsWindow {
     pub(crate) accent_field: ColorField,
     /// The consent for other sites was taken back since the window opened.
     pub(crate) consent_reset: bool,
+    /// Text & images: the trusted sites.
+    pub(crate) trusted_sites: Entity<TrustedSitesList>,
     /// The slider of each number a page sets with one.
     pub(crate) sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
@@ -319,6 +322,7 @@ impl SettingsWindow {
                 .collect(),
             accent_field,
             consent_reset: false,
+            trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
             sliders,
             notifications,
             theme_focus: pages::THEME_TILES
@@ -1383,6 +1387,7 @@ impl SettingsWindow {
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
+            SettingsTab::StreamerMode => crate::streamer::page(self, window, cx),
             SettingsTab::Keybinds => {
                 let mut page = (self.voice_keys.as_ref())
                     .map(|k| k.update(cx, |k, cx| k.sections(cx)))
@@ -1439,7 +1444,6 @@ impl SettingsWindow {
                 .map(IntoElement::into_any_element)
                 .into_iter()
                 .collect(),
-            _ => Vec::new(),
         }
     }
 }

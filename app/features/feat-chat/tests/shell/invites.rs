@@ -111,6 +111,21 @@ fn a_link_is_ready_to_copy(cx: &mut TestAppContext) {
     assert_eq!(clipboard(&mut vcx), Some(invite(9).link));
 }
 
+/// While streaming the links are under a bar and can still be copied.
+#[gpui::test]
+fn streamer_mode_covers_the_links(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_INVITES]);
+    answer(&sent, Ok(vec![invite(1)]));
+    open(&mut vcx);
+    assert!(!shown(&mut vcx, "streamer-cover"));
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    assert!(shown(&mut vcx, "streamer-cover"));
+    click(&mut vcx, "invite-copy-link");
+    assert_eq!(clipboard(&mut vcx), Some(invite(1).link));
+}
+
 /// A window closed before the list came makes no link. A list that did not
 /// come can be asked for again, and the window works without a link on top.
 #[gpui::test]

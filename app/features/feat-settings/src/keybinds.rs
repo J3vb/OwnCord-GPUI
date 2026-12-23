@@ -100,6 +100,11 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 keys: Keys::Fixed(&["pageup", "pagedown"]),
             },
             Shortcut {
+                label: Key::KeybindsPickMessage,
+                note: Some(Key::KeybindsPickMessageNote),
+                keys: Keys::Fixed(&["shift-tab"]),
+            },
+            Shortcut {
                 label: Key::KeybindsZoom,
                 note: None,
                 keys: Keys::First(&["zoom::ZoomIn", "zoom::ZoomOut", "zoom::ResetZoom"]),

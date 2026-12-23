@@ -431,6 +431,8 @@ impl ViewModels {
         let shown = cx.observe(&navigator, move |navigator, cx| {
             let nav = navigator.read(cx);
             let hidden = !nav.members_open();
+            let shown = nav.session().and_then(|s| servers.read(cx).entry(s));
+            let shown = shown.map(|e| Arc::clone(&e.key));
             let tabs: Vec<_> = nav
                 .dm_tabs_to_save()
                 .filter_map(|(session, tabs)| {
@@ -441,6 +443,9 @@ impl ViewModels {
             // Nothing draws by these: no notify.
             layout.update(cx, |l, _| {
                 l.set_members_hidden(hidden);
+                if let Some(server) = shown {
+                    l.set_shown_server(&server);
+                }
                 for (server, user, tabs) in tabs {
                     l.set_dm_tabs(&server, user, &tabs);
                 }

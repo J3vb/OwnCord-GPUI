@@ -95,7 +95,7 @@ pub fn view(id: impl Into<ElementId>, notes: &Rc<RichText>) -> AnyElement {
         .on_action(move |action, _, cx| {
             // Our own text: no question before a named link opens.
             if let RichAction::Link(ix) = action
-                && let LinkOpen::Open(url) | LinkOpen::Confirm { url, .. } = link_to_open(&rich, ix)
+                && let LinkOpen::Open(url) = link_to_open(&rich, ix, |_| true)
             {
                 cx.open_url(&url);
             }

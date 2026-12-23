@@ -147,7 +147,8 @@ pub struct ServerEntry {
     pub direct: u32,
     /// The signed-in user's id (mentions of the reader), when known.
     pub user: Option<UserId>,
-    /// The connection was lost and is being won back.
+    /// The connection was lost and is being won back, or the server gave no
+    /// answer yet since the app started.
     pub lost: Option<Lost>,
     /// Why the last try to win the connection back failed; `None` while
     /// none did.
@@ -155,6 +156,8 @@ pub struct ServerEntry {
     /// Something in front of the server answers instead of it, so pictures,
     /// uploads and older messages fail while the connection is up.
     pub filtered: bool,
+    /// The session was connected at some time.
+    pub reached: bool,
     /// The session ended for good; it is closed once the user leaves its
     /// page.
     pub ended: Option<SessionEnd>,
@@ -164,7 +167,8 @@ pub struct ServerEntry {
     /// How many days it keeps messages (`0`: until they are deleted), once
     /// it said so.
     pub retention_days: Option<u32>,
-    connected_once: bool,
+    /// Losing the connection is news: it was up, or is waited for.
+    counts: bool,
 }
 
 impl ServerEntry {
@@ -185,7 +189,8 @@ impl ServerEntry {
             ended: None,
             certificate: None,
             retention_days: None,
-            connected_once: false,
+            reached: false,
+            counts: false,
         }
     }
 }
@@ -195,6 +200,8 @@ impl ServerEntry {
 pub struct ServerList {
     entries: Vec<ServerEntry>,
     active: Option<usize>,
+    /// The servers a launch still signs in to, by key.
+    launching: Vec<Arc<str>>,
 }
 
 impl ServerList {
@@ -208,6 +215,19 @@ impl ServerList {
         &self.entries
     }
 
+    /// Whether the launch still signs in to the server `key`.
+    pub fn is_launching(&self, key: &str) -> bool {
+        self.launching.iter().any(|k| &**k == key)
+    }
+
+    /// The launch signs in to the server `key`, or is done with it.
+    pub fn set_launching(&mut self, key: &Arc<str>, on: bool) {
+        self.launching.retain(|k| k != key);
+        if on {
+            self.launching.push(Arc::clone(key));
+        }
+    }
+
     /// The active entry.
     pub fn active(&self) -> Option<&ServerEntry> {
         self.active.and_then(|i| self.entries.get(i))
@@ -216,6 +236,52 @@ impl ServerList {
     /// Adds or updates the server `key` with its live session and makes it
     /// active. Returns whether anything changed.
     pub fn signed_in(&mut self, key: &str, name: &str, session: SessionId) -> bool {
+        let (at, changed) = self.enter(key, name, session);
+        let switched = self.active != Some(at);
+        self.active = Some(at);
+        changed || switched
+    }
+
+    /// Adds or updates the server `key` with its live session behind the
+    /// active one. New servers of a launch stand in the order of `launched`.
+    pub fn signed_in_behind(
+        &mut self,
+        key: &str,
+        name: &str,
+        session: SessionId,
+        launched: &[Arc<str>],
+    ) {
+        let (at, _) = self.enter(key, name, session);
+        let rank = |k: &str| launched.iter().position(|l| &**l == k);
+        let mine = rank(key);
+        let to = (self.entries.iter())
+            .position(|e| mine.is_some() && rank(&e.key) > mine)
+            .filter(|to| *to < at);
+        if let Some(to) = to {
+            let entry = self.entries.remove(at);
+            self.entries.insert(to, entry);
+            self.active = self.active.map(|a| match a {
+                a if a == at => to,
+                a if (to..at).contains(&a) => a + 1,
+                a => a,
+            });
+        }
+        self.active.get_or_insert(to.unwrap_or(at));
+    }
+
+    /// `session` started without an answer of its server: it is waited for.
+    pub fn wait_for(&mut self, session: SessionId) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session))
+            && !e.reached
+        {
+            e.counts = true;
+            if e.badge == ConnectionBadge::Connecting {
+                e.lost = Some(Lost::Dialling);
+            }
+        }
+    }
+
+    fn enter(&mut self, key: &str, name: &str, session: SessionId) -> (usize, bool) {
         let at = match self.entries.iter().position(|e| &*e.key == key) {
             Some(i) => i,
             None => {
@@ -223,8 +289,7 @@ impl ServerList {
                 self.entries.len() - 1
             }
         };
-        let mut changed = self.active != Some(at);
-        self.active = Some(at);
+        let mut changed = false;
         if let Some(e) = self.entries.get_mut(at)
             && e.session != Some(session)
         {
@@ -235,10 +300,11 @@ impl ServerList {
             e.filtered = false;
             e.ended = None;
             e.certificate = None;
-            e.connected_once = false;
+            e.reached = false;
+            e.counts = false;
             changed = true;
         }
-        changed
+        (at, changed)
     }
 
     /// Shows the server `key` as `name`. Returns whether it changed.
@@ -343,13 +409,10 @@ impl ServerList {
         let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session)) else {
             return false;
         };
-        e.connected_once |= badge == ConnectionBadge::Connected
+        e.reached |= badge == ConnectionBadge::Connected
             || matches!(state, ConnectionState::Unreadable { .. });
-        let lost = if e.connected_once {
-            lost_of(state)
-        } else {
-            None
-        };
+        e.counts |= e.reached;
+        let lost = if e.counts { lost_of(state) } else { None };
         let ended = match state {
             ConnectionState::Terminal(r) => Some(SessionEnd::from(*r)),
             _ => None,
@@ -464,6 +527,34 @@ mod tests {
         assert_eq!(active(&l), Some(ids[1]), "another tab closed");
         l.session_ended(ids[1]);
         assert_eq!(active(&l), Some(ids[2]), "the next one takes over");
+    }
+
+    /// The servers of a launch come in any order: the tabs stand in the
+    /// order of the saved list, and none takes the place of the one shown.
+    #[test]
+    fn a_launch_fills_the_tabs_in_the_saved_order() {
+        let ids = [1, 2, 3].map(|n| SessionId::new(n).unwrap());
+        let order: Vec<Arc<str>> = ["a", "b", "c"].map(Arc::from).to_vec();
+        let mut l = ServerList::new();
+        l.signed_in_behind("c", "c", ids[2], &order);
+        assert_eq!(l.active().unwrap().session, Some(ids[2]));
+        l.signed_in_behind("a", "a", ids[0], &order);
+        l.signed_in_behind("b", "b", ids[1], &order);
+        let keys: Vec<&str> = l.entries().iter().map(|e| &*e.key).collect();
+        assert_eq!(keys, ["a", "b", "c"]);
+        assert_eq!(l.active().unwrap().session, Some(ids[2]));
+
+        l.wait_for(ids[1]);
+        let b = l.entry(ids[1]).unwrap();
+        assert_eq!((b.lost, b.reached), (Some(Lost::Dialling), false));
+        assert_eq!(l.entry(ids[0]).unwrap().lost, None);
+        let dialling = ConnectionState::Connecting {
+            attempt: owncord_client::types::AttemptId(1),
+        };
+        l.set_state(ids[1], &dialling);
+        assert_eq!(l.entry(ids[1]).unwrap().lost, Some(Lost::Dialling));
+        l.set_state(ids[0], &dialling);
+        assert_eq!(l.entry(ids[0]).unwrap().lost, None, "its first sign-in");
     }
 
     #[test]

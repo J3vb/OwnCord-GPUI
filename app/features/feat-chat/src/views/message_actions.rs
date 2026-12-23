@@ -249,7 +249,7 @@ impl ServerShell {
     }
 
     /// The message box the keyboard is in.
-    fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
+    pub(super) fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         self.boxes(cx)
             .into_iter()
             .find(|b| b.read(cx).composer.is_focused(window, cx))
@@ -429,6 +429,7 @@ impl ServerShell {
         else {
             return;
         };
+        self.end_pick(cx);
         let old = self.end_edit(cx).map(|e| e.row);
         self.forget_edit(session, id, cx);
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
@@ -895,22 +896,22 @@ fn message_link(channel: ChannelId, message: MessageId) -> String {
 }
 
 /// Copy Link and Open Link, first in the menu of a right-clicked link. Open
-/// Link stays out where a click on the link does nothing yet.
-pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
-    let url = link.url;
+/// Link does what a click on the link does.
+pub(super) fn link_items(
+    link: super::messages::PressedLink,
+    shell: WeakEntity<ServerShell>,
+) -> Vec<MenuItem> {
+    let super::messages::PressedLink { url, rich, ix, .. } = link;
     let copy = MenuItem::new(Text::new(Key::MenuCopyWebLink), move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
         Toast::new(ToastKind::Success, Text::new(Key::ToastLinkCopied)).show(cx);
     })
     .icon(IconName::Link);
-    let open = link.opens.map(|url| {
-        MenuItem::new(Text::new(Key::MenuOpenLink), move |_, cx| cx.open_url(&url))
-            .icon(IconName::ExternalLink)
-    });
-    std::iter::once(copy)
-        .chain(open)
-        .chain(std::iter::once(MenuItem::separator()))
-        .collect()
+    let open = MenuItem::new(Text::new(Key::MenuOpenLink), move |window, cx| {
+        super::leaving::follow_link(&shell, &rich, ix, window, cx);
+    })
+    .icon(IconName::ExternalLink);
+    vec![copy, open, MenuItem::separator()]
 }
 
 /// `items` with Copy for the `selected` part of the message, over Copy Text.

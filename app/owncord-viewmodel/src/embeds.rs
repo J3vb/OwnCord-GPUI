@@ -162,7 +162,7 @@ pub fn load_press(choice: Option<ExternalChoice>) -> LoadPress {
 }
 
 /// The embed for a bare link to an image: only `https` (the broker fetches
-/// nothing else) and no user information in the URL.
+/// nothing else) that opens without asking.
 fn external_image(url: &str) -> Option<Embed> {
     let check = check_link(url, LinkForm::Bare, |_| false)?;
     if check.confirm || check.url.scheme() != "https" {
@@ -188,7 +188,7 @@ pub fn text_over(rich: &RichText, embeds: &[Embed]) -> Option<RichText> {
 }
 
 /// The embed for a link with no server card: a YouTube video, or a page
-/// preview for an `https` link. Never a link with user information.
+/// preview for an `https` link. Never a link that asks before it opens.
 fn site(url: &str) -> Option<Embed> {
     let check = check_link(url, LinkForm::Bare, |_| false)?;
     if check.confirm {
@@ -302,7 +302,7 @@ pub fn embeds(
             out.extend(site(&url));
             continue;
         }
-        let Some(check) = check_link(&url, LinkForm::Bare, |_| false) else {
+        let Some(check) = check_link(&url, LinkForm::Bare, |_| false).filter(|c| !c.confirm) else {
             continue;
         };
         let open: Arc<str> = Arc::from(String::from(check.url));

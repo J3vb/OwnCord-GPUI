@@ -212,7 +212,6 @@ async fn settled<P: Clone + Send + Sync + 'static>(
     loop {
         match s.get(k) {
             ImageState::Loading => {
-                // Long: a panic under test first prints a backtrace, which reads all debug info.
                 tokio::time::timeout(Duration::from_secs(30), rx.changed())
                     .await
                     .unwrap()
@@ -631,7 +630,8 @@ async fn a_panicking_prepare_fails_the_picture_instead_of_hanging() {
     let fetch: Arc<dyn MediaFetch> = Arc::clone(&fake) as Arc<dyn MediaFetch>;
     let s: ImageStore<()> = ImageStore::new(
         fetch,
-        |_d| panic!("prepare failed"),
+        // A panic without its message and backtrace (G-741).
+        |_d| std::panic::resume_unwind(Box::new("prepare failed")),
         ImageStoreConfig::default(),
         tokio::runtime::Handle::current(),
     );

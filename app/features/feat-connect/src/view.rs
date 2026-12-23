@@ -8,6 +8,7 @@
 
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -17,7 +18,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::platform::server_key_of;
-use owncord_client::types::{SecretString, SessionId};
+use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
 use owncord_ui::import_card::{self, ImportCard};
@@ -25,7 +26,7 @@ use owncord_ui::kit::IconName;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
-    OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
+    OverlayHost, ServerIcon, Text, TextField, Theme, UserText, streamer,
 };
 use owncord_viewmodel::{
     ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeZone, ViewModels, local_time,
@@ -93,10 +94,11 @@ pub struct ConnectView {
     /// address it was last about.
     asking: Option<Task<()>>,
     asked: SharedString,
+    /// The server the launch opened while the user signed in there: shown
+    /// once its tab is there.
+    opening: Option<SharedString>,
     /// Counts the steps started: only the newest one's answer is shown.
     job: u64,
-    /// The running sign-in is the one Auto connect started.
-    auto: bool,
     /// Sends six typed digits once no more is typed.
     code_wait: Option<Task<()>>,
     /// The last health answer per saved server key (UI-01).
@@ -133,7 +135,8 @@ impl ConnectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx);
+        let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
         let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
@@ -171,18 +174,12 @@ impl ConnectView {
         cx.defer_in(window, Self::follow_route);
         let servers = backend.saved_servers();
         let notices = backend.saved_file_notices();
-        if let Some(key) = backend.take_auto_connect() {
-            cx.defer_in(window, move |this: &mut Self, window, cx| {
-                this.pick_server(&key, window, cx);
-                this.submit_as(true, window, cx);
-            });
-        }
-        // Closed with its window while Auto connect waits for the user: the
-        // next screen tries again. A step still running decides for itself.
+        let list = models.read(cx).servers.clone();
+        subs.push(cx.observe(&list, |this, _, cx| {
+            this.show_opening(cx);
+            cx.notify();
+        }));
         subs.push(cx.on_release(|this: &mut Self, cx| {
-            if this.auto && (this.step.is_some() || !this.flow.is_busy()) {
-                this.backend.return_auto_connect();
-            }
             // Nobody answers a code or a prompt now.
             (this.backend.letting_go())(cx);
         }));
@@ -207,8 +204,8 @@ impl ConnectView {
             step: None,
             asking: None,
             asked: SharedString::default(),
+            opening: None,
             job: 0,
-            auto: false,
             health: std::collections::HashMap::new(),
             code_wait: None,
             _health_checks: Self::check_health_now_and_then(cx),
@@ -557,6 +554,12 @@ impl ConnectView {
         true
     }
 
+    fn show_opening(&mut self, cx: &mut Context<Self>) {
+        if self.opening.is_some() && self.show_open_server(self.opening.as_deref(), cx) {
+            self.opening = None;
+        }
+    }
+
     /// Why `username` cannot sign in to the server `key` now: it is open as
     /// someone else, and a server has one session.
     fn open_as_another(&self, key: Option<&str>, username: &str, cx: &App) -> Option<SharedString> {
@@ -593,10 +596,19 @@ impl ConnectView {
         true
     }
 
+    /// The user does something here: no server of the launch takes this
+    /// screen's place.
+    fn in_use(&self, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        // Nothing draws by it: no notify.
+        navigator.update(cx, |n, _| n.use_connect());
+    }
+
     /// A click on a saved server: one that is signed in to is shown, one
     /// with a remembered login is signed in to, another one is picked for
     /// the form.
     fn click_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_use(cx);
         let remembered = self.servers.iter().find(|s| s.key == key);
         let user = remembered.and_then(|s| s.remembered);
         if user.is_some() && !self.flow.is_busy() {
@@ -744,6 +756,7 @@ impl ConnectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.in_use(cx);
         let me = cx.entity().downgrade();
         let dialog = cx.new(|cx| ServerDialog::new(me, edits.as_ref(), window, cx));
         let on_dismiss = self.refocus_on_dismiss(cx);
@@ -820,6 +833,7 @@ impl ConnectView {
             server.key.clone(),
             SharedString::from(server.shown_name().to_owned()),
         );
+        self.in_use(cx);
         let dialog = cx.new(|_| RemoveServerDialog::new(me, key, name));
         let on_dismiss = self.refocus_on_dismiss(cx);
         self.overlay.update(cx, |o, cx| {
@@ -935,6 +949,7 @@ impl ConnectView {
         self.overlay
             .update(cx, |o, cx| o.push(view, Some(on_dismiss), window, cx));
         self.dialog = Some(dialog);
+        self.in_use(cx);
         self.refocus(window, cx);
         cx.notify();
     }
@@ -1078,15 +1093,9 @@ impl ConnectView {
 
     /// Submits the sign-in form (Enter in a field, or the button).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.submit_as(false, window, cx);
-    }
-
-    /// `auto`: this is the launch sign-in.
-    fn submit_as(&mut self, auto: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.sign_in_blocked() {
             return;
         }
-        self.auto = false;
         let host = self.host.value(cx);
         let key = server_key_of(&host);
         let username = self.username.value(cx);
@@ -1117,7 +1126,6 @@ impl ConnectView {
             auto_login: keep.auto_login,
         };
         let task = self.backend.sign_in(request, cx);
-        self.auto = auto;
         self.run(task, window, cx);
     }
 
@@ -1172,7 +1180,6 @@ impl ConnectView {
         if self.flow.can_cancel() && self.backend.cancel(cx) {
             self.flow.cancel();
             self.step = None;
-            self.auto = false;
             // An answer still on its way finds another job and is dropped.
             self.job += 1;
             self.code.set_value("", window, cx);
@@ -1237,9 +1244,9 @@ impl ConnectView {
         cx.notify();
         self.step = None;
         self.asking = None;
+        self.opening = None;
         self.job += 1;
         let job = self.job;
-        let auto = self.auto;
         let models = self.models.clone();
         let backend = Rc::clone(&self.backend);
         let let_go = self.backend.letting_go();
@@ -1263,9 +1270,6 @@ impl ConnectView {
                 }
                 Some(_) if this.upgrade().is_none() => {
                     cx.update(let_go);
-                    if auto {
-                        backend.return_auto_connect();
-                    }
                 }
                 _ => {}
             }
@@ -1292,6 +1296,13 @@ impl ConnectView {
             }
             Next::RetryAfter(wait) => self.retry_after(wait, window, cx),
             Next::Connected(info) => self.connected(info, window, cx),
+            Next::Open(key) => {
+                self.dialog = None;
+                self.close_prompts(cx);
+                self.password.clear_password(window, cx);
+                self.opening = Some(key);
+                self.show_opening(cx);
+            }
             Next::GaveUp => {
                 self.backend.abandon(cx);
                 self.code.set_value("", window, cx);
@@ -1383,7 +1394,6 @@ impl ConnectView {
     }
 
     fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
-        self.auto = false;
         self.dialog = None;
         self.close_prompts(cx);
         self.password.clear_password(window, cx);
@@ -1538,16 +1548,28 @@ impl ConnectView {
         let c = t.colors;
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
+        // A server without a name goes by its address.
+        let shown = UserText::new(name.clone()).0;
+        let shown = if name == server.address {
+            streamer::cover(shown, cx)
+        } else {
+            shown.into_any_element()
+        };
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
         let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
         let auto_on = server.auto_login;
         let id = SharedString::from(format!("server-{}", server.key));
-        let line = self.health_line(&server.key);
+        let launching = (self.models.read(cx).servers.read(cx)).is_launching(&server.key);
+        let line = if launching {
+            Some(Text::new(Key::Connecting).resolve())
+        } else {
+            self.health_line(&server.key)
+        };
         let last = last_line(server, self.models.read(cx).tz());
         let last_key = server.key.clone();
         let key = server.key.clone();
-        let (dot, line_color) = match self.health.get(&server.key) {
+        let (dot, line_color) = match self.health.get(&server.key).filter(|_| !launching) {
             Some(ServerHealth::Up { latency, .. }) if *latency < SLOW_ANSWER => {
                 (Some(c.green), c.text_muted)
             }
@@ -1624,7 +1646,7 @@ impl ConnectView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(t.text.md)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
+                                    .child(shown),
                             )
                             .when(auto_on, |d| {
                                 d.child(
@@ -1648,7 +1670,7 @@ impl ConnectView {
                             .truncate()
                             .text_size(t.text.sm)
                             .text_color(c.text_muted)
-                            .child(UserText::new(server.address.clone()).0),
+                            .child(streamer::cover(UserText::new(server.address.clone()).0, cx)),
                     )
                     .child(
                         div()
@@ -2070,19 +2092,61 @@ impl ConnectView {
     }
 }
 
+/// Where a server opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) session: SessionId,
+    /// The channel the last session there showed.
+    pub(crate) channel: Option<ChannelId>,
+}
+
+impl Place {
+    /// Shows it in the main pane.
+    pub(crate) fn open(self, models: &Entity<ViewModels>, cx: &mut App) {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            let opened = match self.channel {
+                Some(channel) => n.open_channel(self.session, channel),
+                None => n.open_server(self.session),
+            };
+            if opened {
+                cx.notify();
+            }
+        });
+    }
+}
+
 /// Puts a finished sign-in into the app: its drafts, its tab and, when the
 /// sign-in screen is still shown, its place. Needs no window.
-pub(crate) fn apply_signed_in(
+fn apply_signed_in(
     info: SignedInfo,
     models: &Entity<ViewModels>,
     saved: &[SavedServer],
     cx: &mut App,
 ) {
+    let place = put_in_tab(info, models, saved, None, cx);
+    let n = models.read(cx).navigator.read(cx);
+    // The user went elsewhere, or asked for something else here meanwhile:
+    // the new server waits in its tab.
+    if n.main() == Route::Connect && !n.is_wanted_on_connect() {
+        place.open(models, cx);
+    }
+}
+
+/// Gives a finished sign-in its tab, with its drafts and what the user should
+/// know. One of a launch, whose servers are `launched`, leaves the active tab
+/// as it is.
+pub(crate) fn put_in_tab(
+    info: SignedInfo,
+    models: &Entity<ViewModels>,
+    saved: &[SavedServer],
+    launched: Option<&[Arc<str>]>,
+    cx: &mut App,
+) -> Place {
     let m = models.read(cx);
-    let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+    let (servers, drafts) = (m.servers.clone(), m.drafts.clone());
     // Before the navigator opens a channel, whose composer takes its
     // draft back.
-    let drafts = m.drafts.clone();
     drafts.update(cx, |d, _| {
         for (channel, draft) in info.drafts {
             let key = DraftKey {
@@ -2096,7 +2160,7 @@ pub(crate) fn apply_signed_in(
     // once the tree holds this session and the channel is gone (a
     // `ready` already removed it), the server opens instead.
     let tree = models.read(cx).tree_of(info.session, cx);
-    let last_channel = info
+    let channel = info
         .last_channel
         .filter(|c| tree.is_none_or(|t| t.session().is_none() || t.channel(*c).is_some()));
     let name = saved
@@ -2104,32 +2168,24 @@ pub(crate) fn apply_signed_in(
         .find(|s| s.key == *info.server)
         .map_or(&*info.server, SavedServer::shown_name);
     servers.update(cx, |s, cx| {
-        let mut changed = s.signed_in(&info.server, name, info.session);
+        match launched {
+            Some(all) => s.signed_in_behind(&info.server, name, info.session, all),
+            None => {
+                s.signed_in(&info.server, name, info.session);
+            }
+        }
         if let Some(name) = &info.user_name {
-            changed |= s.set_user_name(info.session, name);
+            s.set_user_name(info.session, name);
         }
         if let Some(user) = info.user {
-            changed |= s.set_user(info.session, user);
+            s.set_user(info.session, user);
         }
-        if changed {
-            cx.notify();
+        if info.waiting {
+            s.wait_for(info.session);
         }
+        cx.notify();
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
-    navigator.update(cx, |n, cx| {
-        // The user went elsewhere, or asked for something else here
-        // meanwhile: the new server waits in its tab.
-        if n.main() != Route::Connect || n.is_wanted_on_connect() {
-            return;
-        }
-        let opened = match last_channel {
-            Some(channel) => n.open_channel(info.session, channel),
-            None => n.open_server(info.session),
-        };
-        if opened {
-            cx.notify();
-        }
-    });
     // After the switch: leaving a server clears the messages about it.
     let (notes, name) = (info.notes, name.to_owned());
     cx.defer(move |cx| {
@@ -2137,6 +2193,10 @@ pub(crate) fn apply_signed_in(
             note.toast(&name).show(cx);
         }
     });
+    Place {
+        session: info.session,
+        channel,
+    }
 }
 
 /// Who signed in last on a saved server and when: "alder · 22 Dec, 18:02".
@@ -2179,6 +2239,7 @@ impl Render for ConnectView {
             .id("connect-screen")
             .key_context(CONNECT_CONTEXT)
             .on_action(cx.listener(Self::cancel_totp))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.in_use(cx)))
             .relative()
             .size_full()
             .flex()

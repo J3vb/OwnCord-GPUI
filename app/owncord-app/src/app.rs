@@ -17,7 +17,7 @@ use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
 use owncord_client::{ClientHandle, PersistRoot, Persistence, SettingGroup, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::{Layout, NotifyLevels, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, MainContent, NotifyLevels, TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -185,6 +185,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
+        owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
         owncord_services::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),
@@ -200,6 +201,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let times = models.read(cx).times.clone();
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
+        crate::streamer::start(handle.settings(), &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -298,8 +300,6 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let quitting = connect.clone();
         if hidden {
             tracing::info!("started at login: the window waits in the tray");
-            feat_connect::unseen::sign_in_unseen(Rc::new(connect.clone()), models.clone(), cx)
-                .detach();
         }
         let registry = Rc::new(destinations(&models, &handle, connect, settings, cx));
         install_quit(
@@ -414,7 +414,10 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    let content = crate::forums::content(models, client, chat.clone(), cx);
+    let content = crate::forums::content(models, client, chat.clone(), cx).with(
+        MainContent::Moderation,
+        crate::moderation::center(client, models),
+    );
     feat_chat::register_with_content(
         &mut registry,
         models.clone(),

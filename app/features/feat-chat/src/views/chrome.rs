@@ -366,6 +366,12 @@ pub fn top_bar(
     };
     let tabs = server_tabs(shell, window, cx);
     let narrow = ServerShell::fold(window) == Fold::Narrow;
+    // The column shows the other person beside a 1:1 direct message.
+    let toggle = if shell.dm_partner(cx).is_some() {
+        Key::PersonPanelToggle
+    } else {
+        Key::MemberListToggle
+    };
     let me = cx.entity().downgrade();
     let menu = cx.entity().downgrade();
     let bar = TopBar::new()
@@ -438,17 +444,13 @@ pub fn top_bar(
                             .debug_selector(|| "toggle-members".into())
                             .top_bar_control()
                             .child(
-                                Button::icon(
-                                    "toggle-members",
-                                    IconName::Users,
-                                    Text::new(Key::MemberListToggle),
-                                )
-                                .on_click(move |window, cx| {
-                                    me.update(cx, |s, cx| {
-                                        s.toggle_members(&ToggleMembers, window, cx)
-                                    })
-                                    .ok();
-                                }),
+                                Button::icon("toggle-members", IconName::Users, Text::new(toggle))
+                                    .on_click(move |window, cx| {
+                                        me.update(cx, |s, cx| {
+                                            s.toggle_members(&ToggleMembers, window, cx)
+                                        })
+                                        .ok();
+                                    }),
                             ),
                     )
                 }),

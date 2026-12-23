@@ -36,6 +36,7 @@ mod server_faces;
 pub mod settings;
 pub mod shell;
 pub mod sounds;
+pub mod streamer;
 pub mod text_images;
 pub mod time_format;
 pub mod tray;

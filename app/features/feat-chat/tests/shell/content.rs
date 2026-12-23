@@ -10,7 +10,7 @@ use super::*;
 
 const IDEAS: i64 = 2;
 
-struct Posts;
+pub(super) struct Posts;
 
 impl Render for Posts {
     fn render(

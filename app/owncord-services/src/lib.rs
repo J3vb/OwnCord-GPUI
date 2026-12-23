@@ -1,9 +1,9 @@
 //! `owncord-services` (L4): what the screens of every feature share and
 //! that fetches or saves: pictures (people's too), downloads, audio clips,
 //! YouTube videos, uploads, GIFs to pick, updates of the app, the consent for
-//! content from other sites, and opening someone's profile or menu from any
-//! screen. The app starts each one once (`init_*`); features read them from
-//! GPUI.
+//! content from other sites, the trusted sites, and opening someone's profile
+//! or menu from any screen. The app starts each one once (`init_*`); features
+//! read them from GPUI.
 //!
 //! Never: draws a screen; holds business rules (they live in `owncord-core`
 //! and `owncord-client`).
@@ -17,6 +17,7 @@ pub mod gifs;
 pub mod people;
 pub mod picture_upload;
 pub mod pictures;
+pub mod trusted;
 pub mod updates;
 pub mod uploads;
 pub mod youtube;
@@ -29,11 +30,12 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use gifs::{GifDesk, init_gifs};
 pub use people::{
-    People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat, person_menu,
-    set_people_chat,
+    HidePanel, People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat,
+    person_menu, profile_panel, set_people_chat,
 };
 pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
 pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
+pub use trusted::{init_trusted_sites, trusted_sites};
 pub use updates::{Updates, init_updates};
 pub use uploads::{UploadActions, init_uploads};
 pub use youtube::{YouTube, init_youtube};

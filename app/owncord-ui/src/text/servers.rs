@@ -13,6 +13,9 @@ keys! {
     ServersAutoLogin = "Auto-login";
     /// Row menu: sign in to this server at launch.
     ServersAutoLoginOn = "Sign in at launch";
+    /// Toast: a server of the launch waits for a code, a password or a
+    /// certificate. Argument: server.
+    LaunchNeedsUser = "{server} needs you to sign in again.";
     /// Row menu: stop signing in to this server at launch.
     ServersAutoLoginOff = "Don't sign in at launch";
     /// The title of the message about a start that failed.
@@ -76,6 +79,8 @@ keys! {
     ServerSettings = "Server Settings";
     /// The button under the server's name that opens the audit log (UI-150).
     ServerAuditLog = "Audit Log";
+    /// The button under the server's name that opens the Moderation Center.
+    ServerModeration = "Moderation Center";
     /// Server tab menu (UI-49).
     ServerMarkRead = "Mark as read";
     /// Server tab menu.

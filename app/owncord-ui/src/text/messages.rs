@@ -225,6 +225,16 @@ keys! {
     Wave = "👋 Wave to say hi!";
     /// The button once the viewer waved.
     Waved = "👋 Waved";
+    /// Under the message box while a message is picked: what the arrows do.
+    PickMove = "move";
+    /// What Enter does with the picked message.
+    PickMenu = "menu";
+    /// What R does with it.
+    PickReply = "reply";
+    /// What E does with it.
+    PickEdit = "edit";
+    /// What Escape does.
+    PickBack = "back to typing";
     /// History that could not be read.
     MessagesLoadFailed = "Couldn't load messages";
     /// Reads it again.

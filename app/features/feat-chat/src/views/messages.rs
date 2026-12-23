@@ -22,13 +22,13 @@ use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
-    JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    is_jumbo, link_to_open, time_text,
+    JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
+    time_text,
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, Fold, MemberList, MessageWindow, ViewModels, WindowRow, call_channel,
-    local_time, now_unix, parse_rfc3339, plain_line,
+    Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
+    call_channel, local_time, now_unix, parse_rfc3339, plain_line,
 };
 
 use super::blocked_run::blocked_line;
@@ -107,9 +107,9 @@ pub(crate) struct PressedLink {
     message: MessageKey,
     /// As it is copied.
     pub(super) url: String,
-    /// What Open Link opens; `None` while the ask before opening it is not
-    /// built.
-    pub(super) opens: Option<String>,
+    /// The message's text, and which of its links this is.
+    pub(super) rich: RichText,
+    pub(super) ix: u32,
 }
 
 /// The web link behind `action` in `rich`.
@@ -125,10 +125,8 @@ fn web_link(message: MessageKey, rich: &RichText, action: &RichAction) -> Option
     Some(PressedLink {
         message,
         url: target.to_string(),
-        opens: match link_to_open(rich, *ix) {
-            LinkOpen::Open(url) => Some(url),
-            LinkOpen::Confirm { .. } | LinkOpen::Refused => None,
-        },
+        rich: rich.clone(),
+        ix: *ix,
     })
 }
 
@@ -553,14 +551,14 @@ fn message(
             .upgrade()
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        if !gates.can.delete {
+        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+        if !gates.can.delete && picked.is_none() {
             return el;
         }
         // A server row's menu holds Delete only (the current client's).
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
-        let holder = div()
-            .id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64))
-            .child(el);
+        let holder = div().id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64));
+        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx).child(el);
         return owncord_ui::kit::context_menu(holder, move |_: &App| {
             super::message_actions::server_row_menu(&row, &gates, &shell)
         })
@@ -665,9 +663,12 @@ fn message(
     let menu = {
         let items = super::message_actions::menu_source(&r.row, &ctx.shell);
         let pressed = Rc::clone(&ctx.pressed_link);
+        let shell = ctx.shell.clone();
         move |window: &mut Window, cx: &mut App| {
             let link = pressed.borrow_mut().take().filter(|l| l.message == key);
-            let mut all = link.map_or_else(Vec::new, super::message_actions::link_items);
+            let mut all = link.map_or_else(Vec::new, |l| {
+                super::message_actions::link_items(l, shell.clone())
+            });
             let selected = owncord_ui::selected_in(place_in_text(key, ix), window, cx);
             all.extend(super::message_actions::with_selection(items(cx), selected));
             all
@@ -738,11 +739,33 @@ fn message(
         .shell
         .upgrade()
         .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let poll = r
+        .row
+        .poll
+        .as_ref()
+        .zip(r.row.server_id())
+        .map(|(poll, id)| {
+            let place = super::poll_card::Place {
+                session: ctx.session,
+                message: id,
+                ix,
+                gates: &gates,
+                shell: &ctx.shell,
+                names: &ctx.names.borrow(),
+                scale: window.scale_factor(),
+            };
+            let (card, wait) = super::poll_card::poll_card(poll, &place, cx);
+            if let Some(wait) = wait {
+                ctx.clock.redraw_in(wait, window.current_view(), cx);
+            }
+            own_click(card)
+        });
     let body = match (editing, &r.row.sticker) {
         (Some(field), _) => field,
         // The text of a sticker message is only a fallback.
         (None, Some(s)) => super::sticker::body(ctx.session, ix, s, &opener().owner(), window, cx),
-        (None, None) => body.into_any_element(),
+        // So is the text of a poll.
+        (None, None) => poll.unwrap_or_else(|| body.into_any_element()),
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
@@ -782,7 +805,9 @@ fn message(
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let el = play_on_hover(div().id(row_element(key)), &picture)
+    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+    let el = play_on_hover(div().id(row_element(key)), &picture);
+    let el = super::message_pick::picked_look(el, picked.as_ref(), cx)
         .debug_selector(move || format!("message-row-{ix}"))
         .when_some(
             r.row.server_id().filter(|_| gates.can.mark_unread),
@@ -828,6 +853,7 @@ fn message(
             MessageRowView::new(UserText::new(author), body, time, starts_group)
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
                 .picture(picture)
+                .picked(picked.is_some())
                 .look(look)
                 .day(day)
                 .new_line(new_line)
@@ -935,12 +961,7 @@ pub(super) fn follow(
 ) {
     match action {
         RichAction::Spoiler(_) => {}
-        RichAction::Link(ix) => match link_to_open(rich, ix) {
-            LinkOpen::Open(url) => cx.open_url(&url),
-            // The ask before leaving for an untrusted host is a later
-            // screen; until then such a link stays shut.
-            LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
-        },
+        RichAction::Link(ix) => super::leaving::follow_link(shell, rich, ix, window, cx),
         RichAction::Message { channel, message } => {
             drop(shell.update(cx, |shell, cx| shell.jump_to(channel, message, cx)));
         }
@@ -1261,6 +1282,7 @@ pub fn main_pane(
 ) -> gpui::Div {
     let call = shell.call_view(window, cx);
     let content = shell.content_view(window, cx);
+    let page = shell.content(cx) == Some(MainContent::Moderation);
     let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -1323,7 +1345,7 @@ pub fn main_pane(
         .border_color(c.border)
         .overflow_hidden()
         .child(shell.offline.clone())
-        .child(
+        .children((!page).then(|| {
             div()
                 .h(t.layout.header_height)
                 .flex_none()
@@ -1337,8 +1359,8 @@ pub fn main_pane(
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
                     None => d.children(channel_heading(name, topic, kind, cx)),
                 })
-                .children(call_button),
-        )
+                .children(call_button)
+        }))
         .child(body)
         .children(zone)
 }
@@ -1354,7 +1376,9 @@ fn chat_body(
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
-    let keys = (call.is_none() && !shell.composer.is_locked())
+    // The keys of a picked message take the place of the box's own.
+    let pick = super::message_pick::hint(&shell.message_box, cx);
+    let keys = (pick.is_none() && call.is_none() && !shell.composer.is_locked())
         .then(|| super::chat_bar::key_hints(window, cx))
         .flatten();
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
@@ -1377,7 +1401,7 @@ fn chat_body(
                     .child(shell.message_box.clone())
                     .children(shell.posting.line(&shell.composer, cx))
                     .child(shell.tray.clone())
-                    .children(keys),
+                    .children(pick.or(keys)),
             ),
     };
     match call {

@@ -86,6 +86,7 @@ pub struct MessageRowView {
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
     toolbar: Option<HoverSlot>,
+    picked: bool,
     look: RowLook,
 }
 
@@ -116,6 +117,7 @@ impl MessageRowView {
             reply: None,
             footer: None,
             toolbar: None,
+            picked: false,
             look: RowLook::Cosy,
         }
     }
@@ -146,6 +148,14 @@ impl MessageRowView {
         build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
     ) -> Self {
         self.toolbar = Some(HoverSlot::new(id.into(), build));
+        self
+    }
+
+    /// Marks the message the keyboard is on: it looks as under the pointer,
+    /// with its bar.
+    #[must_use]
+    pub fn picked(mut self, picked: bool) -> Self {
+        self.picked = picked;
         self
     }
 
@@ -448,7 +458,9 @@ impl RenderOnce for MessageRowView {
             .py(px(2.))
             .map(|row| {
                 if !self.highlight {
-                    return row.hover(move |s| s.bg(c.modifier_hover));
+                    return row
+                        .when(self.picked, |d| d.bg(c.modifier_hover))
+                        .hover(move |s| s.bg(c.modifier_hover));
                 }
                 row.bg(c.yellow.opacity(0.08))
                     .hover(move |s| s.bg(c.yellow.opacity(0.12)))
@@ -463,7 +475,7 @@ impl RenderOnce for MessageRowView {
                             .bg(c.yellow),
                     )
             })
-            .children(self.toolbar);
+            .children(self.toolbar.map(|bar| bar.shown(self.picked)));
         let row = if self.starts_group {
             let picture = self.picture;
             let avatar = m.avatar.map(|(left, top, size)| {

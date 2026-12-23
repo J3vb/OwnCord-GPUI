@@ -117,14 +117,7 @@ pub fn banner_text(lost: Lost, missed: Option<(Unreached, &str)>, now: Instant) 
 pub fn shown_lost(models: &Entity<ViewModels>, cx: &App) -> Option<(SessionId, Lost)> {
     let m = models.read(cx);
     let session = m.navigator.read(cx).session()?;
-    let lost = m
-        .servers
-        .read(cx)
-        .entries()
-        .iter()
-        .find(|e| e.session == Some(session))?
-        .lost?;
-    Some((session, lost))
+    Some((session, m.servers.read(cx).entry(session)?.lost?))
 }
 
 /// Whether nothing reaches the server of the main pane.
@@ -187,7 +180,10 @@ impl Render for OfflineBanner {
         let shown = m.navigator.read(cx).session().and_then(|session| {
             let e = m.servers.read(cx).entry(session)?;
             let name = UserText::new(e.name.to_string()).0;
-            Some((session, e.lost, e.missed, e.filtered, name))
+            // A server not reached since the app started did not lose a
+            // connection (UI-151).
+            let missed = e.missed.or((!e.reached).then_some(Unreached::Down));
+            Some((session, e.lost, missed, e.filtered, name))
         });
         let now = Instant::now();
         let (session, banner, sign) = match shown {

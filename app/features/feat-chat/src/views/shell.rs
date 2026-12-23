@@ -161,10 +161,12 @@ pub struct ServerShell {
     )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
+    /// What the viewer picked in polls (UI-99).
+    pub(crate) polls: super::poll_card::PollCards,
     pub(super) member_rows: super::member_rows::MemberRows,
     /// The channel sidebar and the member list, drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
-    member_pane: Entity<CachedColumn>,
+    pub(super) member_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -229,6 +231,8 @@ pub struct ServerShell {
     pub(crate) focus: FocusHandle,
     /// The keyboard on the rows of the channel list.
     pub(crate) channel_rows: RowFocus,
+    /// The message picked with the keyboard (UI-143).
+    pub(crate) picked: Option<super::message_pick::Picked>,
     /// The same on the tabs of the servers.
     pub(crate) server_tabs: RowFocus,
     /// The same in the open pop-out.
@@ -335,6 +339,11 @@ impl ServerShell {
         let me = cx.entity().downgrade();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
+            let picks = me.update(cx, |s, cx| s.pick_key(k, window, cx));
+            if picks.unwrap_or(false) {
+                cx.stop_propagation();
+                return;
+            }
             if k.modifiers.modified() {
                 return;
             }
@@ -599,6 +608,7 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
+            polls: super::poll_card::PollCards::default(),
             member_rows,
             composer,
             own_typing: OwnTyping::default(),
@@ -652,6 +662,7 @@ impl ServerShell {
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
             channel_rows: RowFocus::within(focus.clone()),
+            picked: None,
             server_tabs: RowFocus::across(),
             popout_rows: RowFocus::within(popout_focus),
             focus,
@@ -1228,7 +1239,7 @@ impl ServerShell {
         let Some(session) = nav.session() else {
             return;
         };
-        let shown = [nav.main_channel(), nav.open_dm(), nav.thread_panel()];
+        let shown = [nav.main_channel_shown(), nav.open_dm(), nav.thread_panel()];
         if !shown.contains(&Some(channel)) {
             let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
             let main = parent.unwrap_or(channel);
@@ -1418,6 +1429,7 @@ impl ServerShell {
 
 impl Render for ServerShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_pick(window, cx);
         let t = *Theme::of(cx);
         let fold = Self::fold(window);
         if fold == Fold::Wide && self.members_overlay {
@@ -1531,10 +1543,7 @@ impl Render for ServerShell {
                     )
                     .children(thread_docked)
                     .when(members_in_layout, |d| {
-                        d.child(CachedColumn::column(
-                            &self.member_pane,
-                            t.layout.member_list_width,
-                        ))
+                        d.child(self.right_column(window, cx))
                     })
                     .when_some(thread_over, |d, p| {
                         d.child(
@@ -1560,10 +1569,7 @@ impl Render for ServerShell {
                             overlay(div())
                                 .debug_selector(|| "member-overlay".into())
                                 .right(t.space.s2)
-                                .child(CachedColumn::column(
-                                    &self.member_pane,
-                                    t.layout.member_list_width,
-                                )),
+                                .child(self.right_column(window, cx)),
                         )
                     })
                     .when(self.sidebar_overlay, |d| {
@@ -1616,6 +1622,21 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<crate::SendAnswer, crate::SendRejected> {
             Ok(gpui::Task::ready(Ok(())))
+        }
+        fn poll_action(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::PollAction,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
+        }
+        fn new_message_id(
+            &self,
+            _: SessionId,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+            gpui::Task::ready(None)
         }
         fn thread_action(
             &self,

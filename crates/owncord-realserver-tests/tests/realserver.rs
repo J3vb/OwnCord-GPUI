@@ -29,6 +29,8 @@ mod frames;
 mod harness;
 #[path = "scenarios/invites.rs"]
 mod invites;
+#[path = "scenarios/polls.rs"]
+mod polls;
 
 use std::time::Duration;
 

@@ -33,6 +33,7 @@ mod row_focus;
 mod selectable;
 pub mod server_icon;
 mod span_tips;
+pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
@@ -58,10 +59,10 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
 pub use rich_text::{
-    BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve,
+    BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve, OnAction, Resolve,
     RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
-pub use row_focus::{RowFocus, RowHandle, pressable};
+pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable};
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{
     Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,

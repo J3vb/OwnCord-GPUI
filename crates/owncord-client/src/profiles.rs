@@ -242,14 +242,6 @@ impl fmt::Debug for ProfileStore {
     }
 }
 
-/// Auto connect signs in to one server: turning it on for `key` turns it
-/// off for the others.
-fn only_auto(list: &mut [SavedServer], key: &str) {
-    for other in list.iter_mut().filter(|e| e.key != key) {
-        other.auto_login = false;
-    }
-}
-
 /// The key of a typed address, and the address as the list keeps it.
 fn keyed(typed: &str) -> Result<(String, String), ProfileError> {
     let policy = AddrPolicy::default();
@@ -479,9 +471,6 @@ impl ProfileStore {
             before = entry.remembered;
             entry.remembered = remembered;
             entry.auto_login = auto_login && remembered.is_some();
-            if entry.auto_login {
-                only_auto(list, key);
-            }
             Ok(())
         })?;
         Ok(before)
@@ -550,9 +539,6 @@ impl ProfileStore {
                 .ok_or(ProfileError::Invalid)?;
             entry.auto_login = on && entry.remembered.is_some();
             now = entry.auto_login;
-            if now {
-                only_auto(list, key);
-            }
             Ok(())
         })?;
         Ok(now)
@@ -651,13 +637,13 @@ impl ProfileStore {
         })
     }
 
-    /// The first server set to sign in at launch, if any.
+    /// The servers to sign in to at launch, in list order.
     #[must_use]
-    pub fn auto_login(&self) -> Option<SavedServer> {
-        self.read()
-            .iter()
-            .find(|s| s.auto_login && s.remembered.is_some())
+    pub fn auto_logins(&self) -> Vec<SavedServer> {
+        (self.read().iter())
+            .filter(|s| s.auto_login && s.remembered.is_some())
             .cloned()
+            .collect()
     }
 
     /// Removes the server with `key` from the list and returns it, so the
@@ -1024,22 +1010,22 @@ mod tests {
         store.remember("s", "s", "alice", Some(a), 0).unwrap();
         assert_eq!(store.set_login("s", None, true), Ok(None));
         assert!(!store.list()[0].auto_login, "no password, no auto login");
-        assert!(store.auto_login().is_none());
+        assert!(store.auto_logins().is_empty());
         assert_eq!(store.set_login("s", Some(a), true), Ok(None));
-        assert_eq!(store.auto_login().map(|s| s.remembered), Some(Some(a)));
+        assert_eq!(store.auto_logins()[0].remembered, Some(a));
         assert_eq!(
             store.set_login("s", Some(b), false),
             Ok(Some(a)),
             "the caller learns whose password to drop"
         );
-        assert!(store.auto_login().is_none());
+        assert!(store.auto_logins().is_empty());
         assert_eq!(store.set_auto_login("s", true), Ok(true));
         assert_eq!(store.set_auto_login("s", false), Ok(false));
         store.remember("t", "t", "tom", Some(a), 0).unwrap();
         store.set_login("t", Some(a), true).unwrap();
         store.set_auto_login("s", true).unwrap();
         let on: Vec<bool> = store.list().iter().map(|s| s.auto_login).collect();
-        assert_eq!(on, [true, false], "one server signs in at launch");
+        assert_eq!(on, [true, true], "every ticked server signs in at launch");
         store.set_login("t", Some(a), false).unwrap();
         assert_eq!(
             store.set_login("gone", None, false),

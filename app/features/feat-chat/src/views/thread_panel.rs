@@ -1034,6 +1034,7 @@ impl Render for ThreadPanel {
                     .child(self.message_box.clone())
                     .children(self.posting.line(&self.composer, cx))
                     .child(self.tray.clone())
+                    .children(super::message_pick::hint(&self.message_box, cx))
                 } else {
                     d.child(
                         div()

@@ -46,6 +46,7 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::TextImages,
     SettingsTab::Notifications,
     SettingsTab::Keybinds,
+    SettingsTab::StreamerMode,
     SettingsTab::Advanced,
     SettingsTab::Logs,
     SettingsTab::About,
@@ -168,10 +169,10 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
         }
         SettingsTab::VoiceVideo => VOICE_VIDEO,
         SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
+        SettingsTab::StreamerMode => crate::streamer::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => crate::advanced::SETTINGS,
         SettingsTab::About => crate::about::SETTINGS,
-        _ => &[],
     }
 }
 
@@ -225,6 +226,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 .chain(crate::voice_keys::TEXTS.iter().copied())
                 .collect();
         }
+        SettingsTab::StreamerMode => &[Key::StreamerAuto],
         SettingsTab::Advanced => &[Key::AdvancedGeneral],
         SettingsTab::Logs => &[
             Key::DiagIntro,

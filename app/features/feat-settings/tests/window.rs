@@ -39,18 +39,16 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     let (_, _, mut vcx, models) = open(cx);
     assert!(vcx.debug_bounds("settings-window").is_none(), "closed");
 
-    // The user bar opens the nav's first tab, Account; a tab that is not
-    // built yet shows the first built page and is not in the nav.
+    // The user bar opens the nav's first tab, Account; every tab has a page
+    // and is in the nav.
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
     bounds(&mut vcx, "settings-profile-name");
+    assert_eq!(feat_settings::pages::BUILT, SettingsTab::ALL);
     open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
-    bounds(&mut vcx, "settings-profile-name");
-    assert!(
-        vcx.debug_bounds("settings-tab-streamermode").is_none(),
-        "no dead tab"
-    );
+    assert!(vcx.debug_bounds("settings-profile-name").is_none());
+    bounds(&mut vcx, "settings-tab-streamer-mode");
 
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
@@ -1431,4 +1429,35 @@ fn signed_out_settings_have_no_account_pages(cx: &mut TestAppContext) {
     assert_eq!(shown, Some(SettingsTab::Appearance));
     assert!(vcx.debug_bounds("settings-tab-account").is_none());
     assert!(vcx.debug_bounds("settings-tab-appearance").is_some());
+}
+
+/// Each trusted site has a Remove, which hands the focus to the site that
+/// takes its place, and at last to the section.
+#[gpui::test]
+fn trusted_sites_can_be_removed(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    let sites = vcx.update(|_, cx| owncord_services::trusted_sites(cx));
+    for site in ["c.example", "a.example", "b.example"] {
+        sites.trust(site);
+    }
+    open_tab(&mut vcx, &models, SettingsTab::TextImages);
+    let focused =
+        |vcx: &mut VisualTestContext| vcx.update(|w, cx| view.read(cx).focused_site(w, cx));
+    for _ in 0..80 {
+        if focused(&mut vcx).as_deref() == Some("b.example") {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+    }
+    for next in [Some("c.example"), Some("a.example"), None] {
+        press(&mut vcx, "enter");
+        assert_eq!(focused(&mut vcx).as_deref(), next);
+    }
+    assert!(sites.list().is_empty());
+    // One trusted while the page shows (a question in a pop-out).
+    sites.trust("new.example");
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    bounds(&mut vcx, "trusted-site-new.example");
 }

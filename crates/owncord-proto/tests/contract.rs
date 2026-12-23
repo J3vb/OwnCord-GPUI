@@ -20,18 +20,19 @@ use owncord_proto::payloads::{
     ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen, DmRequest, EmojiUpdate,
     ErrorFrame, ForumPostCreate, ForumPostCreateOk, GameActivityPolicy, JoinAlarm, MarkRead,
     MarkUnread, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
-    MentionCount, MessageLinkPreviews, ModAction, ModQueue, NotificationDefault, NsfwAck, Ping,
-    PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Pong, Presence,
-    PresenceBatch, PresenceUpdate, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate,
-    ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
-    SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted,
-    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate,
-    UserUpdate, VideoBitrateCap, VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick,
-    VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame,
-    VoiceScreenshare, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame,
-    VoiceTokenRefresh, VoiceWatch, VoiceWatching,
+    MentionCount, MessageLinkPreviews, ModAction, ModQueue, NewPollAnswer, NotificationDefault,
+    NsfwAck, Ping, PluginBroadcast, PollCreate, PollCreateOk, PollEnd, PollEndOk, PollUpdate,
+    PollVote, PollVoteOk, Pong, Presence, PresenceBatch, PresenceUpdate, ReactionAdd,
+    ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload,
+    ServerRestart, ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
+    ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate,
+    ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate, UserUpdate, VideoBitrateCap,
+    VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
+    VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame, VoiceScreenshare, VoiceSpeak,
+    VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    VoiceWatching,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -642,6 +643,38 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &post).to_json().unwrap()
         }
+        "poll_create" => {
+            let answers = p["answers"].as_array().unwrap();
+            let poll = PollCreate {
+                client_message_id: owncord_proto::ClientMessageId::new(1_773_484_200_000, [7; 16])
+                    .unwrap(),
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                question: p["question"].as_str().unwrap().to_string(),
+                answers: answers
+                    .iter()
+                    .map(|a| NewPollAnswer {
+                        text: a["text"].as_str().unwrap().to_string(),
+                        emoji: a.get("emoji").and_then(Value::as_str).map(str::to_string),
+                    })
+                    .collect(),
+                duration_hours: 24,
+                allow_multiselect: p["allow_multiselect"].as_bool().unwrap(),
+            };
+            ClientFrame::new(id, &poll).to_json().unwrap()
+        }
+        "poll_vote" => {
+            let vote = PollVote {
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+                answer_ids: vec![1; p["answer_ids"].as_array().unwrap().len()],
+            };
+            ClientFrame::new(id, &vote).to_json().unwrap()
+        }
+        "poll_end" => {
+            let end = PollEnd {
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &end).to_json().unwrap()
+        }
         "typing_start" => {
             let typing = TypingStart {
                 channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
@@ -704,9 +737,6 @@ const NOT_SENT: &[&str] = &[
     "chat_command",
     "chat_forward",
     "listening_update",
-    "poll_create",
-    "poll_end",
-    "poll_vote",
 ];
 
 /// Every `ClientMsgType` this crate has a payload for, read from the source.

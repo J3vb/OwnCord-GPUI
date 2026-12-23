@@ -1,0 +1,321 @@
+name: Packages
+
+# The Windows installer, the .deb and the AppImage (D-364), built from
+# scratch and tried on the systems they are for. The release workflow calls
+# this one. Nothing here is signed and nothing here has a secret.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    # Mondays, off the hour.
+    - cron: "41 3 * * 1"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/packages.yml"
+      - "packaging/**"
+      - "app/owncord-app/build.rs"
+      - "scripts/webrtc-toolchain.sh"
+
+permissions: {}
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Names and lines for crash reports. The app is measured with the same
+  # release profile; the symbols are kept beside the packages (D-365).
+  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+
+jobs:
+  windows:
+    name: Build (Windows)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      # The pinned libwebrtc, checked against its digest (G-024).
+      - name: libwebrtc
+        run: bash scripts/webrtc-toolchain.sh
+      # No cache: a package holds only what this run compiled.
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-auditable@0.7.8
+      - name: Release build
+        run: cargo auditable build --locked --release -p owncord-app --bin owncord-native
+      - name: It needs nothing that Windows lacks
+        run: |
+          if grep -aoiE '(vcruntime|msvcp)[0-9_]+\.dll' target/release/owncord-native.exe | sort -u | grep .; then
+            echo "::error::The app needs the Visual C++ runtime, which not every PC has."
+            exit 1
+          fi
+      - name: Stage
+        run: |
+          mkdir -p out symbols
+          cp target/release/owncord-native.exe out/
+          cp target/release/owncord_native.pdb symbols/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-windows
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-windows
+          path: symbols
+          if-no-files-found: error
+          retention-days: 7
+      # For the practice update below, never in a package.
+      - name: Release tool
+        run: cargo build --locked --release -p owncord-client --features release-tool --example release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tool-windows
+          path: target/release/examples/release.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Build and package (Linux)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    # The oldest Linux we support: what is built here runs on newer ones.
+    container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: System packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends sudo git curl ca-certificates gnupg unzip \
+            build-essential cmake pkg-config dpkg-dev squashfs-tools binutils \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev \
+            libxcb1-dev libfontconfig-dev libfreetype-dev libglib2.0-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: libwebrtc toolchain
+        run: bash scripts/webrtc-toolchain.sh
+      - name: Install the pinned toolchain
+        run: |
+          curl -sSfL --proto '=https' --retry 3 -o /tmp/rustup-init \
+            https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
+          echo "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71  /tmp/rustup-init" | sha256sum --check
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --no-modify-path \
+            --default-toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-auditable@0.7.8,cargo-about@0.9.3
+      - name: Release build
+        run: cargo auditable build --locked --release -p owncord-app --bin owncord-native
+      - name: Split off the symbols
+        run: |
+          mkdir -p out symbols program
+          cd target/release
+          objcopy --only-keep-debug owncord-native ../../symbols/owncord-native.debug
+          objcopy --strip-all --add-gnu-debuglink=../../symbols/owncord-native.debug \
+            owncord-native ../../program/owncord-native
+      - name: Licences
+        run: packaging/notices/make.sh program/third-party-notices.html
+      - name: Package
+        run: |
+          git config --global --add safe.directory "$PWD"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          packaging/linux/package.sh "$version" program/owncord-native program/third-party-notices.html out
+          (cd out && sha256sum -- *) | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-linux
+          path: symbols
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notices
+          path: program/third-party-notices.html
+          if-no-files-found: error
+          retention-days: 7
+      # For the practice update below, never in a package.
+      - name: Release tool
+        run: cargo build --locked --release -p owncord-client --features release-tool --example release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tool-linux
+          path: target/release/examples/release
+          if-no-files-found: error
+          retention-days: 7
+
+  installer:
+    name: Windows installer
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-windows
+          path: program
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: program
+      - name: NSIS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nsis
+      - name: Make the installer
+        run: |
+          packaging/windows/package.sh program out
+          (cd out && sha256sum -- *) | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  # An update to try, signed with a key of this run only (D-366).
+  practice:
+    name: Practice update
+    needs: [linux, installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-windows
+          path: program
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: program
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tool-linux
+          path: tool
+      - name: NSIS and minisign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nsis minisign
+      - name: Sign and offer it
+        run: |
+          chmod +x tool/release
+          packaging/release/practice.sh out program tool/release practice
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: practice
+          path: practice
+          if-no-files-found: error
+          retention-days: 3
+
+  try-windows:
+    name: Try it (Windows)
+    needs: practice
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-windows
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: practice
+          path: practice
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tool-windows
+          path: tool
+      - name: Install, start, update, remove
+        shell: pwsh
+        run: packaging/windows/try.ps1 out practice tool/release.exe
+
+  try-linux:
+    name: Try it (${{ matrix.system }})
+    needs: practice
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Ubuntu 22.04
+            image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          - system: Ubuntu 26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-linux
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: practice
+          path: practice
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tool-linux
+          path: tool
+      - name: Install, start, update, remove
+        run: |
+          chmod +x tool/release
+          packaging/linux/try.sh out practice tool/release
