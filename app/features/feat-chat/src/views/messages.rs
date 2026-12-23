@@ -1270,7 +1270,7 @@ pub fn main_pane(
             (pane.children(bar).child(main).into_any_element(), None)
         }
         None => (
-            chat_body(shell, main, bar, call, cx),
+            chat_body(shell, main, bar, call, window, cx),
             Some(shell.tray.read(cx).zone()),
         ),
     };
@@ -1314,9 +1314,13 @@ fn chat_body(
     messages: gpui::Div,
     bar: Option<AnyElement>,
     call: Option<gpui::AnyView>,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
+    let keys = (call.is_none() && !shell.composer.is_locked())
+        .then(|| super::chat_bar::key_hints(window, cx))
+        .flatten();
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
     let chat = div().min_h_0().min_w_0().flex().flex_col();
     let chat = match super::age_gate::question(shell, cx) {
@@ -1333,10 +1337,11 @@ fn chat_body(
                     .relative()
                     .flex_none()
                     .px(t.space.s4)
-                    .pb(t.space.s4)
+                    .pb(keys.as_ref().map_or(t.space.s4, |_| t.space.s5))
                     .child(shell.message_box.clone())
                     .children(shell.posting.line(&shell.composer, cx))
-                    .child(shell.tray.clone()),
+                    .child(shell.tray.clone())
+                    .children(keys),
             ),
     };
     match call {

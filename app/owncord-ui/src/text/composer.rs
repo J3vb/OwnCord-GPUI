@@ -51,6 +51,14 @@ keys! {
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
     /// The Send button.
     ComposerSend = "Send";
+    /// Under the message box, after the Enter key.
+    ComposerKeysSend = "send";
+    /// Under the message box, after the Shift+Enter keys.
+    ComposerKeysNewLine = "new line";
+    /// The key that sends.
+    ComposerKeyEnter = "Enter";
+    /// The keys that start a new line.
+    ComposerKeyShiftEnter = "Shift+Enter";
     /// The GIF button, and the tag on a GIF.
     ComposerGif = "GIF";
     /// The sticker button.
