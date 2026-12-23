@@ -407,7 +407,10 @@ mod tests {
             url: Arc<str>,
         ) -> BoxFuture<'_, Result<SitePreview, Failure>> {
             self.fetches.fetch_add(1, Ordering::SeqCst);
-            assert!(!url.contains("panic"), "a fetch that panics");
+            if url.contains("panic") {
+                // A panic without its message and backtrace (G-741).
+                std::panic::resume_unwind(Box::new("a fetch that panics"));
+            }
             Box::pin(async move {
                 let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 self.most_in_flight.fetch_max(now, Ordering::SeqCst);
@@ -435,7 +438,6 @@ mod tests {
         loop {
             match s.get(session, url) {
                 PreviewState::Loading => {
-                    // Long: a panic under test first prints a backtrace, which reads all debug info.
                     tokio::time::timeout(Duration::from_secs(30), rx.changed())
                         .await
                         .unwrap()
@@ -518,7 +520,6 @@ mod tests {
         }
         s.end_session(session(1));
         fake.release();
-        // Long: a panic under test first prints a backtrace, which reads all debug info.
         tokio::time::timeout(Duration::from_secs(30), rx.changed())
             .await
             .unwrap()
