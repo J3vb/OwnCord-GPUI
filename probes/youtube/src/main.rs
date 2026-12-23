@@ -1,24 +1,33 @@
-//! Opens a plain window with the player in a web view, removes the web view
-//! after 45 s and stays open for another 15 s, so a sampler outside the
-//! process can read the memory of each stage.
+//! Opens a plain window with YouTube's player in a web view, swaps it for a
+//! looping 720p test clip after 20 s (YouTube refuses playback on build
+//! machines), removes the web view after 45 s and stays open for another 15 s,
+//! so a sampler outside the process can read the memory of each stage.
 
 use std::time::{Duration, Instant};
 
 use tao::{
     dpi::LogicalSize,
-    event::{Event, StartCause},
-    event_loop::{ControlFlow, EventLoop},
+    event::Event,
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::{Window, WindowBuilder},
 };
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
 const PAGE: &str = include_str!("player.html");
+const CLIP: &[u8] = include_bytes!("clip.webm");
+const SWAP: Duration = Duration::from_secs(20);
 const CLOSE: Duration = Duration::from_secs(45);
 const END: Duration = Duration::from_secs(60);
 
 fn main() {
     let start = Instant::now();
-    let events = EventLoop::new();
+    let events = EventLoopBuilder::<()>::with_user_event().build();
+    let wake = events.create_proxy();
+    std::thread::spawn(move || {
+        while wake.send_event(()).is_ok() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
     let window = WindowBuilder::new()
         .with_title("youtube probe")
         .with_inner_size(LogicalSize::new(640.0, 360.0))
@@ -30,20 +39,25 @@ fn main() {
     // never returns.
     let mut view = Some(open(&window, start));
     say(start, "web view opened");
+    let mut swapped = false;
     events.run(move |event, _, flow| {
-        *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(200));
-        if !matches!(
-            event,
-            Event::NewEvents(StartCause::ResumeTimeReached { .. } | StartCause::Init)
-        ) {
+        *flow = ControlFlow::Wait;
+        if !matches!(event, Event::UserEvent(())) {
             return;
         }
         let now = start.elapsed();
         if now >= END {
             say(start, "end");
             *flow = ControlFlow::Exit;
-        } else if now >= CLOSE && view.take().is_some() {
-            say(start, "web view closed");
+        } else if now >= CLOSE {
+            if view.take().is_some() {
+                say(start, "web view closed");
+            }
+        } else if now >= SWAP && !swapped {
+            swapped = true;
+            if let Some(view) = &view {
+                view.evaluate_script("playClip()").expect("script");
+            }
         }
     });
 }
@@ -68,15 +82,23 @@ fn open(window: &Window, start: Instant) -> WebView {
     build(builder, window)
 }
 
+fn answer(path: &str) -> (&'static str, &'static [u8]) {
+    match path {
+        "/clip.webm" => ("video/webm", CLIP),
+        _ => ("text/html", PAGE.as_bytes()),
+    }
+}
+
 /// The page needs an http origin: YouTube refuses a player without a referrer.
 #[cfg(windows)]
 fn build(builder: WebViewBuilder<'_>, window: &Window) -> WebView {
     use wry::http::Response;
     builder
-        .with_custom_protocol("player".into(), |_, _| {
+        .with_custom_protocol("player".into(), |_, request| {
+            let (kind, body) = answer(request.uri().path());
             Response::builder()
-                .header("Content-Type", "text/html")
-                .body(PAGE.as_bytes().into())
+                .header("Content-Type", kind)
+                .body(body.into())
                 .expect("response")
         })
         .with_url("player://localhost/")
@@ -95,12 +117,16 @@ fn build(builder: WebViewBuilder<'_>, window: &Window) -> WebView {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.expect("stream");
-            let _ = stream.read(&mut [0; 4096]);
+            let mut head = [0; 4096];
+            let read = stream.read(&mut head).unwrap_or(0);
+            let head = String::from_utf8_lossy(&head[..read]);
+            let (kind, body) = answer(head.split(' ').nth(1).unwrap_or("/"));
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
-                PAGE.len()
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
             );
+            let _ = stream.write_all(body);
         }
     });
     builder

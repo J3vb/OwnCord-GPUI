@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8" />
 <style>
-  html, body, iframe { margin: 0; width: 100%; height: 100%; border: 0; background: #000; overflow: hidden; }
+  html, body, iframe, video { margin: 0; width: 100%; height: 100%; border: 0; background: #000; overflow: hidden; }
 </style>
 <iframe
   id="p"
@@ -31,5 +31,14 @@
     listen();
     setTimeout(listen, 2000);
   });
+  async function playClip() {
+    const video = document.createElement("video");
+    video.src = URL.createObjectURL(await (await fetch("/clip.webm")).blob());
+    video.muted = video.loop = true;
+    frame.replaceWith(video);
+    await video.play().catch((error) => say("clip " + error));
+    say("clip playing " + video.videoWidth + "x" + video.videoHeight);
+    video.addEventListener("timeupdate", () => (window.at = video.currentTime));
+  }
   setInterval(() => say("position " + (window.at || 0)), 10000);
 </script>

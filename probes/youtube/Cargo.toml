@@ -1,6 +1,6 @@
-# YouTube probe. Throwaway: plays one YouTube video through YouTube's own
+# YouTube probe. Throwaway: loads one YouTube video through YouTube's own
 # embedded player in the system web view (WebView2 on Windows, WebKitGTK on
-# Linux) and measures what the web view costs in memory while it plays and
+# Linux) and measures what the web view costs in memory while it is open and
 # after it closes. CI: .github/workflows/youtube-probe.yml.
 #
 # Standalone package with its own lockfile; excluded from the workspace.
