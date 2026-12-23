@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui::{App, Global, WeakEntity};
 use owncord_client::ClientHandle;
 use owncord_client::platform::{TrayCommand, TrayText, can_open_files};
-use owncord_client::types::{SessionId, UserStatus};
+use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_ui::components::status_label;
 use owncord_ui::{Key, Text};
 use owncord_viewmodel::ViewModels;
@@ -36,7 +36,11 @@ pub fn install(
     cx: &mut App,
 ) {
     let set_status = move |session, status| {
-        if let Err(e) = client.set_presence(session, Some(status), None) {
+        let change = PresenceChange {
+            status: Some(status),
+            ..PresenceChange::default()
+        };
+        if let Err(e) = client.set_presence(session, change) {
             tracing::warn!(error = %e, "status change not queued");
         }
     };
