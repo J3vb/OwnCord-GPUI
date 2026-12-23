@@ -35,6 +35,7 @@ use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
+use crate::rights::Rights;
 use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
@@ -469,6 +470,30 @@ impl ViewModels {
     /// The server key of `session`: what saved choices are kept under.
     pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
         self.servers.read(cx).entry(session).map(|e| &e.key)
+    }
+
+    /// What the signed-in user's roles allow on `session`'s server; nothing
+    /// until its members and roles came.
+    pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
+        let me = self.servers.read(cx).user(session);
+        let list = self.members_of(session, cx);
+        let (Some(me), Some(list)) = (me, list) else {
+            return Rights::default();
+        };
+        let row = list.members().iter().find(|m| m.user == me);
+        row.map_or(Rights::default(), |m| {
+            Rights::of(list.roles(), &m.row.role_ids)
+        })
+    }
+
+    /// Whether the sidebar and the channel steps leave out `channel` of
+    /// `session`: a muted one while the user hides those, unless it is
+    /// `open` or holds a mention.
+    pub fn left_out(&self, session: SessionId, channel: ChannelId, open: bool, cx: &App) -> bool {
+        self.layout.read(cx).hide_muted()
+            && !open
+            && self.muted(session, channel, cx).is_some()
+            && self.activity.read(cx).unread(session, channel).1 == 0
     }
 
     /// Whether `session`'s server has threads (a message may start one).

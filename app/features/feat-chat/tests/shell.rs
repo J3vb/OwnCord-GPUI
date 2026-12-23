@@ -1102,6 +1102,9 @@ mod keys;
 #[path = "shell/select.rs"]
 mod select;
 
+#[path = "shell/server_buttons.rs"]
+mod server_buttons;
+
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 
