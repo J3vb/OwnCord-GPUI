@@ -14,7 +14,7 @@
 //! same sections (its lock is taken under the registry's, never the
 //! reverse).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -342,6 +342,8 @@ struct Registry {
     /// Set when teardown starts, in the same critical section that removes
     /// the session.
     barriers: HashMap<String, SessionId>,
+    /// Profiles whose last session could not send its `voice_leave`.
+    owed_leaves: HashSet<String>,
 }
 
 impl Registry {
@@ -992,6 +994,7 @@ impl ClientHandle {
             if reg.profile_busy(&params.profile) {
                 return Err(ClientError::ProfileLive);
             }
+            params.leave_owed |= reg.owed_leaves.remove(&params.profile);
             let raw = inner.next_session.fetch_add(1, Ordering::SeqCst);
             let id = SessionId::new(raw).ok_or(ClientError::ShuttingDown)?;
             let session = ServerSession::spawn(SessionParams {
@@ -2562,6 +2565,11 @@ async fn teardown_steps(
         .await;
     report.leave_owed |= exit.leave_owed;
     report.aborted |= exit.aborted;
+    if report.leave_owed && kind == TeardownKind::SwitchServer {
+        lock(&inner.registry)
+            .owed_leaves
+            .insert(entry.profile.clone());
+    }
     let mut router = entry.router;
     if tokio::time::timeout_at(step(inner.timings.session), &mut router)
         .await

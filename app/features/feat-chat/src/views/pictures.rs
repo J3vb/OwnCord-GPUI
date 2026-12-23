@@ -13,7 +13,7 @@ use gpui::{
     MouseButton, ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
-use owncord_client::images::{ImageSource, ImageState};
+use owncord_client::images::{DecodeFailure, ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
@@ -242,7 +242,7 @@ pub(super) fn picture_box(
 ) -> AnyElement {
     let colors = Theme::of(cx).colors;
     let frame = press.gif.as_ref().and_then(|g| g.read(cx).frame());
-    let clickable = |place: Div| {
+    let clickable = |place: Div, press: Press| {
         let Press {
             id,
             selector,
@@ -272,7 +272,7 @@ pub(super) fn picture_box(
     match state {
         ImageState::Ready(image) => {
             let image = frame.unwrap_or(image);
-            clickable(place.child(img(image).size_full().object_fit(fit)))
+            clickable(place.child(img(image).size_full().object_fit(fit)), press)
         }
         ImageState::Loading => clickable(
             place
@@ -285,9 +285,36 @@ pub(super) fn picture_box(
                         .size(px(24.))
                         .text_color(colors.text_micro),
                 ),
+            press,
         ),
+        ImageState::Failed(f) if too_large(f) => {
+            let Press {
+                opener,
+                target,
+                scale,
+                ..
+            } = press;
+            too_large_box(place, retry, move |cx| opener.save(&target, scale, cx), cx)
+        }
         ImageState::Failed(_) => unavailable(place, retry, on_retry, cx),
     }
+}
+
+/// Whether a retry can only be refused again (IMG-3).
+pub(super) fn too_large(f: ImageFailure) -> bool {
+    f == ImageFailure::Decode(DecodeFailure::TooLarge)
+}
+
+/// The box of a picture too large to draw: Save instead of a retry.
+fn too_large_box(
+    place: Div,
+    id: ElementId,
+    on_save: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let button = Button::new(id, ButtonKind::Secondary, Text::new(Key::PictureSave))
+        .on_click(move |_, cx| on_save(cx));
+    failed_box(place, Key::ImageTooLarge, button, cx)
 }
 
 /// The dashed "Image unavailable" box whose Retry image (`retry`) calls
@@ -298,6 +325,12 @@ pub(super) fn unavailable(
     on_retry: impl Fn(&mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
+    let button = Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
+        .on_click(move |_, cx| on_retry(cx));
+    failed_box(place, Key::ImageUnavailable, button, cx)
+}
+
+fn failed_box(place: Div, what: Key, button: Button, cx: &App) -> AnyElement {
     let colors = Theme::of(cx).colors;
     place
         .border_1()
@@ -310,11 +343,8 @@ pub(super) fn unavailable(
         .justify_center()
         .text_color(colors.text_muted)
         .child(icon(IconName::ImageOff).size(px(20.)))
-        .child(Text::new(Key::ImageUnavailable).resolve())
-        .child(
-            Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
-                .on_click(move |_, cx| on_retry(cx)),
-        )
+        .child(Text::new(what).resolve())
+        .child(button)
         .into_any_element()
 }
 

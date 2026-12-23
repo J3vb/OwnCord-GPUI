@@ -522,3 +522,35 @@ fn an_unreviewed_sign_in_is_told_and_leads_to_the_devices(cx: &mut TestAppContex
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
     bounds(&mut vcx, "account-end-all");
 }
+
+#[gpui::test]
+fn a_change_with_no_answer_is_not_called_a_failure(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    p.click("account-two-factor");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    p.fake.account.fail(AccountError::Unconfirmed);
+    p.fake.account.two_factor(true);
+    p.type_in("account-field-code", "123456");
+    p.click("account-send");
+    assert!(p.drawn("account-problem"));
+    assert!(p.drawn("account-secret"), "the codes stay to be saved");
+    assert_eq!(p.hold(), Hold::Free);
+}
+
+#[gpui::test]
+fn the_backup_codes_stay_while_two_factor_is_turned_on(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    p.click("account-two-factor");
+    p.type_in("account-field-password", "hunter22");
+    p.click("account-send");
+    p.fake.account.hold();
+    p.type_in("account-field-code", "123456");
+    p.click("account-send");
+    assert_eq!(p.hold(), Hold::Waiting);
+    p.click("settings-close");
+    assert!(p.drawn("account-secret"), "still on the page");
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    assert_eq!(p.hold(), Hold::Free);
+}

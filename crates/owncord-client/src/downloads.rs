@@ -254,6 +254,21 @@ pub async fn write_pieces(
     Ok(total)
 }
 
+/// File types a viewer only shows: pictures, video, sound, PDF and text.
+const SHOWN: &[&str] = &[
+    "aac", "bmp", "flac", "gif", "jpeg", "jpg", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "oga",
+    "ogg", "opus", "pdf", "png", "txt", "wav", "webm", "webp",
+];
+
+/// Whether the file at `path` is one the app offers to open. Any other kind,
+/// also one without an ending, the user opens from its folder.
+#[must_use]
+pub fn offered_to_open(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| SHOWN.iter().any(|s| ext.eq_ignore_ascii_case(s)))
+}
+
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, owncord_persist::PersistError> + Send + 'static,
 ) -> Result<T, SaveError> {
@@ -292,6 +307,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn only_a_file_a_viewer_shows_is_offered_to_open() {
+        for other in [
+            "setup.EXE",
+            "x.ps1",
+            "tool.AppImage",
+            "noending",
+            "a.pdf.lnk",
+            "page.html",
+            "logo.svg",
+            "sheet.xlsm",
+            "new.kind-of-file",
+        ] {
+            assert!(!offered_to_open(std::path::Path::new(other)), "{other}");
+        }
+        for shown in ["report.pdf", "photo.JPG", "notes.txt", "clip.mp4"] {
+            assert!(offered_to_open(std::path::Path::new(shown)), "{shown}");
+        }
     }
 
     #[tokio::test]

@@ -234,3 +234,13 @@ fn the_camera_shortcut_shows_the_preview_first(cx: &mut TestAppContext) {
     c.vcx.simulate_keystrokes("ctrl-shift-v");
     assert!(!c.shown("camera-preview"));
 }
+
+#[gpui::test]
+fn a_voice_shortcut_works_in_the_calls_own_window(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    c.frames(2);
+    out.simulate_keystrokes("ctrl-m");
+    assert_eq!(c.asked(), [Asked::Key]);
+}

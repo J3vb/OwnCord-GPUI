@@ -116,11 +116,12 @@ impl SettingsWindow {
     }
 
     /// Imports; the card shows the result.
-    pub fn import_now(&mut self, cx: &mut Context<Self>) {
+    pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.advanced.card = self
             .actions
             .import_now(cx)
             .map_or(ImportCard::Hidden, ImportCard::Done);
+        self.show_saved_values(window, cx);
         cx.notify();
     }
 
@@ -223,8 +224,8 @@ impl SettingsWindow {
                 )
             }
             ImportCard::Offer => {
-                let import = move |_: &mut Window, cx: &mut App| {
-                    me.update(cx, |v, cx| v.import_now(cx)).ok();
+                let import = move |window: &mut Window, cx: &mut App| {
+                    me.update(cx, |v, cx| v.import_now(window, cx)).ok();
                 };
                 import_card::offer(&self.advanced.offer, false, close, import, cx)
             }

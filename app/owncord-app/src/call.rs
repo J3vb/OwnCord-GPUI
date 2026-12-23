@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use feat_chat::{CallParts, ChatActions as _};
 use feat_voice_ui::CallActions;
+use gpui::KeyDownEvent;
 use gpui::{App, Entity, Task, Window};
 use owncord_client::platform::native_window;
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, VideoViews};
@@ -47,6 +48,14 @@ impl CallActions for ClientCall {
 
     fn set_voice_control(&self, control: VoiceControl, cx: &mut App) {
         self.1.set_voice_control(control, cx);
+    }
+
+    fn key_down(&self, event: &KeyDownEvent, cx: &mut App) -> bool {
+        crate::voice_keys::key_down(event, cx)
+    }
+
+    fn key_up(&self, key: Option<&str>, cx: &mut App) {
+        crate::voice_keys::key_up(key, cx);
     }
 
     fn leave(&self, session: SessionId, cx: &mut App) {

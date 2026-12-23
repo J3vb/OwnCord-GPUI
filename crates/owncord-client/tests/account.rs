@@ -222,13 +222,14 @@ async fn the_recovery_kit_reads_and_shows_its_secret_once() {
     assert!(!status.enrolled && status.used_at.is_some());
     let kit = rig.account.new_recovery_kit(secret("pw")).await.unwrap();
     assert_eq!(kit.expose_secret(), "KIT");
-    // A reply without the secret is a failure, not an empty kit.
+    // A reply without the secret is not an empty kit, and the server may
+    // have made one.
     assert_eq!(
         rig.account
             .new_recovery_kit(secret("pw"))
             .await
             .unwrap_err(),
-        AccountError::Failed
+        AccountError::Unconfirmed
     );
 }
 
@@ -306,14 +307,26 @@ async fn a_lost_deletion_answer_is_settled_by_asking() {
         (401, r#"{"error":"UNAUTHORIZED","message":"x"}"#),
         (504, "gateway timeout"),
         (401, r#"{"error":"UNAUTHORIZED","message":"x"}"#),
+        (0, ""),
+        (0, ""),
     ])
     .await;
     let gone = rig.account.delete(secret("pw")).await;
-    assert_eq!(gone.unwrap_err(), AccountError::Failed, "still there");
+    assert_eq!(
+        gone.unwrap_err(),
+        AccountError::Unconfirmed,
+        "still there, and may be on its way out"
+    );
     assert!(rig.hooks().is_empty());
     rig.account.delete(secret("pw")).await.unwrap();
     assert_eq!(rig.hooks(), ["deleted"]);
     assert_eq!(rig.seen()[3], "GET /api/v1/auth/me");
     rig.account.delete(secret("pw")).await.unwrap();
     assert_eq!(rig.hooks(), ["deleted", "deleted"], "a proxy gave up");
+    let unknown = rig.account.delete(secret("pw")).await;
+    assert_eq!(
+        unknown.unwrap_err(),
+        AccountError::Unconfirmed,
+        "no one to ask"
+    );
 }

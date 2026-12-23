@@ -6,7 +6,7 @@
 //! already there.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -15,12 +15,12 @@ use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
 use owncord_client::downloads::{
     FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, image_file_name,
-    open_path, save_bytes,
+    offered_to_open, open_path, save_bytes,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
 
-use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::media_layout::is_picture;
 
 use crate::Pictures;
@@ -28,6 +28,9 @@ use crate::views::files::failure_text;
 
 /// How often a card redraws its progress while a download runs.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// How long the notice of a saved file stays.
+const SAVED_SHOWN: Duration = Duration::from_secs(10);
 
 /// A file's download, as its card shows it.
 #[derive(Debug, Clone)]
@@ -59,10 +62,10 @@ impl Download {
 
 /// What follows the end of a download.
 enum After {
-    /// The card shows how it went.
-    Card,
-    /// A picture has no card: a notice says why it failed.
-    Tell,
+    /// The card shows how it went; a notice offers the saved file.
+    Card(PathBuf),
+    /// A picture has no card: a notice also says why it failed.
+    Tell(PathBuf),
     /// Opens the file in the system's player.
     Open(PathBuf),
 }
@@ -109,6 +112,34 @@ fn tell(why: SaveError, cx: &mut App) {
     Toast::new(ToastKind::Error, failure_text(why)).show(cx);
 }
 
+/// The file is where the user asked for it: open it, or show where it is.
+/// A program is only shown, never started from here.
+fn saved(path: &Path, cx: &mut App) {
+    let name = path.file_name().map_or_else(String::new, |n| {
+        UserText::new(n.to_string_lossy().into_owned())
+            .0
+            .to_string()
+    });
+    let mut toast = Toast::new(
+        ToastKind::Success,
+        Text::new(Key::DownloadSaved).arg("name", name),
+    );
+    if offered_to_open(path) {
+        let open = path.to_owned();
+        toast = toast.action(Text::new(Key::DownloadOpen), move |_, cx| {
+            cx.open_with_system(&open);
+        });
+    }
+    let shown = path.to_owned();
+    toast
+        .action(Text::new(Key::DownloadShowInFolder), move |_, cx| {
+            cx.reveal_path(&shown);
+        })
+        .lasting(SAVED_SHOWN)
+        .closable()
+        .show(cx);
+}
+
 impl Downloads {
     /// The jobs to observe, if downloads run.
     pub fn jobs(cx: &App) -> Option<Entity<DownloadJobs>> {
@@ -139,7 +170,11 @@ impl Downloads {
         let picture = is_picture(attachment);
         cx.spawn(async move |cx| match chosen.await {
             Ok(Ok(Some(dest))) => cx.update(|cx| {
-                let after = if picture { After::Tell } else { After::Card };
+                let after = if picture {
+                    After::Tell(dest.clone())
+                } else {
+                    After::Card(dest.clone())
+                };
                 Self::save_then(session, &id, size, dest, after, cx);
             }),
             Ok(Err(_)) => cx.update(no_dialog),
@@ -194,8 +229,9 @@ impl Downloads {
                 Ok(Ok(Some(dest))) => cx.update(|cx| {
                     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                     let done = Arc::new(AtomicU64::new(0));
+                    let after = After::Tell(dest.clone());
                     let job = save_bytes(bytes, dest, Arc::clone(&done));
-                    Self::run(&d, session, &url, size, done, job, After::Tell, cx);
+                    Self::run(&d, session, &url, size, done, job, after, cx);
                 }),
                 Ok(Err(_)) => cx.update(no_dialog),
                 Ok(Ok(None)) | Err(_) => {}
@@ -212,7 +248,8 @@ impl Downloads {
     /// Returns false when that file is already downloading or downloads do
     /// not run.
     pub fn save_to(session: SessionId, id: &str, size: u64, dest: PathBuf, cx: &mut App) -> bool {
-        Self::save_then(session, id, size, dest, After::Card, cx)
+        let after = After::Card(dest.clone());
+        Self::save_then(session, id, size, dest, after, cx)
     }
 
     fn save_then(
@@ -336,13 +373,14 @@ impl Downloads {
                 match done {
                     Ok(_) => {
                         j.jobs.remove(&key);
-                        if let After::Open(path) = &after {
-                            cx.open_with_system(path);
+                        match &after {
+                            After::Open(path) => cx.open_with_system(path),
+                            After::Card(path) | After::Tell(path) => saved(path, cx),
                         }
                     }
                     Err(why) => {
                         j.jobs.insert(key, Download::Failed(why));
-                        if matches!(after, After::Tell) {
+                        if matches!(after, After::Tell(_)) {
                             tell(why, cx);
                         }
                     }

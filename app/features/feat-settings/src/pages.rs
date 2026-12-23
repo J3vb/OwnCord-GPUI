@@ -109,6 +109,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::CAMERA_QUALITY, Key::CameraQuality),
             (registry::AUTO_PLAY_CAMERAS, Key::CameraAutoPlay),
             (registry::VIDEO_FORMAT, Key::VideoFormat),
+            (registry::GRAPHICS_CARD, Key::GraphicsCard),
         ],
         SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
