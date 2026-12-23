@@ -24,7 +24,7 @@ use owncord_core::{
     SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
     WindowKey,
 };
-use owncord_proto::payloads::{UserStatus, VoiceSpeak};
+use owncord_proto::payloads::{UserStatus, VoiceSpeak, VoiceWatching};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
 use owncord_transport::Unreached;
@@ -2271,10 +2271,11 @@ async fn a_members_new_identity_key_is_signalled_with_their_announce() {
     h.finish().await;
 }
 
-/// `voice_roster` is applied as every state, then every key; a key for a
+/// `voice_roster` is applied as every state, every key, then every watch set;
+/// a key for a
 /// member of the roster is signalled after that member's state.
 #[tokio::test(start_paused = true)]
-async fn a_voice_roster_frame_signals_states_then_keys() {
+async fn a_voice_roster_frame_signals_states_keys_then_watch_sets() {
     let mut h = Harness::mem(server());
     h.connected().await;
     while h.voice.try_recv().is_ok() {}
@@ -2293,7 +2294,7 @@ async fn a_voice_roster_frame_signals_states_then_keys() {
         .to_string(),
     );
     let mut got = Vec::new();
-    while got.len() < 3 {
+    while got.len() < 4 {
         let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
             .await
             .expect("a voice signal")
@@ -2301,10 +2302,87 @@ async fn a_voice_roster_frame_signals_states_then_keys() {
         got.push(match sig {
             VoiceSignal::State(r) => format!("state {}", r.user_id.get()),
             VoiceSignal::Announce(a) => format!("key {}", a.user_id.get()),
+            VoiceSignal::Watching(w) => format!("watching {}", watched(&w)),
             other => format!("{other:?}"),
         });
     }
-    assert_eq!(got, vec!["state 7", "state 2", "key 2"]);
+    assert_eq!(got, vec!["state 7", "state 2", "key 2", "watching 2:[5]"]);
+    h.finish().await;
+}
+
+/// Watch sets as `who:[screens]`, with `+music` for a listener.
+fn watched(sets: &[VoiceWatching]) -> String {
+    let set = |w: &VoiceWatching| {
+        let screens: Vec<_> = w.user_ids.iter().map(|u| u.get()).collect();
+        let music = w.music_id.map(|u| format!("+{}", u.get()));
+        format!(
+            "{}:{screens:?}{}",
+            w.user_id.get(),
+            music.unwrap_or_default()
+        )
+    };
+    sets.iter().map(set).collect::<Vec<_>>().join(" ")
+}
+
+/// Who watches and listens follows the frames of this user's own channel,
+/// each change once; who leaves is out of it, and a resume starts over.
+#[tokio::test(start_paused = true)]
+async fn who_watches_and_listens_follows_the_channel() {
+    async fn sets(h: &mut Harness) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Ok(Some(sig)) = tokio::time::timeout(Duration::from_secs(1), h.voice.recv()).await
+        {
+            if let VoiceSignal::Watching(w) = sig {
+                out.push(watched(&w));
+            }
+        }
+        out
+    }
+    let watching =
+        |payload: Value| json!({"type": "voice_watching", "payload": payload}).to_string();
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for (user, channel) in [(ME, 10), (2, 10), (3, 10), (4, 11)] {
+        let state: Value = serde_json::from_str(&voice_state(user, channel)).unwrap();
+        h.server.broadcast("voice_state", state["payload"].clone());
+    }
+    assert_eq!(sets(&mut h).await, [""; 0]);
+    h.server
+        .inject(&watching(json!({"user_id": 2, "user_ids": [ME]})));
+    h.server
+        .inject(&watching(json!({"user_id": 2, "user_ids": [ME]})));
+    h.server.inject(&watching(
+        json!({"user_id": 3, "user_ids": [], "music_id": ME}),
+    ));
+    h.server
+        .inject(&watching(json!({"user_id": 4, "user_ids": [ME]})));
+    h.server
+        .inject(&watching(json!({"user_id": ME, "user_ids": [2]})));
+    assert_eq!(sets(&mut h).await, ["2:[7]", "2:[7] 3:[]+7"]);
+    h.server
+        .inject(&watching(json!({"user_id": 3, "user_ids": []})));
+    assert_eq!(sets(&mut h).await, ["2:[7]"]);
+    h.server.inject(
+        &json!({"type": "voice_leave", "payload": {"channel_id": 10, "user_id": 2}}).to_string(),
+    );
+    assert_eq!(sets(&mut h).await, [""]);
+
+    h.server
+        .inject(&watching(json!({"user_id": 3, "user_ids": [ME]})));
+    assert_eq!(sets(&mut h).await, ["3:[7]"]);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
+    assert_eq!(sets(&mut h).await, [""]);
+    // The roster after it names who still does.
+    h.server.inject(
+        &json!({"type": "voice_roster", "payload": {
+            "channel_id": 10, "states": [], "keys": [],
+            "watching": [{"user_id": 3, "user_ids": [ME]}],
+        }})
+        .to_string(),
+    );
+    assert_eq!(sets(&mut h).await, ["3:[7]"]);
     h.finish().await;
 }
 

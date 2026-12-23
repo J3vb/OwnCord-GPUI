@@ -56,6 +56,15 @@ impl DirectDock {
         Some((titles(&chats.pinned), titles(&chats.recent)))
     }
 
+    /// The last lines the Chats tab shows, in its order (tests).
+    pub fn chat_previews(&self, cx: &App) -> Vec<String> {
+        let session = self.models.read(cx).navigator.read(cx).session();
+        let chats = session.map(|s| self.chats(s, owncord_viewmodel::now_unix(), cx));
+        (chats.iter().flat_map(|c| c.pinned.iter().chain(&c.recent)))
+            .map(|c| c.preview.to_string())
+            .collect()
+    }
+
     /// The tab's body.
     pub(super) fn chats_body(&self, chats: &Chats, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);

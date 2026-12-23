@@ -2,6 +2,7 @@
 
 mod age_gate;
 pub(crate) mod autocomplete;
+mod blocked_run;
 pub(crate) mod cached;
 pub mod call;
 pub mod call_card;
@@ -36,12 +37,15 @@ pub(crate) mod failed_send;
 pub(crate) mod files;
 mod followed_threads;
 pub(crate) mod gif;
+pub mod gif_picker;
+pub(crate) mod gif_thumb;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod identity;
 mod keys;
 pub(crate) mod kind_row;
 pub(crate) mod links;
+mod media_window;
 pub(crate) mod member_rows;
 pub(crate) mod memo;
 pub mod message_actions;

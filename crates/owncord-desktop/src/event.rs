@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, MessageId, SessionId};
 use owncord_text::deep_link::DeepLink;
 use tokio::sync::mpsc;
@@ -50,6 +51,14 @@ pub enum PlatformEvent {
 pub enum TrayCommand {
     /// Left click on the icon, or the Open item: show the main window.
     Open,
+    /// An item of the Status menu.
+    Status(UserStatus),
+    /// Mutes the microphone, or unmutes it.
+    Mute,
+    /// Deafens the user, or undoes it.
+    Deafen,
+    /// Opens the folder with the logs.
+    LogFolder,
     /// The Quit item.
     Quit,
 }

@@ -143,6 +143,8 @@ impl Task {
         }
         let events = self.desk.calls.sync(&Roster(&self.domain), Instant::now());
         self.calls_changed(d, events);
+        // Who left watches nothing any more.
+        self.signal_watching();
     }
 
     /// Emits `d` and the call state when it changed, then the events.

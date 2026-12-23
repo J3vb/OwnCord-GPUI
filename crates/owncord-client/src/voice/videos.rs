@@ -55,6 +55,8 @@ pub(super) struct OwnVideos {
     camera_back: bool,
     /// A lost call is joined again.
     back: bool,
+    /// The engine was told that nobody watches in the held call.
+    unwatched: bool,
 }
 
 const BOTH: [OwnVideo; 2] = [OwnVideo::Camera, OwnVideo::Screen];
@@ -82,6 +84,7 @@ impl OwnVideos {
 
     /// Another call is held: the server knows nothing of it.
     pub(super) fn another_call(&mut self) {
+        self.unwatched = false;
         for video in BOTH {
             let told = self.of(video);
             (told.on, told.frame, told.off_tries) = (None, None, 0);
@@ -126,6 +129,7 @@ impl VoiceOrchestrator {
             if let Some(owner) = st.held {
                 let share = screen;
                 self.submit(&mut st, VoiceDirective::ShareScreen { owner, share });
+                self.tell_watched(&mut st, owner);
             }
             self.set_shared(&mut st, SharedSound::Stream, sound);
         }
@@ -154,6 +158,19 @@ impl VoiceOrchestrator {
         if let Some(share) = &st.videos.share {
             let share = Some(share.screen);
             self.submit(st, VoiceDirective::ShareScreen { owner, share });
+            self.tell_watched(st, owner);
+        }
+    }
+
+    /// Tells the engine whether somebody watches the screen shared in
+    /// `owner`'s call, when that changed.
+    pub(super) fn tell_watched(&self, st: &mut State, owner: VoiceOwner) {
+        let watched = st.sessions.get(&owner.session_id).is_none_or(|s| {
+            s.me.is_none_or(|me| s.watching.iter().any(|w| w.user_ids.contains(&me)))
+        });
+        if st.videos.share.is_some() && st.videos.unwatched == watched {
+            st.videos.unwatched = !watched;
+            self.submit(st, VoiceDirective::ScreenWatched { owner, watched });
         }
     }
 

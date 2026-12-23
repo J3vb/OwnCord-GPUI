@@ -147,6 +147,8 @@ pub struct ServerShell {
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
+    /// The media window, while it is open (UI-98).
+    pub(crate) media: Option<WeakEntity<super::media_window::MediaWindow>>,
     pub(crate) popout_focus: FocusHandle,
     /// Where the buttons that open a pop-out were at the last frame.
     pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -517,7 +519,10 @@ impl ServerShell {
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
-        subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
+        subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
+            this.update_placeholder(window, cx);
+            cx.notify();
+        }));
         subs.push(
             cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
         );
@@ -565,6 +570,7 @@ impl ServerShell {
             thread_pins: None,
             pins_ticket: 0,
             threads: None,
+            media: None,
             popout_focus: cx.focus_handle(),
             popout_buttons: Rc::default(),
             reaction_picker: None,
@@ -790,6 +796,7 @@ impl ServerShell {
         self.open_pending_thread(cx);
         self.sync_pins(cx);
         self.sync_threads(cx);
+        self.sync_media(window, cx);
         cx.notify();
     }
 
@@ -871,7 +878,14 @@ impl ServerShell {
         // A picture that finished loading, a download's progress or a
         // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
-        let mut media = Vec::new();
+        // The server refused a DM, or took one again.
+        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
+            let target = this.open.as_ref().map(|o| (o.session, o.channel));
+            if this.posting.moved(&this.models, target, cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        })];
         if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {

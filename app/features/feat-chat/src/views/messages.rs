@@ -27,10 +27,11 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, call_channel, local_time,
-    now_unix, parse_rfc3339, plain_line,
+    Date, DayLabel, Fold, MemberList, MessageWindow, ViewModels, WindowRow, call_channel,
+    local_time, now_unix, parse_rfc3339, plain_line,
 };
 
+use super::blocked_run::blocked_line;
 use super::memo::Memo;
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
@@ -217,6 +218,14 @@ fn reply_quote(
     quotes: &Quotes,
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
+    let author = match &reply.snippet {
+        Some(ReplySnippet::Live { author, .. }) => *author,
+        Some(ReplySnippet::Deleted) => None,
+        None => window.row_by_id(reply.id).map(|p| p.row.author),
+    };
+    if author.is_some_and(|a| window.is_blocked(a)) {
+        return Some(ReplyQuote::Blocked);
+    }
     let spot = Spot("reply", row.server_id().map_or(0, |id| id.get()));
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
@@ -260,7 +269,7 @@ fn reply_line(
     let original = row
         .reply
         .as_ref()
-        .filter(|_| matches!(quote, ReplyQuote::Live { .. }))
+        .filter(|_| !matches!(quote, ReplyQuote::Deleted))
         .map(|r| r.id);
     let line = ReplyLine::new(quote).look(look);
     let Some(original) = original else {
@@ -458,6 +467,10 @@ fn row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let fold = ctx.window.read(cx).fold_at(ix);
+    if fold == Fold::Hidden {
+        return div().into_any_element();
+    }
     let today = ctx.today.get();
     let new_line = ctx.line.get().is_some() && ctx.line.get() == r.row.server_id();
     // Under the NEW line a message names its author again.
@@ -473,6 +486,29 @@ fn row(
         .local_time
         .filter(|_| r.starts_day)
         .map(|local| day_text(times.day_label(local.date(), today)));
+    let Fold::Head { count, open } = fold else {
+        return message(r, ix, (day, new_line, starts_group, time), ctx, window, cx);
+    };
+    let dividers = (day, new_line, look);
+    let line = blocked_line((ix, r.row.key), (count, open), dividers, ctx, cx);
+    if !open {
+        return line;
+    }
+    let first = message(r, ix, (None, false, true, time), ctx, window, cx);
+    div().child(line).child(first).into_any_element()
+}
+
+/// The message of row `ix`, or its line when the server wrote it, under its
+/// `day` and the NEW line.
+fn message(
+    r: &WindowRow,
+    ix: usize,
+    (day, new_line, starts_group, time): (Option<SharedString>, bool, bool, SharedString),
+    ctx: &Rc<RowContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let look = ctx.look.get();
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
         // The pins pop-out is the main channel's, and an open thread has its
         // own list; a DM popup's row has no link.
@@ -1440,6 +1476,7 @@ mod tests {
         let quoted = |reply: &_| super::reply_quote(reply, &w, &names, &Default::default());
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
+            Some(ReplyQuote::Blocked) => Some("blocked".into()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
             None => None,
         };
@@ -1455,6 +1492,14 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some("deleted"));
+        // The words of someone the viewer blocked are not quoted.
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: rows[0].server_id().unwrap(),
+            snippet: None,
+        }));
+        w.set_blocked(&[rows[0].author]);
+        let quoted = super::reply_quote(&reply, &w, &names, &Default::default());
+        assert!(matches!(quoted, Some(ReplyQuote::Blocked)));
     }
 
     #[test]

@@ -4,15 +4,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
+use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, Submenu};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon as OsIcon, TrayIconBuilder, TrayIconEvent,
 };
 
-use super::{TrayAction, TrayEvent, TrayHandler, TrayIcon, TrayState};
+use super::{TrayEntry, TrayEntryKind, TrayEvent, TrayHandler, TrayIcon, TrayState};
 
-const OPEN_ID: &str = "owncord.open";
-const QUIT_ID: &str = "owncord.quit";
+/// What a menu id starts with; the entry's number follows.
+const ID_PREFIX: &str = "owncord.";
 
 /// Why no tray icon could be shown.
 #[derive(Debug, thiserror::Error)]
@@ -59,13 +59,13 @@ impl WindowsTray {
         let on_click = handler.clone();
         let doubled = AtomicBool::new(false);
         TrayIconEvent::set_event_handler(Some(move |event| {
-            if let Some(action) = click_action(&event, &doubled) {
-                on_click(TrayEvent::Action(action));
+            if clicked(&event, &doubled) {
+                on_click(TrayEvent::Clicked);
             }
         }));
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
-            if let Some(action) = menu_action(event.id()) {
-                handler(TrayEvent::Action(action));
+            if let Some(number) = number_of(event.id()) {
+                handler(TrayEvent::Picked(number));
             }
         })));
         let icon = TrayIconBuilder::new()
@@ -105,19 +105,30 @@ impl WindowsTray {
 fn menu(state: &TrayState) -> Result<Menu, TrayError> {
     let menu = Menu::new();
     for entry in &state.entries {
-        let id = match entry.action {
-            TrayAction::Open => OPEN_ID,
-            TrayAction::Quit => QUIT_ID,
-        };
-        menu.append(&MenuItem::with_id(
-            id,
-            accelerator_safe(&entry.label),
-            true,
-            None,
-        ))
-        .map_err(|e| TrayError::Unavailable(e.to_string()))?;
+        menu.append(&*menu_item(entry)?)
+            .map_err(|e| TrayError::Unavailable(e.to_string()))?;
     }
     Ok(menu)
+}
+
+fn menu_item(entry: &TrayEntry) -> Result<Box<dyn IsMenuItem>, TrayError> {
+    let label = accelerator_safe(&entry.label);
+    match &entry.kind {
+        TrayEntryKind::Pick(number) => Ok(Box::new(MenuItem::with_id(
+            menu_id(*number),
+            label,
+            entry.enabled,
+            None,
+        ))),
+        TrayEntryKind::Menu(entries) => {
+            let menu = Submenu::new(label, entry.enabled);
+            for entry in entries {
+                menu.append(&*menu_item(entry)?)
+                    .map_err(|e| TrayError::Unavailable(e.to_string()))?;
+            }
+            Ok(Box::new(menu))
+        }
+    }
 }
 
 /// Win32 menus read `&` as an accelerator marker; a literal one is doubled.
@@ -125,32 +136,32 @@ fn accelerator_safe(label: &str) -> String {
     label.replace('&', "&&")
 }
 
-fn menu_action(id: &MenuId) -> Option<TrayAction> {
-    match id.as_ref() {
-        OPEN_ID => Some(TrayAction::Open),
-        QUIT_ID => Some(TrayAction::Quit),
-        _ => None,
-    }
+fn menu_id(number: u8) -> String {
+    format!("{ID_PREFIX}{number}")
 }
 
-/// A left click (on release) on the icon opens; the right click shows the
+fn number_of(id: &MenuId) -> Option<u8> {
+    id.as_ref().strip_prefix(ID_PREFIX)?.parse().ok()
+}
+
+/// A left click (on release) on the icon counts; the right click shows the
 /// menu. The second release of a double click is not another click: it
 /// would hide the window again.
-fn click_action(event: &TrayIconEvent, doubled: &AtomicBool) -> Option<TrayAction> {
+fn clicked(event: &TrayIconEvent, doubled: &AtomicBool) -> bool {
     match event {
         TrayIconEvent::DoubleClick {
             button: MouseButton::Left,
             ..
         } => {
             doubled.store(true, Ordering::Relaxed);
-            None
+            false
         }
         TrayIconEvent::Click {
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
             ..
-        } => (!doubled.swap(false, Ordering::Relaxed)).then_some(TrayAction::Open),
-        _ => None,
+        } => !doubled.swap(false, Ordering::Relaxed),
+        _ => false,
     }
 }
 
@@ -161,10 +172,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn menu_ids_map_to_actions_and_labels_keep_their_ampersands() {
-        assert_eq!(menu_action(&MenuId::new(OPEN_ID)), Some(TrayAction::Open));
-        assert_eq!(menu_action(&MenuId::new(QUIT_ID)), Some(TrayAction::Quit));
-        assert_eq!(menu_action(&MenuId::new("other")), None);
+    fn menu_ids_keep_their_number_and_labels_their_ampersands() {
+        assert_eq!(number_of(&MenuId::new(menu_id(0))), Some(0));
+        assert_eq!(number_of(&MenuId::new(menu_id(255))), Some(255));
+        assert_eq!(number_of(&MenuId::new("other")), None);
+        assert_eq!(number_of(&MenuId::new("7")), None, "not one of ours");
         assert_eq!(accelerator_safe("Show & Hide"), "Show && Hide");
     }
 
@@ -186,7 +198,7 @@ mod tests {
             button: MouseButton::Left,
         };
         let opened: Vec<_> = [&release, &double, &release, &release]
-            .map(|e| click_action(e, &doubled).is_some())
+            .map(|e| clicked(e, &doubled))
             .into();
         assert_eq!(opened, [true, false, false, true]);
     }

@@ -13,6 +13,10 @@ keys! {
     PostAnnouncementOnly = "Only moderators can post in announcement channels";
     /// "You don't have permission to send messages here".
     PostNotAllowed = "You don't have permission to send messages here";
+    /// A 1:1 DM with someone the viewer blocked.
+    PostBlockedByMe = "You've blocked this user. Unblock to write.";
+    /// A 1:1 DM the server refuses, without saying why.
+    PostDmRefused = "You can't message this user right now.";
     /// Not sent: slow mode.
     SendFailSlowMode = "Slow mode: wait before sending again";
     /// Not sent: too many at once.
@@ -49,8 +53,16 @@ keys! {
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
     /// The Send button.
     ComposerSend = "Send";
+    /// The GIF button, and the tag on a GIF.
+    ComposerGif = "GIF";
     /// The sticker button.
     ComposerStickers = "Stickers";
+    /// Clicking the GIF that waits in the message box.
+    ComposerGifChange = "Change GIF";
+    /// Takes the GIF out of the message box.
+    ComposerGifRemove = "Remove GIF";
+    /// The popup's tab with GIFs.
+    PickerGifs = "GIFs";
     /// The popup's tab with stickers.
     PickerStickers = "Stickers";
     /// The popup's tab with emoji.

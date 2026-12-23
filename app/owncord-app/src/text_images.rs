@@ -1,6 +1,7 @@
 //! The Text & images settings in effect (D-222): which embeds messages show
 //! follows `text_images.*` in the settings store, and so does whether GIFs
-//! play by themselves (D-218) and the buttons a message box shows.
+//! play by themselves (D-218), what picking one does, and the buttons a
+//! message box shows.
 
 use std::sync::Arc;
 
@@ -32,6 +33,8 @@ fn apply(store: &SettingsStore, cx: &mut App) {
     feat_chat::ChatBar {
         emoji: on.bool(registry::EMOJI_BUTTON),
         stickers: on.bool(registry::STICKER_BUTTON),
+        gifs: on.bool(registry::GIF_BUTTON),
+        send_gifs_at_once: on.bool(registry::SEND_GIFS_AT_ONCE),
     }
     .set(cx);
 }

@@ -328,15 +328,32 @@ fn show_talk(cx: &mut App) {
     cx.global_mut::<VoiceKeys>().closing = Some(closing);
 }
 
+/// Mutes the microphone or unmutes it, from outside the window.
+pub(crate) fn toggle_mute(cx: &mut App) {
+    act(Toggle::Mute, cx);
+}
+
+/// Deafens or undoes it, from outside the window.
+pub(crate) fn toggle_deafen(cx: &mut App) {
+    act(Toggle::Deafen, cx);
+}
+
+/// A press of one of the keys.
 fn toggle(what: Toggle, cx: &mut App) {
     let Some(keys) = cx.try_global::<VoiceKeys>() else {
         return;
     };
-    let (models, testing) = (keys.models.clone(), keys.testing);
     // On the keys page a press outside a call is a test of the key.
-    if keys.picking || (testing && !in_call(&models, cx)) {
+    if keys.picking || (keys.testing && !in_call(&keys.models, cx)) {
         return;
     }
+    act(what, cx);
+}
+
+fn act(what: Toggle, cx: &mut App) {
+    let Some(models) = cx.try_global::<VoiceKeys>().map(|k| k.models.clone()) else {
+        return;
+    };
     let now = Instant::now();
     let controls = models.update(cx, |m, cx| match what {
         Toggle::Mute => m.toggle_mute(now, cx),

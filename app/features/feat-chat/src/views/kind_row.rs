@@ -418,12 +418,15 @@ pub(crate) fn kind_row(
         .w_full()
         .pl(t.space.s4)
         .pr(t.layout.message_content_right)
-        .py(px(4.))
-        .mt(t.layout.message_group_spacing)
+        // Not a margin: the list does not count an item's own (G-671).
+        .pt(t.layout.message_group_spacing + px(4.))
+        .pb(px(4.))
         .flex()
         .items_center()
         .gap(t.space.s3)
-        .when(is_call, |r| r.min_h(px(CALL_ROW_HEIGHT)))
+        .when(is_call, |r| {
+            r.min_h(t.layout.message_group_spacing + px(CALL_ROW_HEIGHT))
+        })
         .text_color(c.text_muted)
         .child(div().flex_none().child(lead))
         .child(

@@ -31,6 +31,7 @@ feat-chat.workspace = true
 feat-moderation.workspace = true
 feat-settings.workspace = true
 feat-profiles.workspace = true
+feat-forums.workspace = true
 feat-voice-ui.workspace = true
 gpui.workspace = true
 thiserror.workspace = true

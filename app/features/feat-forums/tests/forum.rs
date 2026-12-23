@@ -1,0 +1,198 @@
+//! The forum view over fake posts: what a user sees and presses, and what
+//! the app is asked.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+#[path = "forum/sample.rs"]
+mod sample;
+
+use std::time::Duration;
+
+use gpui::{Modifiers, TestAppContext, px, size};
+use owncord_client::SettingValue;
+use owncord_client::settings::registry;
+use owncord_client::types::{ConnectionState, ForumSort, TagId};
+use sample::{Forum, ideas, posts};
+
+fn tag(n: i64) -> TagId {
+    TagId::new(n).unwrap()
+}
+
+/// Each layout draws every post, and a press on one opens it beside the
+/// forum. The layout is kept.
+#[gpui::test]
+fn every_layout_shows_the_posts_and_opens_one(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    assert!(f.seen("forum-columns"), "the list has columns");
+    for (button, id) in [
+        ("forum-cards", registry::FORUM_CARDS),
+        ("forum-reader", registry::FORUM_READER),
+        ("forum-feed", registry::FORUM_FEED),
+        ("forum-list", registry::FORUM_LIST),
+    ] {
+        f.click(button);
+        assert_eq!(f.store.text(registry::FORUM_LAYOUT), id);
+        for post in [70, 71, 72] {
+            assert!(f.seen(&format!("forum-post-{post}")), "{button} {post}");
+        }
+        assert_eq!(f.seen("forum-columns"), button == "forum-list");
+        f.click("forum-post-71");
+        assert_eq!(f.open_post(), Some(71));
+        f.close_post();
+    }
+    // Two cards or more stand beside each other.
+    f.click("forum-cards");
+    let (a, b) = (f.bounds("forum-post-70"), f.bounds("forum-post-71"));
+    assert_eq!(a.origin.y, b.origin.y);
+    assert_eq!(a.size.height, b.size.height);
+    assert!(
+        (a.size.width - b.size.width).abs() <= px(1.),
+        "the same but for rounding"
+    );
+    f.vcx.simulate_resize(size(px(500.), px(700.)));
+    f.settle();
+    let (a, b) = (f.bounds("forum-post-70"), f.bounds("forum-post-71"));
+    assert!(b.origin.y > a.origin.y, "one per row where two do not fit");
+}
+
+/// The order and the filter ask the server again; the archived posts come
+/// under their own heading, once the open ones are read.
+#[gpui::test]
+fn order_and_tags_start_the_list_again(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    let asked = f.take_asked();
+    assert_eq!(asked.len(), 2);
+    assert!(!asked[0].archived && asked[1].archived);
+    assert!(f.seen("forum-older") && f.seen("forum-post-60"));
+
+    f.click("forum-tag-1");
+    let asked = f.take_asked();
+    assert_eq!(asked[0].tags, [tag(1)]);
+    assert!(f.seen("forum-post-70") && !f.seen("forum-post-71"));
+
+    f.click("forum-clear");
+    assert!(f.take_asked()[0].tags.is_empty());
+    assert!(f.seen("forum-post-71") && !f.seen("forum-clear"));
+
+    f.pick_newest();
+    assert_eq!(f.take_asked()[0].sort, ForumSort::Created);
+    let (first, second) = (f.bounds("forum-post-72"), f.bounds("forum-post-70"));
+    assert!(first.origin.y < second.origin.y, "the newest post is first");
+}
+
+/// A tag an admin takes away leaves the filter, so the list does not stay
+/// empty with nothing to press.
+#[gpui::test]
+fn a_tag_that_goes_leaves_the_filter(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    f.click("forum-tag-1");
+    f.take_asked();
+    f.set_forum(ideas(&[2, 3]));
+    assert!(f.take_asked()[0].tags.is_empty());
+    assert!(f.seen("forum-post-71") && !f.seen("forum-tag-1"));
+}
+
+/// A page that does not come waits for Retry. A connection that comes back
+/// reads the list again, with the posts still on screen.
+#[gpui::test]
+fn a_lost_page_is_asked_for_again(cx: &mut TestAppContext) {
+    let mut f = Forum::closed(cx, size(px(1000.), px(700.)));
+    f.answers.borrow_mut().push_back(None);
+    f.show();
+    assert!(f.seen("forum-failed"));
+    assert_eq!(f.take_asked().len(), 1, "it does not ask by itself");
+    f.click("forum-retry");
+    assert!(f.seen("forum-post-70") && !f.seen("forum-failed"));
+    f.take_asked();
+
+    f.connection(&ConnectionState::Reconnecting {
+        failures: 1,
+        retry_at: std::time::Instant::now(),
+        can_retry_now: true,
+        why: None,
+    });
+    assert!(f.take_asked().is_empty());
+    f.delay.set(Duration::from_secs(1));
+    f.connection(&sample::connected());
+    assert_eq!(f.take_asked().len(), 1);
+    assert!(f.seen("forum-post-70"), "what shows stays");
+}
+
+/// Edge case: the forum is left while its page is on the way. That page
+/// does not land in the forum opened next.
+#[gpui::test]
+fn a_page_never_lands_in_another_forum(cx: &mut TestAppContext) {
+    let mut f = Forum::closed(cx, size(px(1000.), px(700.)));
+    f.delay.set(Duration::from_secs(1));
+    f.show();
+    assert_eq!(f.take_asked().len(), 1);
+    f.delay.set(Duration::ZERO);
+    f.answers
+        .borrow_mut()
+        .extend([Some(Vec::new()), Some(Vec::new())]);
+    f.go(sample::HELP);
+    assert!(f.seen("forum-empty"));
+    f.vcx.executor().advance_clock(Duration::from_secs(2));
+    f.settle();
+    assert!(f.seen("forum-empty") && !f.seen("forum-post-70"));
+}
+
+/// A new reply brings its post to the top without a read, and a post made
+/// meanwhile shows; one that is deleted goes.
+#[gpui::test]
+fn the_list_follows_what_happens(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    f.take_asked();
+    let mut now = posts();
+    now[2]["last_message_at"] = "2026-12-23T09:59:00Z".into();
+    now.push(sample::post(80, "Fresh", 58, &[]));
+    now.remove(1);
+    f.set_posts(&now);
+    let (top, next) = (f.bounds("forum-post-72"), f.bounds("forum-post-80"));
+    assert!(top.origin.y < next.origin.y);
+    assert!(f.seen("forum-post-70") && !f.seen("forum-post-71"));
+    assert!(f.take_asked().is_empty());
+}
+
+/// The guidelines are the topic: they open under the bar and stay as they
+/// were left. A forum without a topic has no button.
+#[gpui::test]
+fn the_guidelines_open_and_are_kept(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    assert!(!f.seen("forum-guidelines-text"));
+    f.click("forum-guidelines");
+    assert!(f.seen("forum-guidelines-text"));
+    assert_eq!(
+        f.store.get(registry::FORUM_GUIDELINES),
+        Some(SettingValue::Bool(true))
+    );
+    f.go(sample::HELP);
+    assert!(!f.seen("forum-guidelines") && !f.seen("forum-guidelines-text"));
+}
+
+/// A narrow pane keeps the first tags in sight and the rest in a menu, and
+/// the posts without the table's columns.
+#[gpui::test]
+fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(300.), px(700.)));
+    assert!(f.seen("forum-tag-1") && !f.seen("forum-tag-5"));
+    assert!(f.seen("forum-more-tags") && !f.seen("forum-columns"));
+    let bar = f.bounds("forum-bar");
+    for name in [
+        "forum-tag-2",
+        "forum-more-tags",
+        "forum-sort",
+        "forum-feed",
+        "forum-post-70",
+    ] {
+        assert!(f.bounds(name).right() <= bar.right(), "{name}");
+    }
+    let at = f.bounds("forum-post-70").center();
+    f.vcx.simulate_click(at, Modifiers::none());
+    assert_eq!(f.open_post(), Some(70));
+}

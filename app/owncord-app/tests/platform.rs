@@ -401,8 +401,8 @@ fn quit_shows_a_kept_secret_first(cx: &mut TestAppContext) {
 
 fn tray_text() -> TrayText {
     TrayText {
-        open: "Open".into(),
-        quit: "Quit".into(),
+        item: |command| format!("{command:?}"),
+        status: "Status".into(),
         tooltip: "App".into(),
         tooltip_unread: std::sync::Arc::new(|n| format!("App: {n} unread")),
     }

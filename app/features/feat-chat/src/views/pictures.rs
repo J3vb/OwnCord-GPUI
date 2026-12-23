@@ -106,7 +106,12 @@ pub(crate) fn blocks(
 
 /// The box a tile's picture is decoded for, in physical pixels: the tile,
 /// or for a cropped tile the picture scaled to cover it.
-fn decode_box(size: Option<(u32, u32)>, tile: &Tile, cover: bool, scale: f32) -> (u32, u32) {
+pub(super) fn decode_box(
+    size: Option<(u32, u32)>,
+    tile: &Tile,
+    cover: bool,
+    scale: f32,
+) -> (u32, u32) {
     let (mut w, mut h) = (tile.width, tile.height);
     if cover && let Some((pw, ph)) = size.filter(|&(w, h)| w > 0 && h > 0) {
         #[allow(clippy::cast_precision_loss)]
