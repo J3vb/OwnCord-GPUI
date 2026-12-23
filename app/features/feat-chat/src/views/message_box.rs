@@ -739,9 +739,8 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
     };
     let toggle = r.mentionable.then(|| {
         let me = me.clone();
-        div()
+        owncord_ui::pressable(div().id("reply-ping"), cx)
             .debug_selector(|| "reply-ping".into())
-            .id("reply-ping")
             .px(t.space.s2)
             .rounded(t.radius.sm)
             .cursor_pointer()

@@ -270,8 +270,7 @@ impl PeoplePick {
         let id = self.id;
         let chips = chosen.iter().map(|p| {
             let (user, n) = (p.user, p.user.get());
-            div()
-                .id(SharedString::from(format!("{id}-chip-{n}")))
+            owncord_ui::pressable(div().id(SharedString::from(format!("{id}-chip-{n}"))), cx)
                 .debug_selector(move || format!("{id}-chip-{n}"))
                 .max_w_full()
                 .h(px(26.))

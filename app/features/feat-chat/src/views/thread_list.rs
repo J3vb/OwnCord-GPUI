@@ -16,7 +16,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, relative_text};
+use owncord_ui::{Button, ButtonKind, Key, RowFocus, Text, Theme, UserText, relative_text};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
@@ -139,6 +139,8 @@ pub(crate) fn threads_popout(
     let list = shell.threads.as_ref()?;
     let pages = &list.pages;
     let mut body = Vec::new();
+    let keys = &shell.popout_rows;
+    keys.begin();
     for (rows, title, id) in [
         (pages.open(), Key::ThreadsActive, "threads-active"),
         (pages.archived(), Key::ThreadsArchived, "threads-archived"),
@@ -152,9 +154,10 @@ pub(crate) fn threads_popout(
             let now = (shell.models.read(cx).threads.read(cx))
                 .get(list.session, t.id)
                 .map(Arc::clone);
-            row(&now.unwrap_or_else(|| Arc::clone(t)), cx)
+            row(&now.unwrap_or_else(|| Arc::clone(t)), keys, cx)
         }));
     }
+    keys.end(None);
     body.extend(foot(pages.foot(), cx));
     let frame = Frame {
         id: "threads-panel",
@@ -181,7 +184,7 @@ fn heading(title: Key, id: &'static str, cx: &App) -> AnyElement {
 }
 
 /// One thread: its name, how many replies it has and when the last one came.
-fn row(thread: &ThreadRow, cx: &Context<ServerShell>) -> AnyElement {
+fn row(thread: &ThreadRow, keys: &RowFocus, cx: &Context<ServerShell>) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let id = thread.id;
@@ -196,8 +199,8 @@ fn row(thread: &ThreadRow, cx: &Context<ServerShell>) -> AnyElement {
     } else {
         IconName::MessageSquare
     };
-    div()
-        .id(ElementId::Name(format!("thread-row-{id}").into()))
+    let name = ElementId::Name(format!("thread-row-{id}").into());
+    (keys.row(name.clone(), cx).on(div().id(name), cx))
         .debug_selector(move || format!("thread-row-{id}"))
         .flex_none()
         .flex()

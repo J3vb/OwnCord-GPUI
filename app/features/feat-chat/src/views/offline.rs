@@ -198,8 +198,7 @@ impl Render for OfflineBanner {
             )
             .when(banner.retry_now, |d| {
                 d.child(
-                    div()
-                        .id("offline-retry-now")
+                    owncord_ui::pressable(div().id("offline-retry-now"), cx)
                         .debug_selector(|| "offline-retry-now".into())
                         .flex_none()
                         .cursor_pointer()

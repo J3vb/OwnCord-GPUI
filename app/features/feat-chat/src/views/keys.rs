@@ -17,6 +17,23 @@ impl ServerShell {
         self.start_typing(ev, window, cx);
     }
 
+    /// Whether the keyboard is on the shell itself or on a row of the
+    /// channel list, which takes no text.
+    pub(super) fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) || self.channel_rows.is_focused(window)
+    }
+
+    /// The rows the keyboard is on (tests).
+    pub fn rows_with_keyboard(&self, window: &Window) -> Option<&'static str> {
+        [
+            ("channels", &self.channel_rows),
+            ("servers", &self.server_tabs),
+            ("popout", &self.popout_rows),
+        ]
+        .into_iter()
+        .find_map(|(name, rows)| rows.is_focused(window).then_some(name))
+    }
+
     /// Page Up and Page Down scroll the messages, also from the message
     /// box, whose own page keys have nothing to scroll. Not while an input
     /// method composes: it turns its list of words with them. Returns
@@ -35,8 +52,7 @@ impl ServerShell {
         let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
         // The thread scrolls the main list too, as the message box does; the
         // DM popup covers it, so it is left alone there.
-        let on_main =
-            self.focus.is_focused(window) || self.thread_panel.read(cx).is_focused(window);
+        let on_main = self.has_keyboard(window) || self.thread_panel.read(cx).is_focused(window);
         if !(in_composer || on_main) || self.overlay.read(cx).depth() > 0 {
             return false;
         }
@@ -60,7 +76,7 @@ impl ServerShell {
         if self.overlay.read(cx).depth() > 0 {
             return;
         }
-        let main = self.focus.is_focused(window) && self.open.is_some() && !self.posting.locked();
+        let main = self.has_keyboard(window) && self.open.is_some() && !self.posting.locked();
         let composer = if main {
             Some(self.composer.clone())
         } else {

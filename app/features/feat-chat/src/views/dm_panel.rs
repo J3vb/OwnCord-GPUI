@@ -33,8 +33,7 @@ impl DirectDock {
         let t = *Theme::of(cx);
         let c = t.colors;
         let on = tab == shown;
-        div()
-            .id(id)
+        owncord_ui::pressable(div().id(id), cx)
             .debug_selector(move || id.into())
             .h_full()
             .px(t.space.s3)

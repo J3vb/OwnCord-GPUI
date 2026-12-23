@@ -337,8 +337,7 @@ pub fn done(
 /// The link under Add Server that brings the offer back.
 pub fn link(open: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
-    div()
-        .id("import-link")
+    crate::pressable(div().id("import-link"), cx)
         .debug_selector(|| "import-link".into())
         .pt(t.space.s2)
         .flex()

@@ -2,11 +2,11 @@
 //! conversations under "Pinned" and the others under "Recent".
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::SessionId;
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::{Key, Text, Theme};
@@ -76,6 +76,7 @@ impl DirectDock {
         let headed = !chats.pinned.is_empty();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut ix = 0;
+        self.chat_rows.begin();
         for (key, lines) in [
             (Key::DmPinned, &chats.pinned),
             (Key::DmRecent, &chats.recent),
@@ -99,6 +100,9 @@ impl DirectDock {
                 ix += 1;
             }
         }
+        let mut lines = chats.pinned.iter().chain(&chats.recent);
+        let active = lines.find(|l| l.active).map(|l| row_key(l.id));
+        self.chat_rows.end(active.as_ref());
         div()
             .flex_1()
             .min_h_0()
@@ -123,6 +127,12 @@ impl DirectDock {
                             .px(t.space.s2)
                             .pb(t.space.s2)
                             .overflow_y_scroll()
+                            .track_scroll(self.chat_rows.scroll())
+                            .on_key_down(cx.listener(|this, ev, window, cx| {
+                                if this.chat_rows.on_key(ev, window, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .flex()
                             .flex_col()
                             .children(rows),
@@ -190,6 +200,7 @@ impl DirectDock {
             )
             .children(badge)
             .child(self.chat_row_close(ix, line, hovered, cx));
+        let row = self.chat_rows.row(row_key(id), cx).on(row, cx);
         // A right click on a row: its DM's menu (D-133).
         let (models, shell) = (self.models.clone(), self.shell.clone());
         owncord_ui::kit::context_menu(row, move |cx| {
@@ -314,6 +325,11 @@ impl DirectDock {
             }))
             .child(icon(IconName::X).size(px(12.)))
     }
+}
+
+/// Names a chat among the rows the keyboard goes through.
+fn row_key(chat: ChannelId) -> ElementId {
+    ("direct-row", chat.get().unsigned_abs()).into()
 }
 
 fn empty(name: &'static str, words: Key, cx: &App) -> AnyElement {

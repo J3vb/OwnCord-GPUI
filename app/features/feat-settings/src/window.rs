@@ -1068,8 +1068,7 @@ impl SettingsWindow {
             .child(div().my(px(8.)).h(px(1.)).bg(c.border))
             .when(signed_in, |d| {
                 d.child(
-                    div()
-                        .id("settings-log-out")
+                    owncord_ui::pressable(div().id("settings-log-out"), cx)
                         .debug_selector(|| "settings-log-out".into())
                         .min_h(px(28.))
                         .px(px(8.))

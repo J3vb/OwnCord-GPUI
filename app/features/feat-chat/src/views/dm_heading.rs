@@ -102,7 +102,8 @@ impl DmHeading {
             .text_color(c.header_primary)
             .child(self.title())
             .when(self.line.members.is_some(), |d| {
-                d.cursor_pointer()
+                owncord_ui::pressable(d, cx)
+                    .cursor_pointer()
                     .hover(gpui::Styled::underline)
                     .tooltip(owncord_ui::kit::tooltip(
                         Text::new(Key::DmRenameGroup).resolve(),

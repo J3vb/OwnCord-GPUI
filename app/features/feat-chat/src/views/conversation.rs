@@ -363,8 +363,7 @@ impl Conversation {
             .text_size(t.text.sm)
             .child(div().min_w_0().truncate().child(self.bar_label(bar, cx)))
             .child(
-                div()
-                    .id("unread-mark-read")
+                owncord_ui::pressable(div().id("unread-mark-read"), cx)
                     .debug_selector(|| "unread-mark-read".into())
                     .flex_none()
                     .cursor_pointer()
@@ -385,8 +384,7 @@ impl Conversation {
         } else {
             (c.accent, c.on_accent, "to-newest-count")
         };
-        div()
-            .id("to-newest")
+        owncord_ui::pressable(div().id("to-newest"), cx)
             .debug_selector(|| "to-newest".into())
             .absolute()
             .bottom(t.space.s2)
@@ -440,8 +438,7 @@ impl Conversation {
             .flex()
             .justify_center()
             .child(
-                div()
-                    .id("jump-present")
+                owncord_ui::pressable(div().id("jump-present"), cx)
                     .debug_selector(|| "jump-present".into())
                     .px(px(14.))
                     .py(px(6.))
