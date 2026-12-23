@@ -47,6 +47,7 @@ mod connect;
 mod diagnostics;
 mod dms;
 mod keybinds;
+mod manage;
 mod media;
 mod members;
 mod messages;

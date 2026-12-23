@@ -54,6 +54,12 @@ impl Task {
                 agreed,
                 reply,
             } => self.start_age_consent(channel, agreed, reply),
+            SessionCommand::ManageChannels { op, reply } => {
+                let source = Arc::clone(&self.channels_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(source.manage(op).await);
+                });
+            }
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 self.show_own_status();

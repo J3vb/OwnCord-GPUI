@@ -6,6 +6,7 @@ pub(crate) mod cached;
 pub mod call;
 pub mod call_card;
 pub mod call_panel;
+mod categories;
 mod channel_menu;
 pub mod chrome;
 pub(crate) mod composer_ring;

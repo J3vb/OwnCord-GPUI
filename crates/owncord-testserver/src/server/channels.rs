@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use owncord_core::connection::BoxFuture;
-use owncord_core::{ApiError, ChannelsSource};
+use owncord_core::{ApiError, ChannelOp, ChannelsSource};
 use owncord_proto::{ChannelId, RestErrorCode};
 use serde_json::{Value, json};
 
@@ -20,6 +20,8 @@ pub(super) struct ChannelCalls {
     consents: Vec<(i64, bool)>,
     /// Reads refused for want of consent.
     refused: Vec<i64>,
+    /// The changes asked for by a manager.
+    managed: Vec<ChannelOp>,
 }
 
 fn http(status: u16, code: RestErrorCode) -> ApiError {
@@ -83,6 +85,12 @@ impl FakeServer {
         self.lock().channel_calls.refused.clone()
     }
 
+    /// The changes a manager asked for, in order. This server only notes
+    /// them; the real one is tested by `owncord-realserver-tests`.
+    pub fn managed(&self) -> Vec<ChannelOp> {
+        self.lock().channel_calls.managed.clone()
+    }
+
     /// Holds (or lets go) the answers to consent changes the server took.
     pub fn hold_consents(&self, hold: bool) {
         self.lock().channel_calls.hold = hold;
@@ -119,5 +127,10 @@ impl ChannelsSource for FakeChannels {
                 changed.await;
             }
         })
+    }
+
+    fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.server.lock().channel_calls.managed.push(op);
+        Box::pin(async { Ok(()) })
     }
 }

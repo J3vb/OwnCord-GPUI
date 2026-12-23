@@ -253,6 +253,17 @@ pub trait ChatActions: 'static {
         gpui::Task::ready(Err(owncord_client::ChannelError::Failed))
     }
 
+    /// Changes the server's channels or categories (UI-111). What came of it
+    /// arrives through the deltas.
+    fn manage_channels(
+        &self,
+        _session: SessionId,
+        _op: owncord_client::types::ChannelOp,
+        _cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        gpui::Task::ready(Err(owncord_client::ChannelError::Failed))
+    }
+
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
     fn load_reaction_users(

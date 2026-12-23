@@ -478,6 +478,26 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn manage_channels(
+        &self,
+        session: SessionId,
+        op: owncord_client::types::ChannelOp,
+        cx: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        let answer = spawn_tokio(cx, async move { client.manage_channels(session, op).await });
+        cx.background_executor().spawn(async move {
+            let result = answer
+                .await
+                .unwrap_or(Err(owncord_client::ChannelError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "the channels were not changed");
+            }
+            result
+        })
+    }
+
     fn load_reaction_users(
         &self,
         session: SessionId,
