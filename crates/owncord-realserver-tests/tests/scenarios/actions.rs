@@ -1,0 +1,656 @@
+//! Every action the app can ask of the server, through the client's own
+//! REST and socket code. `every_action_has_a_scenario` fails when a new one
+//! is added without appearing here.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use owncord_client::types::{
+    ActionOutcome, MessageAction, ReplyTo, SearchRequest, ThreadAction, ThreadQuery,
+};
+use owncord_client::uploads::{UploadData, UploadFile, UploadState};
+use owncord_client::{DmPrivacy, ProfileChanges};
+use owncord_core::{CallAction, WindowKey};
+use owncord_proto::payloads::{ReactionAction, UserStatus};
+use owncord_proto::{ChannelId, MessageId, UserId, WsErrorCode};
+use tokio::sync::oneshot;
+
+use crate::harness::{Device, Seeded, Server, password_sign_in, post, until};
+
+struct World {
+    server: Server,
+    seeded: Seeded,
+}
+
+impl World {
+    async fn start() -> Self {
+        Self::on(Server::start().await).await
+    }
+
+    async fn on(server: Server) -> Self {
+        let seeded = server.seed().await;
+        Self { server, seeded }
+    }
+
+    async fn device(&self, name: &'static str) -> (Device, UserId) {
+        let t = self.server.transport(self.server.port).await;
+        let token = password_sign_in(&t, name).await;
+        let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
+        let me: serde_json::Value = serde_json::from_slice(&me).unwrap();
+        let me = UserId::new(me["id"].as_i64().unwrap()).unwrap();
+        let mut device = Device::new(name);
+        device.connect(t, token, self.seeded.general).await;
+        (device, me)
+    }
+
+    /// The owner's device (every seeded account has the same password).
+    async fn owner(&self) -> (Device, UserId) {
+        self.device("owner").await
+    }
+}
+
+#[track_caller]
+fn done(
+    rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client::ClientError>,
+) -> impl Future<Output = ()> {
+    let at = std::panic::Location::caller();
+    async move {
+        let outcome = rx.unwrap().await.unwrap();
+        assert_eq!(outcome, ActionOutcome::Done, "at {at}");
+    }
+}
+
+/// A moderator's mute or deafen of the fake engine: the server takes the
+/// request, then finds no such participant in LiveKit and says so.
+async fn understood(rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client::ClientError>) {
+    let outcome = rx.unwrap().await.unwrap();
+    let no_participant = ActionOutcome::Refused(Some(WsErrorCode::Internal));
+    assert!(
+        outcome == ActionOutcome::Done || outcome == no_participant,
+        "{outcome:?}"
+    );
+}
+
+async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
+    until(&format!("{}: {what}", device.name), || {
+        device.pump();
+        f(device)
+    })
+    .await;
+}
+
+/// Sends `text` and answers its server id once delivered.
+async fn say(device: &mut Device, channel: ChannelId, text: &str) -> MessageId {
+    device.send(channel, text).await;
+    device.wait_delivered(channel, text).await;
+    device.with_content(channel, text)[0].server_id().unwrap()
+}
+
+/// The waiting request `from` sent, as `device` sees it.
+async fn request_from(device: &mut Device, from: UserId) -> owncord_proto::DmRequestId {
+    let mut found = None;
+    seen(device, "a message request", |d| {
+        found = d
+            .view
+            .dm_requests
+            .iter()
+            .find(|r| r.sender.id == from)
+            .map(|r| r.id);
+        found.is_some()
+    })
+    .await;
+    found.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn direct_messages_and_groups() {
+    let world = World::start().await;
+    let (mut alice, alice_id) = world.device("alice").await;
+    let (mut bob, bob_id) = world.device("bob").await;
+    let (mut owner, owner_id) = world.owner().await;
+    owner.pump();
+    let carol_id = owner
+        .view
+        .members
+        .values()
+        .find(|m| &*m.username == "carol")
+        .map(|m| m.id)
+        .expect("carol is a member");
+
+    // A first message from a stranger waits as a request.
+    let dm = alice.h().open_dm(alice.sid(), bob_id).await.unwrap();
+    alice.send(dm, "hi bob").await;
+    let request = request_from(&mut bob, alice_id).await;
+    let opened = bob.h().accept_dm_request(bob.sid(), request).await.unwrap();
+    assert_eq!(opened, dm);
+
+    let (dave, dave_id) = world.device("dave").await;
+    let from_dave = dave.h().open_dm(dave.sid(), bob_id).await.unwrap();
+    dave.send(from_dave, "a question").await;
+    let request = request_from(&mut bob, dave_id).await;
+    bob.h().ignore_dm_request(bob.sid(), request).await.unwrap();
+
+    let from_owner = owner.h().open_dm(owner.sid(), alice_id).await.unwrap();
+    owner.send(from_owner, "another question").await;
+    let request = request_from(&mut alice, owner_id).await;
+    alice
+        .h()
+        .delete_dm_request(alice.sid(), request)
+        .await
+        .unwrap();
+
+    let from_bob = bob.h().open_dm(bob.sid(), owner_id).await.unwrap();
+    bob.send(from_bob, "and one from me").await;
+    let request = request_from(&mut owner, bob_id).await;
+    owner
+        .h()
+        .block_dm_request(owner.sid(), request)
+        .await
+        .unwrap();
+    let blocked = owner.h().blocked_users(owner.sid()).await.unwrap();
+    assert_eq!(blocked, [bob_id]);
+    owner.h().unblock(owner.sid(), bob_id).await.unwrap();
+
+    alice.h().read_requests(alice.sid()).unwrap();
+    alice.h().close_dm(alice.sid(), dm).await.unwrap();
+
+    let group = alice
+        .h()
+        .create_group_dm(alice.sid(), vec![bob_id, owner_id], String::new())
+        .await
+        .unwrap();
+    let h = alice.h();
+    let sid = alice.sid();
+    h.rename_group_dm(sid, group, "Us".into()).await.unwrap();
+    seen(&mut bob, "the group's name", |d| {
+        d.view.dms.iter().any(|g| g.id == group && &*g.name == "Us")
+    })
+    .await;
+    h.add_group_members(sid, group, vec![carol_id])
+        .await
+        .unwrap();
+    h.remove_group_member(sid, group, carol_id).await.unwrap();
+    h.transfer_group_owner(sid, group, bob_id).await.unwrap();
+    seen(&mut bob, "the group is theirs", |d| {
+        d.view
+            .dms
+            .iter()
+            .any(|g| g.id == group && g.owner == Some(bob_id))
+    })
+    .await;
+    bob.h().remove_group_icon(bob.sid(), group).await.unwrap();
+    owner.h().close_dm(owner.sid(), group).await.unwrap();
+
+    for device in [alice, bob, owner, dave] {
+        device.assert_protocol_clean();
+        device.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn profile_privacy_and_presence() {
+    let world = World::start().await;
+    let (alice, alice_id) = world.device("alice").await;
+    let (mut bob, bob_id) = world.device("bob").await;
+    let h = alice.h();
+    let sid = alice.sid();
+
+    let both = DmPrivacy {
+        allow_member_dms: true,
+        message_requests: true,
+    };
+    assert_eq!(h.dm_privacy(sid).await.unwrap(), both);
+    let neither = DmPrivacy {
+        allow_member_dms: false,
+        message_requests: false,
+    };
+    assert_eq!(h.set_dm_privacy(sid, neither).await.unwrap(), neither);
+    assert_eq!(h.dm_privacy(sid).await.unwrap(), neither);
+
+    assert!(h.blocked_users(sid).await.unwrap().is_empty());
+    h.block(sid, bob_id).await.unwrap();
+    assert_eq!(h.blocked_users(sid).await.unwrap(), [bob_id]);
+    h.unblock(sid, bob_id).await.unwrap();
+    assert!(h.blocked_users(sid).await.unwrap().is_empty());
+
+    let changes = ProfileChanges {
+        display_name: Some("Alice A".into()),
+        about: Some("Here to test.".into()),
+        banner_color: Some("#336699".into()),
+    };
+    h.update_profile(sid, changes).await.unwrap();
+    seen(&mut bob, "the new name", |d| {
+        d.view
+            .members
+            .get(&alice_id)
+            .is_some_and(|m| m.display_name.as_deref() == Some("Alice A"))
+    })
+    .await;
+
+    h.set_presence(sid, Some(UserStatus::Dnd), Some("busy".into()))
+        .unwrap();
+    seen(&mut bob, "the status", |d| {
+        d.view.presence.get(&alice_id).is_some_and(|p| {
+            p.status == UserStatus::Dnd && p.custom_status.as_deref() == Some("busy")
+        })
+    })
+    .await;
+
+    for device in [alice, bob] {
+        device.assert_protocol_clean();
+        device.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn messages_threads_and_pins() {
+    let world = World::start().await;
+    let general = world.seeded.general;
+    let window = WindowKey(general);
+    let (mut alice, alice_id) = world.device("alice").await;
+    let (mut bob, _) = world.device("bob").await;
+    let (owner, _) = world.owner().await;
+    let h = alice.h();
+    let sid = alice.sid();
+
+    h.typing(sid, general).unwrap();
+    seen(&mut bob, "alice types", |d| {
+        d.view
+            .typing
+            .get(&general)
+            .is_some_and(|t| t.contains(&alice_id))
+    })
+    .await;
+
+    let first = say(&mut alice, general, "hello from alice").await;
+    let second = say(&mut alice, general, "a second one").await;
+    bob.wait_delivered(general, "a second one").await;
+    let reply = ReplyTo {
+        id: first,
+        ping: true,
+    };
+    let ticket = bob
+        .h()
+        .send_reply(bob.sid(), general, "a reply".into(), reply)
+        .unwrap();
+    ticket.result.await.unwrap().unwrap();
+
+    let edit = MessageAction::Edit {
+        content: "hello again from alice".into(),
+    };
+    done(h.message_action(sid, general, first, edit)).await;
+    bob.wait_delivered(general, "hello again from alice").await;
+    for action in [
+        ReactionAction::Add,
+        ReactionAction::Remove,
+        ReactionAction::Add,
+    ] {
+        let react = MessageAction::React {
+            emoji: "👍".into(),
+            action,
+        };
+        done(bob.h().message_action(bob.sid(), general, first, react)).await;
+    }
+    let users = h.load_reaction_users(sid, general, first, "👍").unwrap();
+    assert_eq!(users.await.unwrap().unwrap().len(), 1);
+    let pin = MessageAction::Pin { pinned: true };
+    done(owner.h().message_action(owner.sid(), general, first, pin)).await;
+    let pins = h.load_pins(sid, general).unwrap().await.unwrap().unwrap();
+    assert_eq!(pins.len(), 1);
+    let one = h.load_message(sid, general, second).unwrap();
+    assert!(one.await.unwrap().is_ok_and(|m| m.is_some()));
+    done(
+        bob.h()
+            .message_action(bob.sid(), general, second, MessageAction::MarkUnread),
+    )
+    .await;
+    bob.h().mark_read(bob.sid(), vec![general]).unwrap();
+    bob.h().mark_seen(bob.sid(), general, second).unwrap();
+    bob.h().mark_server_read(bob.sid()).unwrap();
+
+    let create = ThreadAction::Create {
+        channel: general,
+        message: first,
+        name: "Greetings".into(),
+        auto_archive_minutes: None,
+    };
+    done(h.thread_action(sid, create)).await;
+    let mut thread = None;
+    seen(&mut alice, "the thread", |d| {
+        thread = d
+            .view
+            .threads
+            .iter()
+            .find(|t| &*t.name == "Greetings")
+            .map(|t| t.id);
+        thread.is_some()
+    })
+    .await;
+    let thread = thread.unwrap();
+    let update = ThreadAction::Update {
+        thread,
+        name: Some("Hellos".into()),
+        archived: None,
+        locked: None,
+        auto_archive_minutes: None,
+    };
+    done(h.thread_action(sid, update)).await;
+    for follow in [true, false] {
+        let follow = ThreadAction::Follow { thread, follow };
+        done(bob.h().thread_action(bob.sid(), follow)).await;
+    }
+    let open = ThreadQuery {
+        archived: false,
+        before: None,
+    };
+    let page = h.load_threads(sid, general, open).unwrap().await;
+    assert!(page.is_ok_and(|p| p.is_ok()));
+    h.load_thread(sid, thread).unwrap().await.unwrap();
+    done(
+        owner
+            .h()
+            .thread_action(owner.sid(), ThreadAction::Delete { thread }),
+    )
+    .await;
+
+    done(h.set_sidebar_pin(sid, general, true)).await;
+    done(h.set_sidebar_pin(sid, general, false)).await;
+
+    let search = SearchRequest::new("hello");
+    let found = h.search(sid, search).unwrap().await.unwrap();
+    assert!(!found.results.is_empty());
+    h.load_older(sid, window).unwrap();
+    h.jump_to_message(sid, window, first).unwrap();
+    h.load_newer(sid, window).unwrap();
+    h.jump_to_present(sid, window).unwrap();
+    h.release_history(sid, window).unwrap();
+
+    done(h.message_action(sid, general, second, MessageAction::Delete)).await;
+    seen(&mut bob, "the delete", |d| {
+        d.view
+            .windows
+            .get(&window)
+            .is_some_and(|rows| rows.iter().all(|r| &*r.content != "a second one"))
+    })
+    .await;
+
+    for device in [alice, bob, owner] {
+        device.assert_protocol_clean();
+        device.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn files_up_and_down() {
+    let world = World::start().await;
+    let general = world.seeded.general;
+    let (mut alice, _) = world.device("alice").await;
+    let h = alice.h();
+    let sid = alice.sid();
+    let mut policy = None;
+    seen(&mut alice, "the policies", |d| {
+        policy = d.view.policies.as_ref().map(|p| p.upload.clone());
+        policy.is_some()
+    })
+    .await;
+    let policy = policy.unwrap();
+
+    let bytes: Arc<[u8]> = Arc::from(b"a file of a few bytes".as_slice());
+    let file = |name: &str| UploadFile {
+        name: name.to_owned(),
+        data: UploadData::Bytes(Arc::clone(&bytes)),
+    };
+    let up = h.uploads();
+    let uploaded = |name: &'static str| {
+        let up = up.clone();
+        async move {
+            until(&format!("{name} uploaded"), || {
+                up.draft(sid, general)
+                    .iter()
+                    .all(|i| i.state == UploadState::Done)
+            })
+            .await;
+        }
+    };
+
+    // A file taken off the draft is withdrawn from the server.
+    let gone = up
+        .add(sid, general, file("gone.txt"), &policy, Some(true))
+        .unwrap();
+    uploaded("gone.txt").await;
+    up.remove(sid, gone);
+
+    up.add(sid, general, file("kept.txt"), &policy, Some(true))
+        .unwrap();
+    uploaded("kept.txt").await;
+    up.send(sid, general, "with a file".into(), None)
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    alice.wait_delivered(general, "with a file").await;
+    let attachment = alice.with_content(general, "with a file")[0].attachments[0].clone();
+    let path = attachment.url.clone().expect("a delivered file has a url");
+
+    let reply = h.media_fetch().fetch(sid, path, 1024).await.unwrap();
+    assert_eq!(&reply.bytes[..], &bytes[..]);
+    let dest: PathBuf = std::env::temp_dir().join(format!("owncord-{}.txt", attachment.id));
+    let written = h
+        .file_saver()
+        .save(
+            sid,
+            attachment.id.clone(),
+            dest.clone(),
+            Arc::new(AtomicU64::new(0)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(written, bytes.len() as u64);
+    assert_eq!(std::fs::read(&dest).unwrap(), &bytes[..]);
+    std::fs::remove_file(dest).unwrap();
+
+    alice.assert_protocol_clean();
+    alice.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn calls_and_voice_moderation() {
+    let world = World::on(Server::start_with_voice().await).await;
+    let voice = world.seeded.voice;
+    let (mut alice, alice_id) = world.device("alice").await;
+    let (mut bob, bob_id) = world.device("bob").await;
+    let (mut owner, _) = world.owner().await;
+
+    // A second voice channel to move somebody into.
+    let t = world.server.transport(world.server.port).await;
+    let admin = password_sign_in(&t, "owner").await;
+    let made = post(
+        &t,
+        "/admin/api/channels",
+        &serde_json::json!({"name": "side-room", "type": "voice"}),
+        Some(&admin),
+    )
+    .await;
+    let side = ChannelId::new(made["id"].as_i64().unwrap()).unwrap();
+
+    let in_voice = |d: &Device, user: UserId, ch: ChannelId| {
+        d.view
+            .voice
+            .iter()
+            .any(|v| v.user_id == user && v.channel_id == ch)
+    };
+
+    alice.h().join_voice(alice.sid(), voice).unwrap();
+    seen(&mut owner, "alice in voice", |d| {
+        in_voice(d, alice_id, voice)
+    })
+    .await;
+
+    alice.h().set_voice_muted(true);
+    seen(&mut owner, "alice muted", |d| {
+        d.view
+            .voice
+            .iter()
+            .any(|v| v.user_id == alice_id && v.muted)
+    })
+    .await;
+    alice.h().set_voice_muted(false);
+    alice.h().set_voice_deafened(true);
+    alice.h().set_voice_deafened(false);
+    alice.h().set_voice_camera(true);
+    alice.h().set_voice_camera(false);
+    alice.h().set_voice_watching(vec![bob_id]);
+
+    let status = CallAction::Status {
+        channel: voice,
+        status: "testing".into(),
+    };
+    done(alice.h().call_action(alice.sid(), status)).await;
+    let oh = owner.h();
+    let os = owner.sid();
+    for on in [true, false] {
+        let mute = CallAction::Mute {
+            channel: voice,
+            user: alice_id,
+            muted: on,
+        };
+        understood(oh.call_action(os, mute)).await;
+        let deafen = CallAction::Deafen {
+            channel: voice,
+            user: alice_id,
+            deafened: on,
+        };
+        understood(oh.call_action(os, deafen)).await;
+    }
+    let to = CallAction::Move {
+        user: alice_id,
+        to: side,
+    };
+    done(oh.call_action(os, to)).await;
+    seen(&mut owner, "alice moved", |d| in_voice(d, alice_id, side)).await;
+    done(oh.call_action(os, CallAction::Disconnect { user: alice_id })).await;
+    seen(&mut owner, "alice out", |d| !in_voice(d, alice_id, side)).await;
+
+    // A DM call: ring, then decline.
+    let dm = alice.h().open_dm(alice.sid(), bob_id).await.unwrap();
+    alice.send(dm, "can I call?").await;
+    let request = request_from(&mut bob, alice_id).await;
+    bob.h().accept_dm_request(bob.sid(), request).await.unwrap();
+    alice.h().join_voice(alice.sid(), dm).unwrap();
+    seen(&mut alice, "in the DM's call", |d| {
+        in_voice(d, alice_id, dm)
+    })
+    .await;
+    done(
+        alice
+            .h()
+            .call_action(alice.sid(), CallAction::Ring { channel: dm }),
+    )
+    .await;
+    seen(&mut bob, "the ring", |d| d.view.calls.incoming.is_some()).await;
+    done(
+        bob.h()
+            .call_action(bob.sid(), CallAction::Decline { channel: dm }),
+    )
+    .await;
+    // Told to this device only; no frame.
+    done(
+        bob.h()
+            .call_action(bob.sid(), CallAction::Answered { channel: dm }),
+    )
+    .await;
+    alice.h().leave_voice(alice.sid());
+
+    for device in [alice, bob, owner] {
+        device.assert_protocol_clean();
+        device.shutdown().await;
+    }
+}
+
+/// Client actions that never reach the server, or that another scenario
+/// cannot drive without a second machine.
+const NOT_A_SERVER_ACTION: &[&str] = &[
+    "keep_draft",
+    "drafts",
+    "retry_message",
+    "discard_message",
+    "set_voice_security",
+    "peer_volumes_imported",
+    "video",
+    "set_peer_volume",
+    "set_peer_muted",
+    "peer_sound",
+    "trusted_keys",
+    "confirm_peer_key",
+    "forget_peer_key",
+    "take_voice_notices",
+    // A join with a password takes the path of a join without one.
+    "join_voice_with_password",
+];
+
+#[test]
+fn every_action_has_a_scenario() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    // A Windows checkout ends its lines with CRLF (G-788).
+    let read = |path: &str| {
+        let source = std::fs::read_to_string(root.join(path)).unwrap();
+        source.replace("\r\n", "\n")
+    };
+    let scenarios = concat!(
+        include_str!("actions.rs"),
+        include_str!("../realserver.rs"),
+        include_str!("../harness/mod.rs"),
+    );
+
+    let mut missing = BTreeSet::new();
+    for file in ["dms", "profile", "messages", "voice"] {
+        let source = read(&format!("owncord-client/src/client/{file}.rs"));
+        for line in source.lines() {
+            let Some(rest) = line
+                .strip_prefix("    pub fn ")
+                .or_else(|| line.strip_prefix("    pub async fn "))
+            else {
+                continue;
+            };
+            let name = rest.split(['(', '<']).next().unwrap_or(rest);
+            if !scenarios.contains(&format!(".{name}(")) && !NOT_A_SERVER_ACTION.contains(&name) {
+                missing.insert(name.to_owned());
+            }
+        }
+    }
+    for (file, name) in [
+        ("actions", "MessageAction"),
+        ("actions", "CallAction"),
+        ("threads", "ThreadAction"),
+    ] {
+        let source = read(&format!("owncord-core/src/{file}.rs"));
+        let body = source
+            .split_once(&format!("pub enum {name} {{\n"))
+            .and_then(|(_, rest)| rest.split_once("\n}\n"))
+            .map(|(body, _)| body)
+            .unwrap_or_else(|| panic!("no enum {name}"));
+        for line in body.lines() {
+            let Some(variant) = line.strip_prefix("    ") else {
+                continue;
+            };
+            if !variant.starts_with(|c: char| c.is_ascii_uppercase()) {
+                continue;
+            }
+            let variant = variant
+                .split([' ', ',', '(', '{'])
+                .next()
+                .unwrap_or(variant);
+            if !scenarios.contains(&format!("{name}::{variant}")) {
+                missing.insert(format!("{name}::{variant}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "no scenario for {missing:?}");
+}
