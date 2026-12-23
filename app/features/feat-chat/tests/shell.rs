@@ -1178,6 +1178,8 @@ mod avatars;
 mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
+#[path = "shell/channel_moves.rs"]
+mod channel_moves;
 #[path = "shell/composer.rs"]
 mod composer;
 #[path = "shell/content.rs"]

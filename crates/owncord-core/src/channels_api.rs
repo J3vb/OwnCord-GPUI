@@ -45,6 +45,34 @@ pub enum ChannelOp {
         /// Every category, in the new order.
         order: Vec<CategoryId>,
     },
+    /// Other places for channels, one after the other: a refusal leaves the
+    /// rest where they are.
+    MoveChannels {
+        /// The channels that move.
+        places: Vec<ChannelPlace>,
+    },
+}
+
+/// Where a channel goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelPlace {
+    /// The channel.
+    pub channel: ChannelId,
+    /// Its new sort position.
+    pub position: i64,
+    /// Its new category.
+    pub category: ChannelCategory,
+}
+
+/// The category a moved channel gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelCategory {
+    /// The one it has.
+    Same,
+    /// None.
+    None,
+    /// This one.
+    Is(CategoryId),
 }
 
 /// Where the management routes are.
@@ -88,6 +116,8 @@ impl ChannelsSource for NoChannels {
 pub struct RestChannels {
     transport: Arc<Transport>,
     token: SecretString,
+    /// Held while channels move, so a second move is not overtaken.
+    moving: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for RestChannels {
@@ -100,7 +130,11 @@ impl RestChannels {
     /// The channel routes of the server of `transport`, authorised by
     /// `token`.
     pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+        Self {
+            transport,
+            token,
+            moving: Arc::default(),
+        }
     }
 }
 
@@ -151,6 +185,20 @@ impl ChannelsSource for RestChannels {
                     let path = format!("{MANAGE}/categories/order");
                     t.put_json(&path, &json!({ "ids": ids }), token, cap)
                         .await?
+                }
+                ChannelOp::MoveChannels { places } => {
+                    let _turn = this.moving.lock().await;
+                    for place in places {
+                        let path = format!("{MANAGE}/{}", place.channel);
+                        let mut body = json!({ "position": place.position });
+                        match place.category {
+                            ChannelCategory::Same => {}
+                            ChannelCategory::None => body["category_id"] = json!(0),
+                            ChannelCategory::Is(id) => body["category_id"] = json!(id.get()),
+                        }
+                        t.patch_json(&path, &body, token, cap).await?;
+                    }
+                    return Ok(());
                 }
             };
             Ok(())

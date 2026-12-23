@@ -2,7 +2,7 @@
 //! and what a manager changes.
 
 use owncord_client::ChannelError;
-use owncord_client::types::ChannelOp;
+use owncord_client::types::{ChannelCategory, ChannelOp, ChannelPlace};
 use owncord_proto::{CategoryId, ChannelId};
 use serde_json::json;
 
@@ -118,6 +118,59 @@ async fn a_manager_changes_the_categories() {
     assert_eq!(gone, Err(ChannelError::Gone));
     alice.pump();
     assert!(alice.view.categories.is_empty());
+    owner.shutdown().await;
+    alice.shutdown().await;
+}
+
+/// A channel moves: to another position, into a category and out of it. The
+/// manager and everybody else see it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_manager_moves_a_channel() {
+    let world = World::start().await;
+    let (mut owner, _) = world.device("owner").await;
+    let (mut alice, _) = world.device("alice").await;
+    let channel = world.seeded.general;
+    let (h, sid) = (owner.h(), owner.sid());
+    let name = "Moved".to_owned();
+    h.manage_channels(sid, ChannelOp::CreateCategory { name })
+        .await
+        .unwrap();
+    let id = |d: &Device| {
+        (d.view.categories.iter())
+            .find(|c| &*c.name == "Moved")
+            .map(|c| c.id)
+    };
+    seen(&mut owner, "the category", |d| id(d).is_some()).await;
+    let category = id(&owner).unwrap();
+    let at = |d: &Device| {
+        let row = d.view.channels.iter().find(|c| c.id == channel).unwrap();
+        (row.category_id, row.position)
+    };
+    let (before, _) = at(&owner);
+    let to = |category, position| ChannelOp::MoveChannels {
+        places: vec![ChannelPlace {
+            channel,
+            position,
+            category,
+        }],
+    };
+    let op = to(ChannelCategory::None, 1);
+    let refused = alice.h().manage_channels(alice.sid(), op).await;
+    assert_eq!(refused, Err(ChannelError::Forbidden));
+    let steps = [
+        (ChannelCategory::Same, 41, before),
+        (ChannelCategory::Is(category), 42, Some(category)),
+        (ChannelCategory::None, 43, None),
+    ];
+    for (to_category, position, want) in steps {
+        h.manage_channels(sid, to(to_category, position))
+            .await
+            .unwrap();
+        for d in [&mut owner, &mut alice] {
+            seen(d, "the new place", |d| at(d) == (want, position)).await;
+        }
+    }
     owner.shutdown().await;
     alice.shutdown().await;
 }
