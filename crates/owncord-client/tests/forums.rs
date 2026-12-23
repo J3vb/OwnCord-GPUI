@@ -83,6 +83,7 @@ impl Rig {
                 connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history(),
                 dms: server.dms(),
+                channels_source: server.channel_routes(),
                 assets: server.assets(),
                 uploads: server.uploads(),
                 warm: None,

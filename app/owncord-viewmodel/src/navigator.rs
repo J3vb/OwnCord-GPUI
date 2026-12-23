@@ -347,6 +347,26 @@ impl Navigator {
         }
     }
 
+    /// The user does not enter `channel` of `session`, which the main pane
+    /// asks about: `to` shows instead, or the server view. Nothing leads
+    /// back to it on its own. Returns whether anything changed.
+    pub fn decline_channel(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        to: Option<ChannelId>,
+    ) -> bool {
+        if self.main != (Route::Channel { session, channel }) {
+            return false;
+        }
+        self.channel_removed(session, channel, GonePlace::Channel);
+        self.gone = None;
+        if let Some(to) = to {
+            self.open_channel(session, to);
+        }
+        true
+    }
+
     /// Whether the main pane shows a call without its chat: then nothing is
     /// being read there. Returns whether that changed.
     pub fn set_chat_hidden(&mut self, hidden: bool) -> bool {

@@ -22,7 +22,8 @@ use super::shell::ServerShell;
 /// Threads shown under a channel before the rest folds into "N more".
 const MAX_ROWS: usize = 5;
 
-/// The rows under `parent`; a muted channel's threads look as quiet as it.
+/// The rows under `parent`, none while it waits for the viewer's consent; a
+/// muted channel's threads look as quiet as it.
 pub(super) fn rows(
     shell: &ServerShell,
     session: SessionId,
@@ -31,6 +32,10 @@ pub(super) fn rows(
     cx: &Context<ServerShell>,
 ) -> Vec<AnyElement> {
     let m = shell.models.read(cx);
+    // A thread's name tells what its channel hides.
+    if (m.channel(session, parent)).is_some_and(|c| c.needs_age_consent()) {
+        return Vec::new();
+    }
     let threads = m.threads.read(cx).followed(session, parent);
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
     let all = shell.all_threads.contains(&parent);

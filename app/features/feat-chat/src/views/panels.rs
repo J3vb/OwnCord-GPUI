@@ -94,6 +94,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            if ch.nsfw {
+                row = row.trailing(super::age_gate::mark(id, cx));
+            }
             let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {

@@ -31,6 +31,7 @@ use crate::shape::Shapes;
 
 mod actions;
 mod calls;
+mod channels;
 mod forums;
 mod groups;
 mod pins;
@@ -275,6 +276,7 @@ struct State {
     /// The `rev` of the last voice channel session frame.
     voice_rev: u64,
     uploads: uploads::Uploads,
+    channel_calls: channels::ChannelCalls,
 }
 
 #[derive(Debug)]
@@ -406,6 +408,7 @@ impl FakeServer {
                     voice_sessions: BTreeMap::new(),
                     voice_rev: 0,
                     uploads: uploads::Uploads::default(),
+                    channel_calls: channels::ChannelCalls::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -1980,7 +1983,8 @@ impl HistorySource for FakeHistory {
         let viewer = self.viewer;
         Box::pin(async move {
             let (msgs, has_more): (Vec<Value>, bool) = {
-                let st = server.lock();
+                let mut st = server.lock();
+                st.check_consent(channel.get())?;
                 let all = st.messages.get(&channel.get());
                 match (all, query) {
                     (None, _) => (Vec::new(), false),
@@ -2037,6 +2041,7 @@ impl HistorySource for FakeHistory {
         let server = self.server.clone();
         let viewer = self.viewer;
         Box::pin(async move {
+            server.lock().check_consent(channel.get())?;
             let msgs = server.pinned(channel.get());
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": false});
@@ -2057,6 +2062,7 @@ impl HistorySource for FakeHistory {
         Box::pin(async move {
             let (msgs, has_before, has_after) = {
                 let mut st = server.lock();
+                st.check_consent(channel.get())?;
                 st.arounds.push((channel.get(), message.get()));
                 let Some(m) = st
                     .messages

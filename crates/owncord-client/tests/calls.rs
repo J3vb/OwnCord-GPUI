@@ -72,6 +72,7 @@ impl Harness {
                 search: server.search(),
                 profile_source: server.profile(),
                 privacy_source: server.privacy(),
+                channels_source: server.channel_routes(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,

@@ -49,6 +49,11 @@ impl Task {
                 });
             }
             SessionCommand::Privacy { call, reply } => self.start_privacy(call, reply),
+            SessionCommand::AgeConsent {
+                channel,
+                agreed,
+                reply,
+            } => self.start_age_consent(channel, agreed, reply),
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 self.show_own_status();
