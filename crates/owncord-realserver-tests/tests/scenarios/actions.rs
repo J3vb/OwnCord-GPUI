@@ -736,6 +736,7 @@ fn every_action_has_a_scenario() {
         include_str!("actions.rs"),
         include_str!("channels.rs"),
         include_str!("forums.rs"),
+        include_str!("forward.rs"),
         include_str!("polls.rs"),
         include_str!("../realserver.rs"),
         include_str!("../harness/mod.rs"),
@@ -743,7 +744,7 @@ fn every_action_has_a_scenario() {
 
     let mut missing = BTreeSet::new();
     for file in [
-        "channels", "dms", "forums", "profile", "messages", "voice", "polls",
+        "channels", "dms", "forums", "profile", "messages", "voice", "polls", "forward",
     ] {
         let source = read(&format!("owncord-client/src/client/{file}.rs"));
         for line in source.lines() {
@@ -762,6 +763,7 @@ fn every_action_has_a_scenario() {
     for (file, name) in [
         ("actions", "MessageAction"),
         ("actions", "CallAction"),
+        ("session/forward_actions", "ForwardAction"),
         ("polls", "PollAction"),
         ("threads", "ThreadAction"),
     ] {

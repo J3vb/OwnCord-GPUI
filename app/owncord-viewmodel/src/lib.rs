@@ -31,6 +31,7 @@ pub mod files;
 pub mod fixtures;
 pub mod forum_pages;
 pub mod forum_view;
+pub mod forward;
 pub mod identity;
 pub mod image_view;
 pub mod invites;

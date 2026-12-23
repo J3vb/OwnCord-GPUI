@@ -46,6 +46,7 @@ mod commands;
 mod dispatch;
 mod dm_requests;
 mod forum_posts;
+mod forward_actions;
 mod handle;
 mod history_fetch;
 mod msg_actions;
@@ -58,6 +59,7 @@ mod warm_save;
 
 use attempt::healthy;
 pub use command::{GroupDmOp, SessionCommand};
+pub use forward_actions::ForwardAction;
 use handle::random_bytes;
 pub use handle::{
     CommandRoom, HeldFiles, SendTicket, ServerSession, SessionHandle, SessionParams, new_request_id,

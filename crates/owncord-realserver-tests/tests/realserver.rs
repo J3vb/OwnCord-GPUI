@@ -24,6 +24,8 @@ mod actions;
 mod channels;
 #[path = "scenarios/forums.rs"]
 mod forums;
+#[path = "scenarios/forward.rs"]
+mod forward;
 #[path = "scenarios/frames.rs"]
 mod frames;
 mod harness;

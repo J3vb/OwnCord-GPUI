@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
-    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy,
-    UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
+    MessageForward, MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel,
+    UploadPolicy, UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -314,6 +314,8 @@ pub struct MessageRow {
     pub sticker: Option<MessageSticker>,
     /// The poll of a poll message; `content` is then only a fallback.
     pub poll: Option<Arc<PollRow>>,
+    /// Where a forwarded message comes from.
+    pub forward: Option<Arc<MessageForward>>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -635,6 +637,7 @@ impl MessageRow {
             call: m.call.clone().map(Arc::new),
             sticker: m.sticker.clone(),
             poll: m.poll.as_ref().map(|p| Arc::new(PollRow::from_wire(p))),
+            forward: m.forward.clone().map(Arc::new),
             state: RowState::Delivered,
         }
     }

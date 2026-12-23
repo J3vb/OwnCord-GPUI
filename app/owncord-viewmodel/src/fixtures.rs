@@ -149,6 +149,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 call: None,
                 sticker: None,
                 poll: None,
+                forward: None,
                 state: RowState::Delivered,
             })
         })
@@ -623,6 +624,7 @@ pub fn group_row(
         call: None,
         sticker: None,
         poll: None,
+        forward: None,
         state: RowState::Delivered,
     })
 }

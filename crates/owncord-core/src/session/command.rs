@@ -310,6 +310,15 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// One step of forwarding a message.
+    Forward {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to send.
+        action: crate::ForwardAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
     /// An id for a message the caller sends and retries itself.
     NewMessageId {
         /// The id; `None` when this device's clock is unusable.
@@ -441,6 +450,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::CallAct { .. } => "CallAct",
             Self::AloneIn { .. } => "AloneIn",
             Self::PollAct { .. } => "PollAct",
+            Self::Forward { .. } => "Forward",
             Self::NewMessageId { .. } => "NewMessageId",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::CreatePost { .. } => "CreatePost",

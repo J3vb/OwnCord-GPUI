@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
-    ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned, ChatSendOk, DmChannelClose,
-    DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, PollCreateOk, PollEndOk,
-    PollUpdate, PollVoteOk, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready,
-    ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
-    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate, VoiceConfig,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
+    ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
+    DmChannelClose, DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin,
+    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
+    PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Presence, PresenceBatch, ReactionUpdate,
+    ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk,
+    ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
+    VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
     VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
@@ -524,7 +524,11 @@ impl Task {
                 d.extend(self.domain.accepted_send(!ok.deduplicated, Instant::now()));
                 self.emit(d);
                 self.settle_file_sends(&ok.skipped_attachment_ids);
+                self.reply_arrived(env.id);
             }),
+            ServerMsgType::ChatForwardOk => {
+                decode(env).map(|ok: ChatForwardOk| self.on_forwarded(&ok, env.id))
+            }
             ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
                 let d = self.domain.apply_chat_edited(&e);
                 self.emit(d);

@@ -73,24 +73,23 @@ impl Task {
         self.emit(d);
     }
 
-    pub(super) fn on_poll_created(&mut self, _: &PollCreateOk, request: Option<RequestId>) {
-        self.poll_answered(request);
+    pub(super) fn on_poll_created(&mut self, ok: &PollCreateOk, request: Option<RequestId>) {
+        // A poll counts for slow mode as any message does.
+        if !ok.deduplicated {
+            let d = self.domain.start_slow_mode(ok.channel_id, Instant::now());
+            self.emit(d);
+        }
+        self.reply_arrived(request);
     }
 
     pub(super) fn on_poll_ended(&mut self, _: PollEndOk, request: Option<RequestId>) {
-        self.poll_answered(request);
+        self.reply_arrived(request);
     }
 
     /// The vote is stored: the row shows it before the caller hears so.
     pub(super) fn on_poll_voted(&mut self, ok: &PollVoteOk, request: Option<RequestId>) {
         let d = self.domain.apply_poll_vote_ok(ok);
         self.emit(d);
-        self.poll_answered(request);
-    }
-
-    fn poll_answered(&mut self, request: Option<RequestId>) {
-        if let Some(r) = request {
-            self.actions.answered(r);
-        }
+        self.reply_arrived(request);
     }
 }
