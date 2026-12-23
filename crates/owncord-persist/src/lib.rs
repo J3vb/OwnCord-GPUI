@@ -36,6 +36,7 @@ pub mod pins;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
+pub mod theme_pictures;
 pub mod themes;
 pub mod trusted_sites;
 pub mod unsent;
@@ -90,6 +91,7 @@ pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
     SnapshotUnread,
 };
+pub use theme_pictures::{MAX_THEME_PICTURE_BYTES, ThemePictureDir};
 pub use themes::{
     MAX_THEME_COLORS, MAX_THEME_NAME_CHARS, MAX_THEMES, SavedTheme, ThemePicture, ThemeTrial,
     ThemesFile, valid_theme_id,

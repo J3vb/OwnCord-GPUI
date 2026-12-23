@@ -86,8 +86,21 @@ const SAMPLE: [(&str, u32, i32, i8, Key, bool); 3] = [
     ("Jonas", 0x2a9d8f, 0, 3, Key::AppearanceSampleThree, false),
 ];
 
+/// What stays in sight over the page: the theme being edited, or the sample
+/// chat.
+pub(crate) fn pinned(
+    view: &SettingsWindow,
+    window: &Window,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    match view.own_themes.read(cx).editor().cloned() {
+        Some(editor) => editor.update(cx, |e, cx| e.head(cx)),
+        None => preview(view.models.read(cx), window, cx),
+    }
+}
+
 /// Two people talking, drawn as the main chat draws them now.
-pub(crate) fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
+fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     let times = models.times.read(cx);
     let day = today(models.tz());
@@ -129,6 +142,9 @@ pub(crate) fn page(
     window: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
+    if let Some(editor) = view.own_themes.read(cx).editor().cloned() {
+        return editor.update(cx, |e, cx| e.sections(cx));
+    }
     let tiles = view.theme_tiles(window, cx).into_any_element();
     let accent = accent_row(view, window, cx);
     // What is drawn: Large font can raise it over the slider.

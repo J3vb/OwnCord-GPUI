@@ -27,7 +27,8 @@ use std::time::Duration;
 
 use owncord_persist::{
     AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile,
-    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
+    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemePictureDir, ThemesFile,
+    TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -40,7 +41,7 @@ use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
-use crate::themes::{ThemeStore, ThemesSink};
+use crate::themes::{ThemePictures, ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
 
@@ -758,7 +759,8 @@ fn load_themes(paths: &AppPaths, outbox: &Arc<Outbox>) -> ThemeStore {
         doc: Mutex::new(doc),
         outbox: Arc::clone(outbox),
     });
-    ThemeStore::new(file, Some(sink))
+    let pictures = ThemePictureDir::new(paths.theme_pictures_dir());
+    ThemeStore::new(file, Some(sink)).with_pictures(ThemePictures::new(pictures))
 }
 
 /// What the user decided about their games. A file that does not load is left

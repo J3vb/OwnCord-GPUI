@@ -1358,6 +1358,7 @@ pub fn main_pane(
         .border_1()
         .border_color(c.border)
         .overflow_hidden()
+        .children(owncord_services::themes::behind_chat(cx))
         .child(shell.offline.clone())
         .children((!page).then(|| {
             div()

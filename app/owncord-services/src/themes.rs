@@ -6,19 +6,21 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, Global, PathPromptOptions, Task};
-use owncord_bridge::{Tokio, spawn_tokio};
-use owncord_client::downloads::downloads_dir;
-use owncord_client::downloads::save_bytes;
-use owncord_client::themes::{
-    MAX_THEME_FILE_CHARS, MAX_THEMES, SavedTheme, ThemeError, ThemeStore, file_name, read_file,
-    to_css,
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Global, PathPromptOptions, RenderImage, Task,
 };
+use owncord_client::downloads::downloads_dir;
+use owncord_client::themes::{
+    MAX_PICTURE_MB, MAX_THEME_FILE_CHARS, MAX_THEMES, PictureError, SavedTheme, ThemeError,
+    ThemeStore, file_name, read_file, to_css,
+};
+use owncord_ui::backdrop::backdrop;
 use owncord_ui::theme::{Colors, OWN_THEME, to_hex};
 use owncord_ui::{Key, Text, Theme, ThemeTokens, Toast, ToastKind, parse_hex};
+
+use crate::downloads::write;
 
 /// How long a theme just switched on waits for "Keep theme".
 pub const KEEP_SECONDS: u32 = 15;
@@ -29,6 +31,10 @@ pub struct ThemeDesk {
     /// Seconds until the theme on trial goes away again.
     left: Option<u32>,
     clock: Task<()>,
+    /// Which picture is behind the chat, and the picture once it is loaded.
+    behind: Option<(String, u8)>,
+    picture: Option<Arc<RenderImage>>,
+    loading: Task<()>,
     _changes: Task<()>,
 }
 
@@ -42,17 +48,31 @@ pub fn init_themes(store: Arc<ThemeStore>, cx: &mut App) {
         let mut changes = store.subscribe();
         let follow = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_ok() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let told = this.update(cx, |this, cx| {
+                    this.follow_picture(cx);
+                    // Its dimming alone may have changed.
+                    if this.picture.is_some() {
+                        cx.refresh_windows();
+                    }
+                    cx.notify();
+                });
+                if told.is_err() {
                     return;
                 }
             }
         });
-        ThemeDesk {
+        let mut desk = ThemeDesk {
             store,
             left: None,
             clock: Task::ready(()),
+            behind: None,
+            picture: None,
+            loading: Task::ready(()),
             _changes: follow,
-        }
+        };
+        desk.follow_picture(cx);
+        desk.tidy_pictures(cx);
+        desk
     });
     cx.set_global(GlobalDesk(desk));
 }
@@ -84,6 +104,28 @@ pub fn css(theme: &SavedTheme) -> String {
         .filter_map(|name| Some((*name, to_hex(colors.named(name)?))))
         .collect();
     to_css(&theme.name, hex.iter().map(|(name, v)| (*name, v.as_str())))
+}
+
+/// The picture of the theme in use, for behind the messages. None with high
+/// contrast on.
+#[must_use]
+pub fn behind_chat(cx: &App) -> Option<AnyElement> {
+    let desk = ThemeDesk::get(cx)?.read(cx);
+    let (image, t) = (desk.picture.clone()?, Theme::of(cx));
+    let dim = desk.store.active()?.picture?.dim;
+    (!t.adjust.high_contrast).then(|| backdrop(image, dim, t.colors.bg_primary, t.radius.lg))
+}
+
+/// Why a picture was not taken, for the user.
+#[must_use]
+pub fn picture_problem(why: PictureError) -> Text {
+    match why {
+        PictureError::Kind => Text::new(Key::ThemePictureKind),
+        PictureError::TooBig => {
+            Text::new(Key::ThemePictureTooBig).arg("limit", MAX_PICTURE_MB.to_string())
+        }
+        PictureError::Unreadable => Text::new(Key::ThemePictureUnreadable),
+    }
 }
 
 /// Why a theme was not saved or imported, for the user.
@@ -180,6 +222,74 @@ impl ThemeDesk {
         if !self.store.on_trial() {
             self.ended(cx);
         }
+        self.tidy_pictures(cx);
+    }
+
+    /// Loads the picture of the theme in use, or lets it go.
+    fn follow_picture(&mut self, cx: &mut Context<Self>) {
+        let now = self.store.active().and_then(|t| t.picture);
+        let now = now.map(|p| (p.file, p.blur));
+        if now == self.behind {
+            return;
+        }
+        self.behind.clone_from(&now);
+        let Some((file, blur)) = now else {
+            self.loading = Task::ready(());
+            self.show_picture(None, cx);
+            return;
+        };
+        // The old one stays until the new one is there.
+        let load = self.load_picture(file, blur, cx);
+        self.loading = cx.spawn(async move |this, cx| {
+            let image = load.await;
+            this.update(cx, |this, cx| this.show_picture(image, cx))
+                .ok();
+        });
+    }
+
+    fn show_picture(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        let old = std::mem::replace(&mut self.picture, image);
+        if let Some(old) = &old {
+            cx.drop_image(Arc::clone(old), None);
+        }
+        if old.is_some() || self.picture.is_some() {
+            cx.refresh_windows();
+        }
+    }
+
+    /// The picture `file` blurred by `blur` px, ready to draw. Who asked
+    /// drops it with [`App::drop_image`].
+    pub fn load_picture(&self, file: String, blur: u8, cx: &App) -> Task<Option<Arc<RenderImage>>> {
+        let Some(pictures) = self.store.pictures().cloned() else {
+            return Task::ready(None);
+        };
+        cx.background_executor().spawn(async move {
+            let image = pictures.load(&file, blur)?;
+            Some(Arc::new(RenderImage::new(vec![image.into_frame()])))
+        })
+    }
+
+    /// Copies the picture at `path` in and answers its name.
+    pub fn add_picture(&self, path: PathBuf, cx: &App) -> Task<Result<String, PictureError>> {
+        let Some(pictures) = self.store.pictures().cloned() else {
+            return Task::ready(Err(PictureError::Unreadable));
+        };
+        cx.background_executor()
+            .spawn(async move { pictures.add(&path) })
+    }
+
+    /// Deletes the pictures no saved theme has. Not while a theme is being
+    /// edited: its new picture is in none yet.
+    pub fn tidy_pictures(&self, cx: &App) {
+        let Some(pictures) = self.store.pictures().cloned() else {
+            return;
+        };
+        let files: Vec<String> = (self.store.list().into_iter())
+            .filter_map(|t| t.picture.map(|p| p.file))
+            .collect();
+        cx.background_executor()
+            .spawn(async move { pictures.keep_only(&files) })
+            .detach();
     }
 
     fn ended(&mut self, cx: &mut Context<Self>) {
@@ -251,14 +361,4 @@ impl ThemeDesk {
         })
         .detach();
     }
-}
-
-/// Writes `bytes` to `dest` on the client's runtime.
-fn write(bytes: Arc<Vec<u8>>, dest: PathBuf, cx: &mut App) -> Task<bool> {
-    if !cx.has_global::<Tokio>() {
-        return Task::ready(false);
-    }
-    let job = save_bytes(bytes, dest, Arc::new(AtomicU64::new(0)));
-    let task = spawn_tokio(cx, job);
-    cx.spawn(async move |_| matches!(task.await, Ok(Ok(_))))
 }

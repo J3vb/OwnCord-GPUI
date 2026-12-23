@@ -156,6 +156,12 @@ impl AppPaths {
         self.config.join("games.json")
     }
 
+    /// `<data>/themes`: the background pictures of the user's own themes.
+    #[must_use]
+    pub fn theme_pictures_dir(&self) -> PathBuf {
+        self.data.join("themes")
+    }
+
     /// `<config>/peer_volumes.json`: the volume set for each person.
     #[must_use]
     pub fn peer_volumes_file(&self) -> PathBuf {
@@ -249,7 +255,8 @@ impl AppPaths {
     }
 }
 
-fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
+/// Makes `dir`, owner-only.
+pub(crate) fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
     std::fs::create_dir_all(dir).map_err(io_err(dir))?;
     owncord_platform::restrict_to_owner(dir).map_err(|source| PersistError::Permissions {
         file: file_name(dir),
