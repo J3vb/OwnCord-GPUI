@@ -49,6 +49,8 @@ pub struct CallPerson {
     pub user: UserId,
     /// Their name; empty while it is not known.
     pub name: Arc<str>,
+    /// Their picture, as the server names it.
+    pub avatar: Option<Arc<str>>,
     /// It is this user.
     pub me: bool,
     /// They speak now.
@@ -673,6 +675,7 @@ mod tests {
         CallPerson {
             user: uid(n),
             name: format!("p{n}").into(),
+            avatar: None,
             me: n == ME,
             speaking: false,
             muted: false,

@@ -27,9 +27,11 @@ use gpui::{
 };
 use owncord_client::downloads::clean_file_name;
 use owncord_client::images::{ImageKey, ImageSource, ImageState};
-use owncord_client::types::{Attachment, MessageKey, MessageRow, SessionId};
+use owncord_client::types::{Attachment, Byline, MessageKey, MessageRow, SessionId};
 use owncord_client::uploads::is_spoiler_name;
-use owncord_ui::components::Avatar;
+use owncord_services::{Spot, avatar_picture, file_picture, member_picture};
+use owncord_ui::Avatar;
+use owncord_ui::AvatarPicture;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind, UserText};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
@@ -140,7 +142,10 @@ impl Opener {
         let Some(at) = list.iter().position(|i| i.target == *target) else {
             return;
         };
-        let author = SharedString::from(row.author_name.to_string());
+        let author = (
+            SharedString::from(row.author_name.to_string()),
+            author_picture(&self.models, self.session, &row, cx),
+        );
         let viewer = cx.new(|cx| ImageViewer::new(self, &host, author, list, at, window, cx));
         present(&host, &viewer, window, cx);
         window.focus(&viewer.read(cx).focus.clone(), cx);
@@ -188,6 +193,27 @@ fn find_row(
         .iter()
         .find(|r| r.row.key == key)
         .map(|r| Arc::clone(&r.row))
+}
+
+/// The picture of `row`'s author.
+fn author_picture(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    row: &MessageRow,
+    cx: &App,
+) -> Option<AvatarPicture> {
+    let spot = Spot("viewer", 0);
+    match &row.byline {
+        Byline::Webhook { avatar_id } => file_picture(session, avatar_id.as_ref()?, spot),
+        Byline::Imported { .. } => None,
+        Byline::Member => {
+            let m = models.read(cx);
+            match m.members_of(session, cx)?.member(row.author) {
+                Some(_) => member_picture(m, session, row.author, spot, cx),
+                None => avatar_picture(session, row.author_avatar.as_ref()?, spot),
+            }
+        }
+    }
 }
 
 /// One picture of the viewer.
@@ -425,6 +451,7 @@ pub(crate) struct ImageViewer {
     session: SessionId,
     key: MessageKey,
     author: SharedString,
+    picture: Option<AvatarPicture>,
     items: Vec<Item>,
     at: usize,
     /// The picture the viewer was opened on.
@@ -454,7 +481,7 @@ impl ImageViewer {
     fn new(
         opener: &Opener,
         host: &Entity<OverlayHost>,
-        author: SharedString,
+        (author, picture): (SharedString, Option<AvatarPicture>),
         items: Vec<Item>,
         at: usize,
         window: &mut Window,
@@ -478,6 +505,7 @@ impl ImageViewer {
             session: opener.session,
             key: opener.key,
             author,
+            picture,
             opened: items[at].target.clone(),
             items,
             at,
@@ -517,6 +545,7 @@ impl ImageViewer {
         }
         if let Some(r) = row {
             self.author = SharedString::from(r.author_name.to_string());
+            self.picture = author_picture(&self.models, self.session, &r, cx);
         }
         self.items = list;
         self.at = at;
@@ -964,7 +993,7 @@ impl Render for ImageViewer {
             .items_center()
             .gap(t.space.s2)
             .bg(c.bg_tertiary)
-            .child(Avatar::new(author.clone(), px(32.)))
+            .child(Avatar::new(author.clone(), px(32.)).picture(self.picture.clone()))
             .child(
                 div()
                     .flex_1()

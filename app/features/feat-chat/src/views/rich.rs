@@ -12,7 +12,9 @@ use gpui::{App, EntityId, Hsla, SharedString, Task};
 use owncord_client::images::ImageState;
 use owncord_client::platform::deep_link::LinkHost;
 use owncord_client::platform::server_key_for;
-use owncord_client::types::{ChannelId, Mentions, RoleId, SessionId, UserId};
+use owncord_client::types::{Byline, ChannelId, Mentions, MessageRow, RoleId, SessionId, UserId};
+use owncord_services::{Spot, avatar_picture, file_picture};
+use owncord_ui::AvatarPicture;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle};
 use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
@@ -27,6 +29,8 @@ pub(crate) struct NameIndex {
     my_roles: HashSet<RoleId>,
     /// Display name and handle.
     users: HashMap<UserId, (SharedString, Arc<str>)>,
+    /// The members' pictures.
+    avatars: HashMap<UserId, Arc<str>>,
     roles: HashMap<RoleId, (SharedString, Option<Hsla>)>,
     /// The role colour of each member's name, as the member list picks it.
     name_colors: HashMap<UserId, Hsla>,
@@ -42,7 +46,7 @@ pub(crate) struct NameIndex {
 }
 
 impl NameIndex {
-    /// A hash of every name and name colour a row can show and of who the
+    /// A hash of every name, picture and name colour a row can show and of who the
     /// reader is.
     /// Presence and voice updates leave it unchanged.
     pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
@@ -52,6 +56,7 @@ impl NameIndex {
         for member in members.members() {
             (member.user, &*member.name, &*member.row.username).hash(&mut h);
             (&member.row.role_ids, &*member.row.top_role).hash(&mut h);
+            member.row.avatar.hash(&mut h);
         }
         for role in members.roles() {
             (role.id, &*role.name, role.color.as_deref(), role.position).hash(&mut h);
@@ -84,6 +89,36 @@ impl NameIndex {
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The picture of the member `id`.
+    pub(crate) fn picture(&self, id: UserId, spot: Spot) -> Option<AvatarPicture> {
+        avatar_picture(self.session?, self.avatars.get(&id)?, spot)
+    }
+
+    /// The picture of `row`'s author: a member's own, a webhook's, or for
+    /// who is no member any more the one the message came with.
+    pub(crate) fn author_picture(&self, row: &MessageRow, spot: Spot) -> Option<AvatarPicture> {
+        let author = (row.byline == Byline::Member).then_some(row.author);
+        self.byline_picture(author, &row.byline, row.author_avatar.as_deref(), spot)
+    }
+
+    /// [`Self::author_picture`] of a quoted message.
+    pub(crate) fn byline_picture(
+        &self,
+        author: Option<UserId>,
+        byline: &Byline,
+        avatar: Option<&str>,
+        spot: Spot,
+    ) -> Option<AvatarPicture> {
+        match byline {
+            Byline::Webhook { avatar_id } => file_picture(self.session?, avatar_id.as_ref()?, spot),
+            Byline::Imported { .. } => None,
+            Byline::Member => match author.filter(|a| self.users.contains_key(a)) {
+                Some(member) => self.picture(member, spot),
+                None => avatar_picture(self.session?, avatar?, spot),
+            },
+        }
     }
 
     /// The username of `id`, `None` for someone not in the member list.
@@ -199,6 +234,9 @@ impl NameIndex {
         for member in members.members() {
             if Some(member.user) == me {
                 index.my_roles = member.row.role_ids.iter().copied().collect();
+            }
+            if let Some(avatar) = &member.row.avatar {
+                index.avatars.insert(member.user, Arc::clone(avatar));
             }
             index.users.insert(
                 member.user,

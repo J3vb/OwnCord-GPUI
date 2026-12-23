@@ -253,6 +253,9 @@ pub struct MessageRow {
     pub author_name: Arc<str>,
     /// Whose name `author_name` is.
     pub byline: Byline,
+    /// The author's picture as the server sent it with the message, for one
+    /// who is no member any more; a member's is in [`MemberRow::avatar`].
+    pub author_avatar: Option<Arc<str>>,
     /// A server-written row's kind; `None` for an ordinary message.
     pub kind: Option<MessageKind>,
     /// Markup text, unparsed.
@@ -346,6 +349,8 @@ pub enum ReplySnippet {
         author_name: Arc<str>,
         /// Whose name that is.
         byline: Byline,
+        /// The author's picture, as in [`MessageRow::author_avatar`].
+        avatar: Option<Arc<str>>,
         /// Its text, cut by the server to 100 characters (markup).
         text: Arc<str>,
         /// It has attachments (shown when the text is empty).
@@ -403,6 +408,13 @@ fn shown_author<'a>(
     }
 }
 
+/// The picture of an author who is a real account.
+fn member_avatar(byline: &Byline, avatar: Option<&str>) -> Option<Arc<str>> {
+    avatar
+        .filter(|a| *byline == Byline::Member && !a.is_empty())
+        .map(Arc::from)
+}
+
 impl ReplyRef {
     /// A reference to `id`, with a snippet of `parent` when it is loaded.
     pub(crate) fn to(id: MessageId, parent: Option<&MessageRow>) -> Arc<Self> {
@@ -412,6 +424,7 @@ impl ReplyRef {
                 author: (p.byline == Byline::Member).then_some(p.author),
                 author_name: Arc::clone(&p.author_name),
                 byline: p.byline.clone(),
+                avatar: p.author_avatar.clone(),
                 text: Arc::from(
                     p.content
                         .chars()
@@ -444,6 +457,7 @@ impl ReplyRef {
                 ReplySnippet::Live {
                     author: member.filter(|_| byline == Byline::Member).map(|u| u.id),
                     author_name: clean_name(name),
+                    avatar: member_avatar(&byline, member.and_then(|u| u.avatar.as_deref())),
                     byline,
                     text: Arc::from(
                         r.content
@@ -561,6 +575,7 @@ impl MessageRow {
             channel: m.channel_id,
             author: m.user.id,
             author_name: clean_name(name),
+            author_avatar: member_avatar(&byline, m.user.avatar.as_deref()),
             byline,
             kind: m.kind,
             content: Arc::from(m.content.as_str()),
@@ -637,6 +652,7 @@ impl MessageRow {
             author,
             author_name,
             byline,
+            avatar,
             text,
             has_attachments,
         }) = &r.snippet
@@ -656,6 +672,7 @@ impl MessageRow {
                 author: *author,
                 author_name: Arc::clone(author_name),
                 byline: byline.clone(),
+                avatar: avatar.clone(),
                 text: Arc::from(cut),
                 has_attachments: *has_attachments,
             }),

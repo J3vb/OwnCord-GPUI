@@ -10,6 +10,7 @@ repository.workspace = true
 owncord-client.workspace = true
 owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
+owncord-services.workspace = true
 owncord-ui.workspace = true
 gpui.workspace = true
 

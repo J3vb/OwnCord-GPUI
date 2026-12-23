@@ -14,13 +14,16 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, JumpLanding, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage,
+    Byline, ChannelId, JumpLanding, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage,
     SearchSort, SessionId, UserId, WindowKey,
 };
-use owncord_ui::components::{AuthorTag, Avatar};
+use owncord_services::{Spot, file_picture};
+use owncord_ui::Avatar;
+use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
+use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
@@ -28,6 +31,7 @@ use owncord_viewmodel::{
 };
 
 use super::memo::Memo;
+use super::rich::NameIndex;
 use super::shell::ServerShell;
 use owncord_ui::time_text;
 
@@ -611,6 +615,19 @@ fn author_of(hit: &SearchHit, known: &HashMap<UserId, Author>) -> (SharedString,
     }
 }
 
+/// The picture of a hit's author, by the same choice as [`author_of`].
+fn hit_picture(hit: &SearchHit, session: SessionId, names: &NameIndex) -> Option<AvatarPicture> {
+    let spot = Spot("search-hit", hit.message_id.get());
+    if let Some(w) = &hit.webhook_author {
+        return file_picture(session, w.avatar_id.as_ref()?, spot);
+    }
+    if hit.imported_author.is_some() {
+        return None;
+    }
+    let avatar = hit.user.avatar.as_deref();
+    names.byline_picture(Some(hit.user.id), &Byline::Member, avatar, spot)
+}
+
 /// Says why a jump to a message did not land.
 pub(crate) fn jump_notice(landing: JumpLanding, cx: &mut App) {
     let (kind, why) = match landing {
@@ -1008,6 +1025,7 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
+            let picture = hit_picture(hit, panel.session, &shell.names.borrow());
             let when = hit_time(hit, &tz).map(|l| {
                 time_text(
                     shell
@@ -1046,8 +1064,7 @@ fn hit_list(
                 .with_highlights(preview.hits.iter().map(|r| (r.clone(), mark)));
             let selected = i == panel.pick;
             out.push(
-                div()
-                    .id(("search-hit", i))
+                play_on_hover(div().id(("search-hit", i)), &picture)
                     .debug_selector(move || format!("search-hit-{i}"))
                     .relative()
                     .flex()
@@ -1074,7 +1091,7 @@ fn hit_list(
                                 .bg(c.accent),
                         )
                     })
-                    .child(Avatar::new(name.clone(), px(28.)))
+                    .child(Avatar::new(name.clone(), px(28.)).picture(picture))
                     .child(
                         div()
                             .flex_1()

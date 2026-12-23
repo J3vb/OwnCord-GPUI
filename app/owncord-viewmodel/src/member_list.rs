@@ -86,6 +86,11 @@ impl MemberList {
         &self.members
     }
 
+    /// The member `user`.
+    pub fn member(&self, user: UserId) -> Option<&Member> {
+        self.members.iter().find(|m| m.user == user)
+    }
+
     /// The groups to show, in order; entries index [`Self::members`].
     pub fn groups(&self) -> &[MemberGroup] {
         &self.groups

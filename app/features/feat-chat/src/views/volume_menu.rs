@@ -3,8 +3,10 @@
 //! click on their row in the channel tree opens it where the pointer is.
 //! Both are saved per server and reach the running call at once.
 
+use owncord_services::{Spot, avatar_picture};
 use owncord_ui::dialog::popup;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnchoredPositionMode, AppContext as _, Context, DismissEvent, Entity, FocusHandle, FontWeight,
@@ -14,7 +16,7 @@ use gpui::{
 };
 use owncord_client::PeerSound;
 use owncord_client::types::{SessionId, UserId, UserStatus};
-use owncord_ui::components::Avatar;
+use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, SliderField, Text, Theme, Toggle};
 
@@ -33,6 +35,7 @@ pub(crate) struct VolumeMenu {
     chat: Rc<dyn ChatActions>,
     session: SessionId,
     user: UserId,
+    avatar: Option<Arc<str>>,
     name: SharedString,
     status: UserStatus,
     at: Point<Pixels>,
@@ -105,6 +108,7 @@ impl ServerShell {
             .iter()
             .find(|x| x.user == user)
             .map_or(UserStatus::Offline, |x| x.presence.status);
+        let avatar = m.avatar_of(session, user, cx);
         // One menu at a time; the focus goes back to where it was first.
         let back = match self.volume_menu.take() {
             Some(open) => open.read(cx).back.clone(),
@@ -132,6 +136,7 @@ impl ServerShell {
                 lines,
                 session,
                 user,
+                avatar,
                 name,
                 status,
                 at,
@@ -168,6 +173,8 @@ impl Render for VolumeMenu {
         let t = *Theme::of(cx);
         let c = t.colors;
         let sound = self.sound(cx);
+        let picture = (self.avatar.as_deref())
+            .and_then(|a| avatar_picture(self.session, a, Spot("volume-menu", self.user.get())));
         let row = |glyph: IconName, label: Key| {
             div()
                 .px(t.space.s2)
@@ -215,7 +222,9 @@ impl Render for VolumeMenu {
                     .items_center()
                     .gap(t.space.s2)
                     .child(
-                        Avatar::new(self.name.clone(), px(28.)).status(self.status, c.bg_secondary),
+                        Avatar::new(self.name.clone(), px(28.))
+                            .picture(picture)
+                            .status(self.status, c.bg_secondary),
                     )
                     .child(
                         div()

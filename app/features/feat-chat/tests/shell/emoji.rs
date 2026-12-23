@@ -22,6 +22,7 @@ impl owncord_client::images::MediaFetch for EmojiServer {
                 Ok(owncord_client::images::MediaReply {
                     bytes: GIF.to_vec(),
                     content_type: None,
+                    animated: false,
                 })
             } else {
                 Err(owncord_client::images::TransportError::Closed)

@@ -12,9 +12,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
+use owncord_services::{Spot, member_picture};
+use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
-use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, context_menu, tooltip};
+use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout};
@@ -502,6 +504,18 @@ pub fn bottom_bar(
     let me = cx.entity().downgrade();
     let (mute, deafen, settings) = (me.clone(), me.clone(), me);
     let buttons = shell.voice_buttons(cx);
+    let picture = servers
+        .active()
+        .and_then(|e| e.session.zip(e.user))
+        .and_then(|(session, user)| {
+            member_picture(
+                shell.models.read(cx),
+                session,
+                user,
+                Spot("user-bar", 0),
+                cx,
+            )
+        });
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
         || status_name(own.status),
@@ -533,8 +547,7 @@ pub fn bottom_bar(
                 .gap(t.space.s2)
                 .relative()
                 .child(
-                    div()
-                        .id("user-identity")
+                    play_on_hover(div().id("user-identity"), &picture)
                         .debug_selector(|| "user-identity".into())
                         .flex_1()
                         .min_w_0()
@@ -553,7 +566,9 @@ pub fn bottom_bar(
                             this.toggle_status_menu(window, cx);
                         }))
                         .child(
-                            Avatar::new(user.clone(), px(32.)).status(own.status, c.bg_secondary),
+                            Avatar::new(user.clone(), px(32.))
+                                .picture(picture)
+                                .status(own.status, c.bg_secondary),
                         )
                         .child(
                             div()

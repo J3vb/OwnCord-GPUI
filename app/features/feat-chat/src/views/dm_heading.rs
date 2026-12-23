@@ -8,10 +8,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::play_on_hover;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{ViewModels, now_unix};
 
-use super::dm_bar::dm_face;
+use super::dm_bar::{DmPictures, dm_face};
 use super::dm_data::{ChatLine, chat_line};
 use super::group_dm::group_view;
 use super::rich::NameIndex;
@@ -97,13 +98,14 @@ impl DmHeading {
                         drop(shell.update(cx, |s, cx| s.open_rename(channel, window, cx)));
                     })
             });
-        div()
+        let pictures = DmPictures::of(&self.line, [name, "dm-heading-2"]);
+        play_on_hover(div().id("dm-heading"), pictures.all())
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap(t.space.s3)
-            .child(dm_face(&self.line, px(34.), c.bg_primary))
+            .child(dm_face(&self.line, pictures, px(34.), c.bg_primary))
             .child(
                 div()
                     .flex_1()
