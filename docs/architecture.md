@@ -1692,6 +1692,7 @@ golden screenshots document each accepted option.
 | Tokens, remembered passwords, identity private keys, outbox sealing keys | OS keychain, service `com.owncord.native` | keychain entries | OS; read-back verified |
 | Settings (global, per server, per account, per channel), window state, keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
 | Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
+| The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
 | Call volume per person, per server | `<config>/peer_volumes.json` | versioned JSON | owner-only |
 | TLS pins and renewal records | `<data>/pins.json` | versioned JSON | owner-only; TLS-12 |
 | Identity pins | `<data>/identity_pins.json` | versioned JSON | owner-only |

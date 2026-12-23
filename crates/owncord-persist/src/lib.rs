@@ -22,6 +22,7 @@ pub mod atomic;
 pub mod blobs;
 pub mod document;
 mod error;
+pub mod games;
 pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
@@ -51,6 +52,10 @@ pub use blobs::{
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
+pub use games::{
+    AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
+    MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
+};
 pub use identity_pins::{
     IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_ENTRIES_PER_SERVER,
     MAX_IDENTITY_PIN_KEY_BYTES, MAX_IDENTITY_PIN_VALUE_BYTES,

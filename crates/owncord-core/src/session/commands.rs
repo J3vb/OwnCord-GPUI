@@ -85,6 +85,12 @@ impl Task {
                     }
                 }
             }
+            SessionCommand::Playing(game) => {
+                self.game.want(game);
+                if let Some(l) = live {
+                    self.flush_game(l);
+                }
+            }
             SessionCommand::Send {
                 request,
                 channel,

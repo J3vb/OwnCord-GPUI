@@ -254,9 +254,60 @@ impl fmt::Debug for PresenceUpdate {
     }
 }
 
+/// `activity_update` (client to server): the game the viewer plays; `null`
+/// clears it. Setting one is allowed once every 10 s (protocol.md
+/// "activity_update").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ActivityUpdate {
+    /// The game, or none.
+    pub activity: Option<SharedGame>,
+}
+
+/// The game in an [`ActivityUpdate`]. Content-bearing: `Debug` prints sizes.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct SharedGame {
+    /// Its name, 1 to 128 characters.
+    pub name: String,
+    /// Start, Unix ms; the server keeps it within the last 24 hours.
+    pub started_at: i64,
+}
+
+impl ClientPayload for ActivityUpdate {
+    const TYPE: ClientMsgType = ClientMsgType::ActivityUpdate;
+}
+
+impl fmt::Debug for SharedGame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedGame")
+            .field("name_len", &self.name.len())
+            .field("started_at", &self.started_at)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_update_names_the_game_or_says_null() {
+        let playing = ActivityUpdate {
+            activity: Some(SharedGame {
+                name: "Hades".into(),
+                started_at: 7,
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&playing).unwrap(),
+            serde_json::json!({"activity": {"name": "Hades", "started_at": 7}})
+        );
+        assert!(!format!("{playing:?}").contains("Hades"));
+        let clear = ActivityUpdate { activity: None };
+        assert_eq!(
+            serde_json::to_value(&clear).unwrap(),
+            serde_json::json!({"activity": null})
+        );
+    }
 
     #[test]
     fn presence_update_leaves_out_an_unset_custom_status() {

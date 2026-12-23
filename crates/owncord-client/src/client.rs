@@ -32,6 +32,7 @@ use std::time::Duration;
 
 use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
+use owncord_core::game::PlayedGame;
 use owncord_core::presence::PresenceChange;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
@@ -1449,6 +1450,20 @@ impl ClientHandle {
             .collect();
         for h in handles {
             let _ = h.command(SessionCommand::Away(away));
+        }
+    }
+
+    /// Tells every server which game runs here, `None` for none. Idempotent
+    /// like [`Self::set_away`]: each session sends only what its server does
+    /// not know yet, and only where the server shows games.
+    pub fn share_game(&self, game: Option<&PlayedGame>) {
+        let handles: Vec<SessionHandle> = lock(&self.inner.registry)
+            .sessions
+            .values()
+            .map(|e| e.session.handle())
+            .collect();
+        for h in handles {
+            let _ = h.command(SessionCommand::Playing(game.cloned()));
         }
     }
 

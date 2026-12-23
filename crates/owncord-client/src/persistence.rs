@@ -26,13 +26,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistWriter, PinFile,
-    ProfileFile, SettingsFile, TrustedSitesFile, WriterHandle,
+    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile,
+    PersistWriter, PinFile, ProfileFile, SettingsFile, TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::games::{GameStore, GamesSink};
 use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
@@ -112,6 +113,12 @@ impl ImportStateSink for DocSink<ImportStateFile> {
 
 impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
     fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
+    }
+}
+
+impl GamesSink for DocSink<GamesFile> {
+    fn games_changed(&self, file: &GamesFile) {
         self.changed(file.clone());
     }
 }
@@ -283,6 +290,8 @@ pub struct Persistence {
     pub notify_blocked: bool,
     /// The window layout as loaded, and where its changes are saved.
     pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
+    /// What the user decided about their games.
+    pub games: Arc<GameStore>,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -326,6 +335,7 @@ impl Persistence {
             notify_choices: Arc::default(),
             notify_blocked: false,
             layout: (LayoutFile::default(), None),
+            games: Arc::default(),
             settings: Map::new(),
             settings_saver: None,
             layout_saver: None,
@@ -413,6 +423,7 @@ impl Persistence {
             notify_choices: Arc::new(notify_choices),
             notify_blocked,
             layout: (layout, layout_sink),
+            games: Arc::new(load_games(&paths, &outbox)),
             settings,
             settings_saver,
             layout_saver,
@@ -716,6 +727,27 @@ fn load_trusted_sites(
         .as_ref()
         .map(|s| Arc::clone(s) as Arc<dyn TrustedSitesSink>);
     (TrustedSites::new(file, sink), saver)
+}
+
+/// What the user decided about their games. A file that does not load is left
+/// as it is, and changes last for this run only.
+fn load_games(paths: &AppPaths, outbox: &Arc<Outbox>) -> GameStore {
+    let doc = match GamesFile::load(&paths.games_file()) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "the games are not loaded; the file is left as it is");
+            return GameStore::default();
+        }
+    };
+    let file = doc.value.clone();
+    if doc.access() != owncord_persist::Access::ReadWrite {
+        return GameStore::new(file, None);
+    }
+    let sink = Arc::new(DocSink {
+        doc: Mutex::new(doc),
+        outbox: Arc::clone(outbox),
+    });
+    GameStore::new(file, Some(sink))
 }
 
 async fn forward(

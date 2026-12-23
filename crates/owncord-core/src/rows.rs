@@ -1300,6 +1300,8 @@ pub struct ServerPolicies {
     /// a link without a card has none yet, and nothing is fetched from the
     /// linked site.
     pub link_cards: bool,
+    /// `ready.capabilities.game_activity`; [`Self::shows_games`] decides.
+    pub games_supported: bool,
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
@@ -1312,6 +1314,15 @@ pub struct ServerPolicies {
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
+}
+
+impl ServerPolicies {
+    /// Whether the server shows what a member plays or listens to: its
+    /// switch, or `ready` for a server that states none.
+    #[must_use]
+    pub fn shows_games(&self) -> bool {
+        self.game_activity.unwrap_or(self.games_supported)
+    }
 }
 
 impl Default for ServerPolicies {
@@ -1332,6 +1343,7 @@ impl Default for ServerPolicies {
             link_cards: false,
             threads: false,
             forums: false,
+            games_supported: false,
             sidebar_pins: false,
             new_member_wait_until_ms: None,
         }
