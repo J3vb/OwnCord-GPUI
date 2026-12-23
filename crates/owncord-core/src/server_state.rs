@@ -138,6 +138,7 @@ impl ServerState {
             games_supported: self.policies.games_supported,
             sidebar_pins: self.policies.sidebar_pins,
             new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
+            welcome: crate::rows::welcome(ok.motd.as_deref()),
         };
         if let Some(s) = &ok.server_settings {
             apply_settings(&mut p, s);

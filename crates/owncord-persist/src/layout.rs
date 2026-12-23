@@ -33,6 +33,9 @@ pub const MAX_LAYOUT_EMOJI: usize = 20;
 /// Longest server key, group id or emoji in bytes.
 pub const MAX_LAYOUT_FIELD_BYTES: usize = 1_024;
 
+/// Longest welcome message kept, in bytes: 500 characters.
+pub const MAX_LAYOUT_WELCOME_BYTES: usize = 2_000;
+
 /// The layout of one server.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerLayout {
@@ -51,6 +54,9 @@ pub struct ServerLayout {
     /// The account (user id) that sent them; `None` without any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sticker_user: Option<i64>,
+    /// The welcome message the user closed; another one shows again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome_closed: Option<String>,
 }
 
 /// A place in the row of server tabs: one server, or a folder of them.
@@ -201,6 +207,8 @@ impl LayoutFile {
                     && s.stickers.len() <= MAX_LAYOUT_STICKERS
                     && s.folded.len() <= MAX_LAYOUT_GROUPS
                     && s.folded.iter().all(fits)
+                    && (s.welcome_closed.as_ref())
+                        .is_none_or(|t| t.len() <= MAX_LAYOUT_WELCOME_BYTES)
             })
     }
 
@@ -242,6 +250,7 @@ mod tests {
                 dm_user: Some(7),
                 stickers: vec![3, 1],
                 sticker_user: Some(7),
+                welcome_closed: Some("Game night on Friday".into()),
             },
         );
         doc.value.members_hidden = true;
@@ -291,5 +300,6 @@ mod tests {
         assert!(read.recent_emoji.is_empty() && read.tabs.is_empty());
         let home = &read.servers["chat.example"];
         assert!(home.folded.contains("cat:7") && home.dm_tabs.is_empty());
+        assert_eq!(home.welcome_closed, None);
     }
 }

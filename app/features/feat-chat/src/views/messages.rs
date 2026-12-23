@@ -1327,6 +1327,10 @@ pub fn main_pane(
         .map(|dm| {
             super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
         });
+    // In place of a chat or beside a direct message it would be out of place.
+    let welcome = (dm.is_none() && content.is_none())
+        .then(|| super::welcome::bar(&shell.models, cx))
+        .flatten();
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
@@ -1371,6 +1375,7 @@ pub fn main_pane(
                 })
                 .children(call_button)
         }))
+        .children(welcome)
         .child(body)
         .children(zone)
 }

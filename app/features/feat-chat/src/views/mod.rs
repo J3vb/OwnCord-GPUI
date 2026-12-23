@@ -108,6 +108,7 @@ pub mod voice;
 pub(crate) mod voice_password;
 pub(crate) mod voice_rooms;
 pub(crate) mod volume_menu;
+pub mod welcome;
 
 pub use dm_requests::RequestView;
 pub use new_message::NewMessageView;
