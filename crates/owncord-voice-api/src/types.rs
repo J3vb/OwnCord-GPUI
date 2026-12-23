@@ -283,10 +283,11 @@ impl fmt::Debug for AppIcon {
 }
 
 /// What one shared sound of this client does now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum SoundShareState {
     /// Not shared.
+    #[default]
     Off,
     /// Asked for, not sent yet (or again: the call reconnects).
     Starting,

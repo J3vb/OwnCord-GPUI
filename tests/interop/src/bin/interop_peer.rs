@@ -9,9 +9,11 @@
 //! The password comes from `OWNCORD_INTEROP_PASSWORD`. Commands on stdin:
 //! `join`, `leave`, `watch USER` (that user's camera, drawn as a tile of
 //! 320x180), `unwatch`, `camera on` and `camera off` (one that shows red and
-//! blue in turn), `format NAME` (a value of `voice.video_format`), `report`,
-//! `quit`. A plain `http` server must be on this
-//! machine (the developer setting, NET-2); an `https` server needs `--pin`,
+//! blue in turn), `format NAME` (a value of `voice.video_format`), `music on`
+//! and `music off` (a tone on the left, another on the right), `listen USER`
+//! and `unlisten` (that user's music), `hear-screen USER` and `unhear-screen`
+//! (the sound of their shared screen), `report`, `quit`. A plain `http`
+//! server must be on this machine (the developer setting, NET-2); an `https` server needs `--pin`,
 //! the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
 //! a real sign-in, with the answer given up front).
@@ -43,6 +45,7 @@ use owncord_interop_tests::audio::SyntheticAudio;
 use owncord_interop_tests::observe::{Observed, observe};
 use owncord_interop_tests::pictures::Watched;
 use owncord_interop_tests::servers::{EngineServers, MemoryBackend};
+use owncord_interop_tests::sounds::ToneApp;
 use owncord_platform::Keychain;
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::{
@@ -50,9 +53,8 @@ use owncord_transport::{
     register_livekit_clients,
 };
 use owncord_voice::LiveKitEngine;
-use owncord_voice::app_sound::SystemSounds;
 use owncord_voice::camera::fake::FakeCameras;
-use owncord_voice_api::{CallOwnership, VideoViews};
+use owncord_voice_api::{CallOwnership, SharedSound, SoundTarget, VideoViews};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -234,6 +236,20 @@ impl Peer {
                 })
             })
             .collect();
+        let heard_shared: Vec<Value> = self
+            .audio
+            .heard_shared(1000)
+            .into_iter()
+            .map(|h| {
+                json!({
+                    "user": h.user.map(UserId::get),
+                    "sound": format!("{:?}", h.sound),
+                    "idle_ms": h.idle.map(|d| d.as_millis()),
+                    "left": { "hz": h.sides[0].0, "share": h.sides[0].1 },
+                    "right": { "hz": h.sides[1].0, "share": h.sides[1].1 },
+                })
+            })
+            .collect();
         emit(
             "report",
             json!({
@@ -257,6 +273,7 @@ impl Peer {
                 "refused_tracks": notes.refused.values().sum::<u32>(),
                 "now_ms": self.audio.now_ms(),
                 "heard": heard,
+                "heard_shared": heard_shared,
                 "pictures": self.watched().as_ref().map(Watched::report),
             }),
         );
@@ -324,7 +341,7 @@ async fn run() -> Result<(), String> {
         Arc::new(EngineServers(Arc::clone(&servers))),
         audio.clone(),
         Arc::new(FakeCameras::default()),
-        Arc::new(SystemSounds),
+        Arc::new(ToneApp(rt.clone())),
     );
     let views = engine.video();
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
@@ -391,6 +408,12 @@ async fn run() -> Result<(), String> {
             "unwatch" => peer.watch(None),
             "camera on" => handle.set_voice_camera(true),
             "camera off" => handle.set_voice_camera(false),
+            "music on" => {
+                handle.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
+            }
+            "music off" => handle.share_sound(SharedSound::Music, None),
+            "unlisten" => handle.listen_to_music(None),
+            "unhear-screen" => handle.set_voice_watching(Vec::new()),
             "quit" => break,
             "" => {}
             other => {
@@ -404,10 +427,13 @@ async fn run() -> Result<(), String> {
                         continue;
                     }
                 }
-                let user = other.strip_prefix("watch ");
-                match user.and_then(|u| UserId::new(u.parse().ok()?)) {
-                    Some(user) => peer.watch(Some(user)),
-                    None => emit("unknown_command", json!({ "command": other })),
+                let (command, user) = other.split_once(' ').unwrap_or((other, ""));
+                let user = user.parse().ok().and_then(UserId::new);
+                match (command, user) {
+                    ("watch", Some(user)) => peer.watch(Some(user)),
+                    ("listen", Some(user)) => handle.listen_to_music(Some(user)),
+                    ("hear-screen", Some(user)) => handle.set_voice_watching(vec![user]),
+                    _ => emit("unknown_command", json!({ "command": other })),
                 }
             }
         }
