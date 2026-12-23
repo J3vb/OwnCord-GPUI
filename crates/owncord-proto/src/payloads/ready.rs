@@ -139,6 +139,22 @@ pub struct ReadyChannel {
     /// Most people in this voice channel; 0 for no limit.
     #[serde(default)]
     pub voice_max_users: u32,
+    /// Most cameras and shared screens in this voice channel; 0 for no
+    /// limit.
+    #[serde(default)]
+    pub voice_max_video: u32,
+    /// Joining this voice channel asks for a password.
+    #[serde(default)]
+    pub password_protected: bool,
+    /// Joining this voice channel makes a temporary room of the caller's.
+    #[serde(default)]
+    pub join_to_create: bool,
+    /// Such a room.
+    #[serde(default)]
+    pub temp_room: bool,
+    /// Whose room it is; `0` for any other channel.
+    #[serde(default, deserialize_with = "zero_as_none")]
+    pub temp_owner_id: Option<UserId>,
     /// The server's AFK voice channel.
     #[serde(default)]
     pub afk: bool,

@@ -27,7 +27,9 @@ pub use owncord_core::{
     SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules,
     WindowKey, rich_of,
 };
-pub use owncord_core::{CategoryRow, ChannelCategory, ChannelOp, ChannelPlace};
+pub use owncord_core::{
+    CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,
+};
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
 };

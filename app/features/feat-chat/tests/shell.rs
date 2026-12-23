@@ -1184,6 +1184,8 @@ mod channel_moves;
 mod composer;
 #[path = "shell/content.rs"]
 mod content;
+#[path = "shell/edit_room.rs"]
+mod edit_room;
 #[path = "shell/editing.rs"]
 mod editing;
 #[path = "shell/emoji.rs"]

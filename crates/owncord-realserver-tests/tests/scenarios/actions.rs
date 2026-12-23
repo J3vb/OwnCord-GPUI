@@ -30,7 +30,7 @@ impl World {
         Self::on(Server::start().await).await
     }
 
-    async fn on(server: Server) -> Self {
+    pub(super) async fn on(server: Server) -> Self {
         let seeded = server.seed().await;
         Self { server, seeded }
     }
