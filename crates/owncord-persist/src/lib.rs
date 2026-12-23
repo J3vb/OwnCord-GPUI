@@ -34,6 +34,7 @@ pub mod profiles;
 pub mod settings;
 pub mod snapshot;
 pub mod unsent;
+pub mod update_state;
 pub mod web_storage;
 pub mod writer;
 

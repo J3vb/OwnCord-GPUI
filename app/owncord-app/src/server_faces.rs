@@ -101,6 +101,10 @@ impl ClientConnect {
                 .ok();
         }
         let hash = info.icon_hash().map(str::to_owned);
+        if let Some(epoch) = info.protocol_epoch {
+            self.profiles
+                .set_epoch(&key, epoch, owncord_viewmodel::time::now_unix());
+        }
         let before = self.profiles.list().into_iter().find(|s| s.key == key);
         let Some(before) = before else { return };
         if self.profiles.set_face(&key, &info.name, hash.as_deref()) {

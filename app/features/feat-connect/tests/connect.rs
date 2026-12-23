@@ -298,6 +298,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         external_content: None,
         own_name: String::new(),
         icon: None,
+        epoch: None,
     }
 }
 
