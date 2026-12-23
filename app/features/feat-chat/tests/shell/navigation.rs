@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// UI-79: the tabs open the top bar, with nothing before them; in a narrow
+/// window only the button for the folded channels is, and the tab still names
+/// the server.
+#[gpui::test]
+fn the_server_tabs_come_first_in_the_top_bar(cx: &mut TestAppContext) {
+    let (_, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let tabs = bounds(&mut vcx, "server-tabs");
+    assert!(tabs.left() < px(20.), "{tabs:?}");
+    let whole = bounds(&mut vcx, "server-tab-0").size.width;
+
+    let (_, _, mut vcx) = open(cx, size(px(640.), px(480.)));
+    let menu = bounds(&mut vcx, "sidebar-menu");
+    let tab = bounds(&mut vcx, "server-tab-0");
+    assert!(menu.right() <= tab.left() && tab.left() - menu.right() < px(20.));
+    assert_eq!(tab.size.width, whole, "the narrow tab keeps the whole name");
+}
+
 /// UI-08: tabs that do not fit shrink to icons, then the rest go behind
 /// `+N`; the active tab stays whole, and a click opens a server.
 #[gpui::test]

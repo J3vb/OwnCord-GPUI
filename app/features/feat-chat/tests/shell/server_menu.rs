@@ -145,6 +145,35 @@ fn the_server_name_opens_the_server_menu(cx: &mut TestAppContext) {
     assert_eq!(pick_first(false), Some(SettingsTab::Notifications));
 }
 
+/// UI-79: the header over the channels has the icon beside the name and the
+/// online count; a long name is cut and moves nothing out of the header.
+#[gpui::test]
+fn the_server_header_keeps_its_icon_beside_a_long_name(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let icon = bounds(&mut vcx, "server-icon");
+    let online = bounds(&mut vcx, "server-online");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            let key = s.active().unwrap().key.to_string();
+            s.signed_in(&key, &"A rather long server name ".repeat(6), session());
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    let header = bounds(&mut vcx, "server-menu");
+    assert_eq!(bounds(&mut vcx, "server-icon"), icon);
+    assert_eq!(bounds(&mut vcx, "server-online").origin, online.origin);
+    assert!(
+        icon.right() <= online.left(),
+        "the icon stands before the text"
+    );
+    assert!(header.contains(&icon.origin) && header.contains(&icon.bottom_right()));
+    let chevron = bounds(&mut vcx, "server-menu-chevron");
+    assert!(chevron.right() <= header.right() && chevron.left() >= online.right());
+}
+
 /// A right click on a tab acts on that tab's server, shown or not; Log out
 /// and Remove ask first.
 #[gpui::test]
