@@ -1,5 +1,6 @@
 //! `SettingsActions` over `ClientHandle`.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -292,6 +293,10 @@ impl SettingsActions for ClientSettings {
 
     fn version(&self) -> SharedString {
         SharedString::new_static(env!("CARGO_PKG_VERSION"))
+    }
+
+    fn third_party_notices(&self) -> Option<PathBuf> {
+        owncord_client::updater::third_party_notices()
     }
 }
 

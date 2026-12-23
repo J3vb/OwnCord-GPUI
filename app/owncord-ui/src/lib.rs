@@ -52,7 +52,7 @@ pub use message_list::{
     Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
-pub use owncord_text::{RichText, TimestampStyle};
+pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve,
     RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice};
+use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew};
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
@@ -275,8 +275,23 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             profiles.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             Shortcuts::start(&models, Rc::clone(&settings), cx).into(),
+            WhatsNew::start(
+                env!("CARGO_PKG_VERSION"),
+                feat_settings::release_notes::bundled(),
+                handle.settings(),
+                models.clone(),
+                cx,
+            )
+            .into(),
             KeptSecret::install(cx).into(),
         ]);
+        let updating = crate::updates::start(
+            persistence.disk().map(|(paths, _)| paths),
+            Arc::clone(&persistence.profiles),
+            handle.settings(),
+            &models,
+            cx,
+        );
         let quitting = connect.clone();
         if hidden {
             tracing::info!("started at login: the window waits in the tray");
@@ -299,6 +314,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(key_calls);
         let mut tasks = vec![pump, key_changes, health];
         tasks.extend(save_notice);
+        if let Some((task, watcher)) = updating {
+            tasks.push(task);
+            watchers.push(watcher);
+        }
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);

@@ -5,8 +5,8 @@
 //! per platform are design item 10.9-2.
 
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    StyleRefinement, Styled, Window, WindowDecorations, WindowOptions,
+    AnyElement, AnyView, App, Global, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    RenderOnce, StyleRefinement, Styled, Window, WindowDecorations, WindowOptions, div,
 };
 use gpui_kit::component::{TitleBar, WindowBorder};
 
@@ -26,6 +26,33 @@ pub fn window_options() -> WindowOptions {
 /// refuse; then the system frame stays and the bar still works).
 pub fn request_client_decorations(window: &mut Window) {
     window.request_decorations(WindowDecorations::Client);
+}
+
+/// What is drawn right under the [`TopBar`] of every screen, over its whole
+/// width.
+struct UnderTopBar(AnyView);
+
+impl Global for UnderTopBar {}
+
+/// Draws `view` right under the [`TopBar`] of every screen; what is below
+/// moves down by its height.
+pub fn set_under_top_bar(view: AnyView, cx: &mut App) {
+    cx.set_global(UnderTopBar(view));
+}
+
+/// What is drawn under the form of the sign-in screen.
+struct UnderSignIn(AnyView);
+
+impl Global for UnderSignIn {}
+
+/// Draws `view` under the form of the sign-in screen.
+pub fn set_under_sign_in(view: AnyView, cx: &mut App) {
+    cx.set_global(UnderSignIn(view));
+}
+
+/// What [`set_under_sign_in`] put there.
+pub fn under_sign_in(cx: &App) -> Option<AnyView> {
+    cx.try_global::<UnderSignIn>().map(|u| u.0.clone())
 }
 
 /// The top bar: children fill the drag area; the window buttons follow.
@@ -62,8 +89,15 @@ impl ParentElement for TopBar {
 }
 
 impl RenderOnce for TopBar {
-    fn render(self, _window: &mut Window, _cx: &mut gpui::App) -> impl IntoElement {
-        self.inner
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let under = cx.try_global::<UnderTopBar>().map(|u| u.0.clone());
+        div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(self.inner)
+            .children(under)
     }
 }
 

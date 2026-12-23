@@ -33,6 +33,7 @@ use owncord_ui::{
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
+use crate::about::AboutPage;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
@@ -128,6 +129,8 @@ pub struct SettingsWindow {
     /// The microphone part of Voice & video; there only while that page
     /// shows, as it keeps the microphone open.
     microphone: Option<Entity<MicrophoneSettings>>,
+    /// The About page, while it shows.
+    about: Option<Entity<AboutPage>>,
     /// The look at the camera, while the user takes one.
     pub(crate) camera_preview: Option<AnyView>,
     /// The graphics cards to choose from, and why the picked one is not in
@@ -320,6 +323,7 @@ impl SettingsWindow {
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
             microphone: None,
+            about: None,
             camera_preview: None,
             cards: (Vec::new(), None),
             advanced: AdvancedState::new(cx),
@@ -570,6 +574,12 @@ impl SettingsWindow {
 
     /// The account page follows the active session while its tab shows.
     fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown_tab(cx) != Some(SettingsTab::About) {
+            self.about = None;
+        } else if self.about.is_none() {
+            let actions = Rc::clone(&self.actions);
+            self.about = Some(cx.new(|cx| AboutPage::new(actions, cx)));
+        }
         let session = (self.shown_tab(cx) == Some(SettingsTab::Account))
             .then(|| self.active_session_id(cx))
             .flatten();
@@ -1398,36 +1408,10 @@ impl SettingsWindow {
                 .chain(std::iter::once(self.camera_section(window, cx)))
                 .collect()
             }
-            SettingsTab::About => {
-                let t = *Theme::of(cx);
-                let value = |s: SharedString| {
-                    div()
-                        .text_size(t.text.sm)
-                        .text_color(t.colors.text_muted)
-                        .child(s)
-                };
-                vec![
-                    section(
-                        Key::SettingsAboutApp,
-                        [
-                            row(
-                                Key::SettingsAboutVersion,
-                                None,
-                                value(self.actions.version()),
-                                cx,
-                            ),
-                            row(
-                                Key::SettingsAboutLicence,
-                                None,
-                                value(Text::new(Key::SettingsAboutLicenceValue).resolve()),
-                                cx,
-                            ),
-                        ],
-                        cx,
-                    )
-                    .into_any_element(),
-                ]
-            }
+            SettingsTab::About => (self.about.clone())
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }

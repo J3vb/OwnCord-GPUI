@@ -159,6 +159,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
         SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => crate::advanced::SETTINGS,
+        SettingsTab::About => crate::about::SETTINGS,
         _ => &[],
     }
 }
@@ -221,11 +222,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::EventLogDesc,
             Key::LogsTechnical,
         ],
-        SettingsTab::About => &[
-            Key::SettingsAboutApp,
-            Key::SettingsAboutVersion,
-            Key::SettingsAboutLicence,
-        ],
+        SettingsTab::About => crate::about::TEXTS,
         _ => &[],
     };
     let notes = page_settings(tab).iter().filter_map(|s| s.note);
@@ -510,6 +507,9 @@ mod tests {
         registry::MUTED_BEFORE_DEAFEN,
         // Set in the file only, for development servers.
         registry::ALLOW_PLAIN_LOOPBACK,
+        // What an update shows once.
+        registry::SEEN_VERSION,
+        registry::FEEDBACK,
     ];
 
     /// A new setting needs a row on a page, or a place in `NO_ROW`.

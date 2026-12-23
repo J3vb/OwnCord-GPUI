@@ -32,6 +32,7 @@ use manifest::{MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest};
 use verdict::Install;
 
 pub use manifest::Package;
+pub use owncord_persist::third_party_notices;
 pub use semver::Version;
 pub use verdict::{Offer, ServerEpoch, Verdict};
 

@@ -57,6 +57,7 @@ mod search;
 mod servers;
 mod settings;
 mod shell;
+mod updates;
 mod video;
 mod voice;
 mod voice_keys_trust;
