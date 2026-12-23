@@ -24,6 +24,7 @@ pub mod dms;
 pub mod error;
 pub mod history;
 pub mod members;
+pub mod moderation;
 pub mod outbox;
 pub mod posting;
 pub mod presence;
@@ -61,6 +62,7 @@ pub use dm_requests::{
 };
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
+pub use moderation::QueueChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{

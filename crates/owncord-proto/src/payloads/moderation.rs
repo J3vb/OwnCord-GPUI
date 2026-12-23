@@ -25,6 +25,8 @@ pub enum QueueState {
     Resolved,
     /// Report closed without action.
     Dismissed,
+    /// Report closed because the reported account was erased.
+    SubjectErased,
     /// Appeal refused.
     Upheld,
     /// Appeal granted.
