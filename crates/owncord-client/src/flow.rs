@@ -22,6 +22,7 @@ pub use steps::{SignInSteps, StepFuture};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{self, AtomicBool};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
+use crate::sealed_secrets::SealedFiles;
 use crate::signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge,
     check_kept_session, recover, register, sign_in,
@@ -369,12 +371,25 @@ pub struct Connected {
     pub waiting: bool,
 }
 
+/// Where the secrets of this computer are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretStore {
+    /// In the OS keychain.
+    Keychain,
+    /// In sealed files, as the user chose (KEY-4).
+    Files,
+    /// Nowhere: there is no keychain, and the user did not choose files.
+    Nowhere,
+}
+
 /// The flow's long-lived parts: the pin store the transports trust and the
 /// keychain (absent when the OS offers none; then nothing is remembered).
 #[derive(Clone)]
 pub struct SignInFlow {
     pins: Arc<PinStore>,
     keychain: Arc<Mutex<Option<Keychain>>>,
+    /// Whether the keychain above is over the sealed files.
+    in_files: Arc<AtomicBool>,
     /// Whether a keychain that did not open is asked again at a sign-in.
     reopen: bool,
     /// When asking it again last took long and failed.
@@ -405,6 +420,7 @@ impl SignInFlow {
         Self {
             pins,
             keychain: Arc::new(Mutex::new(keychain)),
+            in_files: Arc::default(),
             reopen: false,
             reopen_failed: Arc::default(),
             session_tokens: Arc::default(),
@@ -413,14 +429,6 @@ impl SignInFlow {
             paths: None,
             warm_files: WarmFiles::default(),
         }
-    }
-
-    /// Keeps each account's warm start under `paths` (D-194), and removes
-    /// the account folders when an account is forgotten.
-    #[must_use]
-    pub fn with_paths(mut self, paths: AppPaths) -> Self {
-        self.paths = Some(paths);
-        self
     }
 
     /// A flow with an in-memory pin store (pins last for this run) and no
@@ -432,22 +440,71 @@ impl SignInFlow {
     /// A flow with an in-memory pin store (pins last for this run) over the
     /// OS keychain when one opens; without one nothing is remembered.
     pub async fn open_default() -> Self {
-        Self::open_with_pins(Arc::new(PinStore::new(None))).await
+        Self::open_with_pins(Arc::new(PinStore::new(None)), None).await
     }
 
     /// A flow over `pins` (loaded from and saved to disk by the app) and the
-    /// OS keychain when one opens.
-    pub async fn open_with_pins(pins: Arc<PinStore>) -> Self {
-        let keychain = match Keychain::open_system().await {
+    /// OS keychain when one opens, with its folders under `paths`. Without a
+    /// keychain the sealed files stand in, once the user chose them; a
+    /// keychain that opens again takes over what they hold.
+    pub async fn open_with_pins(pins: Arc<PinStore>, paths: Option<AppPaths>) -> Self {
+        let system = match Keychain::open_system().await {
             Ok(k) => Some(k),
             Err(e) => {
-                tracing::warn!(error = %e, "no OS keychain: sign-ins are not remembered");
+                tracing::warn!(error = %e, "no OS keychain");
                 None
             }
         };
-        let mut flow = Self::new(pins, keychain, AddrPolicy::default());
+        let mut flow = Self::over(pins, paths, system).await;
         flow.reopen = true;
         flow
+    }
+
+    async fn over(pins: Arc<PinStore>, paths: Option<AppPaths>, system: Option<Keychain>) -> Self {
+        let chosen = paths.as_ref().and_then(SealedFiles::chosen).map(Arc::new);
+        let moved = match (&system, &chosen) {
+            (Some(system), Some(files)) => Arc::clone(files).move_to(system).await,
+            _ => false,
+        };
+        let files = chosen.filter(|_| !moved);
+        let in_files = files.is_some();
+        let keychain = files.map(|f| Keychain::new(f)).or(system);
+        let mut flow = Self::new(pins, keychain, AddrPolicy::default());
+        flow.in_files.store(in_files, atomic::Ordering::Relaxed);
+        flow.paths = paths;
+        flow
+    }
+
+    /// Where a remembered sign-in is kept now.
+    pub async fn secret_store(&self) -> SecretStore {
+        if self.opened_keychain().await.is_none() {
+            SecretStore::Nowhere
+        } else if self.in_files.load(atomic::Ordering::Relaxed) {
+            SecretStore::Files
+        } else {
+            SecretStore::Keychain
+        }
+    }
+
+    /// Keeps secrets in sealed files from now on, when there is no
+    /// keychain: the user chose that. Returns where they are kept now.
+    pub async fn keep_in_files(&self) -> SecretStore {
+        if self.opened_keychain().await.is_none()
+            && let Some(paths) = self.paths.clone()
+        {
+            match tokio::task::spawn_blocking(move || SealedFiles::choose(&paths)).await {
+                Ok(Ok(files)) => {
+                    let held = self.keychain.lock();
+                    let mut held = held.unwrap_or_else(PoisonError::into_inner);
+                    if held.is_none() {
+                        *held = Some(Keychain::new(Arc::new(files)));
+                        self.in_files.store(true, atomic::Ordering::Relaxed);
+                    }
+                }
+                _ => tracing::warn!("the files for the sign-ins could not be made"),
+            }
+        }
+        self.secret_store().await
     }
 
     fn keychain(&self) -> Option<Keychain> {
@@ -468,9 +525,10 @@ impl SignInFlow {
         let started = Instant::now();
         match Keychain::open_system().await {
             Ok(k) => {
+                // The user may have chosen files meanwhile: those stay.
                 let held = self.keychain.lock();
-                *held.unwrap_or_else(PoisonError::into_inner) = Some(k.clone());
-                Some(k)
+                let mut held = held.unwrap_or_else(PoisonError::into_inner);
+                Some(held.get_or_insert(k).clone())
             }
             Err(e) => {
                 tracing::warn!(error = %e, "the OS keychain still does not open");
@@ -1400,7 +1458,8 @@ mod tests {
     async fn forgetting_a_server_removes_its_account_folders() {
         let root = std::env::temp_dir().join(format!("oc-forget-{}", std::process::id()));
         let paths = AppPaths::from_root(&root);
-        let flow = SignInFlow::in_memory().with_paths(paths.clone());
+        let pins = Arc::new(PinStore::new(None));
+        let flow = SignInFlow::over(pins, Some(paths.clone()), None).await;
         let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
         let hash = owncord_crypto::sha256_hex(b"s:443");
         let other = owncord_crypto::sha256_hex(b"t:443");
@@ -1427,6 +1486,39 @@ mod tests {
                 "another server is kept"
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Without a keychain nothing is kept until the user chooses files; the
+    /// choice holds after a restart, and ends when a keychain opens.
+    #[tokio::test]
+    async fn files_stand_in_for_a_missing_keychain_once_chosen() {
+        let root = std::env::temp_dir().join(format!("oc-no-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = AppPaths::from_root(&root);
+        let start = |system| {
+            let pins = Arc::new(PinStore::new(None));
+            SignInFlow::over(pins, Some(paths.clone()), system)
+        };
+        let user = UserId::new(7).unwrap();
+        let password = || SecretString::from("pw");
+
+        let flow = start(None).await;
+        assert_eq!(flow.secret_store().await, SecretStore::Nowhere);
+        assert!(!flow.save_password("s:443", user, password()).await);
+        assert_eq!(flow.keep_in_files().await, SecretStore::Files);
+        assert!(flow.save_password("s:443", user, password()).await);
+
+        let again = start(None).await;
+        assert_eq!(again.secret_store().await, SecretStore::Files);
+        let found = |p| matches!(p, SavedPassword::Found(p) if p.expose_secret() == "pw");
+        assert!(found(again.saved_password("s:443", user).await));
+
+        let system = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let moved = start(Some(system)).await;
+        assert_eq!(moved.keep_in_files().await, SecretStore::Keychain);
+        assert!(found(moved.saved_password("s:443", user).await));
+        assert!(!paths.sign_ins_dir().exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

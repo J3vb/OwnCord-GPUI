@@ -47,6 +47,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync",
 tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 minisign.workspace = true

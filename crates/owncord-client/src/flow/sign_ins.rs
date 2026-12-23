@@ -22,7 +22,8 @@ use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
 use super::{
-    Connected, FlowError, RefusalText, Retry, SavedPassword, SignInFlow, SignInSteps, Target,
+    Connected, FlowError, RefusalText, Retry, SavedPassword, SecretStore, SignInFlow, SignInSteps,
+    Target,
 };
 use crate::client::{ClientHandle, TeardownKind};
 use crate::error::ClientError;
@@ -788,6 +789,19 @@ impl SignIns {
         }))
     }
 
+    /// Where a remembered sign-in is kept on this computer.
+    pub fn secret_store(&self) -> impl Future<Output = SecretStore> + Send + 'static {
+        let this = self.clone();
+        async move { this.flow().await.secret_store().await }
+    }
+
+    /// Keeps remembered sign-ins in sealed files, when there is no keychain
+    /// (KEY-4); answers where they are kept now.
+    pub fn keep_in_files(&self) -> impl Future<Output = SecretStore> + Send + 'static {
+        let this = self.clone();
+        async move { this.flow().await.keep_in_files().await }
+    }
+
     /// Ends the sign-ins that are not to outlive this run (at quit).
     pub async fn end_run_sessions(&self) {
         if let Some(flow) = self.flow.get() {
@@ -1067,10 +1081,7 @@ impl SignIns {
             self.flow
                 .get_or_init(|| async {
                     let pins = Arc::clone(&self.pins);
-                    let mut flow = SignInFlow::open_with_pins(pins).await;
-                    if let Some(paths) = &self.paths {
-                        flow = flow.with_paths(paths.clone());
-                    }
+                    let flow = SignInFlow::open_with_pins(pins, self.paths.clone()).await;
                     Arc::new(flow) as Arc<dyn SignInSteps>
                 })
                 .await,

@@ -8,7 +8,9 @@ use owncord_proto::payloads::ServerInfo;
 use owncord_transport::PendingCert;
 use secrecy::SecretString;
 
-use super::{Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target};
+use super::{
+    Connected, FlowError, Retry, SavedPassword, SecretStore, ServerHealth, SignInFlow, Target,
+};
 use crate::client::ClientHandle;
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 
@@ -119,6 +121,14 @@ pub trait SignInSteps: Send + Sync + 'static {
     ) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::drop_password`].
     fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::secret_store`].
+    fn secret_store(&self) -> StepFuture<'_, SecretStore> {
+        Box::pin(std::future::ready(SecretStore::Keychain))
+    }
+    /// See [`SignInFlow::keep_in_files`].
+    fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
+        self.secret_store()
+    }
 }
 
 impl SignInSteps for SignInFlow {
@@ -267,5 +277,13 @@ impl SignInSteps for SignInFlow {
 
     fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
         Box::pin(SignInFlow::drop_password(self, key, user))
+    }
+
+    fn secret_store(&self) -> StepFuture<'_, SecretStore> {
+        Box::pin(SignInFlow::secret_store(self))
+    }
+
+    fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
+        Box::pin(SignInFlow::keep_in_files(self))
     }
 }
