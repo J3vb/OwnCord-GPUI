@@ -5,6 +5,8 @@ use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::video::PictureSize;
+
 /// One voice join within a session. Bumped on every join and every leave, so
 /// a late event for an earlier join (a `voice_moved` queued before a leave)
 /// cannot act on the current call.
@@ -308,6 +310,119 @@ pub enum SoundShareProblem {
     /// The sound could not be captured.
     Failed,
     /// It could not be sent.
+    NotSent,
+}
+
+/// A screen or window of this computer, while it exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ScreenSource {
+    /// A whole screen.
+    Screen {
+        /// The screen, as the system names it.
+        monitor: u64,
+    },
+    /// One window.
+    Window {
+        /// The window, as the system names it.
+        window: u64,
+        /// The process that owns it.
+        process: u32,
+    },
+}
+
+/// A screen or window that can be shared.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ShareableScreen {
+    /// Names it in a [`ScreenShare`].
+    pub source: ScreenSource,
+    /// The window's title, as its app gave it; empty for a screen.
+    pub title: Arc<str>,
+    /// The number the system shows for a screen; 0 for a window.
+    pub number: u32,
+    /// Its size now.
+    pub size: PictureSize,
+    /// Pictures a second a screen shows, when known.
+    pub refresh: Option<u32>,
+}
+
+impl fmt::Debug for ShareableScreen {
+    /// Without the title, which can say what the user reads.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShareableScreen")
+            .field("source", &self.source)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What matters most in a shared screen when the connection is short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ShareMode {
+    /// Sharp text: pictures are left out before they are made smaller.
+    #[default]
+    Detail,
+    /// Smooth games and films: the picture gets smaller first.
+    Motion,
+}
+
+/// How large a shared screen is sent. It is never made larger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShareQuality {
+    /// 720p at a low rate.
+    Low,
+    /// 720p.
+    Medium,
+    /// 1080p.
+    High,
+    /// As large as the screen or window is.
+    Source,
+}
+
+/// A screen to share, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScreenShare {
+    /// What to share.
+    pub source: ScreenSource,
+    /// How large.
+    pub quality: ShareQuality,
+    /// What matters most.
+    pub mode: ShareMode,
+    /// The most pictures a second.
+    pub fps: u32,
+    /// The mouse pointer is seen too.
+    pub cursor: bool,
+    /// A smaller copy goes out beside it, for who has a slow connection.
+    pub copy: bool,
+}
+
+/// This client's shared screen in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ScreenShareState {
+    /// Nothing is shared.
+    #[default]
+    Off,
+    /// Asked for; nobody gets it yet (the capture starts, or the call has no
+    /// media connection).
+    Starting,
+    /// It is sent.
+    On,
+}
+
+/// Why this client's shared screen stopped by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ScreenShareProblem {
+    /// The media server takes no screen from this user now.
+    NotAllowed,
+    /// This system cannot capture its screen.
+    Unsupported,
+    /// The window was closed or the screen unplugged.
+    Gone,
+    /// It could not be captured for another reason.
+    Failed,
+    /// It could not be sent to the call.
     NotSent,
 }
 
@@ -747,6 +862,16 @@ pub enum VoiceDirective {
         /// Whose sound.
         target: Option<SoundTarget>,
     },
+    /// Shares a screen or window (a call starts with none), changes how the
+    /// running share is sent, or stops it with `None`. It comes back by
+    /// itself when the media connection does. Its sound is a
+    /// [`Self::ShareSound`] of its own.
+    ShareScreen {
+        /// The call.
+        owner: VoiceOwner,
+        /// What to share, and how.
+        share: Option<ScreenShare>,
+    },
     /// The user confirmed or removed one of `user`'s pinned keys: the engine
     /// re-reads the pins, re-checks the peer's announce, sends a new
     /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.
@@ -983,6 +1108,10 @@ pub enum VoiceError {
     /// A shared sound stopped by itself; a [`SoundShareState::Off`] follows.
     #[error("the shared sound stopped: {1:?}")]
     SoundShare(SharedSound, SoundShareProblem),
+    /// The shared screen stopped by itself; a [`ScreenShareState::Off`]
+    /// follows.
+    #[error("the shared screen stopped: {0:?}")]
+    ScreenShare(ScreenShareProblem),
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,
@@ -1015,6 +1144,9 @@ pub enum VoiceOutputKind {
     /// What a shared sound of this client does now, sent when it changes. A
     /// call starts with both [`SoundShareState::Off`].
     SoundShare(SharedSound, SoundShareState),
+    /// What this client's shared screen does now, sent when it changes. A
+    /// call starts with [`ScreenShareState::Off`].
+    ScreenShare(ScreenShareState),
     /// The sounds others share in the call now, in order, played or not;
     /// sent when it changes. A call starts with none.
     SharedSounds(Arc<[SoundSource]>),

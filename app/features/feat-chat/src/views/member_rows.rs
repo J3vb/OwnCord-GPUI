@@ -18,7 +18,7 @@ use owncord_viewmodel::MemberList;
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 
 use super::panels::{group_label, member_line};
-use super::virtual_rows::VirtualRows;
+use owncord_ui::VirtualRows;
 
 /// A row's identity: a header, or a member under it. Somebody who moves to
 /// another group is another row.

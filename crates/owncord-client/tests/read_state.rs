@@ -306,7 +306,7 @@ async fn a_followed_thread_counts_and_is_read_when_open() {
                 "id": 50, "parent_id": 1, "name": "t", "owner_id": 9,
                 "starter_message_id": null, "archived": false, "locked": false,
                 "auto_archive_minutes": 1440, "message_count": 1,
-                "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+                "last_message_at": null, "created_at": "2026-12-19 00:00:00"
             });
         }
         server.broadcast("thread_follow_update", p);

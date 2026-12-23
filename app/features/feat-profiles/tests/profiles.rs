@@ -25,6 +25,7 @@ use owncord_client::types::{
     UserStatus,
 };
 use owncord_services::{Person, open_profile, person_menu};
+use owncord_ui::{Key, MenuItem, OverlayHost, Text};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 const READ_TAKES: Duration = Duration::from_millis(200);
@@ -36,12 +37,14 @@ enum Asked {
     Blocked(Person, bool),
     Message(Person),
     Call(Person),
+    Moderated(Person),
 }
 
 struct Fake {
     stored: RefCell<Result<String, PrivacyError>>,
     refuse: Cell<bool>,
     developer: Cell<bool>,
+    moderator: Cell<bool>,
     asked: RefCell<Vec<Asked>>,
 }
 
@@ -51,6 +54,7 @@ impl Default for Fake {
             stored: RefCell::new(Ok(String::new())),
             refuse: Cell::new(false),
             developer: Cell::new(false),
+            moderator: Cell::new(false),
             asked: RefCell::default(),
         }
     }
@@ -59,6 +63,18 @@ impl Default for Fake {
 struct Actions(Rc<Fake>);
 
 impl Actions {
+    /// One entry that says what it was asked, for a moderator.
+    fn entry(&self, label: Key, says: Asked) -> Vec<MenuItem> {
+        let fake = Rc::clone(&self.0);
+        let entry = MenuItem::new(Text::new(label), move |_, _| {
+            fake.asked.borrow_mut().push(says.clone());
+        });
+        (self.0.moderator.get())
+            .then_some(entry)
+            .into_iter()
+            .collect()
+    }
+
     fn answer<T: 'static>(&self, ok: T) -> Task<Result<T, PrivacyError>> {
         Task::ready(if self.0.refuse.get() {
             Err(PrivacyError::RateLimited)
@@ -103,6 +119,12 @@ impl ProfileActions for Actions {
     }
     fn call(&self, person: Person, _: &mut App) {
         self.0.asked.borrow_mut().push(Asked::Call(person));
+    }
+    fn moderate(&self, person: Person, _: &Entity<OverlayHost>, _: &App) -> Vec<MenuItem> {
+        self.entry(Key::ModKick, Asked::Moderated(person))
+    }
+    fn roles(&self, person: Person, _: &App) -> Vec<MenuItem> {
+        self.entry(Key::ModKick, Asked::Moderated(person))
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()
@@ -355,6 +377,24 @@ fn message_and_call(cx: &mut TestAppContext) {
     assert_eq!(b.shown(), Some(person(2)));
 }
 
+/// A question left open when the main window went does not come back in the
+/// next one, where it could not close.
+#[gpui::test]
+fn a_new_window_starts_without_a_question(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.click("profile-block");
+    assert!(b.drawn("block-person-confirm"));
+    b.vcx.update(|window, _| window.remove_window());
+    let p = b.profiles.clone();
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(&mut b.vcx, size(px(1000.), px(800.)), |_, cx| {
+            cx.new(|_| Page(p))
+        });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("block-person-confirm").is_none());
+}
+
 /// Blocking asks first; unblocking does not.
 #[gpui::test]
 fn blocking_asks_first(cx: &mut TestAppContext) {
@@ -461,4 +501,15 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
     b.fake.developer.set(true);
     assert!(b.menu(2).iter().any(|l| l.contains("ID")));
     assert_eq!(b.menu(99), Vec::<String>::new());
+}
+
+/// What a moderator may do is in the menu of others.
+#[gpui::test]
+fn a_moderator_acts_from_the_menu(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let has = |b: &mut Bench, n, what| b.menu(n).iter().any(|l| l == what);
+    assert!(!has(&mut b, 2, "Roles"));
+    b.fake.moderator.set(true);
+    assert!(has(&mut b, 2, "Roles") && has(&mut b, 2, "Log out everywhere"));
+    assert!(!has(&mut b, 1, "Log out everywhere"), "not oneself");
 }

@@ -54,6 +54,14 @@ pub trait ProfileActions: 'static {
     /// Opens the direct message with `person` and calls them there.
     fn call(&self, person: Person, cx: &mut App);
 
+    /// What the viewer may do about `person` as a moderator, and reporting
+    /// them; the windows open on `overlay`.
+    fn moderate(&self, person: Person, overlay: &Entity<OverlayHost>, cx: &App) -> Vec<MenuItem>;
+
+    /// The roles the viewer may give `person` or take from them, ticked when
+    /// they have it.
+    fn roles(&self, person: Person, cx: &App) -> Vec<MenuItem>;
+
     /// Whether ids can be copied (Settings > Advanced).
     fn developer_mode(&self) -> bool;
 }
@@ -314,6 +322,8 @@ impl Render for Profiles {
         if self.window != Some(window.window_handle()) {
             self.window = Some(window.window_handle());
             self.take(cx);
+            // They only close in the window they were opened in.
+            self.overlay.update(cx, |o, cx| o.clear(cx));
         }
         div()
             .children(self.open.as_ref().map(|o| o.card.clone()))

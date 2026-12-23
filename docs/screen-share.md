@@ -1,7 +1,7 @@
 # Screen share pipeline
 
 How this client captures a screen or a window, makes video of it and hands that
-to LiveKit. Decision D-290. Not built yet: section 9 has the steps.
+to LiveKit. Decision D-290. Built so far: section 9, steps 1 and 3.
 
 ## 1. Outcome
 
@@ -88,8 +88,9 @@ impl Share {
 }
 ```
 
-This much is built for Windows. Pictures for the general lane and the preview
-come with step 3 and step 5.
+`Request` also says what comes out: video, or pictures for the general lane
+(`Event::Picture`). This much is built for Windows. Smaller pictures for the
+preview come with step 5.
 
 Commands overwrite each other (one slot per kind). Dropping `Share` ends the
 capture; a thread that hangs in a driver is left behind, not waited for, as
@@ -101,7 +102,9 @@ after three in a minute no new one is started (section 6).
 - Capture: Windows Graphics Capture. DXGI Desktop Duplication when that cannot
   start, for whole screens only: for a window it would also show what lies on
   top of it.
-- Scaling and NV12 (BT.709, limited range): the D3D11 video processor.
+- Scaling and NV12 (limited range; BT.709 for the encoder, BT.601 for pictures,
+  D-292): the D3D11 video processor. A card without one gives its pictures as
+  they are, and `owncord-voice` scales them.
 - Encoder: Media Foundation's hardware H.264 encoders, which NVIDIA, AMD and
   Intel all install with their driver. Low latency, no B pictures, constant
   bitrate with a small buffer, profile and level set by us. They take several
@@ -132,9 +135,10 @@ after three in a minute no new one is started (section 6).
 
 - `room/publish.rs`: a second way to publish, `NativeVideoSource::new_encoded`
   with `VideoEncoderBackend::PreEncoded` and `simulcast: false`.
-- `engine/task/share.rs`, beside `camera.rs`: wanted state, lane choice, format
-  choice from the same `Viewers`, the 75/25 split of the upload cap, publish,
-  retry and withdraw. `voice_screenshare` goes out as in the current client.
+- `engine/task/share_screen.rs`, beside `camera.rs`: wanted state, and later the
+  lane choice. Both use `publish_video.rs`: format choice from the same `Viewers`,
+  the 75/25 split of the upload cap, publish, retry and withdraw (D-292).
+  `voice_screenshare` goes out as in the current client.
 - `share/drive.rs`: the control loop of section 5. It has no platform code, so
   it is tested with a made-up encoder and a clock we move by hand.
 - The preview is a `VideoView` like any other, fed by `Share::preview`; the
@@ -225,7 +229,8 @@ Each is one PR or a short stack.
    has to meet the aims of section 8; integrated ones are reported. If it misses
    them we stop here and look again before the rest is built.
 3. **General lane** in `owncord-voice`: publish, retry, withdraw, format choice.
-   After this a share works on every PC and for every viewer.
+   After this a share works on every PC and for every viewer. Built for Windows;
+   the interop run shows its colours and both modes to the current web client.
 4. **Fast lane**: the pre-encoded track, the control loop, the switch between the
    lanes. Before it is on by default: a run with packet loss, a change of size, and
    a first viewer after a pause, all against the web client.

@@ -1,0 +1,514 @@
+//! The screen this client shares in a call.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use owncord_voice_api::{
+    ScreenShare, ScreenSource, ShareMode, ShareQuality, ShareableScreen, VideoFormat,
+};
+
+use super::*;
+use crate::screen::{
+    Event, Picture, Pixels, Request, RunningScreen, ScreenProblem, Screens, Shape, Size, SourceId,
+    Tell,
+};
+
+/// What the owner of a capture and the test both see of it.
+struct Life {
+    shape: Mutex<Shape>,
+    silent: Arc<Mutex<Duration>>,
+}
+
+struct Captured {
+    request: Request,
+    tell: Tell,
+    life: std::sync::Weak<Life>,
+}
+
+/// Screens whose pictures the test makes.
+#[derive(Clone, Default)]
+pub(super) struct FakeScreens {
+    captures: Arc<Mutex<Vec<Captured>>>,
+    silent: Arc<Mutex<Duration>>,
+}
+
+struct Running(Arc<Life>);
+
+impl RunningScreen for Running {
+    fn set_shape(&self, shape: Shape) {
+        *self.0.shape.lock().unwrap() = shape;
+    }
+
+    fn silent_for(&self) -> Duration {
+        *self.0.silent.lock().unwrap()
+    }
+}
+
+impl Screens for FakeScreens {
+    fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {
+        Err(ScreenProblem::Unsupported)
+    }
+
+    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
+        if (request.source == SourceId::Screen { monitor: 0 }) {
+            return Err(ScreenProblem::Gone);
+        }
+        let life = Arc::new(Life {
+            shape: Mutex::new(request.shape),
+            silent: self.silent.clone(),
+        });
+        self.captures.lock().unwrap().push(Captured {
+            request,
+            tell,
+            life: Arc::downgrade(&life),
+        });
+        Ok(Box::new(Running(life)))
+    }
+}
+
+impl FakeScreens {
+    /// The capture started last tells this, as its thread would.
+    fn tell(&self, event: Event<'_>) {
+        (self.captures.lock().unwrap().last_mut().unwrap().tell)(event);
+    }
+
+    /// It gives a grey picture of this size.
+    fn picture(&self, width: u32, height: u32) {
+        let row = width as usize;
+        let grey = vec![128; row * height as usize];
+        self.tell(Event::Picture(Picture {
+            pixels: Pixels::Nv12 {
+                y: &grey,
+                uv: &grey,
+                stride: row,
+            },
+            size: Size { width, height },
+            at: std::time::Instant::now(),
+            repeat: false,
+        }));
+    }
+
+    /// Every capture so far: its source, and the height it is asked in while
+    /// it runs.
+    fn captures(&self) -> Vec<(SourceId, Option<u32>)> {
+        let captures = self.captures.lock().unwrap();
+        let one = |c: &Captured| {
+            let life = c.life.upgrade();
+            let height = life.map(|l| l.shape.lock().unwrap().max.height);
+            (c.request.source, height)
+        };
+        captures.iter().map(one).collect()
+    }
+}
+
+const SHARE: ScreenShare = ScreenShare {
+    source: ScreenSource::Screen { monitor: 1 },
+    quality: ShareQuality::High,
+    mode: ShareMode::Detail,
+    fps: 30,
+    cursor: true,
+    copy: false,
+};
+
+const FULL_HD: PictureSize = PictureSize {
+    width: 1920,
+    height: 1080,
+};
+
+const SPEC: VideoSpec = VideoSpec {
+    screen: Some(ShareMode::Detail),
+    format: VideoFormat::Vp8,
+    hardware: false,
+    size: FULL_HD,
+    fps: 30,
+    bitrate: 3_000_000,
+    copies: false,
+};
+
+fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
+    h.submit(VoiceDirective::ShareScreen { owner, share });
+}
+
+/// What the rooms were asked about own videos.
+fn asked(script: &Script) -> Vec<Log> {
+    let about = |l: &Log| {
+        matches!(
+            l,
+            Log::PublishVideo { .. } | Log::ChangeVideo { .. } | Log::WithdrawVideo { .. }
+        )
+    };
+    script.log().into_iter().filter(about).collect()
+}
+
+const fn publish(room: u64, spec: VideoSpec) -> Log {
+    Log::PublishVideo { room, spec }
+}
+
+const fn change(room: u64, spec: VideoSpec) -> Log {
+    Log::ChangeVideo { room, spec }
+}
+
+const fn withdraw(room: u64) -> Log {
+    Log::WithdrawVideo { room }
+}
+
+/// What is told when a share ends by itself.
+fn off(why: &str) -> [String; 2] {
+    [
+        format!("error:ScreenShare({why})"),
+        "ScreenShare(Off)".into(),
+    ]
+}
+
+async fn told(h: &mut Harness, owner: VoiceOwner) -> Vec<String> {
+    let mut out = h.outputs(owner).await;
+    out.retain(|o| o.contains("ScreenShare"));
+    out
+}
+
+fn sent(script: &Script, room: u64) -> usize {
+    script.pictures.lock().unwrap().remove(&room).unwrap_or(0)
+}
+
+/// A call in which the first screen is shared.
+async fn on_air() -> (Harness, VoiceOwner) {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(SHARE));
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Starting)"]);
+    // Nothing is published for a window that may be gone.
+    assert_eq!(asked(&h.script), []);
+    h.screens.picture(1920, 1080);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
+    assert_eq!(asked(&h.script), [publish(1, SPEC)]);
+    (h, a)
+}
+
+const FIRST: SourceId = SourceId::Screen { monitor: 1 };
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_is_sent_and_shown_to_the_user_until_it_is_stopped() {
+    let (mut h, a) = on_air().await;
+    let tile = h.engine.video().open(
+        a.session_id,
+        VideoSource {
+            user: uid(ME),
+            kind: VideoKind::Screen,
+        },
+    );
+    tile.show(Some(FULL_HD));
+    h.settle().await;
+    // The window's own size changes: the same track goes on.
+    for _ in 0..500 {
+        h.screens.picture(1280, 960);
+        if tile.state() == VideoState::Showing {
+            break;
+        }
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+            .await
+            .unwrap();
+    }
+    assert_eq!(tile.state(), VideoState::Showing);
+    assert!(sent(&h.script, 1) > 0);
+
+    share(&h, a, None);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Off)"]);
+    assert_eq!(h.screens.captures(), [(FIRST, None)]);
+    // What the ending capture still gives goes nowhere.
+    h.screens.picture(1920, 1080);
+    assert_eq!(sent(&h.script, 1), 0);
+    assert_ne!(tile.state(), VideoState::Showing);
+    let log = asked(&h.script);
+    assert_eq!(
+        (log.first(), log.last()),
+        (Some(&publish(1, SPEC)), Some(&withdraw(1)))
+    );
+    assert_eq!(log.len(), 3, "one publication, of two sizes");
+    h.engine.close().await;
+}
+
+/// Viewers keep the picture they watch: only another format, or a copy more
+/// or less, takes a new publication.
+#[tokio::test(start_paused = true)]
+async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
+    let (mut h, a) = on_air().await;
+    let motion = ScreenShare {
+        quality: ShareQuality::Medium,
+        mode: ShareMode::Motion,
+        fps: 60,
+        ..SHARE
+    };
+    share(&h, a, Some(motion));
+    h.settle().await;
+    assert_eq!(h.screens.captures(), [(FIRST, Some(720))], "still that one");
+    let faster = VideoSpec {
+        screen: Some(ShareMode::Motion),
+        fps: 60,
+        bitrate: 4_500_000,
+        ..SPEC
+    };
+    let mut want = vec![publish(1, SPEC), change(1, faster)];
+    assert_eq!(asked(&h.script), want);
+    assert_eq!(sent(&h.script, 1), 0);
+
+    let window = ScreenSource::Window {
+        window: 7,
+        process: 9,
+    };
+    let window = ScreenShare {
+        source: window,
+        ..motion
+    };
+    share(&h, a, Some(window));
+    h.settle().await;
+    // It gives nothing yet: the screen before it is off the air all the same.
+    assert_eq!(sent(&h.script, 1), 1, "a black picture");
+    // The encoder may have dropped that one.
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_millis(500)).await;
+        h.settle().await;
+        assert_eq!(sent(&h.script, 1), 1, "another one");
+    }
+    h.screens.picture(800, 600);
+    h.settle().await;
+    let source = SourceId::Window {
+        window: 7,
+        process: 9,
+    };
+    assert_eq!(h.screens.captures(), [(FIRST, None), (source, Some(720))]);
+    assert_eq!(sent(&h.script, 1), 1);
+    let small = VideoSpec {
+        size: PictureSize {
+            width: 800,
+            height: 600,
+        },
+        ..faster
+    };
+    want.push(change(1, small));
+    assert_eq!(asked(&h.script), want);
+
+    // Beside the camera, the server's limit is shared; alone it is not.
+    let capped = |bitrate| VideoSpec { bitrate, ..small };
+    h.submit(VoiceDirective::SetVideoCap {
+        owner: a,
+        bps: 4_000_000,
+    });
+    h.settle().await;
+    h.submit(VoiceDirective::SetCamera { owner: a, on: true });
+    h.settle().await;
+    want.extend([change(1, capped(4_000_000)), change(1, capped(3_000_000))]);
+    assert_eq!(asked(&h.script)[..want.len()], want);
+    h.submit(VoiceDirective::SetCamera {
+        owner: a,
+        on: false,
+    });
+    h.settle().await;
+    assert_eq!(told(&mut h, a).await, [""; 0], "it stayed on");
+
+    // A copy beside it: the old track goes first, and the media server gets
+    // the time to say so.
+    let before = asked(&h.script).len();
+    h.submit(VoiceDirective::SetVideoCap { owner: a, bps: 0 });
+    share(
+        &h,
+        a,
+        Some(ScreenShare {
+            copy: true,
+            ..window
+        }),
+    );
+    h.settle().await;
+    let last = asked(&h.script).split_off(before);
+    assert_eq!(last, [change(1, small), withdraw(1)]);
+    tokio::time::advance(Duration::from_millis(400)).await;
+    h.settle().await;
+    assert_eq!(asked(&h.script).len(), before + 2);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    let state = told(&mut h, a).await;
+    assert_eq!(state, ["ScreenShare(Starting)", "ScreenShare(On)"]);
+    let copies = VideoSpec {
+        copies: true,
+        ..small
+    };
+    assert_eq!(asked(&h.script).last(), Some(&publish(1, copies)));
+    h.engine.close().await;
+}
+
+/// A connection made anew publishes the video as it was at first, and a change
+/// can fail: neither is left at that.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_got_lost_is_made_again() {
+    let (h, a) = on_air().await;
+    h.script.video_stuck.store(true, Ordering::SeqCst);
+    let smooth = ScreenShare { fps: 60, ..SHARE };
+    share(&h, a, Some(smooth));
+    h.settle().await;
+    let faster = VideoSpec {
+        fps: 60,
+        bitrate: 4_050_000,
+        ..SPEC
+    };
+    h.script.signal(1, RoomSignal::Reconnecting).await;
+    h.settle().await;
+    let mut want = vec![publish(1, SPEC), change(1, faster), change(1, faster)];
+    assert_eq!(asked(&h.script), want);
+    h.script.signal(1, RoomSignal::Reconnected).await;
+    h.settle().await;
+    want.push(change(1, faster));
+    assert_eq!(asked(&h.script), want);
+    h.engine.close().await;
+}
+
+/// Stopped while it is being published: what comes of that is withdrawn.
+#[tokio::test(start_paused = true)]
+async fn a_share_stopped_too_early_is_withdrawn() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    let gate = h.script.hold_video();
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    h.settle().await;
+    assert_eq!(asked(&h.script), [publish(1, SPEC)]);
+    share(&h, a, None);
+    h.settle().await;
+    assert_eq!(h.screens.captures(), [(FIRST, None)]);
+    gate.send(true).unwrap();
+    h.settle().await;
+    assert_eq!(asked(&h.script), [publish(1, SPEC), withdraw(1)]);
+    assert_eq!(sent(&h.script, 1), 0);
+    assert_eq!(
+        told(&mut h, a).await,
+        ["ScreenShare(Starting)", "ScreenShare(Off)"]
+    );
+    h.engine.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_share_that_cannot_be_published_ends_after_some_tries() {
+    let mut h = Harness::new();
+    for _ in 0..MAX_PUBLISH_TRIES {
+        h.script.hold_video().send(false).unwrap();
+    }
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    for tries in 1..=MAX_PUBLISH_TRIES as usize {
+        h.settle().await;
+        assert_eq!(asked(&h.script).len(), tries);
+        tokio::time::advance(Duration::from_secs(8)).await;
+    }
+    let mut want = vec!["ScreenShare(Starting)".to_owned()];
+    want.extend(off("NotSent"));
+    assert_eq!(told(&mut h, a).await, want);
+    assert_eq!(h.screens.captures(), [(FIRST, None)]);
+    h.engine.close().await;
+}
+
+/// Leaving, or closing the app, ends the capture at once, also when the room
+/// takes long to close.
+#[tokio::test(start_paused = true)]
+async fn the_capture_ends_before_the_room_is_closed() {
+    let (h, _) = on_air().await;
+    let gate = h.script.hold_close();
+    let engine = h.engine.clone();
+    let closing = tokio::spawn(async move { engine.close().await });
+    h.settle().await;
+    assert_eq!(h.screens.captures(), [(FIRST, None)]);
+    h.screens.picture(1920, 1080);
+    assert_eq!(sent(&h.script, 1), 0);
+    gate.send(()).unwrap();
+    closing.await.unwrap();
+}
+
+/// Where nobody may share a screen, none is captured.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_captured_without_the_right_to_share() {
+    let mut h = Harness::new();
+    h.script.screen_refused.store(true, Ordering::SeqCst);
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    h.settle().await;
+    share(&h, a, Some(SHARE));
+    let mut out = told(&mut h, a).await;
+    out.retain(|o| o != "ScreenShare(Off)");
+    assert_eq!(out, ["error:ScreenShare(NotAllowed)"]);
+    assert_eq!(h.screens.captures(), []);
+    h.engine.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_share_comes_back_in_the_next_room() {
+    let (mut h, a) = on_air().await;
+    h.script.signal(1, RoomSignal::Lost).await;
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Starting)"]);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
+    h.screens.picture(1920, 1080);
+    assert_eq!(sent(&h.script, 2), 1);
+    assert_eq!(asked(&h.script), [publish(1, SPEC), publish(2, SPEC)]);
+    assert_eq!(h.screens.captures().len(), 1, "captured once");
+    h.submit(VoiceDirective::Disconnect {
+        owner: a,
+        reason: DisconnectReason::UserLeft,
+    });
+    h.settle().await;
+    assert_eq!(h.screens.captures(), [(FIRST, None)]);
+    h.engine.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_share_that_cannot_go_on_stops_with_its_reason_and_can_be_tried_again() {
+    let (mut h, a) = on_air().await;
+    h.screens.tell(Event::Ended(ScreenProblem::Gone));
+    assert_eq!(told(&mut h, a).await, off("Gone"));
+    assert_eq!(asked(&h.script).last(), Some(&withdraw(1)));
+
+    share(&h, a, Some(SHARE));
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Starting)"]);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    h.screens.picture(1920, 1080);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
+    let rights = Rights {
+        screen: false,
+        ..Rights::ALL
+    };
+    h.script.signal(1, RoomSignal::Rights(rights)).await;
+    assert_eq!(told(&mut h, a).await, off("NotAllowed"));
+    h.script.signal(1, RoomSignal::Rights(Rights::ALL)).await;
+    h.settle().await;
+
+    // One that does not even start.
+    let gone = ScreenShare {
+        source: ScreenSource::Screen { monitor: 0 },
+        ..SHARE
+    };
+    share(&h, a, Some(gone));
+    let out = told(&mut h, a).await;
+    assert_eq!(out.last().unwrap(), &off("Gone")[0]);
+    h.engine.close().await;
+}
+
+/// A computer that slept: its clock jumped, and the thread is there again at
+/// the next look. One that hangs in the driver is not.
+#[tokio::test(start_paused = true)]
+async fn only_a_capture_that_stays_silent_is_given_up() {
+    let (mut h, a) = on_air().await;
+    let silent = h.screens.silent.clone();
+    let after = async |h: &mut Harness, silence: u64, secs| {
+        *silent.lock().unwrap() = Duration::from_secs(silence);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        told(h, a).await
+    };
+    assert_eq!(after(&mut h, 3600, 2).await, [""; 0]);
+    assert_eq!(after(&mut h, 0, 6).await, [""; 0]);
+    let out = after(&mut h, 5, 5).await;
+    assert_eq!(out, ["error:ScreenShare(Failed)", "ScreenShare(Off)"]);
+    h.engine.close().await;
+}

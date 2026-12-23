@@ -17,7 +17,8 @@ use owncord_ui::kit::ButtonKind;
 use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
-use super::upload_tray::{failure_text, gate, percent, progress_bar};
+use super::upload_tray::{gate, percent, progress_bar};
+use owncord_services::attach::failure_text;
 use owncord_services::uploads::UploadDesk;
 
 /// Why the failed `row` with files was not sent, and whether trying again can

@@ -21,8 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, MicLevel, SoundApp, SoundShareProblem, TalkGate, VOICE_QUEUE_CAPACITY,
-    VideoViews, VoiceDirective, VoiceEngine, VoiceOutputReceiver, output_channel, video_channel,
+    DeviceInfo, EngineBusy, MicLevel, ScreenShareProblem, ShareableScreen, SoundApp,
+    SoundShareProblem, TalkGate, VOICE_QUEUE_CAPACITY, VideoViews, VoiceDirective, VoiceEngine,
+    VoiceOutputReceiver, output_channel, video_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -32,8 +33,9 @@ use crate::app_sound::{AppSounds, problem};
 use crate::audio::AudioIo;
 use crate::camera::Cameras;
 use crate::room::{LiveKitConnector, RoomConnector};
+use crate::screen::{self, Screens};
 
-use task::{Devices, EngineTask};
+use task::EngineTask;
 
 /// The server each session is signed in to: a token's URL is resolved
 /// against it and must stay on its host (TLS-7).
@@ -42,13 +44,30 @@ pub trait SessionServers: fmt::Debug + Send + Sync + 'static {
     fn server(&self, session: SessionId) -> Option<ServerAddr>;
 }
 
+/// What this computer gives a call.
+#[derive(Clone)]
+pub struct Devices {
+    /// Microphone and speakers.
+    pub audio: Arc<dyn AudioIo>,
+    /// Cameras.
+    pub cameras: Arc<dyn Cameras>,
+    /// Screens and windows to share.
+    pub screens: Arc<dyn Screens>,
+    /// The sound of other apps.
+    pub sounds: Arc<dyn AppSounds>,
+}
+
+impl fmt::Debug for Devices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Devices").finish_non_exhaustive()
+    }
+}
+
 /// The voice engine over LiveKit. libwebrtc starts with the first join,
 /// never at construction.
 pub struct LiveKitEngine {
     directives: mpsc::Sender<VoiceDirective>,
-    audio: Arc<dyn AudioIo>,
-    cameras: Arc<dyn Cameras>,
-    sounds: Arc<dyn AppSounds>,
+    devices: Devices,
     video: VideoViews,
     stop: CancellationToken,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -64,19 +83,17 @@ impl fmt::Debug for LiveKitEngine {
 }
 
 impl LiveKitEngine {
-    /// Starts the engine task on `runtime`, for `owncord-app`. Signalling
+    /// Starts the engine task on `runtime` with what this computer gives a
+    /// call, for `owncord-app`. Signalling
     /// goes through the clients `owncord_transport::register_livekit_clients`
     /// registered; a join is refused while they are not in place.
     pub fn start(
         runtime: &tokio::runtime::Handle,
         servers: Arc<dyn SessionServers>,
-        audio: Arc<dyn AudioIo>,
-        cameras: Arc<dyn Cameras>,
-        sounds: Arc<dyn AppSounds>,
+        devices: Devices,
     ) -> (Arc<dyn VoiceEngine>, VoiceOutputReceiver) {
         let connector = Arc::new(LiveKitConnector);
-        let (engine, outputs) =
-            Self::with_connector(runtime, connector, servers, audio, cameras, sounds);
+        let (engine, outputs) = Self::with_connector(runtime, connector, servers, devices);
         (engine, outputs)
     }
 
@@ -84,9 +101,7 @@ impl LiveKitEngine {
         runtime: &tokio::runtime::Handle,
         connector: Arc<dyn RoomConnector>,
         servers: Arc<dyn SessionServers>,
-        audio: Arc<dyn AudioIo>,
-        cameras: Arc<dyn Cameras>,
-        sounds: Arc<dyn AppSounds>,
+        devices: Devices,
     ) -> (Arc<Self>, VoiceOutputReceiver) {
         let (outputs, receiver) = output_channel();
         let (directives, inbox) = mpsc::channel(VOICE_QUEUE_CAPACITY);
@@ -97,11 +112,7 @@ impl LiveKitEngine {
             outputs,
             connector,
             servers,
-            Devices {
-                audio: audio.clone(),
-                cameras: cameras.clone(),
-                sounds: sounds.clone(),
-            },
+            devices.clone(),
             stage,
             stop.clone(),
         );
@@ -111,9 +122,7 @@ impl LiveKitEngine {
         });
         let engine = Arc::new(Self {
             directives,
-            audio,
-            cameras,
-            sounds,
+            devices,
             video,
             stop,
             task: Mutex::new(Some(handle)),
@@ -134,13 +143,17 @@ impl VoiceEngine for LiveKitEngine {
     }
 
     fn devices(&self) -> Vec<DeviceInfo> {
-        let mut devices = self.audio.listed_devices();
-        devices.extend(self.cameras.list());
+        let mut devices = self.devices.audio.listed_devices();
+        devices.extend(self.devices.cameras.list());
         devices
     }
 
     fn sound_apps(&self) -> Result<Vec<SoundApp>, SoundShareProblem> {
-        self.sounds.apps().map_err(problem)
+        self.devices.sounds.apps().map_err(problem)
+    }
+
+    fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
+        self.devices.screens.list().map_err(screen::problem)
     }
 
     fn video(&self) -> VideoViews {
@@ -148,11 +161,11 @@ impl VoiceEngine for LiveKitEngine {
     }
 
     fn mic_level(&self) -> Option<MicLevel> {
-        self.audio.mic_level()
+        self.devices.audio.mic_level()
     }
 
     fn set_talk(&self, gate: TalkGate) {
-        self.audio.set_talk(gate);
+        self.devices.audio.set_talk(gate);
     }
 
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

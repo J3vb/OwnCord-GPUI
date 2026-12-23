@@ -1,12 +1,14 @@
 //! `owncord-services` (L4): what the screens of every feature share and
-//! that fetches or saves: pictures (people's too), downloads, audio clips, YouTube videos,
-//! uploads, GIFs to pick, the consent for content from other sites, and opening someone's profile or
-//! menu from any screen. The app starts each one once
-//! (`init_*`); features read them from GPUI.
+//! that fetches or saves: pictures (people's too), downloads, audio clips,
+//! YouTube videos, uploads, GIFs to pick, updates of the app, the consent for
+//! content from other sites, and opening someone's profile or menu from any
+//! screen. The app starts each one once (`init_*`); features read them from
+//! GPUI.
 //!
 //! Never: draws a screen; holds business rules (they live in `owncord-core`
 //! and `owncord-client`).
 
+pub mod attach;
 pub mod avatars;
 pub mod clips;
 pub mod downloads;
@@ -15,6 +17,7 @@ pub mod gifs;
 pub mod people;
 pub mod picture_upload;
 pub mod pictures;
+pub mod updates;
 pub mod uploads;
 pub mod youtube;
 
@@ -31,5 +34,6 @@ pub use people::{
 };
 pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
 pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
+pub use updates::{Updates, init_updates};
 pub use uploads::{UploadActions, init_uploads};
 pub use youtube::{YouTube, init_youtube};

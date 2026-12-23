@@ -1,4 +1,4 @@
-//! Reporting a message or a file in it.
+//! Reporting a message, a file in it or a person.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +17,7 @@ use common::standing::{FakeStanding, One};
 use feat_moderation::{ReportDialog, StandingActions};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::moderation::ModerationError;
-use owncord_client::types::{MessageId, SessionId};
+use owncord_client::types::{MessageId, SessionId, UserId};
 use owncord_ui::OverlayHost;
 
 struct Screen {
@@ -118,8 +118,12 @@ fn a_refused_report_keeps_what_was_filled_in(cx: &mut TestAppContext) {
 #[gpui::test]
 fn without_a_session_the_report_stays(cx: &mut TestAppContext) {
     let mut s = screen(cx);
-    s.actions = Rc::new(One(RefCell::new(None)));
-    s.message(&[]);
+    let user = UserId::new(9).unwrap();
+    let (host, actions) = (s.overlay.clone(), Rc::new(One(RefCell::new(None))));
+    s.vcx.update(|w, cx| {
+        let session = SessionId::new(1).unwrap();
+        ReportDialog::person(&host, actions, session, (user, "alex"), w, cx);
+    });
     s.click("report-reason-0");
     s.click("report-confirm");
     assert!(s.shows("report") && s.shows("report-error"));

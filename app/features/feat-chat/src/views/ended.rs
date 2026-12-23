@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, px,
 };
 use owncord_client::types::{PendingCert, SessionId};
+use owncord_services::updates::{Answer, Updates};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertPrompt, CertificateCard, Key, OnChoice, Text, Theme, ThemeTokens,
@@ -32,6 +33,8 @@ pub(crate) struct Halted {
     /// The question shown.
     asked: Option<(SessionId, PendingCert)>,
     card: Option<Entity<CertificateCard>>,
+    /// The page of a server that wants a newer app shows how far that is.
+    updates: Option<Subscription>,
 }
 
 impl Halted {
@@ -42,6 +45,7 @@ impl Halted {
             unfocused: false,
             asked: None,
             card: None,
+            updates: None,
         }
     }
 }
@@ -135,6 +139,9 @@ impl ServerShell {
         if page != self.halted.page {
             self.halted.page = page;
             self.halted.unfocused = page.is_some();
+            if let Some((_, SessionEnd::AppTooOld)) = page {
+                self.look_for_update(cx);
+            }
             cx.notify();
         }
         // Something else cleared the dialogs, the question with them.
@@ -159,6 +166,18 @@ impl ServerShell {
         }
         if let Some((session, pending)) = self.halted.asked.clone() {
             self.ask_about_certificate(session, pending, window, cx);
+        }
+    }
+
+    /// A server wants a newer app: asks at once whether there is one, unless
+    /// the user turned that off.
+    fn look_for_update(&mut self, cx: &mut Context<Self>) {
+        let Some(updates) = Updates::global(cx) else {
+            return;
+        };
+        self.halted.updates = Some(cx.observe(&updates, |_, _, cx| cx.notify()));
+        if updates.read(cx).background() {
+            updates.update(cx, Updates::check_now);
         }
     }
 
@@ -267,6 +286,31 @@ impl ServerShell {
     }
 }
 
+/// The way to the newer app, on the page of a server that wants one: also a
+/// version that other servers do not take yet, as this one is lost without.
+fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
+    let updates = Updates::global(cx).filter(|_| end == SessionEnd::AppTooOld)?;
+    let u = updates.read(cx);
+    let found = u.offer().or(u.waits().map(|w| &w.offer));
+    let asking = u.answer() == Answer::Checking;
+    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match found {
+        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_anyway),
+        // The bar and the About page have the way to download it.
+        Some(_) => return None,
+        None => (Key::UpdatesCheck, Updates::check_now),
+    };
+    let button = Button::new("ended-update", ButtonKind::Primary, Text::new(label))
+        .loading(asking || u.progress().busy())
+        .on_click({
+            let updates = updates.downgrade();
+            move |_, cx| {
+                updates.update(cx, act).ok();
+            }
+        });
+    let sel = div().debug_selector(|| "ended-update".into());
+    Some(sel.child(button).into_any_element())
+}
+
 /// The page of the server shown, when its session ended.
 pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
@@ -275,6 +319,7 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
     let c = t.colors;
     let look = look(end);
     let banned = end == SessionEnd::Banned;
+    let update = update_button(end, cx);
     let (me, other) = (cx.entity().downgrade(), cx.entity().downgrade());
     let second_id = if banned {
         "ended-remove"
@@ -396,7 +441,11 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
                                 div().debug_selector(|| "ended-main".into()).child(
                                     Button::new(
                                         "ended-main",
-                                        ButtonKind::Primary,
+                                        if update.is_some() {
+                                            ButtonKind::Secondary
+                                        } else {
+                                            ButtonKind::Primary
+                                        },
                                         Text::new(look.action),
                                     )
                                     .track_focus(&shell.halted.primary)
@@ -404,7 +453,8 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
                                         me.update(cx, |s, cx| s.answer_end(cx)).ok();
                                     }),
                                 ),
-                            ),
+                            )
+                            .children(update),
                     ),
             )
             .into_any_element(),

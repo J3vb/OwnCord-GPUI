@@ -1169,6 +1169,9 @@ mod call;
 #[path = "shell/ended.rs"]
 mod ended;
 
+#[path = "shell/update_needed.rs"]
+mod update_needed;
+
 #[path = "shell/outcomes.rs"]
 mod outcomes;
 
@@ -1214,6 +1217,8 @@ mod channel_moves;
 mod composer;
 #[path = "shell/content.rs"]
 mod content;
+#[path = "shell/edit_room.rs"]
+mod edit_room;
 #[path = "shell/editing.rs"]
 mod editing;
 #[path = "shell/emoji.rs"]
@@ -1244,6 +1249,8 @@ mod panels;
 mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
+#[path = "shell/post_tags.rs"]
+mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
 #[path = "shell/reopen.rs"]

@@ -267,8 +267,9 @@ impl MenuSource {
         let badge = has_badge(m, self.session, channel, cx);
         let voice = row.kind == ChannelKind::Voice;
         let pin = self.pin(channel, &CHANNEL_PIN, cx);
-        let steps = self.channel_steps(channel, cx);
-        if voice && !badge && pin.is_none() && steps.is_empty() {
+        let mut manage = self.channel_steps(channel, cx);
+        manage.extend(self.edit_room_item(channel, cx));
+        if voice && !badge && pin.is_none() && manage.is_empty() {
             return Vec::new();
         }
         let name = if voice {
@@ -292,9 +293,9 @@ impl MenuSource {
                 self.copy_link(channel, cx),
             ]);
         }
-        if !steps.is_empty() {
+        if !manage.is_empty() {
             items.push(MenuItem::separator());
-            items.extend(steps);
+            items.extend(manage);
         }
         items
     }

@@ -6,7 +6,9 @@ use std::time::Duration;
 use opus_pure::{Application, OggOpusWriter, OpusEncoder, OpusHead};
 use std::sync::atomic::AtomicBool;
 
-use owncord_client::clips::{Clip, ClipError, OUT_RATE, Playhead, decode_clip, extension, fill};
+use owncord_client::clips::{
+    Clip, ClipError, Fill, OUT_RATE, Playhead, Sound, decode_clip, extension, fill,
+};
 
 fn decode_clip_(bytes: Vec<u8>, ext: Option<&str>) -> Result<Clip, ClipError> {
     decode_clip(bytes, ext, &AtomicBool::new(false))
@@ -232,4 +234,143 @@ fn a_reopened_output_goes_on_from_where_it_was() {
     let mut out = vec![0.; 1];
     again(&mut out, 1);
     assert!((out[0] - 4_000. / 32_768.).abs() < 1e-6, "{out:?}");
+}
+
+fn long(bytes: Vec<u8>, ext: &str) -> Result<Sound, ClipError> {
+    let sound = Sound::open(bytes, Some(ext), 0, &AtomicBool::new(false))?;
+    assert!(matches!(sound, Sound::Long(_)));
+    Ok(sound)
+}
+
+/// `frames` mono frames of the callback `f`, waiting for the decoder where
+/// it is behind: `at` tells how far it came.
+fn listen(f: &mut Fill, head: &Playhead, frames: usize) -> Vec<f32> {
+    let mut heard = Vec::new();
+    for _ in 0..20_000 {
+        let before = head.position();
+        let mut out = vec![0.; 1];
+        f(&mut out, 1);
+        if out[0] != 0. || head.position() > before {
+            heard.extend(out);
+        } else {
+            std::thread::park_timeout(Duration::from_millis(1));
+        }
+        if heard.len() == frames || !head.is_playing() {
+            break;
+        }
+    }
+    heard
+}
+
+/// A long clip sounds as the same clip decoded beforehand, from its start
+/// and from a place it jumps to.
+#[test]
+fn a_long_clip_plays_what_the_whole_one_does() {
+    let samples: Vec<i16> = (0..48_000).map(|i| (i % 30_000) as i16 + 1).collect();
+    let bytes = wav(48_000, 1, &samples);
+    let sound = long(bytes.clone(), "wav").unwrap();
+    assert_eq!(sound.duration(), Duration::from_secs(1));
+    let head = Arc::new(sound.playhead());
+    head.play();
+    let mut f = sound.fill(Arc::clone(&head));
+    let want = |from: usize| -> Vec<f32> {
+        let some = samples.iter().skip(from).take(50);
+        some.map(|s| f32::from(*s) / 32_768.).collect()
+    };
+    assert_eq!(listen(&mut f, &head, 50), want(0));
+    for (to, frame) in [(0.75, 36_000), (0.25, 12_000)] {
+        head.seek_to(to);
+        assert!((head.fraction() - to).abs() < f32::EPSILON, "shown at once");
+        assert_eq!(listen(&mut f, &head, 50), want(frame));
+    }
+    // The output closed and opened again goes on from there.
+    drop(f);
+    let mut again = sound.fill(Arc::clone(&head));
+    let next = listen(&mut again, &head, 1);
+    assert!((next[0] - f32::from(samples[12_049]) / 32_768.).abs() < 1e-3);
+}
+
+/// A long voice message: its length comes from its packets, and it plays to
+/// its end, pauses there, and starts over.
+#[test]
+fn a_long_voice_message_ends_and_starts_over() {
+    let bytes = ogg_opus(1, 48_000).unwrap();
+    let whole = decode_clip_(bytes.clone(), Some("ogg")).unwrap();
+    let sound = long(bytes, "ogg").unwrap();
+    assert_eq!(sound.duration(), whole.duration());
+    let head = Arc::new(sound.playhead());
+    head.play();
+    head.seek_to(0.9);
+    let mut f = sound.fill(Arc::clone(&head));
+    let mut out = vec![0.; 480];
+    for _ in 0..2_000 {
+        f(&mut out, 1);
+        if !head.is_playing() {
+            break;
+        }
+        std::thread::park_timeout(Duration::from_millis(1));
+    }
+    assert!(!head.is_playing());
+    assert_eq!(head.position(), whole.duration());
+    head.play();
+    assert_eq!(head.position(), Duration::ZERO);
+    assert_eq!(listen(&mut f, &head, 20).len(), 20);
+    assert!(head.is_playing() && head.position() < Duration::from_millis(10));
+}
+
+/// Edge case: jumps faster than the decoder makes them end at the last one,
+/// also while paused.
+#[test]
+fn many_jumps_in_a_long_clip_end_at_the_last() {
+    let samples: Vec<i16> = (0..30_000).map(|i| i as i16 + 1).collect();
+    let sound = long(wav(48_000, 1, &samples), "wav").unwrap();
+    let head = Arc::new(sound.playhead());
+    let mut f = sound.fill(Arc::clone(&head));
+    for i in 0..200_u16 {
+        head.seek_to(f32::from(i) / 200.);
+        f(&mut [0.; 8], 1);
+    }
+    head.seek_to(0.5);
+    head.play();
+    let got = listen(&mut f, &head, 10);
+    let want: Vec<f32> = (15_001..15_011_i16)
+        .map(|s| f32::from(s) / 32_768.)
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// Edge case: a file cut short plays up to the cut, and one that is no
+/// sound file does not open.
+#[test]
+fn a_cut_or_broken_long_file_does_not_hang() {
+    let samples = vec![8_192; 4_800];
+    let mut bytes = wav(48_000, 1, &samples);
+    bytes.truncate(bytes.len() / 2);
+    let sound = long(bytes, "wav").unwrap();
+    let head = Arc::new(sound.playhead());
+    head.play();
+    let mut f = sound.fill(Arc::clone(&head));
+    let heard = listen(&mut f, &head, 10_000);
+    assert!(
+        !head.is_playing() && (2_300..2_420).contains(&heard.len()),
+        "{}",
+        heard.len()
+    );
+    let none = Sound::open(
+        b"no sound".to_vec(),
+        Some("mp3"),
+        0,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(none.unwrap_err(), ClipError::Unsupported);
+}
+
+/// Edge case: a header that names a rate no sound has. The clip does not
+/// open; the rate says how much memory playing takes.
+#[test]
+fn a_long_clip_with_an_absurd_rate_does_not_open() {
+    let mut bytes = wav(48_000, 1, &[8_192; 4_800]);
+    bytes[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    let sound = Sound::open(bytes, Some("wav"), 0, &AtomicBool::new(false));
+    assert_eq!(sound.unwrap_err(), ClipError::Unsupported);
 }

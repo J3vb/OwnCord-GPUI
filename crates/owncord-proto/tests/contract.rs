@@ -30,8 +30,8 @@ use owncord_proto::payloads::{
     VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick,
     VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame,
-    VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh,
-    VoiceWatch,
+    VoiceScreenshare, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame,
+    VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -562,6 +562,14 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
         )
         .to_json()
         .unwrap(),
+        "voice_screenshare" => ClientFrame::new(
+            id,
+            &VoiceScreenshare {
+                enabled: p["enabled"].as_bool().unwrap(),
+            },
+        )
+        .to_json()
+        .unwrap(),
         "voice_deafen" => ClientFrame::new(
             id,
             &VoiceDeafen {
@@ -697,7 +705,6 @@ const NOT_SENT: &[&str] = &[
     "poll_create",
     "poll_end",
     "poll_vote",
-    "voice_screenshare",
 ];
 
 /// Every `ClientMsgType` this crate has a payload for, read from the source.

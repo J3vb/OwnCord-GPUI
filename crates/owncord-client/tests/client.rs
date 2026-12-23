@@ -2935,7 +2935,7 @@ async fn live_messages_reach_the_alert_queue_until_teardown() {
     server.broadcast(
         "chat_message",
         json!({"id": id, "channel_id": 2, "user": {"id": 3, "username": "u3"},
-            "content": "hello", "timestamp": "2026-12-16T00:00:00Z"}),
+            "content": "hello", "timestamp": "2026-12-16 00:00:00"}),
     );
     let mut seen = Vec::new();
     until("the alert", || {
@@ -2949,7 +2949,7 @@ async fn live_messages_reach_the_alert_queue_until_teardown() {
     server.broadcast(
         "chat_message",
         json!({"id": 901, "channel_id": 2, "user": {"id": 3, "username": "u3"},
-            "content": "after", "timestamp": "2026-12-16T00:00:00Z"}),
+            "content": "after", "timestamp": "2026-12-16 00:00:00"}),
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(alerts.take_all().is_empty(), "the gate closed at teardown");
@@ -3713,7 +3713,12 @@ async fn an_unreadable_first_answer_is_not_a_sign_in_timeout() {
     let server = server();
     let (client, _engine) = start(ClientTimings::default());
     let h = client.handle();
-    let unreadable = || server.script(|s| s.auth_ok_patch = Some(json!({"user": 5})));
+    let unreadable = || {
+        server.script(|s| {
+            s.auth_ok_patch = Some(json!({"user": 5}));
+            s.patches_are_wrong = true;
+        });
+    };
     unreadable();
     let mut p = params(&server, A);
     p.first_sign_in = true;

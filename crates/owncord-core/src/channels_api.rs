@@ -51,6 +51,97 @@ pub enum ChannelOp {
         /// The channels that move.
         places: Vec<ChannelPlace>,
     },
+    /// Other settings for a channel.
+    EditChannel {
+        /// The channel.
+        channel: ChannelId,
+        /// What changes; the rest stays as it is.
+        changes: Box<ChannelChanges>,
+    },
+    /// Another name or user limit for the viewer's own temporary voice room;
+    /// `None` keeps one as it is.
+    EditRoom {
+        /// The room.
+        channel: ChannelId,
+        /// Its name.
+        name: Option<String>,
+        /// Most people in it; 0 for no limit.
+        max_users: Option<u32>,
+    },
+}
+
+/// The settings of a channel that change; `None` keeps one as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelChanges {
+    /// Its name.
+    pub name: Option<String>,
+    /// Its topic; empty for none.
+    pub topic: Option<String>,
+    /// Its category.
+    pub category: ChannelCategory,
+    /// The least seconds between two messages of one member; 0 is off.
+    pub slow_mode: Option<u32>,
+    /// Whether it is age-restricted.
+    pub nsfw: Option<bool>,
+    /// Most people in a voice channel; 0 for no limit.
+    pub max_users: Option<u32>,
+    /// Most cameras and shared screens in a voice channel; 0 for no limit.
+    pub max_video: Option<u32>,
+    /// A voice channel's chat: on, off, or `Some(None)` as the server's
+    /// switch says.
+    pub text_chat: Option<Option<bool>>,
+    /// The password of a voice channel; an empty one removes it.
+    pub password: Option<ChannelPassword>,
+    /// Whether joining a voice channel makes a room of one's own.
+    pub join_to_create: Option<bool>,
+}
+
+/// A password for a voice channel. `Debug` does not show it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ChannelPassword(String);
+
+impl ChannelPassword {
+    /// The password `text`; empty for none.
+    pub fn new(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl std::fmt::Debug for ChannelPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "none"
+        } else {
+            "[hidden]"
+        })
+    }
+}
+
+impl ChannelChanges {
+    /// The fields of the edit route. Join to create has a route of its own.
+    fn body(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut body = serde_json::Map::new();
+        let mut put = |key: &str, value: Option<serde_json::Value>| {
+            if let Some(value) = value {
+                body.insert(key.to_owned(), value);
+            }
+        };
+        put("name", self.name.as_ref().map(|v| json!(v)));
+        put("topic", self.topic.as_ref().map(|v| json!(v)));
+        put("category_id", self.category.id().map(|v| json!(v)));
+        put("slow_mode", self.slow_mode.map(|v| json!(v)));
+        put("nsfw", self.nsfw.map(|v| json!(v)));
+        put("voice_max_users", self.max_users.map(|v| json!(v)));
+        put("voice_max_video", self.max_video.map(|v| json!(v)));
+        let chat = self.text_chat.map(|v| match v {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "",
+        });
+        put("text_chat", chat.map(|v| json!(v)));
+        put("password", self.password.as_ref().map(|v| json!(v.0)));
+        body
+    }
 }
 
 /// Where a channel goes.
@@ -65,14 +156,26 @@ pub struct ChannelPlace {
 }
 
 /// The category a moved channel gets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelCategory {
     /// The one it has.
+    #[default]
     Same,
     /// None.
     None,
     /// This one.
     Is(CategoryId),
+}
+
+impl ChannelCategory {
+    /// The new category as the server reads it: 0 for none.
+    fn id(self) -> Option<i64> {
+        match self {
+            Self::Same => None,
+            Self::None => Some(0),
+            Self::Is(id) => Some(id.get()),
+        }
+    }
 }
 
 /// Where the management routes are.
@@ -186,15 +289,40 @@ impl ChannelsSource for RestChannels {
                     t.put_json(&path, &json!({ "ids": ids }), token, cap)
                         .await?
                 }
+                ChannelOp::EditChannel { channel, changes } => {
+                    let path = format!("{MANAGE}/{channel}");
+                    let body = changes.body();
+                    if !body.is_empty() {
+                        t.patch_json(&path, &json!(body), token, cap).await?;
+                    }
+                    if let Some(on) = changes.join_to_create {
+                        let path = format!("{path}/join-to-create");
+                        t.put_json(&path, &json!({ "enabled": on }), token, cap)
+                            .await?;
+                    }
+                    return Ok(());
+                }
+                ChannelOp::EditRoom {
+                    channel,
+                    name,
+                    max_users,
+                } => {
+                    let path = format!("/api/v1/channels/{channel}/room");
+                    let changes = ChannelChanges {
+                        name,
+                        max_users,
+                        ..ChannelChanges::default()
+                    };
+                    t.patch_json(&path, &json!(changes.body()), token, cap)
+                        .await?
+                }
                 ChannelOp::MoveChannels { places } => {
                     let _turn = this.moving.lock().await;
                     for place in places {
                         let path = format!("{MANAGE}/{}", place.channel);
                         let mut body = json!({ "position": place.position });
-                        match place.category {
-                            ChannelCategory::Same => {}
-                            ChannelCategory::None => body["category_id"] = json!(0),
-                            ChannelCategory::Is(id) => body["category_id"] = json!(id.get()),
+                        if let Some(id) = place.category.id() {
+                            body["category_id"] = json!(id);
                         }
                         t.patch_json(&path, &body, token, cap).await?;
                     }
@@ -203,5 +331,31 @@ impl ChannelsSource for RestChannels {
             };
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only what changed is sent, "none" is not the same as "unchanged",
+    /// and a password is in no log.
+    #[test]
+    fn an_edit_sends_what_changed() {
+        let none = ChannelChanges::default();
+        assert!(none.body().is_empty());
+        let some = ChannelChanges {
+            topic: Some(String::new()),
+            category: ChannelCategory::None,
+            text_chat: Some(None),
+            password: Some(ChannelPassword::new("secret".into())),
+            join_to_create: Some(true),
+            ..none
+        };
+        let want = json!({
+            "topic": "", "category_id": 0, "text_chat": "", "password": "secret"
+        });
+        assert_eq!(json!(some.body()), want);
+        assert!(!format!("{some:?}").contains("secret"));
     }
 }

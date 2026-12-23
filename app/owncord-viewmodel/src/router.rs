@@ -28,6 +28,7 @@ use crate::channel_tree::{ChannelGroup, ChannelTree};
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
+use crate::forum_view::ForumChoices;
 use crate::layout::Layout;
 use crate::member_list::{Member, MemberList};
 use crate::message_window::MessageWindow;
@@ -120,6 +121,8 @@ pub struct ViewModels {
     pub sidebar_pins: Entity<SidebarPins>,
     /// The threads each session knows (chips, the thread panel).
     pub threads: Entity<ThreadList>,
+    /// How forums are drawn.
+    pub forum_choices: Entity<ForumChoices>,
     /// The user's notification levels and mutes, by server.
     pub notify_levels: Entity<NotifyLevels>,
     /// How the user left the window, by server.
@@ -208,6 +211,7 @@ impl ViewModels {
             moderation_signals,
             sidebar_pins,
             threads,
+            forum_choices,
             notify_levels,
             layout,
             recent_emoji,
@@ -234,6 +238,7 @@ impl ViewModels {
         let (voice, calls, call_grid) = (voice.clone(), calls.clone(), call_grid.clone());
         let (pins, sidebar_pins, threads) = (pins.clone(), sidebar_pins.clone(), threads.clone());
         let (notify_levels, layout) = (notify_levels.clone(), layout.clone());
+        let forum_choices = forum_choices.clone();
         let (recent_emoji, times) = (recent_emoji.clone(), times.clone());
         let moderation_signals = moderation_signals.clone();
         vec![
@@ -254,6 +259,7 @@ impl ViewModels {
             on(&moderation_signals, cx, f.clone()),
             on(&sidebar_pins, cx, f.clone()),
             on(&threads, cx, f.clone()),
+            on(&forum_choices, cx, f.clone()),
             on(&notify_levels, cx, f.clone()),
             on(&layout, cx, f.clone()),
             on(&recent_emoji, cx, f.clone()),
@@ -284,6 +290,7 @@ impl ViewModels {
             moderation_signals: cx.new(|_| ModerationSignals::default()),
             sidebar_pins: cx.new(|_| SidebarPins::new()),
             threads: cx.new(|_| ThreadList::new()),
+            forum_choices: cx.new(|_| ForumChoices::default()),
             notify_levels: cx.new(|_| NotifyLevels::default()),
             layout: cx.new(|_| Layout::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),

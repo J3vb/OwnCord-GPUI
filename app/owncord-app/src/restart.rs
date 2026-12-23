@@ -34,7 +34,7 @@ pub fn clear_and_restart(
             store.reset_all_but(KEPT_SETTINGS);
             // Set first: a secret that came meanwhile holds this quit, and
             // the app then starts again after the next one.
-            WANTED.store(true, Ordering::Release);
+            after_quit();
             cx.update(crate::platform::quit);
         }
         let _ = done.send(cleared);
@@ -42,6 +42,11 @@ pub fn clear_and_restart(
     .detach();
     cx.background_executor()
         .spawn(async move { result.await.unwrap_or(false) })
+}
+
+/// Starts the app again once it has quit.
+pub fn after_quit() {
+    WANTED.store(true, Ordering::Release);
 }
 
 /// Whether the app starts again when it ends.

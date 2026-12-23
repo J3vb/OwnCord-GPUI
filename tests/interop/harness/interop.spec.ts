@@ -874,6 +874,94 @@ test("our client hears the sound of the web client's screen, left and right apar
   expect((await peer.quit()).code).toBe(0);
 });
 
+/** What our peer's screen shows in turn (tests/interop/src/screens.rs). */
+const SCREEN_COLOURS = { green: [40, 170, 60], orange: [230, 140, 30] };
+
+/** The middle of the shared screen as the page shows it, and its size. */
+const shownScreen = (page: Page) =>
+  page.evaluate(() => {
+    const video = document.querySelector<HTMLVideoElement>(
+      ".video-cell[data-stream-type='screenshare'] video",
+    );
+    if (!video?.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(video, 0, 0, 1, 1);
+    return {
+      colour: [...context.getImageData(0, 0, 1, 1).data].slice(0, 3),
+      height: video.videoHeight,
+    };
+  });
+
+test("the web client shows our client's screen, with its sound", async ({ server, alice }) => {
+  const keys = watchKeyErrors(alice);
+  await setPrefs(alice, PLAIN_MIC);
+  await joinVoice(alice);
+  const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
+  await peer.next("ready");
+  peer.send("join");
+  await peer.secured();
+  await expectWebHears(alice, OURS_HZ);
+  await openCall(alice);
+
+  const tile = alice.locator(".video-cell[data-stream-type='screenshare']");
+  const expectScreen = async (what: string, ...heights: number[]) => {
+    let last: unknown;
+    for (const [name, want] of Object.entries(SCREEN_COLOURS))
+      await expect
+        .poll(
+          async () => {
+            const shown = await shownScreen(alice);
+            last = shown;
+            // The right video colours: others shift the green by 20 and more.
+            return (
+              shown !== null &&
+              heights.includes(shown.height) &&
+              want.every((v, i) => Math.abs(v - shown.colour[i]!) <= 10)
+            );
+          },
+          { timeout: 45_000, intervals: [100] },
+        )
+        .toBe(true)
+        .catch((e) => {
+          throw new Error(`no ${name} ${what}: ${JSON.stringify(last)}\n${e.message}`);
+        });
+  };
+
+  peer.send("share sharp");
+  await tile.locator("[data-tile-control='watch']").click({ timeout: 30_000 });
+  await expectScreen("on the sharp screen", 900);
+  let last: Sides[] = [];
+  await expect
+    .poll(async () => (last = await webSides(alice)).some((t) => apart(t, OUR_SOUND)), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+    .catch((e) => {
+      throw new Error(`${e.message}\nlast heard: ${JSON.stringify(last)}`);
+    });
+
+  // Shared in another way: on the same track, and then on a new one, both in
+  // the tile that is being watched.
+  peer.send("share smooth");
+  await expectScreen("on the smooth screen", 720);
+  peer.send("share copied");
+  await expectScreen("on the screen with a smaller copy", 720, 900);
+  await expect(tile).toHaveCount(1);
+  peer.send("share off");
+  await expect(tile).toHaveCount(0, { timeout: 15_000 });
+  await until("its sound is over", async () =>
+    (await webSides(alice)).every((t) => !apart(t, OUR_SOUND)),
+  );
+
+  await expectWebEncrypted(alice);
+  const heard = await expectPeerHears(peer, 1, WEB_HZ);
+  expectPeerClean(await peer.report(), heard.now_ms);
+  expect(keys.errors).toEqual([]);
+  expect((await peer.quit()).code).toBe(0);
+});
+
 /** SHA-256 of the server's leaf certificate, colon hex (the peer's --pin). */
 function leafPin(port: number): Promise<string> {
   return new Promise((resolve, reject) => {

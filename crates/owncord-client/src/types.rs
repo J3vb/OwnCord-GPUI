@@ -27,7 +27,9 @@ pub use owncord_core::{
     SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules,
     WindowKey, rich_of,
 };
-pub use owncord_core::{CategoryRow, ChannelCategory, ChannelOp, ChannelPlace};
+pub use owncord_core::{
+    CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,
+};
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
 };
@@ -51,7 +53,9 @@ pub use owncord_transport::{
 pub use owncord_voice_api::{
     CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
     DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,
-    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, TalkGate,
-    Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
+    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, ScreenShare,
+    ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode, ShareQuality, ShareableScreen,
+    TalkGate, Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError,
+    VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

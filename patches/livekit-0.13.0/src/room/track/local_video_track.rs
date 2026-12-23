@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: `change_sending` (patches/README.md).
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -109,6 +110,9 @@ pub struct LocalVideoTrack {
     publish_timing_tx: Arc<Mutex<Option<broadcast::Sender<PublishTimingEvent>>>>,
     /// Last qualities requested by dynacast, re-applied after renegotiation.
     subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
+    /// Held while the sender's parameters are read, changed and written back: two at once would
+    /// lose one of the changes.
+    changing_sender: Arc<Mutex<()>>,
     /// The runtime whose factory created the native track. Its threads must outlive the track,
     /// which can be created before any room exists, e.g. for `RoomOptions::publish_tracks`.
     _runtime: Arc<LkRuntime>,
@@ -167,6 +171,7 @@ impl LocalVideoTrack {
             packet_trailer_handler: Arc::new(Mutex::new(None)),
             publish_timing_tx: Arc::new(Mutex::new(None)),
             subscribed_qualities: Arc::new(Mutex::new(None)),
+            changing_sender: Arc::default(),
             _runtime: runtime,
         }
     }
@@ -370,6 +375,28 @@ impl LocalVideoTrack {
             .collect()
     }
 
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-293).
+    /// Changes how a published track is sent, in place: no new publication,
+    /// no renegotiation. `change` says whether it changed anything. Does
+    /// nothing while the track is not published.
+    pub fn change_sending(
+        &self,
+        change: impl FnOnce(&mut libwebrtc::rtp_parameters::RtpParameters) -> bool,
+    ) -> RoomResult<()> {
+        let Some(transceiver) = self.transceiver() else {
+            return Ok(());
+        };
+        let _changing = self.changing_sender.lock();
+        let sender = transceiver.sender();
+        let mut params = sender.parameters();
+        if !change(&mut params) {
+            return Ok(());
+        }
+        sender
+            .set_parameters(params)
+            .map_err(|e| RoomError::Internal(format!("failed to set sender parameters: {}", e)))
+    }
+
     /// Toggle simulcast encoding layers on/off based on subscriber demand.
     /// Used by dynacast: the SFU tells us which quality levels are needed,
     /// and we set `encoding.active` accordingly on the RTP sender.
@@ -394,6 +421,7 @@ impl LocalVideoTrack {
             RoomError::Internal("cannot set publishing layers: no transceiver".into())
         })?;
 
+        let _changing = self.changing_sender.lock();
         let sender = transceiver.sender();
         let mut params = sender.parameters();
 

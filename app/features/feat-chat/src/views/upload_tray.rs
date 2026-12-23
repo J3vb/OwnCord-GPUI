@@ -16,18 +16,16 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardEntry, ClipboardItem, Context, DispatchPhase,
-    DragMoveEvent, ElementId, Entity, ExternalPaths, Hitbox, HitboxBehavior,
-    InteractiveElement as _, IntoElement, MouseUpEvent, ObjectFit, ParentElement as _,
-    PathPromptOptions, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
-    relative,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
+    ElementId, Entity, ExternalPaths, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::images::bmp_to_png;
-use owncord_client::types::{ReplyTo, UploadError, UploadPolicy};
+use owncord_client::types::{ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, are_files, files_of_uri_list, is_spoiler_name, plain_name,
+    MAX_ATTACHMENTS, SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState,
+    are_files, is_spoiler_name, plain_name,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
@@ -39,6 +37,9 @@ use super::composer_ring::ComposerRing;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
 use owncord_services::GifDesk;
+use owncord_services::attach::{
+    Pasted, add_files, failure_text, megabytes, pasted, picture_file, too_many,
+};
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
@@ -126,45 +127,6 @@ pub(crate) enum FileSend {
     Sent,
 }
 
-/// Whole megabytes, as the current client counts them.
-fn megabytes(bytes: u64) -> String {
-    (bytes / (1024 * 1024)).to_string()
-}
-
-/// Why the file `name` has no upload, as a sentence.
-pub(crate) fn failure_text(name: &str, why: &UploadFailure, policy: &UploadPolicy) -> Text {
-    let named = |key| Text::new(key).arg("filename", plain_name(name).to_owned());
-    let too_large = |max| named(Key::UploadTooLarge).arg("limit", megabytes(max));
-    let detail =
-        |key: Key| Text::new(Key::UploadFailedDetail).arg("detail", Text::new(key).resolve());
-    match why {
-        UploadFailure::TooLarge { max } => too_large(*max),
-        UploadFailure::BlockedType { extension } if extension.is_empty() => {
-            named(Key::UploadTypeNotAccepted)
-        }
-        UploadFailure::BlockedType { extension } => {
-            named(Key::UploadTypeBlocked).arg("ext", extension.clone())
-        }
-        UploadFailure::Cancelled => Text::new(Key::UploadCancelled),
-        UploadFailure::NotAttached => Text::new(Key::UploadNotAttached),
-        UploadFailure::Upload(e) => match e {
-            UploadError::TooLarge => too_large(policy.max_upload_bytes),
-            UploadError::BlockedType => named(Key::UploadTypeNotAccepted),
-            UploadError::QuotaFull => detail(Key::UploadQuotaFull),
-            UploadError::LowDisk => detail(Key::UploadLowDisk),
-            UploadError::Storage => detail(Key::UploadNotStored),
-            UploadError::TimedOut => detail(Key::UploadTimedOut),
-            UploadError::ShuttingDown => detail(Key::UploadServerUnavailable),
-            UploadError::Unauthorized => detail(Key::UploadSessionExpired),
-            UploadError::Network => detail(Key::UploadNoConnection),
-            UploadError::File => detail(Key::UploadUnreadable),
-            UploadError::RateLimited { .. } | UploadError::Refused(_) => {
-                Text::new(Key::UploadFailed)
-            }
-        },
-    }
-}
-
 /// Percent done; `None` before the first byte could go.
 pub(crate) fn percent(state: &UploadState) -> Option<u8> {
     match state {
@@ -194,31 +156,10 @@ pub(crate) fn progress_bar(percent: u8, cx: &App) -> gpui::Div {
         )
 }
 
-/// Takes `files` into the draft `at` as far as they fit. The error bar of
-/// that draft says why the rest was left.
-fn add_files(models: &Entity<ViewModels>, at: DraftKey, files: Vec<UploadFile>, cx: &mut App) {
-    let Some(desk) = UploadDesk::get(cx) else {
-        return;
-    };
-    if files.is_empty() {
-        return;
-    }
+/// Takes `files` into the draft `at` as far as they fit.
+fn take(models: &Entity<ViewModels>, at: DraftKey, files: Vec<UploadFile>, cx: &mut App) {
     let gate = gate(models, at, cx);
-    desk.clear_notice(at, cx);
-    for file in files {
-        let why = match desk.actions.add(at, file, &gate.policy, gate.can_attach) {
-            Ok(_) => continue,
-            Err(AddRefusal::NoSession) => return,
-            Err(AddRefusal::Disabled) => Text::new(Key::AttachServerDisabled),
-            Err(AddRefusal::NotAllowed) => Text::new(Key::AttachNotAllowed),
-            Err(AddRefusal::TooMany) => too_many(),
-        };
-        return desk.refuse(at, why, cx);
-    }
-}
-
-fn too_many() -> Text {
-    Text::new(Key::UploadTooMany).arg("max", MAX_ATTACHMENTS.to_string())
+    add_files(at, files, &gate.policy, gate.can_attach, cx);
 }
 
 /// What the line above a draft's tray says, and the file it is about: what
@@ -532,7 +473,7 @@ impl UploadTray {
         let models = self.models.clone();
         cx.spawn(async move |_, cx| match chosen.await {
             Ok(Ok(Some(paths))) => {
-                cx.update(|cx| add_files(&models, at, files_at(paths), cx));
+                cx.update(|cx| take(&models, at, files_at(paths), cx));
             }
             // No picker on this system (a desktop without a file portal).
             Ok(Err(_)) => cx.update(|cx| {
@@ -549,45 +490,24 @@ impl UploadTray {
         if let Some(at) = self.at {
             // Enter sends them.
             self.composer.focus(window, cx);
-            add_files(&self.models, at, files_at(paths.paths().to_vec()), cx);
+            take(&self.models, at, files_at(paths.paths().to_vec()), cx);
         }
     }
 
     /// Takes the files or the picture of a paste; `false` leaves it to the
-    /// message box. Text goes before a picture: an office program offers a
-    /// picture of the text it copied.
+    /// message box.
     fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.at.filter(|_| UploadDesk::get(cx).is_some()) else {
             return false;
         };
-        let paths: Vec<PathBuf> = item
-            .entries()
-            .iter()
-            .filter_map(|e| match e {
-                ClipboardEntry::ExternalPaths(p) => Some(p.paths().to_vec()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        if !paths.is_empty() {
-            add_files(&self.models, at, files_at(paths), cx);
-            return true;
+        match pasted(item) {
+            None => return false,
+            Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
+            Some(Pasted::Addresses(paths, text)) => {
+                self.paste_addresses(at, paths, text, window, cx);
+            }
+            Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
         }
-        if let Some(text) = item.text().filter(|t| !t.trim().is_empty()) {
-            let Some(paths) = files_of_uri_list(&text) else {
-                return false;
-            };
-            self.paste_addresses(at, paths, text, window, cx);
-            return true;
-        }
-        let image = item.entries().iter().find_map(|e| match e {
-            ClipboardEntry::Image(i) => Some(i.clone()),
-            _ => None,
-        });
-        let Some(image) = image else {
-            return false;
-        };
-        self.paste_image(at, image, cx);
         true
     }
 
@@ -607,7 +527,7 @@ impl UploadTray {
         cx.spawn_in(window, async move |this, cx| {
             let files = checked.await;
             drop(this.update_in(cx, |t, window, cx| match files {
-                Some(paths) => add_files(&t.models, at, files_at(paths), cx),
+                Some(paths) => take(&t.models, at, files_at(paths), cx),
                 None if t.at == Some(at) => t.composer.insert(&text, window, cx),
                 None => {
                     let drafts = t.models.read(cx).drafts.clone();
@@ -622,32 +542,13 @@ impl UploadTray {
         .detach();
     }
 
-    /// Attaches a pasted picture. A bitmap (a Windows screen capture)
-    /// becomes a PNG first, which others can see inline.
+    /// Attaches a pasted picture.
     fn paste_image(&self, at: DraftKey, image: gpui::Image, cx: &mut Context<Self>) {
-        let file = cx.background_executor().spawn(async move {
-            let ext = match image.format {
-                gpui::ImageFormat::Png => "png",
-                gpui::ImageFormat::Jpeg => "jpg",
-                gpui::ImageFormat::Webp => "webp",
-                gpui::ImageFormat::Gif => "gif",
-                gpui::ImageFormat::Svg => "svg",
-                gpui::ImageFormat::Bmp => "bmp",
-                gpui::ImageFormat::Tiff => "tiff",
-                gpui::ImageFormat::Ico => "ico",
-                gpui::ImageFormat::Pnm => "pnm",
-            };
-            let png = (ext == "bmp").then(|| bmp_to_png(&image.bytes)).flatten();
-            let ext = if png.is_some() { "png" } else { ext };
-            UploadFile {
-                name: format!("image.{ext}"),
-                data: UploadData::Bytes(Arc::from(png.unwrap_or(image.bytes))),
-            }
-        });
+        let file = (cx.background_executor()).spawn(async move { picture_file(image) });
         let models = self.models.clone();
         cx.spawn(async move |_, cx| {
             let file = file.await;
-            cx.update(|cx| add_files(&models, at, vec![file], cx));
+            cx.update(|cx| take(&models, at, vec![file], cx));
         })
         .detach();
     }

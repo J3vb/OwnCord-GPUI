@@ -1,0 +1,263 @@
+//! The screen or window this client shares in the call: captured while it is
+//! shared, sent while a room takes it.
+//!
+//! [`EngineTask::share_screen`] runs after everything the engine does, as
+//! [`EngineTask::camera`] does, and brings the capture, its publication, the
+//! user's own tile and what the client is told in line. Nothing else starts
+//! or stops them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use owncord_voice_api::{
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ShareQuality, VideoFormat,
+    VoiceError, VoiceOutputKind,
+};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use super::super::format::FormatPick;
+use super::super::video::Own;
+use super::publish_video::{CallVideo, budget, budgeted};
+use super::{Call, EngineTask};
+use crate::room::VideoSpec;
+use crate::screen::{CaptureState, ScreenCapture, Screens, bitrate, problem, rate};
+use crate::video::TrackFrames;
+
+/// How often black goes out in place of the source before.
+const BLACK_EVERY: Duration = Duration::from_millis(500);
+
+/// This computer's shared screen, over calls and rooms.
+pub(super) struct LocalScreen {
+    screens: Arc<dyn Screens>,
+    capture: Option<ScreenCapture>,
+    changed: Arc<Notify>,
+    /// The user's own tile, while a screen is shared.
+    own: Option<TrackFrames>,
+    /// When black goes out again: only while the capture gives nothing yet
+    /// and the call still shows the source before it.
+    black: Option<Instant>,
+}
+
+impl LocalScreen {
+    pub(super) fn new(screens: Arc<dyn Screens>) -> Self {
+        Self {
+            screens,
+            capture: None,
+            changed: Arc::default(),
+            own: None,
+            black: None,
+        }
+    }
+
+    /// Waits until the capture does something else.
+    pub(super) async fn changed(&self) {
+        self.changed.notified().await;
+    }
+
+    /// Captures what `share` names. How that goes; `None` without a share.
+    fn run(&mut self, share: Option<&ScreenShare>, now: Instant) -> Option<CaptureState> {
+        let Some(share) = share else {
+            self.stop();
+            return None;
+        };
+        self.capture.take_if(|c| !c.follow(share));
+        let capture = self.capture.get_or_insert_with(|| {
+            ScreenCapture::start(&*self.screens, share, self.changed.clone())
+        });
+        capture.look(now);
+        Some(capture.state())
+    }
+
+    /// Captures nothing any more.
+    pub(super) fn stop(&mut self) {
+        (self.capture, self.black) = (None, None);
+    }
+
+    /// The next source may give nothing for a while, as a minimised window
+    /// does: until then nobody sees more of the one before, sent in `size`.
+    /// The encoder drops a picture that comes too soon after another, so one
+    /// black picture is not enough.
+    fn cover(&mut self, sent: Option<PictureSize>, now: Instant) {
+        let waiting = |c: &&ScreenCapture| c.state() == CaptureState::Starting;
+        self.black = match (self.capture.as_ref().filter(waiting), sent) {
+            (Some(_), Some(_)) if self.black.is_some_and(|at| at > now) => self.black,
+            (Some(capture), Some(size)) => {
+                capture.blank(size);
+                Some(now + BLACK_EVERY)
+            }
+            _ => None,
+        };
+    }
+
+    /// The call gets no pictures from now on.
+    pub(super) fn stop_sending(&self) {
+        if let Some(capture) = &self.capture {
+            capture.send_to(None);
+        }
+    }
+}
+
+/// The shared screen in one call, over its rooms.
+#[derive(Default)]
+pub(super) struct CallScreen {
+    share: Option<ScreenShare>,
+    pick: FormatPick,
+    /// The format was picked in the last step: only then can a planned
+    /// change of it be made.
+    picking: bool,
+    /// The state last told.
+    told: ScreenShareState,
+}
+
+impl CallScreen {
+    pub(super) fn on(&self) -> bool {
+        self.share.is_some()
+    }
+
+    /// What to publish `share` with, in at most `budget`.
+    fn spec(
+        &mut self,
+        video: &CallVideo,
+        budget: u64,
+        chosen: Option<VideoFormat>,
+        (share, size): (&ScreenShare, PictureSize),
+        now: Instant,
+    ) -> VideoSpec {
+        let (format, hardware) = video.format(&mut self.pick, chosen, now);
+        let copy = share.copy
+            && !matches!(share.quality, ShareQuality::Low | ShareQuality::Source)
+            && VideoSpec::share_copy_fits(budget);
+        VideoSpec {
+            screen: Some(share.mode),
+            format,
+            hardware,
+            size,
+            fps: rate(share),
+            bitrate: budgeted(bitrate(share), budget),
+            copies: copy,
+        }
+    }
+}
+
+impl Call {
+    /// When a planned change of the shared screen's format is due.
+    pub(super) fn screen_deadline(&self) -> Option<Instant> {
+        self.screen.pick.deadline().filter(|_| self.screen.picking)
+    }
+}
+
+impl EngineTask {
+    /// Shares `share` in the current call, or nothing.
+    pub(super) fn set_screen(&mut self, share: Option<ScreenShare>) {
+        if let Some(call) = self.call.as_mut() {
+            call.screen.share = share;
+            // The user asks again.
+            call.forget_tries(Own::Screen);
+        }
+    }
+
+    /// When the capture is to be looked at, or covered.
+    pub(super) fn screen_look(&self) -> Option<Instant> {
+        let look = self.screen.capture.as_ref().map(ScreenCapture::deadline);
+        look.into_iter().chain(self.screen.black).min()
+    }
+
+    /// Brings the shared screen in line with what is wanted of it now.
+    pub(super) async fn share_screen(&mut self) {
+        let told = self.screen_step();
+        if let Some(owner) = self.call.as_ref().map(|c| c.owner) {
+            for kind in told {
+                self.emit(owner, kind).await;
+            }
+        }
+    }
+
+    fn screen_step(&mut self) -> Vec<VoiceOutputKind> {
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let call = self.call.as_ref();
+        let share = call.and_then(|c| c.screen.share);
+        let allowed = share.filter(|_| call.is_some_and(|c| c.screen_allowed));
+        let mut capture = self.screen.run(allowed.as_ref(), now);
+        if let Some(call) = self.call.as_mut() {
+            let failed = match capture {
+                None if share.is_some() => Some(ScreenShareProblem::NotAllowed),
+                None => None,
+                Some(CaptureState::Ended(why)) => Some(problem(why)),
+                Some(_) if call.gave_up_sending(Own::Screen) => Some(ScreenShareProblem::NotSent),
+                Some(_) => None,
+            };
+            if let Some(why) = failed {
+                tracing::info!(target: "owncord_voice", ?why, "the shared screen stopped");
+                call.screen.share = None;
+                call.forget_tries(Own::Screen);
+                capture = self.screen.run(None, now);
+                out.push(VoiceOutputKind::Error(VoiceError::ScreenShare(why)));
+            }
+        }
+
+        self.publish_screen(capture, now);
+        self.show_screen(now);
+
+        if let Some(call) = self.call.as_mut() {
+            let state = match (&call.screen.share, call.own_video(Own::Screen)) {
+                (None, _) => ScreenShareState::Off,
+                (Some(_), Some(_)) => ScreenShareState::On,
+                (Some(_), None) => ScreenShareState::Starting,
+            };
+            if state != call.screen.told {
+                call.screen.told = state;
+                out.push(VoiceOutputKind::ScreenShare(state));
+            }
+        }
+        out
+    }
+
+    fn publish_screen(&mut self, capture: Option<CaptureState>, now: Instant) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let share = call.screen.share;
+        if share.is_none() {
+            call.screen.pick = FormatPick::default();
+        }
+        let budget = budget(call.video.cap, Own::Screen, call.camera.on);
+        // Nothing while a capture starts: what is published stays, for the
+        // pictures of another window.
+        let spec = match (capture, &share) {
+            (Some(CaptureState::Running(size)), Some(share)) => {
+                let format = self.camera.settings.format;
+                let spec = call
+                    .screen
+                    .spec(&call.video, budget, format, (share, size), now);
+                Some(spec)
+            }
+            _ => None,
+        };
+        call.screen.picking = spec.is_some();
+        self.publish_video(Own::Screen, share.is_some(), spec, now);
+    }
+
+    /// The pictures go to the publication and the user's own tile.
+    fn show_screen(&mut self, now: Instant) {
+        let call = self.call.as_ref().filter(|c| c.screen.on());
+        let video = &mut self.video;
+        match call {
+            Some(call) => {
+                let (session, me) = (call.owner.session_id, call.video.me);
+                self.screen
+                    .own
+                    .get_or_insert_with(|| video.own(session, me, Own::Screen));
+            }
+            None if self.screen.own.take().is_some() => video.no_own(Own::Screen),
+            None => {}
+        }
+        if let Some(capture) = &self.screen.capture {
+            capture.send_to(call.and_then(|c| c.own_video(Own::Screen)));
+            capture.show_on(self.screen.own.iter().cloned().collect());
+        }
+        let sent = call.and_then(|c| c.own_video_size(Own::Screen));
+        self.screen.cover(sent, now);
+    }
+}

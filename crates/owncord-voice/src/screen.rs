@@ -1,0 +1,550 @@
+//! The screens and windows of this computer, captured for the call.
+//!
+//! Sizes and rates follow the current client (J3vb/OwnCord
+//! `Client/src/lib/voice/{videoPresets,videoShareModes,shareFps}.ts`,
+//! AGPL-3.0).
+
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use livekit::webrtc::native::yuv_helper;
+use livekit::webrtc::prelude::I420Buffer;
+use owncord_platform::screen as system;
+pub use owncord_platform::screen::{
+    Event, Method, Output, Picture, Pixels, Request, ScreenProblem, Shape, Size, SourceId, Started,
+};
+use owncord_voice_api::{
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenSource, ShareMode, ShareQuality,
+    ShareableScreen,
+};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use crate::outlets::{Outlets, PictureSink};
+use crate::video::TrackFrames;
+
+/// What a running capture tells; called on its thread.
+pub type Tell = Box<dyn FnMut(Event<'_>) + Send>;
+
+/// Where the pictures of screens come from.
+pub trait Screens: Send + Sync + 'static {
+    /// The screens, then the windows from front to back, without this app's
+    /// own. Waits for the system.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no list.
+    fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem>;
+
+    /// Starts a capture on a thread of its own; dropping what this gives
+    /// ends it soon, without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not start.
+    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem>;
+}
+
+/// A capture that runs.
+pub trait RunningScreen: Send + Sync {
+    /// Changes the size and rate from the next picture on.
+    fn set_shape(&self, shape: Shape);
+    /// How long its thread has given no sign of life.
+    fn silent_for(&self) -> Duration;
+}
+
+/// The screens the operating system knows.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemScreens;
+
+impl Screens for SystemScreens {
+    fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {
+        Ok(system::sources()?.into_iter().map(shareable).collect())
+    }
+
+    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
+        let share = system::Share::start(request, tell)?;
+        Ok(Box::new(share))
+    }
+}
+
+impl RunningScreen for system::Share {
+    fn set_shape(&self, shape: Shape) {
+        Self::set_shape(self, shape);
+    }
+
+    fn silent_for(&self) -> Duration {
+        Self::silent_for(self)
+    }
+}
+
+fn shareable(source: system::Source) -> ShareableScreen {
+    ShareableScreen {
+        source: match source.id {
+            SourceId::Screen { monitor } => ScreenSource::Screen { monitor },
+            SourceId::Window { window, process } => ScreenSource::Window { window, process },
+        },
+        title: source.title.into(),
+        number: source.number,
+        size: PictureSize {
+            width: source.size.width,
+            height: source.size.height,
+        },
+        refresh: source.refresh,
+    }
+}
+
+/// A user's words for `problem`.
+pub(crate) fn problem(problem: ScreenProblem) -> ScreenShareProblem {
+    match problem {
+        ScreenProblem::Unsupported => ScreenShareProblem::Unsupported,
+        ScreenProblem::Gone => ScreenShareProblem::Gone,
+        _ => ScreenShareProblem::Failed,
+    }
+}
+
+/// The most pictures a second a share is sent with.
+const MOST_FPS: u32 = 60;
+
+/// The box a share fits in.
+fn largest(quality: ShareQuality) -> Size {
+    let (width, height) = match quality {
+        ShareQuality::Low | ShareQuality::Medium => (1280, 720),
+        ShareQuality::High => (1920, 1080),
+        ShareQuality::Source => (u32::MAX, u32::MAX),
+    };
+    Size { width, height }
+}
+
+/// Pictures a second: at 30, the quality's own rate.
+pub(crate) fn rate(share: &ScreenShare) -> u32 {
+    match share.fps.clamp(1, MOST_FPS) {
+        30 if share.quality == ShareQuality::Low && share.mode == ShareMode::Detail => 5,
+        fps => fps,
+    }
+}
+
+/// The most a share is sent with, in bit/s.
+pub(crate) fn bitrate(share: &ScreenShare) -> u64 {
+    let (detail, motion, motion_60) = match share.quality {
+        ShareQuality::Low => (1_000_000, 1_500_000, 2_250_000),
+        ShareQuality::Medium => (1_800_000, 3_000_000, 4_500_000),
+        ShareQuality::High => (3_000_000, 6_000_000, 9_000_000),
+        ShareQuality::Source => (5_500_000, 10_000_000, 15_000_000),
+    };
+    match (share.mode, share.fps) {
+        (ShareMode::Motion, 31..) => motion_60,
+        (ShareMode::Detail, 31..) => detail * 27 / 20,
+        (ShareMode::Motion, 16..) => motion,
+        (ShareMode::Detail, 16..) => detail,
+        (ShareMode::Motion, _) => motion * 3 / 4,
+        (ShareMode::Detail, _) => detail * 3 / 4,
+    }
+}
+
+fn shape(share: &ScreenShare) -> Shape {
+    Shape {
+        max: largest(share.quality),
+        fps: rate(share),
+        bitrate: u32::try_from(bitrate(share)).unwrap_or(u32::MAX),
+    }
+}
+
+/// What a share asks of the system; `None` for a source it cannot name.
+fn request(share: &ScreenShare) -> Option<Request> {
+    let source = match share.source {
+        ScreenSource::Screen { monitor } => SourceId::Screen { monitor },
+        ScreenSource::Window { window, process } => SourceId::Window { window, process },
+        _ => return None,
+    };
+    Some(Request {
+        source,
+        shape: shape(share),
+        output: Output::Pictures,
+        cursor: share.cursor,
+        method: Method::Auto,
+        priority: true,
+    })
+}
+
+/// How a capture goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureState {
+    /// No picture yet.
+    Starting,
+    /// Pictures of this size come.
+    Running(PictureSize),
+    /// It ended by itself.
+    Ended(ScreenProblem),
+}
+
+/// How often a capture's thread is looked at.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// A thread silent for so long hangs in the graphics driver: it wakes twice
+/// a second.
+const HANGS_AFTER: Duration = Duration::from_secs(4);
+
+/// A running capture of one source.
+pub(crate) struct ScreenCapture {
+    request: Option<Request>,
+    state: Arc<Mutex<CaptureState>>,
+    outlets: Arc<Outlets>,
+    running: Option<Box<dyn RunningScreen>>,
+    /// When its thread is looked at next.
+    look: Instant,
+    /// It was silent at the last look. One silent look can be the computer
+    /// that just woke from sleep.
+    silent: bool,
+}
+
+impl fmt::Debug for ScreenCapture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScreenCapture").finish_non_exhaustive()
+    }
+}
+
+fn set(state: &Mutex<CaptureState>, to: CaptureState) -> bool {
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    let changed = *state != to && !matches!(*state, CaptureState::Ended(_));
+    if changed {
+        *state = to;
+    }
+    changed
+}
+
+impl ScreenCapture {
+    /// Captures what `share` names; `changed` is notified when
+    /// [`Self::state`] changes.
+    pub(crate) fn start(from: &dyn Screens, share: &ScreenShare, changed: Arc<Notify>) -> Self {
+        let state = Arc::new(Mutex::new(CaptureState::Starting));
+        let outlets = Arc::<Outlets>::default();
+        let request = request(share);
+        let started = request.map_or(Err(ScreenProblem::Unsupported), |request| {
+            let (state, outlets) = (state.clone(), outlets.clone());
+            from.start(
+                request,
+                Box::new(move |event| {
+                    let news = match event {
+                        Event::Picture(picture) if picture.size.width < 2 || picture.size.height < 2 => false,
+                        Event::Picture(picture) => match i420(&picture) {
+                            Some(buffer) => {
+                                let news = set(&state, CaptureState::Running(size_of(&buffer)));
+                                outlets.give(buffer);
+                                news
+                            }
+                            None => {
+                                tracing::warn!(target: "owncord_voice", "a picture of the screen makes no sense");
+                                set(&state, CaptureState::Ended(ScreenProblem::Failed))
+                            }
+                        },
+                        Event::Started(started) => {
+                            tracing::info!(target: "owncord_voice", card = %started.card, duplication = started.duplication, "a screen is captured");
+                            false
+                        }
+                        Event::Ended(problem) => set(&state, CaptureState::Ended(problem)),
+                        _ => false,
+                    };
+                    if news {
+                        changed.notify_one();
+                    }
+                }),
+            )
+        });
+        let running = match started {
+            Ok(running) => Some(running),
+            Err(problem) => {
+                set(&state, CaptureState::Ended(problem));
+                None
+            }
+        };
+        Self {
+            request,
+            state,
+            outlets,
+            running,
+            look: Instant::now() + LOOK_EVERY,
+            silent: false,
+        }
+    }
+
+    /// Goes on with `share`; `false` when that needs another capture.
+    pub(crate) fn follow(&mut self, share: &ScreenShare) -> bool {
+        let new = request(share);
+        if new == self.request {
+            return true;
+        }
+        let (Some(new), Some(old)) = (new, &mut self.request) else {
+            return false;
+        };
+        if new
+            != (Request {
+                shape: new.shape,
+                ..*old
+            })
+        {
+            return false;
+        }
+        old.shape = new.shape;
+        if let Some(running) = &self.running {
+            running.set_shape(new.shape);
+        }
+        true
+    }
+
+    pub(crate) fn state(&self) -> CaptureState {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Looks whether the capture's thread hangs, when that is due.
+    pub(crate) fn look(&mut self, now: Instant) {
+        if now < self.look {
+            return;
+        }
+        self.look = now + LOOK_EVERY;
+        let silent = self
+            .running
+            .as_ref()
+            .is_some_and(|r| r.silent_for() >= HANGS_AFTER);
+        if silent && self.silent {
+            tracing::warn!(target: "owncord_voice", "the screen capture hangs");
+            set(&self.state, CaptureState::Ended(ScreenProblem::Failed));
+        }
+        self.silent = silent;
+    }
+
+    /// When [`Self::look`] is due.
+    pub(crate) fn deadline(&self) -> Instant {
+        self.look
+    }
+
+    /// Sends the pictures to `sink` from now on, or nowhere.
+    pub(crate) fn send_to(&self, sink: Option<Arc<dyn PictureSink>>) {
+        self.outlets.send_to(sink);
+    }
+
+    /// Black goes out, unless this capture gave a picture already.
+    pub(crate) fn blank(&self, size: PictureSize) {
+        if self.state() == CaptureState::Starting {
+            let mut black = I420Buffer::new(size.width, size.height);
+            let (y, u, v) = black.data_mut();
+            y.fill(16);
+            u.fill(128);
+            v.fill(128);
+            self.outlets.give(black);
+        }
+    }
+
+    /// Shows the pictures on these tracks from now on.
+    pub(crate) fn show_on(&self, tracks: Vec<TrackFrames>) {
+        self.outlets.show_on(tracks);
+    }
+}
+
+impl Drop for ScreenCapture {
+    /// The capture's thread may give a little more; it goes nowhere.
+    fn drop(&mut self) {
+        self.outlets.clear();
+    }
+}
+
+fn size_of(buffer: &I420Buffer) -> PictureSize {
+    let buffer: &dyn livekit::webrtc::prelude::VideoBuffer = buffer;
+    PictureSize {
+        width: buffer.width(),
+        height: buffer.height(),
+    }
+}
+
+/// `plane` with `rows` rows of `row` bytes, `stride` apart, all whole: the
+/// conversions below want the last one to have its padding too, which a card
+/// leaves out (G-654). `None` when a row is missing.
+fn whole(plane: &[u8], stride: usize, row: u32, rows: u32) -> Option<Cow<'_, [u8]>> {
+    let (row, before) = (row as usize, (rows as usize).checked_sub(1)?);
+    let start = stride.checked_mul(before)?;
+    let end = start.checked_add(stride)?;
+    if row > stride || plane.len() < start.checked_add(row)? {
+        return None;
+    }
+    if plane.len() >= end {
+        return Some(Cow::Borrowed(plane));
+    }
+    let mut padded = Vec::with_capacity(end);
+    padded.extend_from_slice(plane);
+    padded.resize(end, 0);
+    Some(Cow::Owned(padded))
+}
+
+/// The picture as a frame of its own, at the size to send.
+fn i420(picture: &Picture<'_>) -> Option<I420Buffer> {
+    match picture.pixels {
+        Pixels::Nv12 { y, uv, stride } => nv12(y, uv, stride, picture.size),
+        Pixels::Bgra { bgra, stride, size } => {
+            let even = Size {
+                width: size.width & !1,
+                height: size.height & !1,
+            };
+            let (row, w, h) = (
+                even.width.checked_mul(4)?,
+                i32::try_from(even.width).ok()?,
+                i32::try_from(even.height).ok()?,
+            );
+            if w == 0 || h == 0 {
+                return None;
+            }
+            let bgra = whole(bgra, stride, row, even.height)?;
+            let brightness = even.width as usize * even.height as usize;
+            let mut both = vec![0; brightness + brightness / 2];
+            let (y, uv) = both.split_at_mut(brightness);
+            yuv_helper::argb_to_nv12(
+                &bgra,
+                u32::try_from(stride).ok()?,
+                y,
+                even.width,
+                uv,
+                even.width,
+                w,
+                h,
+            );
+            let mut whole = nv12(y, uv, even.width as usize, even)?;
+            if picture.size == even {
+                return Some(whole);
+            }
+            let (w, h) = (picture.size.width.max(2), picture.size.height.max(2));
+            Some(whole.scale(i32::try_from(w).ok()?, i32::try_from(h).ok()?))
+        }
+    }
+}
+
+fn nv12(y: &[u8], uv: &[u8], stride: usize, size: Size) -> Option<I420Buffer> {
+    let Size { width, height } = size;
+    let halves = height.div_ceil(2);
+    let (w, h) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let y = whole(y, stride, width, height)?;
+    let uv = whole(uv, stride, width.next_multiple_of(2), halves)?;
+    let from = u32::try_from(stride).ok()?;
+    let mut out = I420Buffer::new(width, height);
+    let (y_to, u_to, v_to) = out.strides();
+    let (y_out, u_out, v_out) = out.data_mut();
+    yuv_helper::nv12_to_i420(
+        &y, from, &uv, from, y_out, y_to, u_out, u_to, v_out, v_to, w, h,
+    );
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn share(quality: ShareQuality, mode: ShareMode, fps: u32) -> ScreenShare {
+        ScreenShare {
+            source: ScreenSource::Screen { monitor: 1 },
+            quality,
+            mode,
+            fps,
+            cursor: true,
+            copy: false,
+        }
+    }
+
+    #[test]
+    fn a_share_is_sent_at_the_rates_of_the_current_client() {
+        use ShareMode::{Detail, Motion};
+        use ShareQuality::{High, Low, Medium, Source};
+        for (quality, mode, fps, want) in [
+            (High, Detail, 30, (30, 3_000_000)),
+            (High, Detail, 15, (15, 2_250_000)),
+            (High, Detail, 60, (60, 4_050_000)),
+            (Low, Detail, 30, (5, 1_000_000)),
+            (Low, Motion, 30, (30, 1_500_000)),
+            (Medium, Motion, 60, (60, 4_500_000)),
+            (Medium, Motion, 15, (15, 2_250_000)),
+            (Source, Motion, 240, (60, 15_000_000)),
+        ] {
+            let share = share(quality, mode, fps);
+            assert_eq!((rate(&share), bitrate(&share)), want, "{share:?}");
+        }
+    }
+
+    fn taken(pixels: Pixels<'_>, width: u32, height: u32) -> Option<I420Buffer> {
+        i420(&Picture {
+            pixels,
+            size: Size { width, height },
+            at: std::time::Instant::now(),
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn a_picture_scaled_by_the_card_is_taken_as_it_is() {
+        // Rows of 6 bytes for a picture 4 wide.
+        let y: Vec<u8> = (0..12).collect();
+        // The card leaves out the padding of the last row.
+        let uv = [100, 200, 101, 201];
+        let out = taken(
+            Pixels::Nv12 {
+                y: &y,
+                uv: &uv,
+                stride: 6,
+            },
+            4,
+            2,
+        )
+        .unwrap();
+        let (y_to, ..) = out.strides();
+        let (y_out, u, v) = out.data();
+        assert_eq!(y_out[..4], [0, 1, 2, 3]);
+        assert_eq!(y_out[y_to as usize..][..4], [6, 7, 8, 9]);
+        assert_eq!((&u[..2], &v[..2]), (&[100, 101][..], &[200, 201][..]));
+    }
+
+    #[test]
+    fn a_picture_as_the_screen_shows_it_gets_video_colours_and_its_size() {
+        // Red, in rows of 6 pixels; the last one ends with the picture.
+        for (width, height) in [(5, 5), (4, 4), (6, 4)] {
+            let bgra = [0, 0, 255, 0].repeat(6 * (height as usize - 1) + width as usize);
+            let pixels = Pixels::Bgra {
+                bgra: &bgra,
+                stride: 24,
+                size: Size { width, height },
+            };
+            let out = taken(pixels, 2, 2).unwrap();
+            assert_eq!(size_of(&out).width, 2);
+            let (y, u, v) = out.data();
+            // BT.601 in limited range.
+            for (got, want) in [(y[0], 81), (u[0], 90), (v[0], 240)] {
+                assert!(got.abs_diff(want) <= 2, "{got} is not {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_with_too_few_bytes_is_left_out() {
+        let short = Pixels::Nv12 {
+            y: &[0; 15],
+            uv: &[0; 8],
+            stride: 4,
+        };
+        assert!(taken(short, 4, 4).is_none());
+        let narrow = Pixels::Nv12 {
+            y: &[0; 64],
+            uv: &[0; 64],
+            stride: 2,
+        };
+        assert!(taken(narrow, 4, 4).is_none());
+        let bgra = Pixels::Bgra {
+            bgra: &[0; 63],
+            stride: 16,
+            size: Size {
+                width: 4,
+                height: 4,
+            },
+        };
+        assert!(taken(bgra, 4, 4).is_none());
+    }
+}

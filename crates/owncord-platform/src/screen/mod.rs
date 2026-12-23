@@ -1,7 +1,7 @@
 //! Shared screens (`docs/screen-share.md`, D-290): the screens and windows
 //! that can be shared, and a [`Share`] that captures one, scales it and gives
-//! it back as H.264 made by the graphics card. What is sent and at which rate
-//! is up to the caller. Windows only for now.
+//! it back as H.264 made by the graphics card, or as pictures. What is sent
+//! and at which rate is up to the caller. Windows only for now.
 //!
 //! Only Windows' own capture is used: nothing is put into another process,
 //! its memory is not read, and no higher rights are asked for.
@@ -112,6 +112,16 @@ pub enum Method {
     Duplication,
 }
 
+/// What a share gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    /// H.264 made by the graphics card ([`Event::Encoded`]).
+    Video,
+    /// The pictures themselves ([`Event::Picture`]): works on every card, and
+    /// also without one that makes video.
+    Pictures,
+}
+
 /// What to share, and how.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Request {
@@ -119,6 +129,8 @@ pub struct Request {
     pub source: SourceId,
     /// How to send it.
     pub shape: Shape,
+    /// What to give.
+    pub output: Output,
     /// Show the mouse pointer.
     pub cursor: bool,
     /// How to capture.
@@ -132,8 +144,8 @@ pub struct Request {
 pub struct Started {
     /// The graphics card's name.
     pub card: String,
-    /// The encoder's name.
-    pub encoder: String,
+    /// The encoder's name, for [`Output::Video`].
+    pub encoder: Option<String>,
     /// The pictures come from Desktop Duplication.
     pub duplication: bool,
     /// The card was asked for a higher priority and did not refuse.
@@ -165,14 +177,64 @@ pub struct Encoded {
     pub captured: u64,
 }
 
+/// A picture that is not video yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Picture<'a> {
+    /// What it shows.
+    pub pixels: Pixels<'a>,
+    /// The size to send it at.
+    pub size: Size,
+    /// When the screen showed it.
+    pub at: Instant,
+    /// The screen had not changed: the last picture once more.
+    pub repeat: bool,
+}
+
+impl std::fmt::Debug for Picture<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never what is on the screen.
+        f.debug_struct("Picture")
+            .field("size", &self.size)
+            .field("repeat", &self.repeat)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The pixels of a [`Picture`], in rows of `stride` bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pixels<'a> {
+    /// Scaled by the graphics card to [`Picture::size`], in the colours video
+    /// has (BT.601, limited range).
+    Nv12 {
+        /// The brightness, a byte each.
+        y: &'a [u8],
+        /// The colours, two bytes for every four pixels.
+        uv: &'a [u8],
+        /// Bytes from one row to the next, in both.
+        stride: usize,
+    },
+    /// As the screen shows it, where the card does not scale: blue, green,
+    /// red and a byte without meaning.
+    Bgra {
+        /// The pixels.
+        bgra: &'a [u8],
+        /// Bytes from one row to the next.
+        stride: usize,
+        /// The size they have.
+        size: Size,
+    },
+}
+
 /// What a [`Share`] tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Event {
+pub enum Event<'a> {
     /// The capture and the encoder run, also after they were made again.
     Started(Started),
-    /// The next picture.
+    /// The next picture, as video.
     Encoded(Encoded),
+    /// The next picture, as it is.
+    Picture(Picture<'a>),
     /// The share is over; the last event.
     Ended(ScreenProblem),
 }
@@ -182,6 +244,9 @@ pub enum Event {
 pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
     backend::sources()
 }
+
+/// Where a share's thread tells what happens.
+type Sink = Box<dyn FnMut(Event<'_>) + Send>;
 
 /// What the owner of a share and its thread both hold.
 #[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
@@ -275,7 +340,7 @@ impl Share {
     /// not block: the capture waits for it.
     pub fn start(
         request: Request,
-        sink: impl FnMut(Event) + Send + 'static,
+        sink: impl FnMut(Event<'_>) + Send + 'static,
     ) -> Result<Self, ScreenProblem> {
         let link = Arc::new(Link {
             alive: AtomicU64::new(0),
@@ -297,7 +362,7 @@ impl Share {
     }
 
     /// Makes the next picture a keyframe, at once, also when the screen does
-    /// not change.
+    /// not change. Plain pictures come at once too.
     pub fn keyframe(&self) {
         self.link.wish(|w| w.key = true);
     }

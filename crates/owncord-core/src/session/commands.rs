@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::payloads::{Ping, TypingStart, VoiceJoin};
+use owncord_proto::payloads::{Ping, TypingStart, VoiceCamera, VoiceJoin, VoiceScreenshare};
 use owncord_proto::{ChannelId, ClientMessageId, RequestId};
 use tokio::time::Instant;
 
 use super::{
-    CLOCK_SLACK_MS, Live, MAX_PINGS, SessionCommand, Task, VoiceFrame, VoiceSignal, bump,
+    CLOCK_SLACK_MS, Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, VoiceSignal, bump,
     new_request_id, random_bytes, write,
 };
 use crate::delta::{DeltaKind, WindowKey};
@@ -291,9 +291,18 @@ impl Task {
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
                     VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
                     VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
-                    VoiceFrame::Camera { request, camera } => {
-                        self.camera_frame = Some(*request);
-                        write(l, Some(*request), camera)
+                    VoiceFrame::Video {
+                        video,
+                        request,
+                        enabled,
+                    } => {
+                        self.video_frames.retain(|(of, _, _)| of != video);
+                        self.video_frames.push((*video, *request, *enabled));
+                        let (request, enabled) = (Some(*request), *enabled);
+                        match video {
+                            OwnVideo::Camera => write(l, request, &VoiceCamera { enabled }),
+                            OwnVideo::Screen => write(l, request, &VoiceScreenshare { enabled }),
+                        }
                     }
                     VoiceFrame::RefreshToken(r) => write(l, Some(new_request_id()), r),
                 });

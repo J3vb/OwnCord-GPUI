@@ -1,6 +1,7 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
 mod camera;
+mod share_screen;
 mod share_sound;
 mod sounds;
 
@@ -24,18 +25,19 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use self::share_screen::FakeScreens;
 use self::share_sound::FakeApps;
 use super::speakers::SPEAKER_HOLD;
 use super::task::{
     MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, STATS_EVERY,
     rejoin_delay,
 };
-use super::{LiveKitEngine, SessionServers};
+use super::{Devices, LiveKitEngine, SessionServers};
 use crate::app_sound::{Block, SoundSink};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey, Sound};
-use crate::camera::PictureSink;
 use crate::camera::fake::FakeCameras;
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
+use crate::outlets::PictureSink;
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
@@ -114,6 +116,11 @@ enum Log {
         room: u64,
         spec: VideoSpec,
     },
+    /// The camera or screen goes on in its publication like this.
+    ChangeVideo {
+        room: u64,
+        spec: VideoSpec,
+    },
     /// The camera's publication was ended.
     WithdrawVideo {
         room: u64,
@@ -167,10 +174,13 @@ struct Script {
     mic_gone: AtomicBool,
     /// The rooms the user joins take no camera from them.
     camera_refused: AtomicBool,
+    screen_refused: AtomicBool,
     /// How the next publishes of the camera end, after the test's word.
     video_publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
     /// The published camera's publication is gone from its room.
     video_gone: AtomicBool,
+    /// The next change of a video fails.
+    video_stuck: AtomicBool,
     /// The rooms the user joins take no shared sound from them.
     sounds_refused: AtomicBool,
     /// How the next publishes of a shared sound end, after the test's word.
@@ -313,6 +323,7 @@ impl RoomConnector for FakeConnector {
                 rights: Rights {
                     microphone: !script.mic_refused.load(Ordering::SeqCst),
                     camera: !script.camera_refused.load(Ordering::SeqCst),
+                    screen: !script.screen_refused.load(Ordering::SeqCst),
                     shared_sound: !script.sounds_refused.load(Ordering::SeqCst),
                 },
                 room: Box::new(FakeRoom { room, script }),
@@ -471,6 +482,12 @@ struct FakeVideo {
 impl LocalVideo for FakeVideo {
     fn sink(&self) -> Arc<dyn PictureSink> {
         Arc::new(self.clone())
+    }
+
+    fn follow(&self, spec: &VideoSpec) -> bool {
+        let (room, spec) = (self.room, *spec);
+        self.script.push(Log::ChangeVideo { room, spec });
+        !self.script.video_stuck.swap(false, Ordering::SeqCst)
     }
 
     fn is_published(&self) -> bool {
@@ -735,6 +752,7 @@ struct Harness {
     kept: VecDeque<VoiceOutput>,
     script: Arc<Script>,
     cameras: FakeCameras,
+    screens: FakeScreens,
     apps: FakeApps,
 }
 
@@ -749,13 +767,17 @@ impl Harness {
 
     fn with_script(script: Arc<Script>, audio: Arc<dyn AudioIo>) -> Self {
         let (cameras, apps) = (FakeCameras::default(), FakeApps::default());
+        let screens = FakeScreens::default();
         let (engine, out) = LiveKitEngine::with_connector(
             &tokio::runtime::Handle::current(),
             Arc::new(FakeConnector(script.clone())),
             Arc::new(OneServer),
-            audio,
-            Arc::new(cameras.clone()),
-            Arc::new(apps.clone()),
+            Devices {
+                audio,
+                cameras: Arc::new(cameras.clone()),
+                screens: Arc::new(screens.clone()),
+                sounds: Arc::new(apps.clone()),
+            },
         );
         Self {
             engine,
@@ -763,6 +785,7 @@ impl Harness {
             kept: VecDeque::new(),
             script,
             cameras,
+            screens,
             apps,
         }
     }
