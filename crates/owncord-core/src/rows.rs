@@ -16,6 +16,8 @@ use owncord_proto::{
 };
 use owncord_text::{PlainTextLimits, RichText, is_blank, sanitize_plain};
 
+use crate::forums::ForumBoard;
+
 /// What a voice channel is and lets the viewer do in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceRules {
@@ -81,6 +83,8 @@ pub struct ChannelRow {
     pub notification_default: NotificationLevel,
     /// A voice channel's own part; the default on any other type.
     pub voice: VoiceRules,
+    /// A forum's tags and rules; `None` on any other type.
+    pub forum: Option<Arc<ForumBoard>>,
 }
 
 impl ChannelRow {
@@ -124,6 +128,7 @@ impl ChannelRow {
                 max_users: c.voice_max_users,
                 afk: c.afk,
             },
+            forum: (c.forum.as_ref()).map(|f| Arc::new(ForumBoard::from_wire(f))),
         }
     }
 

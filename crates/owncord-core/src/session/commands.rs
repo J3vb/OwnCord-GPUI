@@ -301,6 +301,11 @@ impl Task {
                 action,
                 reply,
             } => self.thread_act(live, request, action, reply),
+            SessionCommand::CreatePost {
+                request,
+                post,
+                reply,
+            } => self.create_post(live, request, post, reply),
             SessionCommand::SetSidebarPin {
                 request,
                 channel,

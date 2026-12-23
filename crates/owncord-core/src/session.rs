@@ -43,6 +43,7 @@ mod command;
 mod commands;
 mod dispatch;
 mod dm_requests;
+mod forum_posts;
 mod handle;
 mod history_fetch;
 mod msg_actions;
@@ -405,6 +406,8 @@ struct Task {
     act_rx: mpsc::Receiver<msg_actions::ActResult>,
     /// Edits, deletes and reactions waiting for their answer.
     actions: PendingActions,
+    /// New forum posts without a final answer.
+    posts: crate::forums::PendingPosts,
     /// The messages with files still in the outbox: who learns what became
     /// of them.
     file_sends: HashMap<ClientMessageId, mpsc::Sender<Delivery>>,
@@ -540,6 +543,7 @@ impl Task {
             act_tx,
             act_rx,
             actions: PendingActions::default(),
+            posts: crate::forums::PendingPosts::default(),
             file_sends: HashMap::new(),
             rereading_dms: false,
             clock_known: false,

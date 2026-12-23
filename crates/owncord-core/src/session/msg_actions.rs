@@ -77,6 +77,8 @@ pub(super) enum ActResult {
     },
     /// A page of a channel's threads.
     Threads {
+        channel: ChannelId,
+        query: crate::history::ThreadQuery,
         result: Result<owncord_proto::payloads::ThreadPage, ApiError>,
         reply: super::thread_actions::ThreadsReply,
         since: u64,
@@ -355,10 +357,12 @@ impl Task {
                 reply,
             } => self.on_thread_read(id, result, since, reply),
             ActResult::Threads {
+                channel,
+                query,
                 result,
                 reply,
                 since,
-            } => self.on_threads_read(result, reply, since),
+            } => self.on_threads_read(channel, &query, result, reply, since),
         }
         while self.aux.try_join_next().is_some() {}
     }

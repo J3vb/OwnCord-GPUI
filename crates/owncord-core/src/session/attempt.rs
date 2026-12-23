@@ -523,7 +523,9 @@ impl Task {
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
-            let action_at = self.actions.next_deadline();
+            let action_at = (self.actions.next_deadline().into_iter())
+                .chain(self.posts.next_deadline())
+                .min();
             let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let calls_at = self.calls_due();
             let presence_at = self.presence.due_at(Instant::now());
@@ -582,6 +584,7 @@ impl Task {
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
                     let late = self.actions.expire(Instant::now());
+                    self.posts.expire(Instant::now());
                     self.recheck_unanswered(late, true);
                 }
                 () = sleep_until(warm_at.unwrap_or(far)), if warm_at.is_some() => self.save_warm(),
@@ -719,6 +722,7 @@ impl Task {
         self.domain.connection_lost();
         // Read again after the reconnect's revalidation.
         let lost = self.actions.connection_lost();
+        self.posts.connection_lost();
         self.recheck_unanswered(lost, false);
         if let Some((request, _)) = self.outstanding_join.take() {
             self.voice(VoiceSignal::JoinFailed {

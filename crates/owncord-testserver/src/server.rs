@@ -31,6 +31,7 @@ use crate::shape::Shapes;
 
 mod actions;
 mod calls;
+mod forums;
 mod groups;
 mod pins;
 mod populate;
@@ -1136,6 +1137,7 @@ impl State {
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
+            "forum_post_create" => self.forum_post_create(conn, p, id),
             "thread_create" => self.thread_create(conn, p, id),
             "thread_update" => self.thread_update(conn, p, id),
             "thread_delete" => self.thread_delete(conn, p, id),
@@ -2112,9 +2114,14 @@ impl HistorySource for FakeHistory {
     ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadPage, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let list = server.thread_list(channel.get(), query.archived);
-            let page = json!({"threads": list, "has_more": false, "next_before": ""});
-            server.reply("GET threads", page)
+            let query = forums::ListQuery {
+                archived: query.archived,
+                created: query.sort == owncord_core::ForumSort::Created,
+                tags: query.tags.iter().map(|t| t.get()).collect(),
+                limit: query.limit.and_then(|n| n.try_into().ok()),
+                before: query.before,
+            };
+            server.reply("GET threads", server.thread_page(channel.get(), &query))
         })
     }
 

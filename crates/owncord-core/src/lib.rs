@@ -22,6 +22,7 @@ pub mod dm_api;
 pub mod dm_requests;
 pub mod dms;
 pub mod error;
+pub mod forums;
 pub mod history;
 pub mod members;
 pub mod moderation;
@@ -61,6 +62,9 @@ pub use dm_requests::{
     InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
 };
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
+pub use forums::{
+    ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow,
+};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use moderation::QueueChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};

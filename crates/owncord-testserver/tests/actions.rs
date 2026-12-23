@@ -547,6 +547,7 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
                 archived: Some(true),
                 locked: None,
                 auto_archive_minutes: None,
+                tags: None,
             }
         )
         .await,
@@ -564,7 +565,7 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
             channel: ch(),
             query: ThreadQuery {
                 archived: true,
-                before: None,
+                ..ThreadQuery::default()
             },
             reply,
         })

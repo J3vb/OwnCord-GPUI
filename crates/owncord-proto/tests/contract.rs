@@ -18,23 +18,24 @@ use owncord_proto::payloads::{
     ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
     ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen, DmRequest, EmojiUpdate,
-    ErrorFrame, GameActivityPolicy, JoinAlarm, MarkRead, MarkUnread, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction,
-    ModQueue, NotificationDefault, NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk,
-    PollUpdate, PollVoteOk, Pong, Presence, PresenceBatch, PresenceUpdate, ReactionAdd,
-    ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload,
-    ServerRestart, ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
-    ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate,
-    ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate, UserUpdate, VideoBitrateCap,
-    VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
-    VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
-    VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    ErrorFrame, ForumPostCreate, ForumPostCreateOk, GameActivityPolicy, JoinAlarm, MarkRead,
+    MarkUnread, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
+    MentionCount, MessageLinkPreviews, ModAction, ModQueue, NotificationDefault, NsfwAck, Ping,
+    PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Pong, Presence,
+    PresenceBatch, PresenceUpdate, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate,
+    ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
+    SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted,
+    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart, UploadPolicyUpdate,
+    UserUpdate, VideoBitrateCap, VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick,
+    VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame,
+    VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh,
+    VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
-    ServerMsgType, UserId,
+    ServerMsgType, TagId, UserId,
 };
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
@@ -158,6 +159,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "chat_bulk_deleted" => d::<ChatBulkDeleted>,
         "chat_pinned" => d::<ChatPinned>,
         "thread_create_ok" => d::<ThreadCreateOk>,
+        "forum_post_create_ok" => d::<ForumPostCreateOk>,
         "thread_update_ok" => d::<ThreadUpdateOk>,
         "thread_follow_ok" => d::<ThreadFollowOk>,
         "thread_follow_update" => d::<ThreadFollowUpdate>,
@@ -323,6 +325,7 @@ const BASELINE: &[&str] = &[
     "nsfw_ack",
     "emoji_update",
     "upload_policy",
+    "forum_post_create_ok",
     "poll_create_ok",
     "poll_vote_ok",
     "poll_end_ok",
@@ -606,6 +609,29 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &unread).to_json().unwrap()
         }
+        "forum_post_create" => {
+            let list = |key: &str| p.get(key).and_then(Value::as_array).cloned();
+            let post = ForumPostCreate {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                name: p["name"].as_str().unwrap().to_string(),
+                content: p["content"].as_str().unwrap().to_string(),
+                attachments: list("attachments")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_string())
+                    .collect(),
+                tag_ids: list("tag_ids")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|v| TagId::new(v.as_i64().unwrap()).unwrap())
+                    .collect(),
+                client_message_id: owncord_proto::ClientMessageId::parse(
+                    p["client_message_id"].as_str().unwrap(),
+                )
+                .unwrap(),
+            };
+            ClientFrame::new(id, &post).to_json().unwrap()
+        }
         "typing_start" => {
             let typing = TypingStart {
                 channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
@@ -666,7 +692,6 @@ const NOT_SENT: &[&str] = &[
     "activity_update",
     "chat_command",
     "chat_forward",
-    "forum_post_create",
     "listening_update",
     "poll_create",
     "poll_end",
@@ -968,6 +993,27 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("message_id", true),
             ("version", true),
             ("answer_ids", true),
+        ],
+    ),
+    (
+        "forum_post_create_ok",
+        "",
+        &[
+            ("message_id", true),
+            ("thread", false),
+            // Not `client_message_id`: a value it cannot read counts as none.
+            ("skipped_attachment_ids", false),
+        ],
+    ),
+    (
+        "forum_post_create_ok",
+        "/thread/post/first_message",
+        &[
+            ("id", true),
+            ("author_id", false),
+            ("preview", false),
+            ("deleted", false),
+            ("has_attachments", false),
         ],
     ),
     (

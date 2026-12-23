@@ -132,6 +132,7 @@ fn channels_skip_unlinkable_and_repeated_names_and_keep_sidebar_order() {
             nsfw_acknowledged: false,
             private: false,
             notification_default: NotificationLevel::Unset,
+            forum: None,
         })
     };
     let channels = [

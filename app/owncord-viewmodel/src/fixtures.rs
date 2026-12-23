@@ -65,6 +65,7 @@ fn channel(
         private: false,
         nsfw_acknowledged: false,
         notification_default: NotificationLevel::Unset,
+        forum: None,
     })
 }
 

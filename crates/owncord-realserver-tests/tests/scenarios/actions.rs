@@ -19,13 +19,13 @@ use tokio::sync::oneshot;
 
 use crate::harness::{Device, Seeded, Server, password_sign_in, post, until};
 
-struct World {
-    server: Server,
+pub struct World {
+    pub server: Server,
     seeded: Seeded,
 }
 
 impl World {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         Self::on(Server::start().await).await
     }
 
@@ -34,7 +34,7 @@ impl World {
         Self { server, seeded }
     }
 
-    async fn device(&self, name: &'static str) -> (Device, UserId) {
+    pub async fn device(&self, name: &'static str) -> (Device, UserId) {
         let t = self.server.transport(self.server.port).await;
         let token = password_sign_in(&t, name).await;
         let me = t.get("/api/v1/auth/me", Some(&token), None).await.unwrap();
@@ -52,7 +52,7 @@ impl World {
 }
 
 #[track_caller]
-fn done(
+pub fn done(
     rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client::ClientError>,
 ) -> impl Future<Output = ()> {
     let at = std::panic::Location::caller();
@@ -73,7 +73,7 @@ async fn understood(rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client:
     );
 }
 
-async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
+pub async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Device) -> bool) {
     until(&format!("{}: {what}", device.name), || {
         device.pump();
         f(device)
@@ -348,16 +348,14 @@ async fn messages_threads_and_pins() {
         archived: None,
         locked: None,
         auto_archive_minutes: None,
+        tags: None,
     };
     done(h.thread_action(sid, update)).await;
     for follow in [true, false] {
         let follow = ThreadAction::Follow { thread, follow };
         done(bob.h().thread_action(bob.sid(), follow)).await;
     }
-    let open = ThreadQuery {
-        archived: false,
-        before: None,
-    };
+    let open = ThreadQuery::default();
     let page = h.load_threads(sid, general, open).unwrap().await;
     assert!(page.is_ok_and(|p| p.is_ok()));
     h.load_thread(sid, thread).unwrap().await.unwrap();
@@ -615,12 +613,13 @@ fn every_action_has_a_scenario() {
     };
     let scenarios = concat!(
         include_str!("actions.rs"),
+        include_str!("forums.rs"),
         include_str!("../realserver.rs"),
         include_str!("../harness/mod.rs"),
     );
 
     let mut missing = BTreeSet::new();
-    for file in ["dms", "profile", "messages", "voice"] {
+    for file in ["dms", "forums", "profile", "messages", "voice"] {
         let source = read(&format!("owncord-client/src/client/{file}.rs"));
         for line in source.lines() {
             let Some(rest) = line

@@ -7,12 +7,12 @@ use std::time::Duration;
 use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned, ChatSendOk, DmChannelClose,
-    DmChannelOpen, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
-    MemberUpdateBatch, MentionCount, MessageLinkPreviews, Presence, PresenceBatch, ReactionUpdate,
-    ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk,
-    ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
-    VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
-    VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
+    DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin, MemberTimeouts,
+    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, Presence, PresenceBatch,
+    ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged,
+    ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
+    UserUpdate, VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft,
+    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
@@ -553,6 +553,9 @@ impl Task {
                     self.actions.answered(r);
                 }
             }),
+            ServerMsgType::ForumPostCreateOk => {
+                decode(env).map(|ok: ForumPostCreateOk| self.on_post_created(env.id, ok))
+            }
             ServerMsgType::ThreadUpdateOk => decode(env).map(|_: ThreadUpdateOk| {
                 if let Some(r) = env.id {
                     self.actions.answered(r);
@@ -827,6 +830,10 @@ impl Task {
                     d.extend(self.domain.start_slow_mode(channel, Instant::now()));
                 }
                 self.emit(d);
+                return None;
+            }
+            let retry_after = e.retry_after_ms.map(Duration::from_millis);
+            if self.posts.refused(req, code, retry_after) {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
