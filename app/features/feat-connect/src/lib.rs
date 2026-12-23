@@ -9,10 +9,10 @@
 
 pub mod backend;
 pub mod flow;
+mod launch;
 pub mod recover;
 pub mod register;
 pub mod servers;
-pub mod unseen;
 pub mod view;
 
 use std::rc::Rc;
@@ -22,16 +22,17 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{
-    BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, NoteToast, RecoverForm,
-    RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest, SignedInfo,
-    StepFailure, StepTask,
+    BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, LaunchTask, NoteToast,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
+    SignedInfo, StepFailure, StepTask,
 };
 pub use flow::{ConnectFlow, Job, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use owncord_ui::certificate::{self as cert, CertPrompt};
 pub use owncord_ui::import_card;
 pub use view::ConnectView;
 
-/// Registers the sign-in screen as the `Connect` destination.
+/// Registers the sign-in screen as the `Connect` destination, and signs in
+/// to the servers of the launch.
 pub fn register(
     registry: &mut DestinationRegistry,
     models: Entity<ViewModels>,
@@ -39,6 +40,7 @@ pub fn register(
     cx: &mut App,
 ) {
     view::bind_keys(cx);
+    launch::start(&backend, &models, cx);
     registry.register(RouteKind::Connect, move |window, cx| {
         let (backend, models) = (Rc::clone(&backend), models.clone());
         cx.new(|cx| ConnectView::new(backend, models, window, cx))

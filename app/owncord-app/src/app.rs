@@ -298,8 +298,6 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let quitting = connect.clone();
         if hidden {
             tracing::info!("started at login: the window waits in the tray");
-            feat_connect::unseen::sign_in_unseen(Rc::new(connect.clone()), models.clone(), cx)
-                .detach();
         }
         let registry = Rc::new(destinations(&models, &handle, connect, settings, cx));
         install_quit(

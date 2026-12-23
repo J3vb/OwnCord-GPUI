@@ -65,6 +65,8 @@ pub enum Next {
     /// The account changed (or may have) but there is no session: close the
     /// dialog and sign in from the form, where the error shows.
     SignInInstead,
+    /// The launch opened the saved server with this key: show it.
+    Open(SharedString),
     /// The session started.
     Connected(SignedInfo),
 }
@@ -445,6 +447,10 @@ impl ConnectFlow {
                 *self = Self::default();
                 Next::Connected(info)
             }
+            Ok(BackendStep::OpenAlready(key)) => {
+                *self = Self::default();
+                Next::Open(key)
+            }
             Ok(BackendStep::NeedsTotp) => {
                 self.stage = Stage::Totp;
                 self.set_error(None);
@@ -528,6 +534,7 @@ mod tests {
 
     fn info() -> SignedInfo {
         SignedInfo {
+            waiting: false,
             notes: Vec::new(),
             session: SessionId::new(1).unwrap(),
             server: "chat.example:443".into(),
