@@ -28,9 +28,10 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
+use owncord_text::link::{LinkCheck, LinkDoubt, check_link, names_other_site};
 use owncord_text::{
     BlockKind, HeadingLevel, LinkForm, ListMarker, MAX_BLOCKS, RichText, Run, RunKind, Style,
-    TimestampStyle,
+    TimestampStyle, is_bidi_control, is_zero_width,
 };
 
 use crate::selectable::{Selectable, ends_a_selection};
@@ -158,36 +159,76 @@ pub fn is_jumbo(rich: &RichText, server: impl Fn(&str) -> bool) -> bool {
 }
 
 /// What a click on link `ix` of `rich` may do, by the link policy
-/// (`owncord_text::link::check_link`). No host is trusted yet.
+/// (`owncord_text::link::check_link`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkOpen {
     /// Open this URL.
     Open(String),
-    /// Ask first, showing `host`; the ask is a later screen, so the click
-    /// does nothing until then.
-    Confirm {
-        /// The URL to open once the user agrees.
-        url: String,
-        /// The host as it should be shown.
-        host: String,
-    },
+    /// Ask first (UI-140).
+    Confirm(Box<Leaving>),
     /// Not a link the policy opens.
     Refused,
 }
 
-/// The policy's answer for link `ix` of `rich`.
-pub fn link_to_open(rich: &RichText, ix: u32) -> LinkOpen {
+/// A link that asks before it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving {
+    /// Where it goes.
+    pub link: LinkCheck,
+    /// Its text, when that is not the address.
+    pub says: Option<String>,
+    /// Why it deserves a second look.
+    pub doubt: Option<LinkDoubt>,
+}
+
+/// The policy's answer for link `ix` of `rich`; `trusted` tells which hosts
+/// the user trusts.
+pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) -> LinkOpen {
     let Some(link) = usize::try_from(ix).ok().and_then(|i| rich.links().get(i)) else {
         return LinkOpen::Refused;
     };
-    match owncord_text::link::check_link(&link.target, link.form, |_| false) {
+    match check_link(&link.target, link.form, trusted) {
         None => LinkOpen::Refused,
-        Some(c) if c.confirm => LinkOpen::Confirm {
-            url: c.url.into(),
-            host: c.display_host,
-        },
+        Some(check) if check.confirm => {
+            let text = (link.form == LinkForm::Masked).then(|| label(rich, ix));
+            let other = text.as_ref().is_some_and(|text| {
+                let plain: String = text.chars().filter(|c| !is_hidden(*c)).collect();
+                let turned = text.contains(is_bidi_control);
+                names_other_site(&plain, &check.host)
+                    // Marks can turn the text around in the message.
+                    || (turned
+                        && names_other_site(&plain.chars().rev().collect::<String>(), &check.host))
+            });
+            let says = text.map(|text| text.replace(is_bidi_control, ""));
+            let doubt = check.doubt.or(other.then_some(LinkDoubt::OtherSite));
+            LinkOpen::Confirm(Box::new(Leaving {
+                link: check,
+                says,
+                doubt,
+            }))
+        }
         Some(c) => LinkOpen::Open(c.url.into()),
     }
+}
+
+/// Whether `c` draws nothing itself.
+fn is_hidden(c: char) -> bool {
+    is_bidi_control(c) || is_zero_width(c)
+}
+
+/// The text of link `ix`, on one line.
+fn label(rich: &RichText, ix: u32) -> String {
+    let within = |mut link: Option<u32>| {
+        while let Some(at) = link.filter(|at| *at != ix) {
+            link = usize::try_from(at)
+                .ok()
+                .and_then(|at| rich.links().get(at)?.parent);
+        }
+        link.is_some()
+    };
+    let runs = rich.runs().iter().filter(|r| within(r.link));
+    let text: String = runs.map(|r| rich.run_text(r)).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Resolves nothing: every run shows its fallback (tests, previews).
@@ -1208,6 +1249,42 @@ fn mix(a: Hsla, b: Hsla, p: f32) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The question gets the link's whole text on one line, whatever its
+    /// styles, and says when that names another site.
+    #[test]
+    fn a_named_link_asks_with_its_text() {
+        let ask = |text: &str| match link_to_open(&owncord_text::parse(text), 0, |_| false) {
+            LinkOpen::Confirm(l) => Some((l.says, l.doubt)),
+            _ => None,
+        };
+        assert_eq!(
+            ask("see [the **new** docs](https://a.example/) here"),
+            Some((Some("the new docs".to_owned()), None))
+        );
+        assert_eq!(
+            ask("[bank.com](https://a.example/)"),
+            Some((Some("bank.com".to_owned()), Some(LinkDoubt::OtherSite)))
+        );
+        // Characters that do not show do not hide a name.
+        for (text, says) in [
+            ("[\u{202e}moc.knab](https://a.example/)", "moc.knab"),
+            ("[b\u{200b}ank.com](https://a.example/)", "b\u{200b}ank.com"),
+        ] {
+            let doubt = Some(LinkDoubt::OtherSite);
+            assert_eq!(ask(text), Some((Some(says.to_owned()), doubt)));
+        }
+        assert_eq!(
+            ask("https://me@a.example/"),
+            Some((None, Some(LinkDoubt::UserName)))
+        );
+        assert_eq!(ask("https://a.example/"), None);
+        let trusted = owncord_text::parse("[docs](https://a.example/)");
+        assert_eq!(
+            link_to_open(&trusted, 0, |host| host == "a.example"),
+            LinkOpen::Open("https://a.example/".to_owned())
+        );
+    }
 
     /// `:wave:` is a server emoji whose picture is on its way.
     struct Emoji;

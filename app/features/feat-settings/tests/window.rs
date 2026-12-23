@@ -1407,3 +1407,34 @@ fn signed_out_settings_have_no_account_pages(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("settings-tab-account").is_none());
     assert!(vcx.debug_bounds("settings-tab-appearance").is_some());
 }
+
+/// Each trusted site has a Remove, which hands the focus to the site that
+/// takes its place, and at last to the section.
+#[gpui::test]
+fn trusted_sites_can_be_removed(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    let sites = vcx.update(|_, cx| owncord_services::trusted_sites(cx));
+    for site in ["c.example", "a.example", "b.example"] {
+        sites.trust(site);
+    }
+    open_tab(&mut vcx, &models, SettingsTab::TextImages);
+    let focused =
+        |vcx: &mut VisualTestContext| vcx.update(|w, cx| view.read(cx).focused_site(w, cx));
+    for _ in 0..80 {
+        if focused(&mut vcx).as_deref() == Some("b.example") {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+    }
+    for next in [Some("c.example"), Some("a.example"), None] {
+        press(&mut vcx, "enter");
+        assert_eq!(focused(&mut vcx).as_deref(), next);
+    }
+    assert!(sites.list().is_empty());
+    // One trusted while the page shows (a question in a pop-out).
+    sites.trust("new.example");
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    bounds(&mut vcx, "trusted-site-new.example");
+}

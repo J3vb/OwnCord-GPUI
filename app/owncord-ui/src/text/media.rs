@@ -145,6 +145,22 @@ keys! {
     ViewerDimensions = "{width} \u{d7} {height}";
     /// "Full-size image unavailable".
     ViewerFullFailed = "Full-size image unavailable";
+    /// "Leaving OwnCord": the question before a link opens.
+    LeavingTitle = "Leaving OwnCord";
+    /// Beside the link's text.
+    LeavingTextSays = "The text says";
+    /// Beside the link's address.
+    LeavingGoesTo = "It goes to";
+    /// The link's text is an address of its own.
+    LeavingOtherSite = "The text names another site than the one this link goes to.";
+    /// The address has letters that look like others.
+    LeavingLookAlike = "This address has letters that look like those of another address.";
+    /// The address starts with a name and an @.
+    LeavingUserName = "The part before the @ is a name, not the site this link goes to.";
+    /// "Always open links to {host}": the tick box.
+    LeavingTrust = "Always open links to {host}";
+    /// Opens the link.
+    LeavingGo = "Go to site";
     /// "Load external content on this server?"
     ExternalConsentTitle = "Load external content on this server?";
     /// The consent dialog's line about the IP address.

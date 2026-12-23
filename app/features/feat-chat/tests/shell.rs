@@ -1286,6 +1286,8 @@ mod invites;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/leaving.rs"]
+mod leaving;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/mentions.rs"]

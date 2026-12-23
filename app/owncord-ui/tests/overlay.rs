@@ -13,7 +13,8 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px, size,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+    Window, div, px, size,
 };
 use owncord_ui::OverlayHost;
 
@@ -248,4 +249,49 @@ fn closing_from_under_passes_the_way_back_on(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
     assert!(vcx.update(|window, _| behind.is_focused(window)));
     drop(second);
+}
+
+/// Something that shows a tooltip and counts how often it did.
+struct Tipped(Rc<Cell<u32>>);
+
+impl Render for Tipped {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let shown = Rc::clone(&self.0);
+        div().id("tipped").size_full().tooltip(move |_, cx| {
+            shown.set(shown.get() + 1);
+            cx.new(|_| Card).into()
+        })
+    }
+}
+
+/// A press before a tooltip shows ends the wait for it: what the press
+/// opens would lie under it (G-841).
+#[gpui::test]
+fn a_press_ends_the_wait_for_a_tooltip(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let shown = Rc::new(Cell::new(0));
+    let count = Rc::clone(&shown);
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), move |_, cx| {
+            cx.new(|_| Tipped(count))
+        });
+    let at = gpui::point(px(400.), px(300.));
+    let wait = |vcx: &mut gpui::VisualTestContext, ms| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        vcx.run_until_parked();
+    };
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    wait(&mut vcx, 200);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    wait(&mut vcx, 2000);
+    assert_eq!(shown.get(), 0);
+
+    vcx.simulate_mouse_move(
+        at + gpui::point(px(5.), px(0.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    wait(&mut vcx, 2000);
+    assert_eq!(shown.get(), 1, "pointing at it again shows it");
 }

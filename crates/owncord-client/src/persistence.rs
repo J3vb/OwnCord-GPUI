@@ -2,7 +2,8 @@
 //! (`pins.json`), saved servers (`profiles.json`), voice peer pins
 //! (`identity_pins.json`, [`PeerPinStore`]), notification choices
 //! (`notifications.json`, [`NotifyChoices`]), call volumes
-//! (`peer_volumes.json`, [`PeerVolumeStore`]) and settings (`settings.json`,
+//! (`peer_volumes.json`, [`PeerVolumeStore`]), trusted sites
+//! (`trusted_sites.json`, [`TrustedSites`]) and settings (`settings.json`,
 //! [`Persistence::attach_settings`]), loaded at start and written through
 //! one [`PersistWriter`]. Settings and volume changes wait
 //! [`SETTINGS_DEBOUNCE`] so a slider drag writes the file once.
@@ -26,7 +27,7 @@ use std::time::Duration;
 
 use owncord_persist::{
     AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistWriter, PinFile,
-    ProfileFile, SettingsFile, WriterHandle,
+    ProfileFile, SettingsFile, TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -38,6 +39,7 @@ use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
+use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
 
 /// Where the files live.
@@ -210,6 +212,12 @@ impl PeerVolumeSink for DebouncedSaver<PeerVolumeFile> {
     }
 }
 
+impl TrustedSitesSink for DebouncedSaver<TrustedSitesFile> {
+    fn sites_changed(&self, file: &TrustedSitesFile) {
+        self.changed(file.clone());
+    }
+}
+
 async fn debounce<T: owncord_persist::Document + Send + 'static>(saver: Arc<DebouncedSaver<T>>) {
     loop {
         saver.wake.notified().await;
@@ -289,6 +297,10 @@ pub struct Persistence {
     /// Their file did not load or is from a newer version: changes last for
     /// this run only.
     pub volumes_blocked: bool,
+    /// The sites whose links open without asking.
+    pub trusted_sites: Arc<TrustedSites>,
+    /// `None` when they are not saved this run.
+    sites_saver: Option<Arc<DebouncedSaver<TrustedSitesFile>>>,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -320,6 +332,8 @@ impl Persistence {
             peer_volumes: Arc::default(),
             volumes_saver: None,
             volumes_blocked: false,
+            trusted_sites: Arc::default(),
+            sites_saver: None,
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -390,6 +404,7 @@ impl Persistence {
         let (settings, settings_saver) =
             load_settings(paths.settings_file(), &outbox, &mut problems);
         let (peer_volumes, volumes_saver) = load_peer_volumes(&paths.peer_volumes_file(), &outbox);
+        let (trusted_sites, sites_saver) = load_trusted_sites(&paths.trusted_sites_file(), &outbox);
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
@@ -404,6 +419,8 @@ impl Persistence {
             peer_volumes: Arc::new(peer_volumes),
             volumes_blocked: volumes_saver.is_none(),
             volumes_saver,
+            trusted_sites: Arc::new(trusted_sites),
+            sites_saver,
             stop: Some(stop),
             disk: Some((paths, writer)),
             problems,
@@ -464,6 +481,7 @@ impl Persistence {
         let settings = self.settings_saver.clone();
         let layout = self.layout_saver.clone();
         let volumes = self.volumes_saver.clone();
+        let sites = self.sites_saver.clone();
         async move {
             let Some(stop) = stop else { return };
             // Changes still inside their debounce wait go out now.
@@ -475,6 +493,9 @@ impl Persistence {
             }
             if let Some(volumes) = volumes {
                 volumes.finish();
+            }
+            if let Some(sites) = sites {
+                sites.finish();
             }
             // A failure is counted and logged by the store; the pins stay
             // in memory and the stop goes on.
@@ -673,6 +694,28 @@ fn load_peer_volumes(
         .as_ref()
         .map(|s| Arc::clone(s) as Arc<dyn PeerVolumeSink>);
     (PeerVolumeStore::new(file, sink), saver)
+}
+
+/// The trusted sites. As [`load_peer_volumes`]: a file that does not load is
+/// left as it is, and every link asks again this run.
+fn load_trusted_sites(
+    path: &std::path::Path,
+    outbox: &Arc<Outbox>,
+) -> (TrustedSites, Option<Arc<DebouncedSaver<TrustedSitesFile>>>) {
+    let doc = match TrustedSitesFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "trusted sites not loaded; the file is left as it is");
+            return (TrustedSites::default(), None);
+        }
+    };
+    let file = doc.value.clone();
+    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
+        .then(|| DebouncedSaver::spawn(doc, outbox));
+    let sink = saver
+        .as_ref()
+        .map(|s| Arc::clone(s) as Arc<dyn TrustedSitesSink>);
+    (TrustedSites::new(file, sink), saver)
 }
 
 async fn forward(
@@ -1018,6 +1061,28 @@ mod tests {
             p.stop().await;
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+    }
+
+    /// Edge case: a site trusted right before quit is trusted in the next
+    /// run; an unreadable file is left as it is, and every link asks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_trusted_site_is_there_in_the_next_run() {
+        let dir = Scratch::new("sites");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let p = Persistence::open(&root);
+        p.trusted_sites.trust("github.com");
+        p.stop().await;
+        let p = Persistence::open(&root);
+        assert!(p.trusted_sites.trusts("github.com"));
+        p.stop().await;
+
+        let path = AppPaths::from_root(dir.path()).trusted_sites_file();
+        std::fs::write(&path, "{").unwrap();
+        let p = Persistence::open(&root);
+        assert!(p.trusted_sites.list().is_empty());
+        p.trusted_sites.trust("example.com");
+        p.stop().await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 
     /// Edge case: a change made inside the debounce wait, right before

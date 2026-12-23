@@ -14,6 +14,7 @@
 //! voice [`identity_pins`] document, the saved-server [`profiles`]
 //! document (section 4.9), the [`settings`] document (section 10.6), the
 //! [`notify_choices`] document, the saved call volumes ([`peer_volumes`]),
+//! the sites whose links open without asking ([`trusted_sites`]),
 //! the warm-start [`snapshot`] (O-08) and the [`unsent`] text document
 //! (section 11.3).
 
@@ -34,6 +35,7 @@ pub mod pins;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
+pub mod trusted_sites;
 pub mod unsent;
 pub mod update_state;
 pub mod web_storage;
@@ -81,6 +83,7 @@ pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
     SnapshotUnread,
 };
+pub use trusted_sites::{MAX_TRUSTED_SITE_BYTES, MAX_TRUSTED_SITES, TrustedSitesFile};
 pub use unsent::{UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend};
 pub use web_storage::{
     MAX_WEB_STORAGE_COPY_BYTES, MAX_WEB_STORAGE_ENTRIES, MAX_WEB_STORAGE_VALUE_BYTES, WebStore,

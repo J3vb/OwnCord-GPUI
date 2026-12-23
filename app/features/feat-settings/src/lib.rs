@@ -32,6 +32,7 @@ pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod standing;
 pub mod text_images;
+mod trusted_sites;
 pub mod update_bar;
 pub mod update_checks;
 pub mod voice_keys;
