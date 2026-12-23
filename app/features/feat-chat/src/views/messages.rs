@@ -53,6 +53,8 @@ pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
 /// Marks the ids of a message's pictures in [`Revealed`], apart from the
 /// spoilers in its text.
 const PICTURE_SPOILER: u32 = 1 << 31;
+/// The same for its videos.
+const VIDEO_SPOILER: u32 = PICTURE_SPOILER | 1 << 30;
 
 /// Opens spoiler `id` of message `key`.
 fn reveal(ctx: &RowContext, key: MessageKey, id: u32, window: &mut Window) {
@@ -649,8 +651,8 @@ fn row(
     } else {
         Arc::clone(&r.row.attachments)
     };
-    let cover = |n: usize, a: &owncord_client::types::Attachment| {
-        let id = PICTURE_SPOILER | u32::try_from(n).unwrap_or(0);
+    let cover = |mark: u32, n: usize, a: &owncord_client::types::Attachment| {
+        let id = mark | u32::try_from(n).unwrap_or(0);
         let open = (ctx.revealed.borrow().get(&key)).is_some_and(|set| set.contains(&id));
         (!open && owncord_client::uploads::is_spoiler_name(&a.filename)).then(|| {
             let ctx = Rc::clone(ctx);
@@ -665,11 +667,17 @@ fn row(
         &stored,
         previews,
         &opener,
-        &cover,
+        &|n, a| cover(PICTURE_SPOILER, n, a),
         window,
         cx,
     );
-    let files = super::files::cards(ctx.session, ix, &stored, cx);
+    let files = super::files::cards(
+        ctx.session,
+        ix,
+        &stored,
+        &|n, a| cover(VIDEO_SPOILER, n, a),
+        cx,
+    );
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
@@ -1213,7 +1221,7 @@ pub fn main_pane(
     shell: &mut ServerShell,
     window: &mut Window,
     cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let call = shell.call_view(window, cx);
     let content = shell.content_view(window, cx);
     let shell = &*shell;

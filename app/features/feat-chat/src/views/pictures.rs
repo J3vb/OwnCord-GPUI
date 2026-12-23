@@ -1,6 +1,7 @@
 //! A message's pictures (UI-18): one picture or a mosaic, the box reserved
 //! from the server's size while it loads, a dashed "Image unavailable" box
-//! with Retry image when it fails. A click opens the viewer (UI-22), a right
+//! with Retry image when it fails, or its name with Save Image when no retry
+//! can help (D-492). A click opens the viewer (UI-22), a right
 //! click the picture's menu. A picture marked as a spoiler stays under a
 //! cover, not loaded, until the reader clicks it.
 
@@ -10,20 +11,21 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    MouseButton, ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Window, div, img, px, relative,
+    MouseButton, ObjectFit, ParentElement as _, RenderImage, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
+use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{DecodeFailure, ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
 use super::gif::{GifPlayer, Place, overlay, player};
 use super::viewer::{Opener, Target};
 use owncord_services::Pictures;
 
-/// What a click on a spoiler's cover does: reveals the picture.
+/// What a click on a spoiler's cover does: reveals the picture or video.
 pub(crate) type Reveal = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a picture's box does when pressed: a click opens the viewer on
@@ -36,6 +38,8 @@ pub(super) struct Press {
     pub(super) scale: f32,
     /// Plays the picture when it is an animation.
     pub(super) gif: Option<Entity<GifPlayer>>,
+    /// The file's name, said when only its file can be had.
+    pub(super) name: Option<SharedString>,
 }
 
 /// The picture blocks of a row, or `None` when it has no pictures. `previews`:
@@ -159,16 +163,20 @@ fn covered(
     reveal: Reveal,
     cx: &App,
 ) -> AnyElement {
+    let n = block * media_layout::MAX_TILES + ix;
+    let id = ElementId::NamedInteger(format!("spoiler-{block}-{ix}").into(), row as u64);
+    let cover = place(tile, mosaic)
+        .id(id)
+        .debug_selector(move || format!("picture-spoiler-{row}-{n}"));
+    spoiler_cover(cover, reveal, cx)
+}
+
+/// Makes `el` the cover of a spoiler: "Spoiler" in the middle, and a click
+/// anywhere on it reveals what it covers.
+pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let n = block * media_layout::MAX_TILES + ix;
-    place(tile, mosaic)
-        .id(ElementId::NamedInteger(
-            format!("spoiler-{block}-{ix}").into(),
-            row as u64,
-        ))
-        .debug_selector(move || format!("picture-spoiler-{row}-{n}"))
-        .bg(c.bg_tertiary)
+    el.bg(c.bg_tertiary)
         .flex()
         .items_center()
         .justify_center()
@@ -206,7 +214,13 @@ fn picture(
     let size = decode_box(size, tile, mosaic.cover, scale);
     let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
-    let state = Pictures::attachment(session, &a.id, thumb, size, cx);
+    let state = match Pictures::attachment(session, &a.id, thumb, size, cx) {
+        // The server has no preview of a type that only it can show.
+        ImageState::Failed(ImageFailure::Unavailable) if media_layout::is_converted(a) => {
+            ImageState::Failed(ImageFailure::Decode(DecodeFailure::Unsupported))
+        }
+        state => state,
+    };
     let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
     let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
@@ -227,6 +241,7 @@ fn picture(
             target: Target::Attachment(Arc::from(a.id.as_str())),
             scale,
             gif,
+            name: Some(shown_file_name(&a.filename).into()),
         },
         cx,
     )
@@ -234,8 +249,8 @@ fn picture(
 
 /// What a picture's box shows for `state`: the picture, a box with an image
 /// icon while it loads, or a dashed "Image unavailable" box whose Retry
-/// image (`retry`) calls `on_retry`. A picture shown or loading takes
-/// `press`.
+/// image (`retry`) calls `on_retry`, or saves it when a retry cannot help.
+/// A picture shown or loading takes `press`.
 pub(super) fn picture_box(
     place: Div,
     state: ImageState<Arc<RenderImage>>,
@@ -255,6 +270,7 @@ pub(super) fn picture_box(
             target,
             scale,
             gif,
+            ..
         } = press;
         let place = match &gif {
             Some(gif) => place.children(overlay(gif, &selector, cx)),
@@ -292,34 +308,37 @@ pub(super) fn picture_box(
                 ),
             press,
         ),
-        ImageState::Failed(f) if too_large(f) => {
-            let Press {
-                opener,
-                target,
-                scale,
-                ..
-            } = press;
-            too_large_box(place, retry, move |cx| opener.save(&target, scale, cx), cx)
-        }
-        ImageState::Failed(_) => unavailable(place, retry, on_retry, cx),
+        ImageState::Failed(f) => match never_shows(f) {
+            Some(why) => save_box(place, retry, why, press, cx),
+            None => unavailable(place, retry, on_retry, cx),
+        },
     }
 }
 
-/// Whether a retry can only be refused again (IMG-3).
-pub(super) fn too_large(f: ImageFailure) -> bool {
-    f == ImageFailure::Decode(DecodeFailure::TooLarge)
+/// Why a picture that failed with `f` never shows here, however often it is
+/// tried (IMG-3); `None` when a retry may help.
+pub(super) fn never_shows(f: ImageFailure) -> Option<Key> {
+    match f {
+        ImageFailure::Decode(DecodeFailure::TooLarge) => Some(Key::ImageTooLarge),
+        ImageFailure::Decode(_) => Some(Key::ImageNotShown),
+        _ => None,
+    }
 }
 
-/// The box of a picture too large to draw: Save instead of a retry.
-fn too_large_box(
-    place: Div,
-    id: ElementId,
-    on_save: impl Fn(&mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+/// The box of a picture that never shows: `why`, its file's name, and Save
+/// Image instead of a retry.
+fn save_box(place: Div, id: ElementId, why: Key, press: Press, cx: &App) -> AnyElement {
+    let Press {
+        opener,
+        target,
+        scale,
+        name,
+        ..
+    } = press;
     let button = Button::new(id, ButtonKind::Secondary, Text::new(Key::PictureSave))
-        .on_click(move |_, cx| on_save(cx));
-    failed_box(place, Key::ImageTooLarge, button, cx)
+        .on_click(move |_, cx| opener.save(&target, scale, cx));
+    let button = div().debug_selector(|| "picture-save".into()).child(button);
+    failed_box(place, why, name, button, cx)
 }
 
 /// The dashed "Image unavailable" box whose Retry image (`retry`) calls
@@ -332,11 +351,21 @@ pub(super) fn unavailable(
 ) -> AnyElement {
     let button = Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
         .on_click(move |_, cx| on_retry(cx));
-    failed_box(place, Key::ImageUnavailable, button, cx)
+    let button = div()
+        .debug_selector(|| "picture-retry".into())
+        .child(button);
+    failed_box(place, Key::ImageUnavailable, None, button, cx)
 }
 
-fn failed_box(place: Div, what: Key, button: Button, cx: &App) -> AnyElement {
-    let colors = Theme::of(cx).colors;
+fn failed_box(
+    place: Div,
+    what: Key,
+    name: Option<SharedString>,
+    button: Div,
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let colors = t.colors;
     place
         .border_1()
         .border_dashed()
@@ -349,6 +378,14 @@ fn failed_box(place: Div, what: Key, button: Button, cx: &App) -> AnyElement {
         .text_color(colors.text_muted)
         .child(icon(IconName::ImageOff).size(px(20.)))
         .child(Text::new(what).resolve())
+        .children(name.map(|name| {
+            div()
+                .max_w_full()
+                .px(t.space.s2)
+                .truncate()
+                .text_size(t.text.xs)
+                .child(UserText::new(name).0)
+        }))
         .child(button)
         .into_any_element()
 }

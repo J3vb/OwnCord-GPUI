@@ -21,7 +21,7 @@ const LARGE: PictureSize = PictureSize {
 };
 
 const SPEC: VideoSpec = VideoSpec {
-    screen: false,
+    screen: None,
     format: VideoFormat::Vp8,
     hardware: false,
     size: LARGE,
@@ -40,6 +40,7 @@ async fn wait(h: &Harness, what: &str, mut done: impl FnMut() -> bool) {
         tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
             .await
             .unwrap();
+        tokio::time::advance(Duration::from_millis(10)).await;
     }
     panic!("not in time: {what}");
 }
@@ -56,13 +57,19 @@ async fn told(h: &mut Harness, owner: VoiceOwner, last: &str) -> Vec<String> {
         tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
             .await
             .unwrap();
+        tokio::time::advance(Duration::from_millis(10)).await;
     }
     panic!("not {last} but {all:?}");
 }
 
 /// What the rooms were asked about the camera.
 fn camera_log(script: &Script) -> Vec<Log> {
-    let about = |l: &Log| matches!(l, Log::PublishVideo { .. } | Log::WithdrawVideo { .. });
+    let about = |l: &Log| {
+        matches!(
+            l,
+            Log::PublishVideo { .. } | Log::ChangeVideo { .. } | Log::WithdrawVideo { .. }
+        )
+    };
     script.log().into_iter().filter(about).collect()
 }
 
@@ -81,8 +88,8 @@ fn switch(h: &Harness, owner: VoiceOwner, on: bool) {
 
 fn rights(camera: bool) -> RoomSignal {
     RoomSignal::Rights(Rights {
-        microphone: true,
         camera,
+        ..Rights::ALL
     })
 }
 
@@ -225,22 +232,19 @@ async fn a_camera_that_fails_goes_off_with_its_reason_and_can_be_tried_again() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn another_quality_or_limit_replaces_what_is_sent() {
+async fn another_limit_goes_on_in_the_same_publication_and_another_size_does_not() {
     let (mut h, a) = on_air().await;
     h.submit(VoiceDirective::SetVideoCap {
         owner: a,
         bps: 300_000,
     });
-    told(&mut h, a, "Camera(On)").await;
+    h.settle().await;
     let capped = VideoSpec {
         bitrate: 300_000,
         ..SPEC
     };
-    let mut want = vec![
-        publish(1, SPEC),
-        Log::WithdrawVideo { room: 1 },
-        publish(1, capped),
-    ];
+    let change = |spec| Log::ChangeVideo { room: 1, spec };
+    let mut want = vec![publish(1, SPEC), change(capped)];
     assert_eq!(camera_log(&h.script), want);
     assert_eq!(h.cameras.opened().len(), 1, "the camera is left alone");
 

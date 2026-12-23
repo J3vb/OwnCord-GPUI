@@ -10,15 +10,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use owncord_proto::UserId;
-use owncord_voice::audio::{AudioIo, FRAME, FrameSink, MediaEvent, PeerFeed, PeerKey, SAMPLE_RATE};
-use owncord_voice_api::{DeviceInfo, DeviceSelection, PeerVolume};
+use owncord_voice::audio::{
+    AudioIo, FRAME, FrameSink, MediaEvent, PeerFeed, PeerKey, SAMPLE_RATE, Sound,
+};
+use owncord_voice_api::{DeviceInfo, DeviceSelection, PeerVolume, SharedSound};
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::tone::{ToneGen, ToneReport, analyze};
 
-/// How much of each peer's audio is kept: the newest 10 s.
+/// How much of each track is kept: the newest 10 s, or 5 s of stereo.
 const KEEP: usize = SAMPLE_RATE as usize * 10;
 
 /// What the tracks of one remote user delivered.
@@ -45,6 +47,21 @@ pub struct Heard {
     pub report: ToneReport,
 }
 
+/// What one shared sound of a remote user looked like at the time of the
+/// question, left and right apart.
+#[derive(Debug, Clone)]
+pub struct HeardShared {
+    /// Who shares it (`None`: an unknown participant).
+    pub user: Option<UserId>,
+    /// Which sound.
+    pub sound: SharedSound,
+    /// Time since the last samples came (`None`: none ever).
+    pub idle: Option<Duration>,
+    /// The strongest tone of the newest window on the left and on the
+    /// right, and its share of that side's power.
+    pub sides: [(f64, f64); 2],
+}
+
 /// What the engine said about remote media, per user and in total.
 #[derive(Debug, Default, Clone)]
 pub struct MediaNotes {
@@ -61,8 +78,8 @@ pub struct MediaNotes {
 
 #[derive(Debug, Default)]
 struct Recorder {
-    /// Per user (`None`: a track of an unknown participant).
-    by_user: HashMap<Option<UserId>, Track>,
+    /// Per user (`None`: a track of an unknown participant) and sound.
+    tracks: HashMap<(Option<UserId>, Sound), Track>,
 }
 
 /// The audio device of a test process.
@@ -123,15 +140,16 @@ impl SyntheticAudio {
         self.born.elapsed().as_millis()
     }
 
-    /// Per user: samples received in total and the measurement of the last
-    /// `window_ms` against `expected_hz`.
+    /// Per user: samples of their voice received in total and the
+    /// measurement of the last `window_ms` against `expected_hz`.
     pub fn heard(&self, window_ms: u32, expected_hz: f64) -> Vec<Heard> {
         let want = (SAMPLE_RATE as usize * window_ms as usize) / 1000;
         let rec = lock(&self.recorder);
         let mut out: Vec<_> = rec
-            .by_user
+            .tracks
             .iter()
-            .map(|(user, heard)| {
+            .filter(|((_, sound), _)| *sound == Sound::Voice)
+            .map(|((user, _), heard)| {
                 let skip = heard.recent.len().saturating_sub(want);
                 let window: Vec<i16> = heard.recent.iter().skip(skip).copied().collect();
                 Heard {
@@ -143,6 +161,37 @@ impl SyntheticAudio {
             })
             .collect();
         out.sort_by_key(|h| h.user.map(UserId::get));
+        out
+    }
+
+    /// Every shared sound that played, measured over the last `window_ms`.
+    pub fn heard_shared(&self, window_ms: u32) -> Vec<HeardShared> {
+        let want = (SAMPLE_RATE as usize * window_ms as usize) / 1000;
+        let rec = lock(&self.recorder);
+        let mut out: Vec<_> = rec
+            .tracks
+            .iter()
+            .filter_map(|((user, sound), heard)| {
+                let Sound::Shared(sound) = *sound else {
+                    return None;
+                };
+                let skip = heard.recent.len().saturating_sub(want * 2);
+                let window: Vec<i16> = heard.recent.iter().skip(skip).copied().collect();
+                let (pairs, _) = window.as_chunks::<2>();
+                let side = |at: usize| {
+                    let side: Vec<i16> = pairs.iter().map(|pair| pair[at]).collect();
+                    let hz = analyze(&side, 0.0).dominant_hz;
+                    (hz, analyze(&side, hz).expected_share)
+                };
+                Some(HeardShared {
+                    user: *user,
+                    sound,
+                    idle: heard.last.map(|at| at.elapsed()),
+                    sides: [side(0), side(1)],
+                })
+            })
+            .collect();
+        out.sort_by_key(|h| (h.user.map(UserId::get), h.sound));
         out
     }
 }
@@ -183,7 +232,7 @@ impl AudioIo for SyntheticAudio {
 
     fn set_deafened(&self, _deafened: bool) {}
 
-    fn set_volume(&self, _user: UserId, _volume: PeerVolume) {}
+    fn set_volume(&self, _user: UserId, _sound: Sound, _volume: PeerVolume) {}
 
     fn captures(&self) -> bool {
         true
@@ -216,11 +265,11 @@ impl AudioIo for SyntheticAudio {
         }
     }
 
-    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
+    fn add_peer(&self, user: Option<UserId>, sound: Sound) -> Option<PeerFeed> {
         let mut st = lock(&self.state);
         st.next_key += 1;
         let key = st.next_key;
-        let (feed, mut tap) = PeerFeed::tap(key);
+        let (feed, mut tap) = PeerFeed::tap(key, sound);
         let recorder = Arc::clone(&self.recorder);
         let reader = self.handle.spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_millis(10));
@@ -233,7 +282,7 @@ impl AudioIo for SyntheticAudio {
                     continue;
                 }
                 let mut rec = lock(&recorder);
-                let heard = rec.by_user.entry(user).or_default();
+                let heard = rec.tracks.entry((user, sound)).or_default();
                 heard.total += buf.len() as u64;
                 heard.last = Some(Instant::now());
                 heard.recent.extend(buf.iter().copied());
@@ -248,7 +297,7 @@ impl AudioIo for SyntheticAudio {
     fn media_event(&self, event: MediaEvent) {
         let mut notes = lock(&self.notes);
         match event {
-            MediaEvent::TrackPlayed { user } => *notes.played.entry(user).or_default() += 1,
+            MediaEvent::TrackPlayed { user, .. } => *notes.played.entry(user).or_default() += 1,
             MediaEvent::TrackRefused { user } => *notes.refused.entry(user).or_default() += 1,
             MediaEvent::E2eeState { ok: true, .. } => notes.e2ee_ok += 1,
             MediaEvent::E2eeState { user, state, .. } => {
@@ -269,6 +318,7 @@ impl AudioIo for SyntheticAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tone::StereoTone;
 
     struct Count(AtomicU64, Mutex<Vec<i16>>);
 
@@ -305,7 +355,7 @@ mod tests {
     async fn playout_records_what_the_engine_decoded_per_user() {
         let audio = SyntheticAudio::new(Handle::current(), 440);
         let u = UserId::new(7);
-        let mut feed = audio.add_peer(u).unwrap();
+        let mut feed = audio.add_peer(u, Sound::Voice).unwrap();
         let mut tone = ToneGen::new(660.0);
         for _ in 0..150 {
             assert_eq!(feed.push(&tone.next_frame()), 0);
@@ -326,11 +376,32 @@ mod tests {
         assert_eq!(audio.heard(1000, 660.0).len(), 1);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_shared_sound_is_measured_left_and_right() {
+        let audio = SyntheticAudio::new(Handle::current(), 440);
+        let (u, sound) = (UserId::new(7), SharedSound::Music);
+        let mut feed = audio.add_peer(u, Sound::Shared(sound)).unwrap();
+        let mut tones = StereoTone::new(990.0, 1320.0);
+        for _ in 0..150 {
+            assert_eq!(feed.push(&tones.next_block()), 0);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(audio.heard(1000, 990.0).is_empty(), "it is no voice");
+        let heard = audio.heard_shared(1000);
+        assert_eq!((heard.len(), heard[0].user, heard[0].sound), (1, u, sound));
+        let [left, right] = heard[0].sides;
+        assert_eq!((left.0, right.0), (990.0, 1320.0));
+        assert!(left.1 > 0.95 && right.1 > 0.95, "{:?}", heard[0].sides);
+    }
+
     #[tokio::test]
     async fn media_events_are_counted_per_user() {
         let audio = SyntheticAudio::new(Handle::current(), 440);
         let u = UserId::new(7);
-        audio.media_event(MediaEvent::TrackPlayed { user: u });
+        audio.media_event(MediaEvent::TrackPlayed {
+            user: u,
+            sound: Sound::Voice,
+        });
         audio.media_event(MediaEvent::TrackRefused { user: u });
         audio.media_event(MediaEvent::E2eeState {
             user: u,

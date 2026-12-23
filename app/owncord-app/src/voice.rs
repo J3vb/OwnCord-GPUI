@@ -15,9 +15,11 @@ use std::sync::atomic::AtomicBool;
 use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
+use owncord_voice::app_sound::SystemSounds;
 use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
 use owncord_voice::camera::SystemCameras;
-use owncord_voice::{LiveKitEngine, SessionServers};
+use owncord_voice::screen::SystemScreens;
+use owncord_voice::{Devices, LiveKitEngine, SessionServers};
 
 /// The client's [`ServerMap`] as the engine reads it.
 #[derive(Debug)]
@@ -51,8 +53,12 @@ pub fn start_client(
     let (engine, outputs) = LiveKitEngine::start(
         &runtime,
         Arc::new(EngineServers(Arc::clone(&servers))),
-        SystemAudio::new(),
-        Arc::new(SystemCameras::default()),
+        Devices {
+            audio: SystemAudio::new(),
+            cameras: Arc::new(SystemCameras::default()),
+            screens: Arc::new(SystemScreens),
+            sounds: Arc::new(SystemSounds),
+        },
     );
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
 }

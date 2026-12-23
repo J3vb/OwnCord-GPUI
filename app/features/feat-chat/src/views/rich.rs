@@ -16,8 +16,8 @@ use owncord_client::types::{Byline, ChannelId, Mentions, MessageRow, RoleId, Ses
 use owncord_services::{Spot, avatar_picture, file_picture};
 use owncord_ui::AvatarPicture;
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle};
-use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
+use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle, timestamp_text};
+use owncord_viewmodel::{TimeFormats, TimeZone, ViewModels};
 
 /// What message bodies look up, indexed once per change of the names in
 /// it, so drawing a row does no scans.
@@ -422,44 +422,6 @@ impl Resolve for ChatResolve<'_> {
         let (cx, side) = self.emoji?;
         self.index.emoji_picture(shortcode, side, cx)
     }
-}
-
-/// `<t:unix:style>` as text, written as the message headers are.
-pub(crate) fn timestamp_text(
-    unix: i64,
-    style: TimestampStyle,
-    tz: &TimeZone,
-    times: &TimeFormats,
-    now: i64,
-) -> SharedString {
-    if style == TimestampStyle::Relative {
-        return relative_text(unix, now);
-    }
-    let Some(t) = local_time(unix, tz) else {
-        return unix.to_string().into();
-    };
-    times.styled(t, style).into()
-}
-
-pub(crate) fn relative_text(unix: i64, now: i64) -> SharedString {
-    let Some((future, n, unit)) = relative(unix, now) else {
-        return Text::new(Key::RelNow).resolve();
-    };
-    let (one, many) = match unit {
-        RelUnit::Second => (Key::RelSecond, Key::RelSeconds),
-        RelUnit::Minute => (Key::RelMinute, Key::RelMinutes),
-        RelUnit::Hour => (Key::RelHour, Key::RelHours),
-        RelUnit::Day => (Key::RelDay, Key::RelDays),
-        RelUnit::Month => (Key::RelMonth, Key::RelMonths),
-        RelUnit::Year => (Key::RelYear, Key::RelYears),
-    };
-    let amount = if n == 1 {
-        Text::new(one).resolve()
-    } else {
-        Text::new(many).arg("n", n.to_string()).resolve()
-    };
-    let key = if future { Key::RelIn } else { Key::RelAgo };
-    Text::new(key).arg("amount", amount).resolve()
 }
 
 #[cfg(test)]

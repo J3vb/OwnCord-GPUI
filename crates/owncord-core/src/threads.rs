@@ -206,9 +206,10 @@ impl ThreadRow {
         }
     }
 
-    /// Replies of a forum post: every message but the opening one.
+    /// Its replies: every message, but not a forum post's opening one.
     pub fn replies(&self) -> u32 {
-        self.message_count.saturating_sub(1)
+        let opening = u32::from(self.post.is_some());
+        self.message_count.saturating_sub(opening)
     }
 }
 
@@ -270,8 +271,12 @@ impl Threads {
             return false;
         }
         let known = self.by_id.get(&t.id).and_then(|r| r.following);
-        let row = ThreadRow::from_wire(t, following.or(known));
+        let mut row = ThreadRow::from_wire(t, following.or(known));
         let old = self.by_id.get(&t.id);
+        // `ready.threads` sends a followed forum post without its post data.
+        if row.post.is_none() {
+            row.post = old.and_then(|o| o.post.clone());
+        }
         if old.is_some_and(|old| **old == row) {
             return false;
         }
@@ -527,6 +532,13 @@ mod tests {
     }
 
     #[test]
+    fn the_opening_message_of_a_post_is_no_reply() {
+        let replies = |t: &ThreadInfo| ThreadRow::from_wire(t, None).replies();
+        assert_eq!(replies(&info(9, 1, 1)), 1);
+        assert_eq!(replies(&post(9, 1, 1)), 0);
+    }
+
+    #[test]
     fn a_first_page_without_a_known_post_drops_it() {
         let known = |t: &Threads| t.by_id.keys().map(|c| c.get()).collect::<Vec<_>>();
         let page = |list: Vec<ThreadInfo>, has_more| ThreadPage {
@@ -559,6 +571,18 @@ mod tests {
         assert_eq!(known(&t), [1, 5, 6]);
         t.drop_missing(cid(5), &ThreadQuery::default(), &page(vec![], false), since);
         assert_eq!(known(&t), [5]);
+    }
+
+    #[test]
+    fn a_followed_post_keeps_its_post_data_over_ready() {
+        let mut t = Threads::default();
+        t.learn([&post(1, 1, 2)]);
+        let mut bare = post(1, 1, 2);
+        bare.post = None;
+        t.apply_ready(Some(&[bare]));
+        let row = &t.by_id[&cid(1)];
+        assert_eq!(row.following, Some(true));
+        assert!(row.post.as_ref().is_some_and(|p| p.tags.len() == 1));
     }
 
     #[test]

@@ -584,6 +584,16 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     });
     let decibels = pref("voiceSensitivityScale").is_some_and(|v| v == "db");
     let sensitivity = position.map(|p| if decibels { p } else { decibel_slider(p) });
+    let forum_layout = pref("forumLayout").and_then(|v| {
+        let layout = match v.as_str()? {
+            "grid" => registry::FORUM_CARDS,
+            "list" => registry::FORUM_LIST,
+            "split" => registry::FORUM_READER,
+            "feed" => registry::FORUM_FEED,
+            _ => return None,
+        };
+        Some(text(layout))
+    });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
@@ -619,6 +629,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.embeds", flag("showEmbeds")),
         ("text_images.inline_media", flag("inlineMedia")),
         ("text_images.animate_gifs", flag("animateGifs")),
+        ("text_images.forum_layout", forum_layout),
+        ("text_images.forum_guidelines", flag("forumGuidelinesOpen")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -804,6 +816,7 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
         external_content: None,
         own_name: String::new(),
         icon: None,
+        epoch: None,
     })
 }
 
@@ -1448,6 +1461,28 @@ mod tests {
             map_settings(&zoom),
             vec![("appearance.zoom", SettingValue::Int(125))]
         );
+    }
+
+    #[test]
+    fn the_forum_choices_come_along() {
+        for (theirs, ours) in [
+            ("grid", Some(registry::FORUM_CARDS)),
+            ("list", Some(registry::FORUM_LIST)),
+            ("split", Some(registry::FORUM_READER)),
+            ("feed", Some(registry::FORUM_FEED)),
+            ("tiles", None),
+        ] {
+            let prefs = BTreeMap::from([
+                (format!("{PREF}forumLayout"), format!("\"{theirs}\"")),
+                (format!("{PREF}forumGuidelinesOpen"), "false".to_owned()),
+            ]);
+            let mut expected = Vec::new();
+            if let Some(layout) = ours {
+                expected.push((registry::FORUM_LAYOUT, SettingValue::Text(layout.into())));
+            }
+            expected.push((registry::FORUM_GUIDELINES, SettingValue::Bool(false)));
+            assert_eq!(map_settings(&prefs), expected, "{theirs}");
+        }
     }
 
     #[test]

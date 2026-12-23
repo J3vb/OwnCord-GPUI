@@ -15,17 +15,18 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::downloads::clean_file_name;
+use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
     ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
 use owncord_services::Spot;
 use owncord_ui::Avatar;
+use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichAction, RichTextView, Text, Theme, UserText,
+    RichAction, RichTextView, Text, Theme, UserText, relative_text,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
@@ -34,7 +35,7 @@ use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, physical, relative_text};
+use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
@@ -555,6 +556,16 @@ impl ThreadPanel {
                 .icon(IconName::Pencil)
                 .disabled(offline),
             );
+            if super::post_tags::board_of(&p.models, &row, cx).is_some_and(|b| !b.tags.is_empty()) {
+                let weak = weak_panel.clone();
+                items.push(
+                    MenuItem::new(Text::new(Key::PostEditTags), move |window, cx| {
+                        drop(weak.update(cx, |p, cx| p.edit_tags(window, cx)));
+                    })
+                    .icon(IconName::Tag)
+                    .disabled(offline),
+                );
+            }
             items.push(Self::hide_times(&weak_panel, row.auto_archive_minutes).disabled(offline));
             items.push(MenuItem::separator());
             let label = if row.archived {
@@ -617,6 +628,18 @@ impl ThreadPanel {
         };
         let answer = self.chat.thread_action(open.session, action, cx);
         super::rename_thread::report(answer, cx);
+    }
+
+    fn edit_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(open), Some(row), Some(shell)) =
+            (self.open.as_ref(), self.row(cx), self.shell.upgrade())
+        else {
+            return;
+        };
+        let session = open.session;
+        shell.update(cx, |s, cx| {
+            super::post_tags::PostTagsDialog::open(s, session, &row, window, cx);
+        });
     }
 
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -794,7 +817,7 @@ fn starter_view(
                     .truncate()
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(UserText::new(clean_file_name(&a.filename)).0)
+                    .child(UserText::new(shown_file_name(&a.filename)).0)
             });
             d.child(
                 div()
@@ -839,7 +862,7 @@ fn starter_view(
                 .border_color(c.border)
                 .text_size(t.text.sm)
                 .text_color(c.text_muted)
-                .child(replies(thread.message_count)),
+                .child(replies(thread.replies())),
         )
         .into_any_element()
 }
@@ -907,6 +930,11 @@ impl Render for ThreadPanel {
             )
         };
         let archived = row.as_ref().is_some_and(|r| r.archived);
+        let tags = (row.as_ref())
+            .map_or_else(Vec::new, |r| super::post_tags::labels(&self.models, r, cx))
+            .into_iter()
+            .enumerate()
+            .map(|(i, tag)| tag_mark(tag, &t).debug_selector(move || format!("thread-tag-{i}")));
         let writable = self.may_write(cx);
         let close = div().debug_selector(|| "thread-close".into()).child(
             Button::icon("thread-close", IconName::X, Text::new(Key::ThreadClose))
@@ -915,12 +943,18 @@ impl Render for ThreadPanel {
                     drop(me.update(cx, |p, cx| p.close(cx)));
                 }),
         );
+        // Beside a forum's list it fills the room (UI-92).
+        let reading = ServerShell::fold(window) != super::shell::Fold::Narrow
+            && self.models.read(cx).reads_beside(cx);
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
             .track_focus(&self.focus)
             .relative()
-            .w(px(self.width(window, cx)))
+            .map(|d| match reading {
+                true => d.w_full(),
+                false => d.w(px(self.width(window, cx))),
+            })
             .h_full()
             .flex_none()
             .flex()
@@ -957,11 +991,19 @@ impl Render for ThreadPanel {
                             )
                             .child(
                                 div()
-                                    .debug_selector(|| "thread-place".into())
-                                    .truncate()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.space.s1)
+                                    .overflow_hidden()
                                     .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(place),
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "thread-place".into())
+                                            .truncate()
+                                            .text_color(c.text_muted)
+                                            .child(place),
+                                    )
+                                    .children(tags),
                             ),
                     )
                     .child(follow)
@@ -1007,7 +1049,7 @@ impl Render for ThreadPanel {
             }))
             .when(writable, |d| d.child(self.tray.read(cx).zone()))
             // Last, so it lies over the rest.
-            .child(self.resize_handle(window, cx))
+            .children((!reading).then(|| self.resize_handle(window, cx)))
             .into_any_element()
     }
 }
@@ -1025,7 +1067,7 @@ pub(crate) fn thread_chip(
     let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
-    let mut detail = format!(" \u{b7} {}", replies(thread.message_count));
+    let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
         let when = relative_text(unix, now_unix());
         detail.push_str(" \u{b7} ");

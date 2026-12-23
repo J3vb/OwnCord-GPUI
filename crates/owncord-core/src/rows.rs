@@ -31,6 +31,16 @@ pub struct VoiceRules {
     pub max_users: u32,
     /// The server's AFK channel.
     pub afk: bool,
+    /// Most cameras and shared screens in it; 0 for no limit.
+    pub max_video: u32,
+    /// It asks for a password.
+    pub locked: bool,
+    /// Joining it makes a room of one's own.
+    pub join_to_create: bool,
+    /// It is such a room, gone once it stood empty for a while.
+    pub temporary: bool,
+    /// Whose room it is.
+    pub owner: Option<UserId>,
 }
 
 /// A channel in the sidebar tree.
@@ -127,6 +137,11 @@ impl ChannelRow {
                 can_move: c.can_move_voice,
                 max_users: c.voice_max_users,
                 afk: c.afk,
+                max_video: c.voice_max_video,
+                locked: c.password_protected,
+                join_to_create: c.join_to_create,
+                temporary: c.temp_room,
+                owner: c.temp_owner_id,
             },
             forum: (c.forum.as_ref()).map(|f| Arc::new(ForumBoard::from_wire(f))),
         }

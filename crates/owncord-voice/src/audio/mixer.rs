@@ -14,6 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, TryLockError};
 
 use owncord_proto::UserId;
+use owncord_voice_api::SharedSound;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::frames::{MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
@@ -28,19 +29,44 @@ const COMMANDS: usize = 512;
 /// One remote track's place in the mixer, named by the control side.
 pub type PeerKey = u64;
 
+/// What a remote track carries. Each kind of one person has a volume of its
+/// own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sound {
+    /// A microphone, mono.
+    Voice,
+    /// A shared sound, stereo.
+    Shared(SharedSound),
+}
+
+impl Sound {
+    /// Samples per frame of its tracks, interleaved.
+    pub const fn channels(self) -> usize {
+        match self {
+            Self::Voice => 1,
+            Self::Shared(_) => 2,
+        }
+    }
+}
+
 /// What the control side tells the output callback.
 pub(crate) enum MixCmd {
     /// A new track: its ring and its peer's gain.
     Add {
         key: PeerKey,
         user: Option<UserId>,
+        sound: Sound,
         gain: f32,
         ring: Consumer<i16>,
     },
     /// The track ended.
     Remove(PeerKey),
-    /// A peer's gain (applies to each of its tracks).
-    Gain { user: UserId, gain: f32 },
+    /// A peer's gain for one kind of sound (applies to each such track).
+    Gain {
+        user: UserId,
+        sound: Sound,
+        gain: f32,
+    },
     /// The gain of everything played.
     Master(f32),
     /// Deafen: play nothing, keep the rings empty.
@@ -52,6 +78,7 @@ pub(crate) enum MixCmd {
 pub struct PeerFeed {
     key: PeerKey,
     ring: Producer<i16>,
+    channels: usize,
 }
 
 /// The reading end of a feed made by [`PeerFeed::tap`]: what the engine
@@ -85,9 +112,15 @@ impl PeerFeed {
     /// A feed read by the caller, not by a mixer (test support: a
     /// synthetic playout that records what the engine decoded).
     #[cfg(feature = "test-support")]
-    pub fn tap(key: PeerKey) -> (Self, PeerTap) {
-        let (ring, consumer) = RingBuffer::new(PEER_RING);
-        (Self { key, ring }, PeerTap { ring: consumer })
+    pub fn tap(key: PeerKey, sound: Sound) -> (Self, PeerTap) {
+        let channels = sound.channels();
+        let (ring, consumer) = RingBuffer::new(PEER_RING * channels);
+        let feed = Self {
+            key,
+            ring,
+            channels,
+        };
+        (feed, PeerTap { ring: consumer })
     }
 
     /// The track's key, for [`super::AudioIo::remove_peer`].
@@ -95,17 +128,23 @@ impl PeerFeed {
         self.key
     }
 
-    /// Queues decoded 48 kHz mono samples; returns how many did not fit
-    /// (dropped: no device is draining the ring).
+    /// Queues decoded 48 kHz samples, interleaved in the channels of the
+    /// track's [`Sound`]; returns how many did not fit (dropped: no device
+    /// is draining the ring). Only whole frames go in, so left and right
+    /// never change places.
     pub fn push(&mut self, pcm: &[i16]) -> usize {
-        let (_, rest) = self.ring.push_partial_slice(pcm);
-        rest.len()
+        let free = self.ring.slots().min(pcm.len());
+        let whole = free - free % self.channels;
+        let (fits, _) = pcm.split_at(whole);
+        let (_, rest) = self.ring.push_partial_slice(fits);
+        pcm.len() - whole + rest.len()
     }
 }
 
 struct Lane {
     key: PeerKey,
     user: Option<UserId>,
+    sound: Sound,
     gain: f32,
     ring: Consumer<i16>,
     primed: bool,
@@ -114,18 +153,25 @@ struct Lane {
 }
 
 impl Lane {
+    /// Whole frames waiting in the ring.
+    fn queued(&self) -> usize {
+        self.ring.slots() / self.sound.channels()
+    }
+
+    /// Drops the oldest `n` frames.
     fn discard(&mut self, n: usize) {
+        let n = n.min(self.queued());
         if n == 0 {
             return;
         }
-        if let Ok(chunk) = self.ring.read_chunk(n.min(self.ring.slots())) {
+        if let Ok(chunk) = self.ring.read_chunk(n * self.sound.channels()) {
             chunk.commit_all();
         }
     }
 
     /// Adds up to `frames` of this lane into `out` (`channels` wide).
     fn pull(&mut self, out: &mut [f32], channels: usize, frames: usize, deafened: bool) {
-        let queued = self.ring.slots();
+        let queued = self.queued();
         if deafened {
             self.discard(queued);
             self.primed = false;
@@ -135,7 +181,7 @@ impl Lane {
         if queued > MAX_QUEUED {
             self.discard(queued - PRIME);
         }
-        let queued = self.ring.slots();
+        let queued = self.queued();
         if !self.primed {
             if queued < PRIME {
                 return;
@@ -143,17 +189,26 @@ impl Lane {
             self.primed = true;
         }
         let n = frames.min(queued);
-        if let Ok(chunk) = self.ring.read_chunk(n) {
+        let stereo = self.sound.channels() == 2;
+        if let Ok(chunk) = self.ring.read_chunk(n * self.sound.channels()) {
             let gain = self.gain / 32768.0;
             if gain > 0.0 {
                 let (a, b) = chunk.as_slices();
-                for (frame, s) in out.chunks_exact_mut(channels).zip(a.iter().chain(b)) {
-                    let v = f32::from(*s) * gain;
+                let mut samples = a.iter().chain(b).map(|s| f32::from(*s) * gain);
+                for frame in out.chunks_exact_mut(channels) {
+                    let Some(left) = samples.next() else {
+                        break;
+                    };
+                    let right = if stereo {
+                        samples.next().unwrap_or(left)
+                    } else {
+                        left
+                    };
                     match frame {
-                        [o] => *o += v,
+                        [o] => *o += f32::midpoint(left, right),
                         [l, r, ..] => {
-                            *l += v;
-                            *r += v;
+                            *l += left;
+                            *r += right;
                         }
                         [] => {}
                     }
@@ -164,7 +219,7 @@ impl Lane {
         if n < frames {
             self.primed = false;
         }
-        let left = self.ring.slots();
+        let left = self.queued();
         if left > PRIME + frames {
             self.over += frames;
             if self.over >= TRIM_AFTER {
@@ -218,12 +273,14 @@ impl Mixer {
                 MixCmd::Add {
                     key,
                     user,
+                    sound,
                     gain,
                     ring,
                 } => {
                     let lane = Lane {
                         key,
                         user,
+                        sound,
                         gain,
                         ring,
                         primed: false,
@@ -243,9 +300,9 @@ impl Mixer {
                         self.retire(lane.ring);
                     }
                 }
-                MixCmd::Gain { user, gain } => {
+                MixCmd::Gain { user, sound, gain } => {
                     for lane in self.lanes.iter_mut().flatten() {
-                        if lane.user == Some(user) {
+                        if lane.user == Some(user) && lane.sound == sound {
                             lane.gain = gain;
                         }
                     }
@@ -258,7 +315,7 @@ impl Mixer {
 
     /// Fills interleaved `out` (`channels` wide) with the gained sum of
     /// every primed ring. Everything plays on the front pair (channels 0
-    /// and 1), mono on both; other channels stay silent.
+    /// and 1), a mono track on both; other channels stay silent.
     pub(crate) fn mix(&mut self, out: &mut [f32], channels: usize) {
         self.apply();
         out.fill(0.0);
@@ -279,11 +336,13 @@ impl Mixer {
     fn note_played(&mut self, out: &[f32], channels: usize, frames: usize) {
         let fits = frames.min(self.played.slots());
         if let Ok(chunk) = self.played.write_chunk_uninit(fits) {
-            // The front pair carries the same sound on both channels.
-            chunk.fill_from_iter(
-                out.chunks_exact(channels)
-                    .map(|f| to_i16(f.first().copied().unwrap_or(0.0))),
-            );
+            chunk.fill_from_iter(out.chunks_exact(channels).map(|f| {
+                to_i16(match f {
+                    [l, r, ..] => f32::midpoint(*l, *r),
+                    [one] => *one,
+                    [] => 0.0,
+                })
+            }));
         }
     }
 
@@ -326,10 +385,10 @@ pub(crate) struct MixerControl {
     /// Commands the ring had no room for (no output callback drains it while
     /// no device plays), oldest first; sent before anything newer.
     pending: VecDeque<MixCmd>,
-    gains: HashMap<UserId, f32>,
-    /// The users of the tracks added and not removed: a gain for anyone
+    gains: HashMap<(UserId, Sound), f32>,
+    /// Whose sound the tracks added and not removed are: a gain for anyone
     /// else is only kept (volumes saved for a whole server come at once).
-    playing: HashMap<PeerKey, UserId>,
+    playing: HashMap<PeerKey, (UserId, Sound)>,
     master: f32,
     deafened: bool,
     next: PeerKey,
@@ -395,10 +454,11 @@ impl MixerControl {
     /// whose add is still pending drops both (the ring is freed here).
     fn hold(&mut self, cmd: MixCmd) {
         match &cmd {
-            MixCmd::Gain { user, .. } => {
-                let user = *user;
-                self.pending
-                    .retain(|c| !matches!(c, MixCmd::Gain { user: u, .. } if *u == user));
+            MixCmd::Gain { user, sound, .. } => {
+                let of = (*user, *sound);
+                self.pending.retain(
+                    |c| !matches!(c, MixCmd::Gain { user, sound, .. } if (*user, *sound) == of),
+                );
             }
             MixCmd::Master(_) => self.pending.retain(|c| !matches!(c, MixCmd::Master(_))),
             MixCmd::Deafen(_) => self.pending.retain(|c| !matches!(c, MixCmd::Deafen(_))),
@@ -417,25 +477,28 @@ impl MixerControl {
     }
 
     /// A ring for a new track of `user` (unknown: played at unity).
-    pub(crate) fn add(&mut self, user: Option<UserId>) -> PeerFeed {
+    pub(crate) fn add(&mut self, user: Option<UserId>, sound: Sound) -> PeerFeed {
         self.next += 1;
         let key = self.next;
-        let (producer, ring) = RingBuffer::new(PEER_RING);
+        let channels = sound.channels();
+        let (producer, ring) = RingBuffer::new(PEER_RING * channels);
         let gain = user
-            .and_then(|u| self.gains.get(&u).copied())
+            .and_then(|u| self.gains.get(&(u, sound)).copied())
             .unwrap_or(1.0);
         if let Some(user) = user {
-            self.playing.insert(key, user);
+            self.playing.insert(key, (user, sound));
         }
         self.send(MixCmd::Add {
             key,
             user,
+            sound,
             gain,
             ring,
         });
         PeerFeed {
             key,
             ring: producer,
+            channels,
         }
     }
 
@@ -444,13 +507,13 @@ impl MixerControl {
         self.send(MixCmd::Remove(key));
     }
 
-    /// `user`'s gain (1.0 is unity), kept for the call so a track that
+    /// The gain of one kind of `user`'s sound (1.0 is unity), kept for the call so a track that
     /// arrives later plays at it.
-    pub(crate) fn set_gain(&mut self, user: UserId, gain: f32) {
+    pub(crate) fn set_gain(&mut self, user: UserId, sound: Sound, gain: f32) {
         let gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
-        self.gains.insert(user, gain);
-        if self.playing.values().any(|u| *u == user) {
-            self.send(MixCmd::Gain { user, gain });
+        self.gains.insert((user, sound), gain);
+        if self.playing.values().any(|of| *of == (user, sound)) {
+            self.send(MixCmd::Gain { user, sound, gain });
         }
     }
 

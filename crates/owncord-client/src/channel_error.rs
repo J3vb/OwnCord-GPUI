@@ -17,7 +17,7 @@ pub enum ChannelError {
     /// more.
     #[error("the channel is gone")]
     Gone,
-    /// Another category has that name.
+    /// Another channel or category has that name.
     #[error("the name is taken")]
     NameTaken,
     /// Another manager changed the list of categories first.
@@ -45,7 +45,9 @@ impl From<ApiError> for ChannelError {
         }) = &e
         {
             match code {
-                RestErrorCode::CategoryNameTaken => return Self::NameTaken,
+                RestErrorCode::CategoryNameTaken | RestErrorCode::ChannelNameTaken => {
+                    return Self::NameTaken;
+                }
                 RestErrorCode::CategoryListStale => return Self::Stale,
                 _ => {}
             }

@@ -11,10 +11,14 @@
 
 mod common;
 
+use std::rc::Rc;
+
+use common::fake_updates::Host;
 use common::{bounds, click, open, open_now, open_tab};
 use feat_settings::pages::{self, BUILT};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use owncord_client::graphics::{CardLuid, GraphicsCard};
+use owncord_services::updates::init_updates;
 use owncord_ui::Text;
 use owncord_viewmodel::SettingsTab;
 
@@ -61,6 +65,9 @@ fn catalog() -> Vec<String> {
 const SOMETIMES: &[&str] = &[
     "Follow your system setting. It is not asking for less motion right now.",
     "Medium is 720p",
+    "This build has no release notes. See the releases on GitHub.",
+    "No earlier versions are listed.",
+    "This build carries no notice list. The released apps do.",
 ];
 
 /// The index the nav is filtered with and what the pages draw stay the same:
@@ -68,6 +75,7 @@ const SOMETIMES: &[&str] = &[
 #[gpui::test]
 fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
+    vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
     vcx.simulate_resize(size(px(1400.), px(2400.)));
     let texts = catalog();
     for &tab in BUILT {
@@ -94,6 +102,7 @@ fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
+    vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
     vcx.simulate_resize(size(px(1400.), px(2400.)));
     for &tab in BUILT {
         // Its rows show only with the whole app's keymap.

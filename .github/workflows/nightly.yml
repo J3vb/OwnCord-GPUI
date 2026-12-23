@@ -190,6 +190,16 @@ jobs:
       - name: Update the lockfile in the runner only
         run: cargo update
       - run: cargo deny --all-features check advisories bans sources
+      # Advisories do not match path crates, so the patched ones are checked
+      # as published, in the runner only.
+      - name: Advisories for the patched crates
+        run: |
+          git checkout -q Cargo.toml Cargo.lock
+          sed -i '/^\[patch\.crates-io\]/,/^\[/{/path = "patches\//d}' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+          awk -F'"' '/^name =/{n=$2} /^version =/{print n, $2}' patches/patches.toml |
+            while read -r name version; do cargo update -p "$name" --precise "$version"; done
+          cargo deny --all-features check advisories
 
   fuzz:
     # Corpus replay runs on every PR as a normal test; here each target runs

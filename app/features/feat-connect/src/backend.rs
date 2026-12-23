@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
-pub use owncord_client::flow::SignInForm as SignInRequest;
+pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
 use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
@@ -24,6 +24,8 @@ pub struct RegisterForm {
     pub password: SecretString,
     /// The invite code, where the server asks for one.
     pub invite: Option<SecretString>,
+    /// The boxes on the sign-in form behind the dialog.
+    pub keep: KeepChoice,
 }
 
 /// What the account recovery dialog submits.
@@ -37,6 +39,8 @@ pub struct RecoverForm {
     pub secret: SecretString,
     /// The password the account gets.
     pub new_password: SecretString,
+    /// The boxes on the sign-in form behind the dialog.
+    pub keep: KeepChoice,
 }
 
 /// A session that started.

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use owncord_bridge::Tokio;
-use owncord_client::clips::{self, AudioOut, AudioStream, Clip, ClipFetch, LoadJob, Playhead};
+use owncord_client::clips::{self, AudioOut, AudioStream, ClipFetch, LoadJob, Playhead, Sound};
 use owncord_client::types::{Attachment, SessionId};
 
 /// How often a playing clip's card redraws.
@@ -45,7 +45,7 @@ enum Now {
     /// Dropping the job cancels the load.
     Loading { _job: LoadJob },
     Active {
-        clip: Arc<Clip>,
+        sound: Sound,
         head: Arc<Playhead>,
         /// The open output; `None` once closed after [`IDLE_CLOSE`].
         stream: Option<Box<dyn AudioStream>>,
@@ -73,9 +73,9 @@ impl ClipPlayer {
         match &self.current {
             Some(c) if c.key == *key => match &c.now {
                 Now::Loading { .. } => ClipView::Loading,
-                Now::Active { head, clip, .. } => ClipView::Active {
+                Now::Active { head, sound, .. } => ClipView::Active {
                     head: Arc::clone(head),
-                    length: clip.duration(),
+                    length: sound.duration(),
                 },
             },
             _ if self.failed.contains(key) => ClipView::Failed,
@@ -114,7 +114,12 @@ impl ClipPlayer {
     /// Opens the output for the active clip and plays it.
     fn open(&mut self, out: &dyn AudioOut, cx: &mut Context<Self>) {
         let Some(Current {
-            now: Now::Active { clip, head, stream },
+            now:
+                Now::Active {
+                    sound,
+                    head,
+                    stream,
+                },
             ..
         }) = &mut self.current
         else {
@@ -122,7 +127,7 @@ impl ClipPlayer {
         };
         head.play();
         if stream.is_none() {
-            *stream = Some(out.start(Box::new(clips::fill(Arc::clone(clip), Arc::clone(head)))));
+            *stream = Some(out.start(sound.fill(Arc::clone(head))));
         }
         self.tick(cx);
     }
@@ -304,14 +309,14 @@ impl Clips {
                     return;
                 }
                 match loaded {
-                    Some(clip) => {
-                        let head = Arc::new(Playhead::new(&clip));
+                    Some(sound) => {
+                        let head = Arc::new(sound.playhead());
                         head.set_muted(p.muted);
                         p.current = Some(Current {
                             key,
                             generation,
                             now: Now::Active {
-                                clip: Arc::new(clip),
+                                sound,
                                 head,
                                 stream: None,
                             },

@@ -71,7 +71,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "webrtc-sys" = ["owncord-voice"]
 "cpal" = ["owncord-voice"]
 "nnnoiseless" = ["owncord-voice"]
-"rtrb" = ["owncord-voice"]
+"rtrb" = ["owncord-voice", "owncord-client"]
 # Files: owncord-persist only.
 "tempfile" = ["owncord-persist"]
 "directories" = ["owncord-persist"]
@@ -99,5 +99,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 # Audio clips (D-156): owncord-client only.
 "symphonia*" = ["owncord-client"]
 "opus-pure" = ["owncord-client"]
+# Signed updates (D-362): owncord-client only.
+"minisign*" = ["owncord-client"]
+"semver" = ["owncord-client"]
 # Crypto library (D-05, E2E-1).
 "aws-lc*" = ["owncord-transport", "owncord-crypto"]

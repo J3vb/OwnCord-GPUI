@@ -8,8 +8,13 @@
 //! checks that the recording still holds.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use serde_json::Value;
+
+/// What the server documents but no scenario can cause: `retry_after_ms`
+/// comes only from a server too busy to take a connection.
+const UNRECORDABLE: &[&str] = &["error: retry_after_ms: unknown key"];
 
 /// Marks a key some objects of its kind do not have.
 const ABSENT: &str = "absent";
@@ -120,6 +125,22 @@ impl Shapes {
             m.into_iter().map(|(path, k)| (path, keys(k))).collect()
         };
         Self(map.into_iter().map(|(n, s)| (n, shape(s))).collect())
+    }
+
+    /// Where `payload` of `name` has a key or a kind of value the real
+    /// server was never seen to send. A key left out, or a name that was
+    /// not recorded, is not reported.
+    pub fn foreign(name: &str, payload: &Value) -> Vec<String> {
+        static RECORDED: LazyLock<Shapes> = LazyLock::new(Shapes::recorded);
+        let mut one = Self::default();
+        one.observe(name, payload);
+        let mut differences = one.differences(&RECORDED);
+        differences.retain(|d| {
+            !d.ends_with("not recorded")
+                && !d.contains(": absent, ")
+                && !UNRECORDABLE.contains(&d.as_str())
+        });
+        differences
     }
 
     /// Adds one payload of frame type (or reply) `name`.

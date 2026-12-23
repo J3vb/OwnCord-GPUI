@@ -25,7 +25,7 @@ use gpui::{
     RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
 };
-use owncord_client::downloads::clean_file_name;
+use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{ImageKey, ImageSource, ImageState};
 use owncord_client::types::{Attachment, Byline, MessageKey, MessageRow, SessionId};
 use owncord_client::uploads::is_spoiler_name;
@@ -311,7 +311,7 @@ impl Item {
 
     fn name(&self) -> String {
         match (&self.attachment, &self.target) {
-            (Some(a), _) => clean_file_name(&a.filename),
+            (Some(a), _) => shown_file_name(&a.filename),
             (None, Target::External(url)) => url_name(url).to_owned(),
             (None, Target::Attachment(id)) => id.to_string(),
         }
@@ -727,7 +727,7 @@ impl ImageViewer {
         item: &Item,
         shown: Option<Arc<RenderImage>>,
         stage: (f32, f32),
-        failed: Option<bool>,
+        failed: Option<Option<Key>>,
         cx: &mut Context<Self>,
     ) -> Div {
         let c = Theme::of(cx).colors;
@@ -752,14 +752,14 @@ impl ImageViewer {
             .items_center()
             .justify_center()
             .text_color(c.text_muted);
-        let Some(oversize) = failed else {
+        let Some(never) = failed else {
             return place.child(icon(IconName::Image).size(px(32.)));
         };
         let (item, session, large) = (item.clone(), self.session, self.large);
-        if oversize {
+        if let Some(why) = never {
             return place
                 .child(icon(IconName::ImageOff).size(px(28.)))
-                .child(Text::new(Key::ImageTooLarge).resolve())
+                .child(Text::new(why).resolve())
                 .child(
                     div().debug_selector(|| "image-viewer-save".into()).child(
                         Button::new(
@@ -873,12 +873,15 @@ impl Render for ImageViewer {
         if let Some(n) = natural {
             self.view.set_frame(n, stage);
         }
-        let oversize = matches!(large, ImageState::Failed(f) if pictures::too_large(f));
-        // `Some` when neither came: whether a retry would be refused again.
-        let failed_both = (matches!(large, ImageState::Failed(_))
-            && matches!(small, Some(ImageState::Failed(_))))
-        .then_some(oversize);
+        // `Some` when neither came: why it never shows, or `None` in it when
+        // a retry may help.
+        let failed_both = match (&large, &small) {
+            (ImageState::Failed(f), Some(ImageState::Failed(_))) => Some(pictures::never_shows(*f)),
+            _ => None,
+        };
         let full_failed = shown.is_some() && matches!(large, ImageState::Failed(_));
+        let retry_helps =
+            !matches!(large, ImageState::Failed(f) if pictures::never_shows(f).is_some());
         let me = cx.entity().downgrade();
 
         // The neighbours load ahead, once per step, when the one on show is
@@ -1036,7 +1039,7 @@ impl Render for ImageViewer {
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
                         .child(Text::new(Key::ViewerFullFailed).resolve())
-                        .when(!oversize, |d| {
+                        .when(retry_helps, |d| {
                             d.child(
                                 div().debug_selector(|| "image-viewer-retry".into()).child(
                                     Button::new(

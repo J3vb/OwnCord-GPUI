@@ -2,12 +2,12 @@
 //! and what a manager changes.
 
 use owncord_client::ChannelError;
-use owncord_client::types::ChannelOp;
+use owncord_client::types::{ChannelCategory, ChannelChanges, ChannelOp, ChannelPlace};
 use owncord_proto::{CategoryId, ChannelId};
 use serde_json::json;
 
 use super::actions::{World, seen};
-use crate::harness::{Device, password_sign_in, until};
+use crate::harness::{Device, Server, password_sign_in, until};
 
 fn agreed(d: &Device, channel: ChannelId) -> bool {
     (d.view.channels.iter()).any(|c| c.id == channel && c.nsfw && c.nsfw_acknowledged)
@@ -118,6 +118,112 @@ async fn a_manager_changes_the_categories() {
     assert_eq!(gone, Err(ChannelError::Gone));
     alice.pump();
     assert!(alice.view.categories.is_empty());
+    owner.shutdown().await;
+    alice.shutdown().await;
+}
+
+/// A channel moves: to another position, into a category and out of it. The
+/// manager and everybody else see it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_manager_moves_a_channel() {
+    let world = World::start().await;
+    let (mut owner, _) = world.device("owner").await;
+    let (mut alice, _) = world.device("alice").await;
+    let channel = world.seeded.general;
+    let (h, sid) = (owner.h(), owner.sid());
+    let name = "Moved".to_owned();
+    h.manage_channels(sid, ChannelOp::CreateCategory { name })
+        .await
+        .unwrap();
+    let id = |d: &Device| {
+        (d.view.categories.iter())
+            .find(|c| &*c.name == "Moved")
+            .map(|c| c.id)
+    };
+    seen(&mut owner, "the category", |d| id(d).is_some()).await;
+    let category = id(&owner).unwrap();
+    let at = |d: &Device| {
+        let row = d.view.channels.iter().find(|c| c.id == channel).unwrap();
+        (row.category_id, row.position)
+    };
+    let (before, _) = at(&owner);
+    let to = |category, position| ChannelOp::MoveChannels {
+        places: vec![ChannelPlace {
+            channel,
+            position,
+            category,
+        }],
+    };
+    let op = to(ChannelCategory::None, 1);
+    let refused = alice.h().manage_channels(alice.sid(), op).await;
+    assert_eq!(refused, Err(ChannelError::Forbidden));
+    let steps = [
+        (ChannelCategory::Same, 41, before),
+        (ChannelCategory::Is(category), 42, Some(category)),
+        (ChannelCategory::None, 43, None),
+    ];
+    for (to_category, position, want) in steps {
+        h.manage_channels(sid, to(to_category, position))
+            .await
+            .unwrap();
+        for d in [&mut owner, &mut alice] {
+            seen(d, "the new place", |d| at(d) == (want, position)).await;
+        }
+    }
+    owner.shutdown().await;
+    alice.shutdown().await;
+}
+
+/// Joining a "Join to create" channel takes the member to a room of their
+/// own, which they alone name and limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_member_edits_their_own_voice_room() {
+    let world = World::on(Server::start_with_voice().await).await;
+    let hub = world.seeded.voice;
+    let (mut owner, _) = world.device("owner").await;
+    let (mut alice, _) = world.device("alice").await;
+    let changes = ChannelChanges {
+        join_to_create: Some(true),
+        ..ChannelChanges::default()
+    };
+    let make_hub = ChannelOp::EditChannel {
+        channel: hub,
+        changes: Box::new(changes),
+    };
+    let (h, sid) = (owner.h(), owner.sid());
+    h.manage_channels(sid, make_hub).await.unwrap();
+    seen(&mut alice, "the hub", |d| {
+        (d.view.channels.iter()).any(|c| c.id == hub && c.voice.join_to_create)
+    })
+    .await;
+    alice.h().join_voice(alice.sid(), hub).unwrap();
+
+    let room = |d: &Device| {
+        let mut all = d.view.channels.iter();
+        all.find(|c| c.voice.temporary).cloned()
+    };
+    for d in [&mut owner, &mut alice] {
+        seen(d, "the room", |d| room(d).is_some()).await;
+    }
+    let made = room(&alice).unwrap();
+    assert!(made.voice.owner.is_some() && made.id != hub);
+    let edit = ChannelOp::EditRoom {
+        channel: made.id,
+        name: Some("Quiet corner".to_owned()),
+        max_users: Some(4),
+    };
+    let refused = h.manage_channels(sid, edit.clone()).await;
+    assert_eq!(refused, Err(ChannelError::Gone), "somebody else's");
+    let answer = alice.h().manage_channels(alice.sid(), edit).await;
+    answer.unwrap();
+    for d in [&mut owner, &mut alice] {
+        seen(d, "the change", |d| {
+            room(d).is_some_and(|c| &*c.name == "Quiet corner" && c.voice.max_users == 4)
+        })
+        .await;
+    }
     owner.shutdown().await;
     alice.shutdown().await;
 }

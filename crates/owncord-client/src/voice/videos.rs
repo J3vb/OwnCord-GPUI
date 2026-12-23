@@ -1,0 +1,268 @@
+//! The user's own camera and shared screen in the held call, between the
+//! engine and the server.
+//!
+//! Each is on in the engine first and then told to the server
+//! (`voice_camera`, `voice_screenshare`), so the server never shows one that
+//! is not sent. A refusal turns it off again. A call lost with the
+//! connection goes on with both when it is joined again; every other call
+//! starts with neither. The sound of a shared screen comes and goes with it.
+
+use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
+use owncord_proto::{RequestId, WsErrorCode};
+use owncord_voice_api::{
+    CameraState, ScreenShare, ScreenShareState, SharedSound, SoundTarget, VoiceDirective,
+    VoiceOwner,
+};
+use tokio::time::Instant;
+
+use super::{SELF_FRAME_WINDOW, SelfBudget, State, VoiceNotice, VoiceOrchestrator};
+
+/// How often the server is asked to turn a video off, when it cannot.
+const OFF_TRIES: u8 = 3;
+
+/// One of the videos, as the server was told of it.
+#[derive(Debug, Default)]
+pub(super) struct ToldVideo {
+    /// What it has by the last frame queued; `None` where its row is the
+    /// better guess.
+    on: Option<bool>,
+    budget: SelfBudget,
+    /// The last frame queued for the held call: a refusal of an older one
+    /// says nothing any more.
+    frame: Option<(RequestId, bool)>,
+    /// How often in a row the server could not turn it off.
+    off_tries: u8,
+}
+
+/// The screen this user shares.
+#[derive(Debug)]
+struct Shared {
+    screen: ScreenShare,
+    sound: Option<SoundTarget>,
+    /// It ended by itself: a lost call goes on without it. One picked just
+    /// then runs after that was said, so this may be taken back.
+    ended: bool,
+}
+
+/// The user's own videos.
+#[derive(Debug, Default)]
+pub(super) struct OwnVideos {
+    camera: ToldVideo,
+    screen: ToldVideo,
+    share: Option<Shared>,
+    /// The camera was on in the call being joined again after it was lost
+    /// with the connection.
+    camera_back: bool,
+    /// A lost call is joined again.
+    back: bool,
+}
+
+const BOTH: [OwnVideo; 2] = [OwnVideo::Camera, OwnVideo::Screen];
+
+impl OwnVideos {
+    fn of(&mut self, video: OwnVideo) -> &mut ToldVideo {
+        match video {
+            OwnVideo::Camera => &mut self.camera,
+            OwnVideo::Screen => &mut self.screen,
+        }
+    }
+
+    /// The held call ended; `lost`: with the connection, and it is joined
+    /// again. `camera`: it was on.
+    pub(super) fn lost(&mut self, lost: bool, camera: bool) {
+        self.back = lost;
+        self.camera_back = lost && camera;
+    }
+
+    /// A join is sent; `lost`: for a call that was lost.
+    pub(super) fn joining(&mut self, lost: bool) {
+        self.back &= lost;
+        self.camera_back &= lost;
+    }
+
+    /// Another call is held: the server knows nothing of it.
+    pub(super) fn another_call(&mut self) {
+        for video in BOTH {
+            let told = self.of(video);
+            (told.on, told.frame, told.off_tries) = (None, None, 0);
+        }
+    }
+
+    /// The server's row for the user is the newest there is.
+    pub(super) fn trust_row(&mut self) {
+        for video in BOTH {
+            self.of(video).on = None;
+        }
+    }
+}
+
+impl VoiceOrchestrator {
+    /// Turns the camera on or off in the held call; without one it does
+    /// nothing. How it goes is in [`super::CallMedia::camera`], and a problem
+    /// comes as a [`VoiceNotice`].
+    pub fn set_camera(&self, on: bool) {
+        let mut st = self.lock();
+        if let Some(owner) = st.held {
+            self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+        }
+        self.release(st);
+    }
+
+    /// Shares a screen or window in the held call, with this sound or
+    /// without; changes how it is shared; or stops it with `None`. Without a
+    /// call it does nothing. While a lost call is joined again it counts for
+    /// when that is back. How it goes is in [`super::CallMedia::screen`],
+    /// and a problem comes as a [`VoiceNotice`].
+    pub fn share_screen(&self, share: Option<(ScreenShare, Option<SoundTarget>)>) {
+        let mut st = self.lock();
+        if st.held.is_some() || st.videos.back {
+            let screen = share.as_ref().map(|(screen, _)| *screen);
+            let sound = share.as_ref().and_then(|(_, sound)| sound.clone());
+            st.videos.share = share.map(|(screen, sound)| Shared {
+                screen,
+                sound,
+                ended: false,
+            });
+            if let Some(owner) = st.held {
+                let share = screen;
+                self.submit(&mut st, VoiceDirective::ShareScreen { owner, share });
+            }
+            self.set_shared(&mut st, SharedSound::Stream, sound);
+        }
+        self.release(st);
+    }
+
+    /// The engine said that the shared screen ended by itself, or runs. Its
+    /// sound follows.
+    pub(super) fn screen_runs(&self, st: &mut State, runs: bool) {
+        let Some(share) = st.videos.share.as_mut().filter(|s| s.ended == runs) else {
+            return;
+        };
+        share.ended = !runs;
+        let sound = share.sound.clone().filter(|_| runs);
+        self.set_shared(st, SharedSound::Stream, sound);
+    }
+
+    /// A new call starts: with the videos of the one before when that was
+    /// lost, or none.
+    pub(super) fn start_videos(&self, st: &mut State, owner: VoiceOwner) {
+        if std::mem::take(&mut st.videos.camera_back) {
+            self.submit(st, VoiceDirective::SetCamera { owner, on: true });
+        }
+        let back = std::mem::take(&mut st.videos.back);
+        st.videos.share.take_if(|s| !back || s.ended);
+        if let Some(share) = &st.videos.share {
+            let share = Some(share.screen);
+            self.submit(st, VoiceDirective::ShareScreen { owner, share });
+        }
+    }
+
+    /// Tells the server which of the videos the engine sends, where that
+    /// differs from what it has; one that is starting changes nothing. When
+    /// a frame over its budget may go.
+    pub(super) fn sync_videos(
+        &self,
+        st: &mut State,
+        owner: VoiceOwner,
+        now: Instant,
+    ) -> Option<Instant> {
+        let row = st.own_row.unwrap_or_default();
+        let known = st.media_owner == Some(owner);
+        let camera = match st.media.camera {
+            _ if !known => Some(false),
+            CameraState::On => Some(true),
+            CameraState::Off => Some(false),
+            CameraState::Starting => None,
+        };
+        let screen = match st.media.screen {
+            _ if !known => Some(false),
+            ScreenShareState::On => Some(true),
+            ScreenShareState::Off => Some(false),
+            _ => None,
+        };
+        let mut due: Option<Instant> = None;
+        for (video, sent, has) in [
+            (OwnVideo::Camera, camera, row.camera),
+            (OwnVideo::Screen, screen, row.screen),
+        ] {
+            let told = st.videos.of(video);
+            let Some(enabled) = sent.filter(|on| told.on.unwrap_or(has) != *on) else {
+                continue;
+            };
+            if let Err(at) = told.budget.check(now) {
+                due = Some(due.map_or(at, |d| d.min(at)));
+                continue;
+            }
+            let request = new_request_id();
+            let frame = VoiceFrame::Video {
+                video,
+                request,
+                enabled,
+            };
+            if self.send_self_frame(st, owner, frame) {
+                let told = st.videos.of(video);
+                if enabled {
+                    told.off_tries = 0;
+                }
+                told.on = Some(enabled);
+                told.frame = Some((request, enabled));
+                told.budget.spend(now);
+            }
+        }
+        due
+    }
+
+    /// The server refused the frame `request` about `video`: it goes off
+    /// again when it was to be on. Over the rate limit the frame goes again;
+    /// one that turns the video off does so a few times.
+    pub(super) fn video_refused(
+        &self,
+        st: &mut State,
+        owner: VoiceOwner,
+        video: OwnVideo,
+        request: RequestId,
+        code: Option<WsErrorCode>,
+    ) {
+        let told = st.videos.of(video);
+        let Some((_, enabled)) = told.frame.take_if(|(r, _)| *r == request) else {
+            return;
+        };
+        let limited = code == Some(WsErrorCode::RateLimited);
+        if !enabled && !limited {
+            told.off_tries = told.off_tries.saturating_add(1);
+            if told.off_tries >= OFF_TRIES {
+                // Nothing to turn off, as far as the server is concerned.
+                return;
+            }
+        }
+        if !enabled || limited {
+            // The row still has what it had before the frame.
+            told.on = Some(!enabled);
+            let retry = Instant::now() + SELF_FRAME_WINDOW;
+            st.self_due = Some(st.self_due.map_or(retry, |at| at.min(retry)));
+            return;
+        }
+        told.on = Some(false);
+        let (session, channel) = (owner.session_id, owner.channel);
+        self.notify_user(match video {
+            OwnVideo::Camera => {
+                self.submit(st, VoiceDirective::SetCamera { owner, on: false });
+                VoiceNotice::CameraRefused {
+                    session,
+                    channel,
+                    code,
+                }
+            }
+            OwnVideo::Screen => {
+                st.videos.share = None;
+                self.submit(st, VoiceDirective::ShareScreen { owner, share: None });
+                self.set_shared(st, SharedSound::Stream, None);
+                VoiceNotice::ScreenShareRefused {
+                    session,
+                    channel,
+                    code,
+                }
+            }
+        });
+    }
+}

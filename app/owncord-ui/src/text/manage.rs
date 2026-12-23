@@ -37,4 +37,38 @@ keys! {
         "Delete the category {category}? Its channels move to no category. No channels or messages are deleted.";
     /// Under a category without a channel.
     CategoryEmpty = "No channels here yet";
+    /// A channel's menu: one place up in its group.
+    ChannelMoveUp = "Move Up";
+    /// One place down.
+    ChannelMoveDown = "Move Down";
+    /// The server did not take a channel's new place.
+    ChannelMoveFailed = "Failed to move channel";
+    /// A field.
+    ChannelName = "Name";
+    /// Nothing was typed.
+    ChannelNameRequired = "Channel name is required";
+    /// The server refused the name.
+    ChannelNameTaken = "A channel with that name already exists";
+    /// A setting of a voice channel, and what it does.
+    ChannelUserLimit = "User limit";
+    /// User limit.
+    ChannelUserLimitHint = "0 is no limit";
+    /// What was typed is no such number: `{max}`.
+    ChannelLimitRange = "A limit is a number from 0 to {max}";
+    /// The button.
+    ChannelSave = "Save";
+    /// The mark of a voice channel with "Join to create" (UI-114).
+    RoomCreateMark = "Create";
+    /// That mark on hover.
+    RoomCreateHint = "Join to create — joining opens your own voice room";
+    /// The mark of a voice room somebody made that way.
+    RoomTempMark = "Temp";
+    /// That mark on hover.
+    RoomTempHint = "Temporary room — deleted once it has been empty for 30 seconds";
+    /// The menu entry that changes the user's own room.
+    RoomEdit = "Edit Room";
+    /// Its dialog.
+    RoomEditTitle = "Edit Your Room";
+    /// The server did not take the change.
+    RoomUpdateFailed = "Could not update the room";
 }

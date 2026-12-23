@@ -28,6 +28,8 @@ pub mod emoji_catalog;
 pub mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
+pub mod forum_pages;
+pub mod forum_view;
 pub mod identity;
 pub mod image_view;
 pub mod layout;
@@ -43,6 +45,7 @@ pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod profile;
+pub mod rank;
 pub mod requests;
 pub mod rights;
 pub mod room_info;
@@ -70,14 +73,16 @@ pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePla
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
-    ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
-    step_in,
+    ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant,
+    group_channels, step_in,
 };
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
+pub use forum_view::{ForumChoices, ForumLayout};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use main_content::MainContent;

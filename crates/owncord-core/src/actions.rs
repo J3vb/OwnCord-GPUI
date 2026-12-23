@@ -189,6 +189,9 @@ pub struct Affordances {
     pub copy_id: bool,
     /// Mark it unread. Not in a thread, which shows no unread count yet.
     pub mark_unread: bool,
+    /// Report it: somebody else's, and not one that was imported, which has
+    /// no account behind it.
+    pub report: bool,
 }
 
 /// The actions `row` offers `me`. `channel` is the row's channel, or for a
@@ -204,6 +207,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
     let user_row = !row.is_server_row();
     let mine = row.author == me && row.byline == Byline::Member;
     let own = user_row && mine;
+    let report = user_row && !mine && !matches!(row.byline, Byline::Imported { .. });
     // Of the server-written rows, only "pinned a message" and the welcome
     // row may be deleted, under the ordinary rule (as the server allows).
     let deletable = user_row
@@ -226,6 +230,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
                 && row.thread.is_none(),
             copy_id: false,
             mark_unread: c.id == row.channel,
+            report,
         },
         None => Affordances {
             reply: user_row,
@@ -236,6 +241,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             create_thread: false,
             copy_id: false,
             mark_unread: true,
+            report,
         },
     }
 }
@@ -653,6 +659,7 @@ mod tests {
         let none = affordances(&theirs, Some(&channel(Some(false))), me);
         let only_unread = Affordances {
             mark_unread: true,
+            report: true,
             ..Affordances::default()
         };
         assert_eq!(none, only_unread);
@@ -671,11 +678,14 @@ mod tests {
         assert!(!affordances(&theirs, Some(&voice), me).create_thread);
         let own = affordances(&row(1, ""), Some(&channel(Some(false))), me);
         assert!(!own.edit, "no edit where the viewer may not post");
-        assert!(own.delete && !own.react && !own.pin);
+        assert!(own.delete && !own.react && !own.pin && !own.report);
         let open = affordances(&row(1, ""), Some(&channel(None)), me);
         assert!(open.edit && open.delete);
         let dm = affordances(&theirs, None, me);
         assert!(dm.react && dm.pin && !dm.delete && !dm.edit && !dm.create_thread);
+        let mut imported = row(2, "");
+        imported.byline = Byline::Imported { color: None };
+        assert!(dm.report && !affordances(&imported, None, me).report);
         let server_row = affordances(&row(1, r#","kind":"group_rename""#), None, me);
         assert!(!server_row.edit && !server_row.reply && !server_row.delete);
         let own_pin = affordances(&row(1, r#","kind":"pin_add""#), None, me);

@@ -10,13 +10,16 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod app_sound;
 pub mod audio;
 pub mod camera;
 pub mod e2ee;
 mod engine;
+mod outlets;
 mod room;
+pub mod screen;
 mod unavailable;
 mod video;
 
-pub use engine::{LiveKitEngine, SessionServers};
+pub use engine::{Devices, LiveKitEngine, SessionServers};
 pub use unavailable::UnavailableEngine;

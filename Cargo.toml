@@ -27,6 +27,7 @@ members = [
     # start; a glob over an empty folder is a Cargo error.
     "app/features/feat-connect",
     "app/features/feat-chat",
+    "app/features/feat-moderation",
     "app/features/feat-settings",
     "app/features/feat-voice-ui",
     "app/features/feat-profiles",
@@ -62,6 +63,7 @@ owncord-ui = { path = "app/owncord-ui" }
 owncord-services = { path = "app/owncord-services" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
+feat-moderation = { path = "app/features/feat-moderation" }
 feat-settings = { path = "app/features/feat-settings" }
 feat-profiles = { path = "app/features/feat-profiles" }
 feat-voice-ui = { path = "app/features/feat-voice-ui" }
@@ -93,6 +95,10 @@ secrecy = "0.10.3"
 zeroize = "1.9.2"
 # Base64 of E2EE key material on the wire (standard alphabet).
 base64 = "0.22.1"
+# Signed updates (D-362), only in owncord-client. The Ed25519 line: 0.3 adds a
+# second signature scheme we have no use for.
+minisign-verify = "0.2.5"
+semver = { version = "1.0.28", features = ["serde"] }
 uuid = { version = "1.19.0", default-features = false, features = ["std"] }
 url = "2.5.7"
 # Open Graph tags of external pages (EXT-3, D-159), only in owncord-transport:
@@ -167,7 +173,7 @@ keyring-core = "=1.1.0"
 libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
 # The 1.x line gpui-component already brings in.
-jiff = "1.1.1"
+jiff = { version = "1.1.1", features = ["serde"] }
 # Dates and times as the user's region writes them (D-238), with ICU's data
 # built in; only owncord-viewmodel. The line GPUI's icu crates are on.
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
@@ -182,6 +188,8 @@ tracing-log = { version = "0.2.0", default-features = false, features = ["std", 
 # Test-only.
 # Test-only: model checking of the bridge mailbox (section 12, D-28).
 loom = "0.7.3"
+# Test-only: signs the updates the updater tests check.
+minisign = "0.9.1"
 proptest = { version = "1.9.0", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.5", default-features = false, features = ["aws_lc_rs", "pem"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
@@ -217,3 +225,4 @@ gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui_platform_windows = { path = "patches/gpui_platform_windows-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }
 gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }
+livekit = { path = "patches/livekit-0.13.0" }

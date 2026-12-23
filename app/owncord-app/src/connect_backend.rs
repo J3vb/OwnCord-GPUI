@@ -298,6 +298,7 @@ impl ConnectBackend for ClientConnect {
             username,
             password,
             invite,
+            keep,
         } = form;
         if self.blocked() {
             return refused();
@@ -307,7 +308,7 @@ impl ConnectBackend for ClientConnect {
             password,
             invite,
         };
-        self.spawn(cx, self.sign_ins.register(address, registration))
+        self.spawn(cx, self.sign_ins.register(address, registration, keep))
     }
 
     fn recover(&self, form: RecoverForm, cx: &mut App) -> StepTask {
@@ -316,11 +317,12 @@ impl ConnectBackend for ClientConnect {
             username,
             secret,
             new_password,
+            keep,
         } = form;
         if self.blocked() {
             return refused();
         }
-        let step = (self.sign_ins).recover(address, username, secret, new_password);
+        let step = (self.sign_ins).recover(address, username, secret, new_password, keep);
         self.spawn(cx, step)
     }
 
@@ -520,7 +522,7 @@ mod tests {
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
 
-    use owncord_client::flow::StepFuture;
+    use owncord_client::flow::{KeepChoice, StepFuture};
     use owncord_client::types::ServerInfo;
     use owncord_client::{
         ClientError, ClientHandle, Connected, FlowError, RegisterStep, Retry, SavedPassword,
@@ -1245,6 +1247,7 @@ mod tests {
             username: "me".to_owned(),
             secret: SecretString::from("secret"),
             new_password: SecretString::from("new password"),
+            keep: KeepChoice::default(),
         };
         let b = s.backend.clone();
         assert!(matches!(
@@ -1281,6 +1284,10 @@ mod tests {
             username: "me".to_owned(),
             password: SecretString::from("password"),
             invite: None,
+            keep: KeepChoice {
+                remember: true,
+                auto_login: true,
+            },
         };
         let b = s.backend.clone();
         assert_eq!(
@@ -1308,6 +1315,10 @@ mod tests {
             username: "me".to_owned(),
             password: SecretString::from("password"),
             invite: None,
+            keep: KeepChoice {
+                remember: true,
+                auto_login: true,
+            },
         };
         let b = s.backend.clone();
         assert_eq!(
@@ -1321,6 +1332,9 @@ mod tests {
         ));
         assert_eq!(*s.steps.asked.lock().unwrap(), ["register"]);
         assert!(nothing_pending(&s.backend));
+        // The boxes of the form behind the dialog count for the new account.
+        assert_eq!(kept(&s).len(), 1);
+        assert!(s.backend.saved_servers()[0].auto_login);
     }
 
     /// Edge case: a recovery whose session does not start. The password saved
@@ -1340,6 +1354,7 @@ mod tests {
             username: "Me".to_owned(),
             secret: SecretString::from("secret"),
             new_password: SecretString::from("new password"),
+            keep: KeepChoice::default(),
         };
         let b = s.backend.clone();
         assert_eq!(
@@ -2237,6 +2252,7 @@ mod tests {
             external_content: None,
             own_name: String::new(),
             icon: None,
+            epoch: None,
         };
         let offered = [server("a"), server("b"), server("c")];
         let done = import_rows(&offered, &["a".into()], &["b".into()]);

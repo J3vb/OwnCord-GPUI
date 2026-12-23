@@ -119,6 +119,18 @@ enum VoiceAsk {
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
+    fn report_message(
+        &self,
+        _: &Entity<owncord_ui::OverlayHost>,
+        session: SessionId,
+        row: &owncord_client::types::MessageRow,
+        _: &mut gpui::Window,
+        _: &mut App,
+    ) {
+        let message = row.server_id().unwrap().get();
+        let call = format!("report {message} on {}", session.get());
+        self.0.server_calls.borrow_mut().push(call);
+    }
     fn developer_mode(&self) -> bool {
         DEVELOPER_MODE.get()
     }
@@ -962,6 +974,8 @@ struct Pics {
     gif: std::sync::atomic::AtomicBool,
     /// Serve a large photo in place of [`PNG`].
     big: std::sync::atomic::AtomicBool,
+    /// Serve bytes that are no picture in place of [`PNG`].
+    broken: std::sync::atomic::AtomicBool,
     /// Stickers answer 404.
     no_stickers: std::sync::atomic::AtomicBool,
     /// Pictures of other sites may load.
@@ -993,6 +1007,8 @@ impl owncord_client::images::MediaFetch for Pics {
             owncord_client::images::encode_png(2500, 1800, &vec![128; 2500 * 1800 * 4]).unwrap()
         } else if self.gif.load(Ordering::SeqCst) {
             moving_gif()
+        } else if self.broken.load(Ordering::SeqCst) {
+            b"not a picture".to_vec()
         } else {
             PNG.to_vec()
         };
@@ -1034,12 +1050,23 @@ impl owncord_client::images::MediaFetch for Pics {
     }
 }
 
+/// A picture `{id}.png`, or the file `id` names when it has an ending.
 fn picture(id: &str) -> owncord_client::types::Attachment {
+    let mime = match id.rsplit_once('.') {
+        Some((_, "mp4")) => "video/mp4",
+        Some((_, "heic")) => "image/heic",
+        Some(_) => "application/zip",
+        None => "image/png",
+    };
     owncord_client::types::Attachment {
-        id: id.into(),
-        filename: format!("{id}.png"),
+        id: id.replace('.', "-"),
+        filename: if id.contains('.') {
+            id.into()
+        } else {
+            format!("{id}.png")
+        },
         size: 2_400_000,
-        mime_type: Some("image/png".into()),
+        mime_type: Some(mime.into()),
         url: None,
         width: Some(4032),
         height: Some(3024),
@@ -1072,6 +1099,9 @@ fn with_pictures(
     pics.gif.store(gif, std::sync::atomic::Ordering::SeqCst);
     let big = ids.iter().any(|id| id.starts_with("big"));
     pics.big.store(big, std::sync::atomic::Ordering::SeqCst);
+    let broken = ids.iter().any(|id| id.starts_with("broken"));
+    pics.broken
+        .store(broken, std::sync::atomic::Ordering::SeqCst);
     let fetch = Arc::clone(&pics) as Arc<dyn owncord_client::images::MediaFetch>;
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -1166,6 +1196,9 @@ mod call;
 #[path = "shell/ended.rs"]
 mod ended;
 
+#[path = "shell/update_needed.rs"]
+mod update_needed;
+
 #[path = "shell/outcomes.rs"]
 mod outcomes;
 
@@ -1205,16 +1238,22 @@ mod avatars;
 mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
+#[path = "shell/channel_moves.rs"]
+mod channel_moves;
 #[path = "shell/composer.rs"]
 mod composer;
 #[path = "shell/content.rs"]
 mod content;
+#[path = "shell/edit_room.rs"]
+mod edit_room;
 #[path = "shell/editing.rs"]
 mod editing;
 #[path = "shell/emoji.rs"]
 mod emoji;
 #[path = "shell/external.rs"]
 mod external;
+#[path = "shell/files.rs"]
+mod files;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/jumps.rs"]
@@ -1237,6 +1276,8 @@ mod panels;
 mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
+#[path = "shell/post_tags.rs"]
+mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
 #[path = "shell/reopen.rs"]

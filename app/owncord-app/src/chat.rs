@@ -14,9 +14,9 @@ use owncord_client::my_uploads::StorageUsage;
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageSticker, PeerVolume, PendingCert, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId,
-    UserStatus, WindowKey, WsErrorCode,
+    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
+    UserId, UserStatus, WindowKey, WsErrorCode,
 };
 use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
@@ -265,6 +265,17 @@ fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAns
 }
 
 impl ChatActions for ClientChat {
+    fn report_message(
+        &self,
+        overlay: &gpui::Entity<owncord_ui::OverlayHost>,
+        session: SessionId,
+        row: &MessageRow,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) {
+        crate::moderation::report_message(&self.0, overlay, session, row, window, cx);
+    }
+
     fn developer_mode(&self) -> bool {
         self.0
             .settings()

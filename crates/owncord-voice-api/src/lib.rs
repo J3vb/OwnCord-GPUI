@@ -42,13 +42,15 @@ pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_securi
 #[cfg(any(test, feature = "test-support"))]
 pub use fake_video::FakePictures;
 pub use types::{
-    AudioProcessing, CallOwnership, CallSecurity, CameraProblem, CameraQuality, CameraState,
-    DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
+    AppIcon, AudioProcessing, CallOwnership, CallSecurity, CameraProblem, CameraQuality,
+    CameraState, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole, MicLevel,
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    PinWrite, Sensitivity, TalkGate, Traffic, VideoFormat, VideoSettings, VoiceDirective,
-    VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    VoiceParticipant, VoiceStats, VoiceToken,
+    PinWrite, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, Sensitivity,
+    ShareMode, ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem,
+    SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoFormat, VideoSettings,
+    VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };
 pub use video::{
     Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,

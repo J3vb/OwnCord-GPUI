@@ -25,6 +25,7 @@ pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
 pub mod logs;
+mod notices;
 pub mod notify_choices;
 pub mod part_file;
 pub mod paths;
@@ -34,6 +35,7 @@ pub mod profiles;
 pub mod settings;
 pub mod snapshot;
 pub mod unsent;
+pub mod update_state;
 pub mod web_storage;
 pub mod writer;
 
@@ -57,6 +59,7 @@ pub use layout::{
     MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
 };
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
+pub use notices::third_party_notices;
 pub use notify_choices::{
     MAX_NOTIFY_CHANNELS, MAX_NOTIFY_FIELD_BYTES, MAX_NOTIFY_SERVERS, NotifyChoicesFile,
     NotifyServerEntry,

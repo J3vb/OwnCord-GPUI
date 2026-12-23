@@ -74,6 +74,18 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             })
         }));
     }
+    if !me {
+        let mut moderate = this.actions.moderate(person, &this.overlay, cx);
+        let roles = this.actions.roles(person, cx);
+        if !roles.is_empty() {
+            let roles = MenuItem::submenu(Text::new(Key::PersonRoles), roles);
+            moderate.push(roles.icon(IconName::Shield));
+        }
+        if !moderate.is_empty() {
+            items.push(MenuItem::separator());
+            items.extend(moderate);
+        }
+    }
     items.push(MenuItem::separator());
     if this.actions.developer_mode() {
         items.push(

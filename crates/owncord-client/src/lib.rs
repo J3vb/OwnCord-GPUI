@@ -51,6 +51,7 @@ pub mod standing;
 pub mod test_support;
 pub mod types;
 mod unsent;
+pub mod updater;
 pub mod uploads;
 pub mod voice;
 pub mod voice_identity;

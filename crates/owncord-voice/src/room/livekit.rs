@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures_util::{FutureExt, StreamExt};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::options::audio::MUSIC_HIGH_QUALITY_STEREO;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
     LocalAudioTrack, LocalTrack, Participant, RemoteParticipant, RemoteTrack,
@@ -23,21 +24,23 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::VideoSource;
+use owncord_voice_api::{SharedSound, VideoSource};
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxFuture, JoinFailed, Joined, LocalMic, LocalVideo, MediaRoom, PublishFailed,
+    BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedVideo, identity_user,
+    VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
     publish::LiveKitVideo,
-    stats,
+    sound::{self, SoundReceiver},
+    stats, stereo,
     video::{self, VideoReceiver},
 };
-use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
+use crate::app_sound::{Block, SoundSink};
+use crate::audio::{FRAME, FrameSink, SAMPLE_RATE, Sound};
 use crate::video::Encoders;
 
 /// The longest a join may take, signalling retries included.
@@ -171,6 +174,13 @@ fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
     }
 }
 
+/// What a room receives beside the microphones.
+#[derive(Default)]
+struct Receivers {
+    video: VideoReceiver,
+    sounds: SoundReceiver,
+}
+
 async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let RoomRequest {
         url,
@@ -215,7 +225,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let send = Arc::new(SendSlot::new(send));
     send.apply(None, |slot| use_slot(&room, &provider, slot));
     let checked = Checked::default();
-    let video = Arc::new(VideoReceiver::default());
+    let receivers = Arc::new(Receivers::default());
     // Read before the events: a change since then is one of them.
     let rights = room
         .local_participant()
@@ -231,7 +241,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         provider.clone(),
         send.clone(),
         checked.clone(),
-        video.clone(),
+        receivers.clone(),
     ));
     Ok(Joined {
         room: Box::new(LiveKitRoom {
@@ -239,7 +249,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             provider,
             send,
             checked,
-            video,
+            receivers,
             forward: Mutex::new(Some(forward)),
         }),
         events: rx,
@@ -252,30 +262,54 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
 /// again after a full reconnect, under a new id, so nothing reaches that new
 /// sender before it was checked too.
 #[derive(Clone, Default)]
-pub(super) struct Checked(Arc<Mutex<HashSet<TrackSid>>>);
+pub(super) struct Checked(Arc<Mutex<Publications>>);
+
+#[derive(Default)]
+struct Publications {
+    checked: HashSet<TrackSid>,
+    /// Those their owner ended. One ended while the SDK was publishing its
+    /// track again comes back under a new id, and ends once it has.
+    withdrawn: HashSet<TrackSid>,
+}
 
 impl Checked {
-    fn all(&self) -> MutexGuard<'_, HashSet<TrackSid>> {
+    fn all(&self) -> MutexGuard<'_, Publications> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn add(&self, publication: TrackSid) {
-        self.all().insert(publication);
+        self.all().checked.insert(publication);
     }
 
-    pub(super) fn remove(&self, publication: &TrackSid) {
-        self.all().remove(publication);
+    fn remove(&self, publication: &TrackSid) {
+        self.all().checked.remove(publication);
     }
 
     pub(super) fn contains(&self, publication: &TrackSid) -> bool {
-        self.all().contains(publication)
+        self.all().checked.contains(publication)
+    }
+
+    fn withdraw(&self, publication: TrackSid) {
+        let mut all = self.all();
+        all.checked.remove(&publication);
+        all.withdrawn.insert(publication);
+    }
+
+    /// Whether the owner of a track that was published again, as `now`,
+    /// ended it on the way. The SDK gives the track its new id a little
+    /// before it says so.
+    fn ended_meanwhile(&self, before: &TrackSid, now: &TrackSid) -> bool {
+        let withdrawn = &self.all().withdrawn;
+        withdrawn.contains(before) || withdrawn.contains(now)
     }
 }
 
-/// `CAMERA` and `MICROPHONE` of LiveKit's `TrackSource`
+/// `CAMERA`, `MICROPHONE`, `SCREEN_SHARE` and `SCREEN_SHARE_AUDIO` of LiveKit's `TrackSource`
 /// (`livekit_models.proto`).
 const CAMERA_SOURCE: i32 = 1;
 const MICROPHONE_SOURCE: i32 = 2;
+const SCREEN_SOURCE: i32 = 3;
+const SCREEN_SOUND_SOURCE: i32 = 4;
 
 /// What a participant with this permission may publish: an empty source list
 /// means every source (LiveKit's rule).
@@ -284,17 +318,23 @@ fn rights(can_publish: bool, sources: &[i32]) -> Rights {
     Rights {
         microphone: allowed(MICROPHONE_SOURCE),
         camera: allowed(CAMERA_SOURCE),
+        screen: allowed(SCREEN_SOURCE),
+        shared_sound: allowed(SCREEN_SOUND_SOURCE),
     }
 }
 
 /// Asks for a published track when this client plays or shows it: a
-/// microphone, or a camera or screen it wants to see. Music is not received.
-/// One that is not encrypted is refused, with the signal that says so.
+/// microphone, or a camera, screen or shared sound it wants. One that is not
+/// encrypted is refused. The signal says so, or which sounds are shared now.
 fn subscribe(
     participant: &RemoteParticipant,
     publication: &RemoteTrackPublication,
-    video: &VideoReceiver,
+    receivers: &Receivers,
 ) -> Option<RoomSignal> {
+    let Receivers { video, sounds } = receivers;
+    if let Some(source) = sound::source(participant, publication) {
+        return Some(RoomSignal::SharedSounds(sounds.meet(source, publication)));
+    }
     if let Some(source) = video::source(participant, publication) {
         return video.meet(source, publication).map(RoomSignal::Video);
     }
@@ -310,8 +350,14 @@ fn subscribe(
     None
 }
 
+/// Ends a publication for its owner; nothing captured reaches it any more.
+pub(super) async fn withdraw(room: &Room, checked: &Checked, publication: TrackSid) {
+    checked.withdraw(publication.clone());
+    unpublish(room, &publication).await;
+}
+
 /// Ends a publication of this client, bounded in time.
-pub(super) async fn unpublish(room: &Room, publication: &TrackSid) {
+async fn unpublish(room: &Room, publication: &TrackSid) {
     let participant = room.local_participant();
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, participant.unpublish_track(publication)).await;
 }
@@ -356,8 +402,9 @@ async fn forward(
     provider: KeyProvider,
     send: Arc<SendSlot>,
     checked: Checked,
-    video: Arc<VideoReceiver>,
+    receivers: Arc<Receivers>,
 ) {
+    let Receivers { video, sounds } = &*receivers;
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -377,7 +424,7 @@ async fn forward(
                 for (participant, publications) in participants_with_tracks {
                     for signal in publications
                         .iter()
-                        .filter_map(|p| subscribe(&participant, p, &video))
+                        .filter_map(|p| subscribe(&participant, p, &receivers))
                     {
                         if tx.send(signal).await.is_err() {
                             return;
@@ -389,18 +436,25 @@ async fn forward(
             RoomEvent::TrackPublished {
                 publication,
                 participant,
-            } => match subscribe(&participant, &publication, &video) {
-                Some(refused) => refused,
+            } => match subscribe(&participant, &publication, &receivers) {
+                Some(signal) => signal,
                 None => continue,
             },
             RoomEvent::TrackUnpublished {
                 publication,
                 participant,
             } => {
-                let source = video::source(&participant, &publication);
-                match source.and_then(|s| video.gone(s, &publication)) {
-                    Some(gone) => RoomSignal::Video(gone),
-                    None => continue,
+                if let Some(source) = sound::source(&participant, &publication) {
+                    match sounds.gone(source, &publication) {
+                        Some(left) => RoomSignal::SharedSounds(left),
+                        None => continue,
+                    }
+                } else {
+                    let source = video::source(&participant, &publication);
+                    match source.and_then(|s| video.gone(s, &publication)) {
+                        Some(gone) => RoomSignal::Video(gone),
+                        None => continue,
+                    }
                 }
             }
             RoomEvent::TrackMuted {
@@ -425,6 +479,21 @@ async fn forward(
                 unpublish(&room, &publication.sid()).await;
                 RoomSignal::Withdrawn
             }
+            // After a full reconnect, under a new id.
+            RoomEvent::LocalTrackRepublished {
+                previous_sid,
+                publication,
+                participant,
+                ..
+            } => {
+                let sid = publication.sid();
+                if checked.ended_meanwhile(&previous_sid, &sid) {
+                    unpublish(&room, &sid).await;
+                } else if publication.source() == TrackSource::ScreenshareAudio {
+                    stereo::watch(participant, sid);
+                }
+                continue;
+            }
             RoomEvent::ParticipantPermissionChanged {
                 participant: Participant::Local(_),
                 permission: Some(p),
@@ -433,7 +502,17 @@ async fn forward(
                 track: RemoteTrack::Audio(track),
                 publication,
                 participant,
-            } if publication.source() == TrackSource::Microphone => {
+            } => {
+                let shared = sound::source(&participant, &publication);
+                let sound = match shared {
+                    Some(source) => Sound::Shared(source.sound),
+                    None if publication.source() == TrackSource::Microphone => Sound::Voice,
+                    // Nothing here plays it.
+                    None => {
+                        publication.set_subscribed(false);
+                        continue;
+                    }
+                };
                 let cryptor = room
                     .e2ee_manager()
                     .frame_cryptors()
@@ -447,15 +526,18 @@ async fn forward(
                         user: identity_user(participant.identity().as_str()),
                     }
                 } else {
-                    let stream = NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(
-                        |frame| {
+                    if shared.is_some_and(|source| !sounds.arrived(source, &publication)) {
+                        continue;
+                    }
+                    let channels = if sound.channels() == 2 { 2 } else { 1 };
+                    let stream =
+                        NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, channels)
                             // An owned frame: no copy.
-                            frame.data.into_owned()
-                        },
-                    );
+                            .map(|frame| frame.data.into_owned());
                     RoomSignal::RemoteAudio(RemoteAudio {
                         sid: Arc::from(publication.sid().to_string()),
                         user: identity_user(participant.identity().as_str()),
+                        sound,
                         pcm: Box::pin(stream),
                     })
                 }
@@ -477,11 +559,6 @@ async fn forward(
                     Some(signal) => RoomSignal::Video(signal),
                     None => continue,
                 }
-            }
-            // Nothing here plays it.
-            RoomEvent::TrackSubscribed { publication, .. } => {
-                publication.set_subscribed(false);
-                continue;
             }
             // The event lists only the speakers of the update at hand, not
             // everyone still speaking (G-610): the participants know.
@@ -614,7 +691,7 @@ struct LiveKitRoom {
     provider: KeyProvider,
     send: Arc<SendSlot>,
     checked: Checked,
-    video: Arc<VideoReceiver>,
+    receivers: Arc<Receivers>,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -687,8 +764,39 @@ impl MediaRoom for LiveKitRoom {
         })
     }
 
+    fn publish_sound(
+        &self,
+        sound: SharedSound,
+    ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>> {
+        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
+        let checked = self.checked.clone();
+        Box::pin(async move {
+            // Unbuffered, as the microphone: the capture paces it.
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 2, 0);
+            let track = LocalAudioTrack::create_audio_track(
+                sound::track_name(sound),
+                RtcAudioSource::Native(source.clone()),
+            );
+            let audio = LocalTrack::Audio(track.clone());
+            publish(&room, &provider, &send, &checked, audio, sound_options()).await?;
+            stereo::watch(room.local_participant(), track.sid());
+            Ok(Box::new(LiveKitSound {
+                room,
+                sink: Arc::new(SourceSink {
+                    track,
+                    source,
+                    checked,
+                }),
+            }) as Box<dyn LocalSound>)
+        })
+    }
+
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
-        self.video.want(wanted)
+        self.receivers.video.want(wanted)
+    }
+
+    fn receive_sounds(&self, wanted: WantedSounds) {
+        self.receivers.sounds.want(wanted);
     }
 
     fn counters(&self) -> BoxFuture<Option<RoomCounters>> {
@@ -746,15 +854,50 @@ impl LocalMic for LiveKitMic {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let sid = self.track.sid();
-            self.sink.checked.remove(&sid);
-            unpublish(&self.room, &sid).await;
+            withdraw(&self.room, &self.sink.checked, self.track.sid()).await;
         })
     }
 }
 
-/// Feeds the microphone track's source while its publication is a checked
-/// one.
+/// How music and a screen's sound are sent, as the current client does.
+fn sound_options() -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::ScreenshareAudio,
+        dtx: false,
+        red: false,
+        audio_encoding: Some(MUSIC_HIGH_QUALITY_STEREO.encoding),
+        stereo: true,
+        ..TrackPublishOptions::default()
+    }
+}
+
+/// A published shared sound.
+struct LiveKitSound {
+    room: Arc<Room>,
+    sink: Arc<SourceSink>,
+}
+
+impl LocalSound for LiveKitSound {
+    fn sink(&self) -> Arc<dyn SoundSink> {
+        self.sink.clone()
+    }
+
+    fn is_published(&self) -> bool {
+        self.room
+            .local_participant()
+            .track_publications()
+            .contains_key(&self.sink.track.sid())
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            let SourceSink { track, checked, .. } = &*self.sink;
+            withdraw(&self.room, checked, track.sid()).await;
+        })
+    }
+}
+
+/// Feeds an audio track's source while its publication is a checked one.
 struct SourceSink {
     track: LocalAudioTrack,
     source: NativeAudioSource,
@@ -763,13 +906,26 @@ struct SourceSink {
 
 impl FrameSink for SourceSink {
     fn capture(&self, frame: &[i16; FRAME]) {
+        self.feed(frame, 1);
+    }
+}
+
+impl SoundSink for SourceSink {
+    fn sound(&self, block: &Block) {
+        self.feed(block, 2);
+    }
+}
+
+impl SourceSink {
+    /// Sends 10 ms with `channels` samples a frame.
+    fn feed(&self, samples: &[i16], channels: u32) {
         if !self.checked.contains(&self.track.sid()) {
             return;
         }
         let frame = AudioFrame {
-            data: frame.as_slice().into(),
+            data: samples.into(),
             sample_rate: SAMPLE_RATE,
-            num_channels: 1,
+            num_channels: channels,
             samples_per_channel: SAMPLES_PER_FRAME,
         };
         // Unbuffered source: the future is ready on its first poll.
@@ -797,6 +953,24 @@ impl Drop for LiveKitRoom {
 )]
 mod tests {
     use super::*;
+
+    /// Edge case: a track ended while the SDK publishes it again.
+    #[test]
+    fn a_track_ended_while_it_is_published_again_is_known() {
+        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
+        let (old, new) = (sid("TR_a"), sid("TR_b"));
+        let checked = Checked::default();
+        checked.add(old.clone());
+        assert!(!checked.ended_meanwhile(&old, &new));
+        // It had its old id, or already the new one.
+        for ended in [&old, &new] {
+            let checked = Checked::default();
+            checked.add(ended.clone());
+            checked.withdraw(ended.clone());
+            assert!(!checked.contains(ended));
+            assert!(checked.ended_meanwhile(&old, &new));
+        }
+    }
 
     #[test]
     fn only_checked_publications_take_captured_media() {
@@ -920,15 +1094,42 @@ mod policy_tests {
 
     #[test]
     fn a_source_needs_the_right_to_publish_it() {
-        for (publish, sources, microphone, camera) in [
-            (true, &[][..], true, true),
-            (true, &[MICROPHONE_SOURCE][..], true, false),
-            (true, &[CAMERA_SOURCE, 3][..], false, true),
-            (true, &[3][..], false, false),
-            (false, &[][..], false, false),
-            (false, &[MICROPHONE_SOURCE, CAMERA_SOURCE][..], false, false),
+        for (publish, sources, microphone, camera, screen, shared_sound) in [
+            (true, &[][..], true, true, true, true),
+            (true, &[MICROPHONE_SOURCE][..], true, false, false, false),
+            (
+                true,
+                &[CAMERA_SOURCE, SCREEN_SOURCE][..],
+                false,
+                true,
+                true,
+                false,
+            ),
+            (true, &[SCREEN_SOURCE][..], false, false, true, false),
+            (
+                true,
+                &[SCREEN_SOURCE, SCREEN_SOUND_SOURCE][..],
+                false,
+                false,
+                true,
+                true,
+            ),
+            (false, &[][..], false, false, false, false),
+            (
+                false,
+                &[MICROPHONE_SOURCE, SCREEN_SOUND_SOURCE][..],
+                false,
+                false,
+                false,
+                false,
+            ),
         ] {
-            let want = Rights { microphone, camera };
+            let want = Rights {
+                microphone,
+                camera,
+                screen,
+                shared_sound,
+            };
             assert_eq!(rights(publish, sources), want, "{publish} {sources:?}");
         }
     }

@@ -1,6 +1,9 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
-use crate::types::{DeviceInfo, MicLevel, TalkGate, VoiceDirective, VoiceOutput};
+use crate::types::{
+    DeviceInfo, MicLevel, ScreenShareProblem, ShareableScreen, SoundApp, SoundShareProblem,
+    TalkGate, VoiceDirective, VoiceOutput,
+};
 use crate::video::{VideoViews, video_channel};
 use std::future::Future;
 use std::pin::Pin;
@@ -42,6 +45,27 @@ pub trait VoiceEngine: Send + Sync + 'static {
     /// empty.
     fn video(&self) -> VideoViews {
         video_channel().0
+    }
+
+    /// The apps whose sound can be shared now, those that play first.
+    /// Waits for the system, so off the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no list.
+    fn sound_apps(&self) -> Result<Vec<SoundApp>, SoundShareProblem> {
+        Err(SoundShareProblem::Unsupported)
+    }
+
+    /// The screens that can be shared now, then the windows from front to
+    /// back, without this app's own. Waits for the system, so off the UI
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no list.
+    fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
+        Err(ScreenShareProblem::Unsupported)
     }
 
     /// The microphone's level since the last reading; `None` while it is

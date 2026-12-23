@@ -16,6 +16,12 @@ use crate::images::{BoxFuture, ImageFormat, ImageSource, sniff};
 pub use owncord_persist::downloads_dir;
 pub use owncord_text::file_name::clean_file_name;
 
+/// The name of a message's file as its card, the viewer and the save window
+/// show it: cleaned, without its spoiler mark.
+pub fn shown_file_name(name: &str) -> String {
+    clean_file_name(crate::uploads::plain_name(name))
+}
+
 /// The most one download writes (a server cannot fill a disk past it).
 pub const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 

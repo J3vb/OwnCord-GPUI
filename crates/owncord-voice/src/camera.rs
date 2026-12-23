@@ -10,14 +10,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::prelude::I420Buffer;
 pub use owncord_platform::camera::{CameraError, CameraFrame, CameraRequest, Chroma};
 use owncord_voice_api::{
     CameraProblem, CameraQuality, DeviceId, DeviceInfo, DeviceKind, PictureSize,
 };
 use tokio::sync::watch;
 
-use crate::video::{Frame, TrackFrames};
+use crate::outlets::{Outlets, PictureSink};
+use crate::video::TrackFrames;
 
 /// The longest a camera may take for its first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(10);
@@ -177,12 +178,6 @@ pub(crate) fn shape(quality: CameraQuality) -> (PictureSize, u32) {
     (PictureSize { width, height }, fps)
 }
 
-/// Takes this computer's own pictures into the call.
-pub(crate) trait PictureSink: Send + Sync + 'static {
-    /// One picture. Must not block.
-    fn picture(&self, frame: &VideoFrame<I420Buffer>);
-}
-
 /// Which camera, and in what quality.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CaptureRequest {
@@ -201,20 +196,13 @@ pub(crate) enum CaptureState {
     Ended(CameraProblem),
 }
 
-/// Where the pictures go now.
-#[derive(Default)]
-struct Outlets {
-    call: Option<Arc<dyn PictureSink>>,
-    screen: Vec<TrackFrames>,
-}
-
 /// A running capture. Dropping it asks the thread to end, without waiting.
 pub(crate) struct Capture {
     pub(crate) request: CaptureRequest,
     state: watch::Receiver<CaptureState>,
     /// The thread's end was seen.
     over: bool,
-    outlets: Arc<Mutex<Outlets>>,
+    outlets: Arc<Outlets>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -228,7 +216,7 @@ impl Capture {
         previous: Option<JoinHandle<()>>,
     ) -> Self {
         let (told, state) = watch::channel(CaptureState::Opening);
-        let outlets = Arc::<Mutex<Outlets>>::default();
+        let outlets = Arc::<Outlets>::default();
         let stop = Arc::<AtomicBool>::default();
         let job = Job {
             cameras,
@@ -279,18 +267,18 @@ impl Capture {
 
     /// Sends the pictures to `sink` from now on, or nowhere.
     pub(crate) fn send_to(&self, sink: Option<Arc<dyn PictureSink>>) {
-        lock(&self.outlets).call = sink;
+        self.outlets.send_to(sink);
     }
 
     /// Shows the pictures on these tracks from now on.
     pub(crate) fn show_on(&self, tracks: Vec<TrackFrames>) {
-        lock(&self.outlets).screen = tracks;
+        self.outlets.show_on(tracks);
     }
 
     /// Asks it to end. The thread, which holds the camera until it does.
     pub(crate) fn end(mut self) -> Option<JoinHandle<()>> {
         self.stop.store(true, Ordering::Release);
-        *lock(&self.outlets) = Outlets::default();
+        self.outlets.clear();
         self.thread.take()
     }
 }
@@ -309,7 +297,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Job {
     cameras: Arc<dyn Cameras>,
     request: CaptureRequest,
-    outlets: Arc<Mutex<Outlets>>,
+    outlets: Arc<Outlets>,
     stop: Arc<AtomicBool>,
     told: watch::Sender<CaptureState>,
 }
@@ -380,19 +368,7 @@ impl Job {
             *state = running;
             changed
         });
-        let frame = VideoFrame::new(VideoRotation::VideoRotation0, buffer);
-        let (call, screen) = {
-            let outlets = lock(&self.outlets);
-            (outlets.call.clone(), outlets.screen.clone())
-        };
-        if let Some(call) = call {
-            call.picture(&frame);
-        }
-        if !screen.is_empty() {
-            let frame: Arc<Frame> =
-                Arc::new(VideoFrame::new(frame.rotation, Box::new(frame.buffer)));
-            screen.iter().for_each(|s| s.push(frame.clone()));
-        }
+        self.outlets.give(buffer);
     }
 }
 

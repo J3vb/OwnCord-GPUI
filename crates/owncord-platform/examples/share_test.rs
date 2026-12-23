@@ -18,7 +18,7 @@ use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use owncord_platform::screen::{
-    Encoded, Event, Method, Request, Shape, Share, Size, Source, SourceId, Started, sources,
+    Encoded, Event, Method, Output, Request, Shape, Share, Size, Source, SourceId, Started, sources,
 };
 
 struct Round {
@@ -98,6 +98,13 @@ struct Taken {
     length: Duration,
     over: Option<Instant>,
     hung: bool,
+}
+
+/// What the share tells, for this thread.
+enum Told {
+    Started(Started),
+    Video(Encoded),
+    Ended(String),
 }
 
 /// What stays of a picture once its video is written.
@@ -267,6 +274,7 @@ fn share(
     let request = Request {
         source: screen.id,
         shape: round.shape,
+        output: Output::Video,
         cursor: true,
         method: round.method,
         priority: round.priority,
@@ -274,6 +282,12 @@ fn share(
     let before = cpu();
     let start = Instant::now();
     let share = Share::start(request, move |event| {
+        let event = match event {
+            Event::Started(started) => Told::Started(started),
+            Event::Encoded(encoded) => Told::Video(encoded),
+            Event::Ended(problem) => Told::Ended(problem.to_string()),
+            _ => return,
+        };
         if tell.try_send((Instant::now(), event)).is_err() {
             lost += 1;
             tracing::warn!(lost, "the test program was too slow");
@@ -300,16 +314,16 @@ fn share(
         }
         taken.hung |= share.silent_for() > Duration::from_secs(2);
         match hear.recv_timeout(Duration::from_millis(100)) {
-            Ok((came, Event::Encoded(encoded))) => {
+            Ok((came, Told::Video(encoded))) => {
                 file.write_all(&encoded.bytes)?;
                 taken.pictures.push(picture(came, &encoded));
             }
-            Ok((_, Event::Started(started))) => taken.started.push(started),
-            Ok((_, Event::Ended(problem))) => {
-                taken.end = Some(problem.to_string());
+            Ok((_, Told::Started(started))) => taken.started.push(started),
+            Ok((_, Told::Ended(problem))) => {
+                taken.end = Some(problem);
                 break;
             }
-            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 taken.end = Some("its thread is gone".into());
                 break;
@@ -386,7 +400,7 @@ fn summary(taken: &Taken) -> String {
             out,
             "  {} with {}{}, {}x{} sent as {}x{}, priority {}",
             s.card,
-            s.encoder,
+            s.encoder.as_deref().unwrap_or("no encoder"),
             if s.duplication {
                 " (older capture)"
             } else {

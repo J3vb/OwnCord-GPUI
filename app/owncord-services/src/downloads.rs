@@ -14,8 +14,8 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
 use owncord_client::downloads::{
-    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, image_file_name,
-    offered_to_open, open_path, save_bytes,
+    FileSaver, SaveError, downloads_dir, fetch_for_opening, image_file_name, offered_to_open,
+    open_path, save_bytes, shown_file_name,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
@@ -176,7 +176,7 @@ impl Downloads {
         if Self::running(session, &attachment.id, cx) {
             return;
         }
-        let name = clean_file_name(&attachment.filename);
+        let name = shown_file_name(&attachment.filename);
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&name));
         let (id, size) = (attachment.id.clone(), attachment.size);
         let picture = is_picture(attachment);

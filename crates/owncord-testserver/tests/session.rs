@@ -429,7 +429,7 @@ async fn the_first_sequenced_frame_must_have_cseq_1() {
     h.window(1, &[]).await;
     let msg = json!({"type": "chat_message", "seq": 1, "cseq": 2, "payload": {
         "id": 50, "channel_id": 1, "user": {"id": 2, "username": "u"},
-        "content": "x", "timestamp": "2026-12-16T00:00:00Z"}});
+        "content": "x", "timestamp": "2026-12-16 00:00:00"}});
     h.server.inject(&msg.to_string());
     h.until("gap", Duration::from_secs(5), |h| {
         h.handle.counters().cseq_gaps.load(Ordering::SeqCst) == 1
@@ -686,7 +686,7 @@ async fn an_unreadable_sequenced_frame_asks_for_full_state() {
     h.window(1, &[a]).await;
     // A sequenced chat_message whose payload does not decode.
     h.server
-        .broadcast("chat_message", json!({"id": "not a number"}));
+        .broadcast_wrong("chat_message", json!({"id": "not a number"}));
     h.until("resync", Duration::from_secs(60), |h| h.auths().len() >= 2)
         .await;
     assert_eq!(h.auths()[1]["payload"]["full_state"], true);
@@ -701,7 +701,10 @@ async fn an_unreadable_sequenced_frame_asks_for_full_state() {
 async fn an_unreadable_ready_is_said_and_the_full_state_asked_again() {
     let server = server();
     let a = server.post(1, 2, "a");
-    server.script(|s| s.ready_patches = vec![json!({"channels": 5}); 2].into());
+    server.script(|s| {
+        s.ready_patches = vec![json!({"channels": 5}); 2].into();
+        s.patches_are_wrong = true;
+    });
     let mut h = Harness::mem(server);
     for dial in 1..=2 {
         h.until("unreadable", Duration::from_secs(60), |h| {
@@ -733,6 +736,7 @@ async fn an_unreadable_ready_on_a_resync_keeps_the_last_seq() {
     h.window(1, &[a]).await;
     h.server.script(|s| {
         s.ready_patches = vec![json!({"channels": 5}); 2].into();
+        s.patches_are_wrong = true;
     });
     h.server.restart_process(0);
     let mut seen = Vec::new();
@@ -765,7 +769,10 @@ async fn an_unreadable_ready_on_a_resync_keeps_the_last_seq() {
 #[tokio::test(start_paused = true)]
 async fn waits_after_an_unreadable_ready_grow_and_can_be_cut_short() {
     let server = server();
-    server.script(|s| s.ready_patches = vec![json!({"channels": 5}); 5].into());
+    server.script(|s| {
+        s.ready_patches = vec![json!({"channels": 5}); 5].into();
+        s.patches_are_wrong = true;
+    });
     let mut h = Harness::mem(server);
     let mut retry_at = None;
     h.until("a long wait", Duration::from_secs(300), |h| {
@@ -798,6 +805,7 @@ async fn a_bad_entry_in_ready_costs_only_itself() {
             "roles": [{"id": 4, "name": "member"}, {"id": "?"}],
         })]
         .into();
+        s.patches_are_wrong = true;
     });
     let mut h = Harness::mem(server);
     h.connected().await;
@@ -1332,7 +1340,10 @@ async fn focus_and_read_marks_carry_an_id() {
 async fn a_large_ready_signs_in_over_tls() {
     let s = server();
     let pad = "x".repeat(owncord_proto::MAX_WS_MESSAGE_BYTES);
-    s.script(|s| s.ready_patches.push_back(json!({ "pad": pad })));
+    s.script(|s| {
+        s.ready_patches.push_back(json!({ "pad": pad }));
+        s.patches_are_wrong = true;
+    });
     let fake = TlsFake::start(s).await.unwrap();
     let a = fake.server.post(1, 2, "over tls");
     let (transport, _pins) = fake.transport(&fake.fingerprint()).unwrap();
@@ -1730,7 +1741,7 @@ async fn full_state_stays_owed_until_a_full_resync() {
     h.connected().await;
     h.server.script(|s| s.ignore_full_state = true);
     h.server
-        .broadcast("chat_message", json!({"id": "not a number"}));
+        .broadcast_wrong("chat_message", json!({"id": "not a number"}));
     h.until("first resync", Duration::from_secs(60), |h| {
         h.auths().len() >= 2
     })

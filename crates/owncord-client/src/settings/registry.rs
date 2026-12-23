@@ -82,6 +82,8 @@ pub enum SettingKind {
     /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
     /// theme.
     Color,
+    /// `Text`, a version the app keeps for itself; empty is none.
+    Version,
 }
 
 /// Longest device id kept, in bytes.
@@ -162,6 +164,9 @@ impl SettingDef {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
             }
             (SettingKind::Color, SettingValue::Text(t)) => t.is_empty() || is_color(t),
+            (SettingKind::Version, SettingValue::Text(t)) => {
+                t.is_empty() || (t.len() <= 64 && semver::Version::parse(t).is_ok())
+            }
             _ => false,
         };
         ok.then_some(value)
@@ -321,6 +326,19 @@ pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 pub const EMOJI_BUTTON: &str = "text_images.emoji_button";
 /// `text_images.sticker_button`: the same for stickers.
 pub const STICKER_BUTTON: &str = "text_images.sticker_button";
+/// `text_images.forum_layout`: how a forum lays out its posts. Set on the
+/// forum itself, as the next one; no page shows them.
+pub const FORUM_LAYOUT: &str = "text_images.forum_layout";
+/// [`FORUM_LAYOUT`]: cards.
+pub const FORUM_CARDS: &str = "cards";
+/// [`FORUM_LAYOUT`]: a list with columns.
+pub const FORUM_LIST: &str = "list";
+/// [`FORUM_LAYOUT`]: a narrow list beside the open post.
+pub const FORUM_READER: &str = "reader";
+/// [`FORUM_LAYOUT`]: wide blocks under each other.
+pub const FORUM_FEED: &str = "feed";
+/// `text_images.forum_guidelines`: a forum's guidelines are open.
+pub const FORUM_GUIDELINES: &str = "text_images.forum_guidelines";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -360,6 +378,12 @@ pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
 /// Whether a start at login leaves the window in the tray.
 pub const START_MINIMIZED: &str = "app.start_minimized";
+/// `app.update_checks`: ask GitHub for newer versions now and then.
+pub const UPDATE_CHECKS: &str = "app.update_checks";
+/// `app.seen_version`: the version that ran last, for "What's new".
+pub const SEEN_VERSION: &str = "app.seen_version";
+/// `app.feedback`: whether the card that asks for feedback is due.
+pub const FEEDBACK: &str = "app.feedback";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
 
@@ -394,7 +418,7 @@ fn text(s: &'static str) -> SettingValue {
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -691,6 +715,20 @@ pub fn all() -> &'static [SettingDef] {
                 &["chat bar", "hide"],
             ),
             def(
+                FORUM_LAYOUT,
+                TextImages,
+                Choice(&[FORUM_CARDS, FORUM_LIST, FORUM_READER, FORUM_FEED]),
+                text(FORUM_LIST),
+                &[],
+            ),
+            def(
+                FORUM_GUIDELINES,
+                TextImages,
+                Bool,
+                SettingValue::Bool(false),
+                &[],
+            ),
+            def(
                 INPUT_MODE,
                 Voice,
                 Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
@@ -890,6 +928,21 @@ pub fn all() -> &'static [SettingDef] {
                 &["hidden", "startup", "login", "background"],
             ),
             def(
+                UPDATE_CHECKS,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["update", "upgrade", "version", "github"],
+            ),
+            def(SEEN_VERSION, App, Version, text(""), &[]),
+            def(
+                FEEDBACK,
+                App,
+                Choice(&["none", "due", "done"]),
+                text("none"),
+                &[],
+            ),
+            def(
                 DEVELOPER_MODE,
                 App,
                 Bool,
@@ -967,6 +1020,10 @@ mod tests {
         }
         for bad in ["#FF7A45", "ff7a45", "#ff7a4", "#ff7a4g", "#ff7a45ff", "red"] {
             assert!(accent.check(text(bad)).is_none(), "{bad}");
+        }
+        let seen = find(SEEN_VERSION).unwrap();
+        for (version, ok) in [("", true), ("1.2.0", true), ("1.2", false), ("new", false)] {
+            assert_eq!(seen.check(text(version)).is_some(), ok, "{version}");
         }
         let mic = find(INPUT_DEVICE).unwrap();
         assert!(

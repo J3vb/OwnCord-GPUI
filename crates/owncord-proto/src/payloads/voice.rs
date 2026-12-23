@@ -401,6 +401,18 @@ impl ClientPayload for VoiceCamera {
     const TYPE: ClientMsgType = ClientMsgType::VoiceCamera;
 }
 
+/// `voice_screenshare` (client to server): this user's screen is shared or
+/// not. Setting what the server already has changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VoiceScreenshare {
+    /// Shared.
+    pub enabled: bool,
+}
+
+impl ClientPayload for VoiceScreenshare {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceScreenshare;
+}
+
 /// `voice_watch` (client to server): the whole watch set, idempotent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VoiceWatch {

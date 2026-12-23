@@ -19,11 +19,13 @@ pub mod crop;
 pub mod destinations;
 pub mod dialog;
 pub mod errors;
+pub mod forum_tag;
 pub mod import_card;
 pub mod kit;
 pub mod logo;
 pub mod message_list;
 pub mod message_row;
+pub mod moderation_words;
 pub mod overlay;
 pub mod qr;
 pub mod rich_text;
@@ -35,6 +37,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod toast;
+pub mod virtual_rows;
 pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
@@ -52,15 +55,18 @@ pub use message_list::{
     Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
-pub use owncord_text::{RichText, TimestampStyle};
+pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve,
     RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
-pub use text::{Key, Text, UserText, device_text, retention_text, time_text};
+pub use text::{
+    Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,
+};
 pub use theme::{Theme, ThemeTokens, parse_hex};
 pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};
+pub use virtual_rows::VirtualRows;
 
 /// Initialises the kit, the theme and the shared key bindings.
 pub fn init(cx: &mut gpui::App) {
