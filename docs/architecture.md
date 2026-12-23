@@ -668,6 +668,8 @@ Rules:
   per (server, account). Sends with attachments wait in the outbox as
   held entries for their upload ids, then post one ordinary `chat_send`;
   expired upload ids are re-uploaded first (D-213).
+- A sticker is an entry of its own, sent by its id and not kept for the next
+  run (D-350).
 - Forum posts and other idempotent creates use the same mechanism.
 
 ### 4.7 View models, navigation and visible panes

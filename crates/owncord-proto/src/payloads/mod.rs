@@ -15,6 +15,7 @@ mod chat;
 mod connection;
 mod dm_requests;
 mod dms;
+mod gifs;
 mod link_preview;
 mod members;
 mod moderation;
@@ -61,6 +62,7 @@ pub use dms::{
     AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,
     DmUser, OpenDmReply, OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
 };
+pub use gifs::{GifFavorite, GifFavoritesReply, GifFormats, GifMedia, GifResult, GifSearchReply};
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
     MAX_LINK_PREVIEWS, MessageLinkPreviews,

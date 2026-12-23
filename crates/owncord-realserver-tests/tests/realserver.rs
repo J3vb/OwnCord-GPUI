@@ -816,6 +816,41 @@ async fn account_security() {
     assert!(bob.sign_out_everywhere().await.unwrap());
 }
 
+/// The GIF calls against the real server: one without a provider key says
+/// so, and saved GIFs are listed newest first until they are taken out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn gifs() {
+    use owncord_client::gifs::{Gif, GifError, Gifs, GifsApi};
+
+    let server = Server::start().await;
+    server.seed().await;
+    let t = server.transport(server.port).await;
+    let token = password_sign_in(&t, "alice").await;
+    let gifs = Gifs::new(t.clone(), token);
+
+    for (query, pos) in [("", None), ("a&b=c #é", Some("x=/1".to_owned()))] {
+        assert_eq!(
+            gifs.page(query.into(), pos).await.unwrap_err(),
+            GifError::Disabled
+        );
+    }
+    let gif = |name: &str| {
+        let url = format!("https://static.klipy.com/a&b/{name}.gif?x=1");
+        let preview = format!("https://static.klipy.com/{name}-small.gif");
+        Gif::new(&url, &preview, name).unwrap()
+    };
+    let (cat, dog) = (gif("cat"), gif("dog"));
+    assert!(gifs.favorites().await.unwrap().is_empty());
+    for saved in [&cat, &dog, &cat] {
+        gifs.save(saved.clone()).await.unwrap();
+    }
+    assert_eq!(gifs.favorites().await.unwrap(), [dog.clone(), cat.clone()]);
+    gifs.unsave(std::sync::Arc::clone(&dog.url)).await.unwrap();
+    gifs.unsave(dog.url).await.unwrap();
+    assert_eq!(gifs.favorites().await.unwrap(), [cat]);
+}
+
 /// The calls of Settings > My uploads against the real server: the reply
 /// shapes decode, every query is accepted, an uploaded file is listed and can
 /// be removed, and a file that is not there reads as gone.

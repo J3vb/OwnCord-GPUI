@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::ClientMessageId;
 use owncord_proto::payloads::{Ping, TypingStart, VoiceJoin};
+use owncord_proto::{ChannelId, ClientMessageId, RequestId};
 use tokio::time::Instant;
 
 use super::{
@@ -95,19 +95,31 @@ impl Task {
                     if let Some(f) = files {
                         self.file_sends.insert(id, f.settled);
                     }
-                    let d = self.domain.echo_appended(id, channel);
-                    self.emit(d);
-                    // Sending from deep in history shows the present. Offline,
-                    // the reconnect's revalidation does that.
-                    let w = WindowKey(channel);
-                    let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
-                    if live.is_some() && (jumping || self.domain.is_detached(w)) {
-                        self.start_fetch(w);
-                    }
-                    if let Some(l) = live {
-                        self.domain.outbox_mut().owe(id, Some(request));
-                        self.flush_outbox(l);
-                    }
+                    self.queued(id, channel, request, live);
+                }
+                let _ = reply.send(result);
+            }
+            SessionCommand::SendSticker {
+                request,
+                channel,
+                sticker,
+                replying,
+                reply,
+            } => {
+                let floor = self.domain.capabilities().message_retry_floor_ms;
+                let millis = self.server_now_ms().max(floor);
+                if self.domain.outbox().is_full(&sticker.name) {
+                    self.discard_unreachable_sends();
+                }
+                let result = self.domain.outbox_mut().enqueue_sticker(
+                    channel,
+                    sticker,
+                    replying,
+                    millis,
+                    random_bytes(),
+                );
+                if let Ok(id) = result {
+                    self.queued(id, channel, request, live);
                 }
                 let _ = reply.send(result);
             }
@@ -349,6 +361,30 @@ impl Task {
             }]);
             let d = self.domain.echo_appended(new, channel);
             self.emit(d);
+        }
+    }
+
+    /// The outbox took the message `id`: its row shows and, while connected,
+    /// it goes out.
+    fn queued(
+        &mut self,
+        id: ClientMessageId,
+        channel: ChannelId,
+        request: RequestId,
+        live: Option<&Live>,
+    ) {
+        let d = self.domain.echo_appended(id, channel);
+        self.emit(d);
+        // Sending from deep in history shows the present. Offline, the
+        // reconnect's revalidation does that.
+        let w = WindowKey(channel);
+        let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
+        if live.is_some() && (jumping || self.domain.is_detached(w)) {
+            self.start_fetch(w);
+        }
+        if let Some(l) = live {
+            self.domain.outbox_mut().owe(id, Some(request));
+            self.flush_outbox(l);
         }
     }
 
