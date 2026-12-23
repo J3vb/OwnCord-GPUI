@@ -134,18 +134,27 @@ impl AppShell {
         });
     }
 
+    /// The view of `kind`; one not there yet is built after this frame. A
+    /// constructor changes what others follow, and during a draw GPUI does
+    /// not tell them (G-768).
     fn view(
         &mut self,
         kind: RouteKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        if let Some(v) = self.views.get(&kind) {
-            return Some(v.clone());
+        let built = self.views.get(&kind).cloned();
+        if built.is_none() {
+            cx.defer_in(window, move |this, window, cx| {
+                if !this.views.contains_key(&kind)
+                    && let Some(v) = this.registry.build(kind, window, cx)
+                {
+                    this.views.insert(kind, v);
+                    cx.notify();
+                }
+            });
         }
-        let v = self.registry.build(kind, window, cx)?;
-        self.views.insert(kind, v.clone());
-        Some(v)
+        built
     }
 }
 

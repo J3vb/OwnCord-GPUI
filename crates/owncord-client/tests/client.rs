@@ -696,6 +696,36 @@ async fn a_second_click_before_the_answer_sends_no_second_join() {
     h.shutdown().await;
 }
 
+/// A server closed while its connection is down: the leave it owes goes
+/// with the next sign-in to it.
+#[tokio::test(start_paused = true)]
+async fn a_leave_owed_at_teardown_goes_with_the_next_sign_in() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until(
+        "held",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(10)),
+    )
+    .await;
+    server.cut_token(A);
+    let report = h.teardown(sid, TeardownKind::SwitchServer).await;
+    assert!(report.leave_owed, "{report:?}");
+    h.ack_session_ended(sid);
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    until("left", || {
+        server.client_frames_of(A, "voice_leave").len() == 1
+    })
+    .await;
+    h.shutdown().await;
+}
+
 /// A join given up as unanswered is granted after all: the server left the
 /// held call for it, so nothing is held any more.
 #[tokio::test(start_paused = true)]

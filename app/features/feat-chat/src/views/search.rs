@@ -92,8 +92,10 @@ fn rank(name: &str, query: &str) -> Option<u8> {
 
 /// The JUMP TO results for `query`: the open server's channels and DMs, then
 /// people the user has no DM with, then the servers, each part ranked by
-/// [`rank`] and then in the order the sidebar and the Direct panel have. Without a query it is all of them but
-/// the open server itself, and no people: the Direct panel lists those.
+/// [`rank`] and then in the order the sidebar and the Direct panel have.
+/// Without a query it is all of them but the open server itself, and no
+/// people: the Direct panel lists those. Places then go by where the user
+/// was last, then what is unread, so Enter goes back.
 pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     let query = query.trim().to_lowercase();
     let tree = m.tree.read(cx);
@@ -185,6 +187,27 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             target: JumpTarget::Server(session),
         };
         servers.push((rank, item));
+    }
+    if let Some(session) = open.filter(|_| query.is_empty()) {
+        let navigator = m.navigator.read(cx);
+        let here = navigator.main_channel();
+        let recent: Vec<ChannelId> = (navigator.recent(session).iter())
+            .copied()
+            .filter(|c| Some(*c) != here)
+            .collect();
+        for (rank, item) in &mut places {
+            let channel = match item.target {
+                JumpTarget::Channel(_, c, _) | JumpTarget::Dm(_, c, _) => c,
+                JumpTarget::Person(..) | JumpTarget::Server(_) => continue,
+            };
+            let unread = item.unread || item.mentions > 0;
+            *rank = recent
+                .iter()
+                .position(|c| *c == channel)
+                .map_or(if unread { 100 } else { 101 }, |at| {
+                    u8::try_from(at).unwrap_or(99)
+                });
+        }
     }
     // Stable: the order above holds within a rank.
     places.sort_by_key(|(rank, _)| *rank);

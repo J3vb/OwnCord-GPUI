@@ -378,8 +378,9 @@ Teardown is ordered and the first step is synchronous:
 2. **Voice (bounded 2 s).** If the call is held here, or a join was still
    outstanding, send `voice_leave` over the still-open socket, then leave the
    room and unpublish. If the socket is already down, or the frame is not
-   written in time, set `leave_owed` on the profile (section 4.5) and leave
-   the room locally.
+   written in time, set `leave_owed` for the profile (section 4.5) and leave
+   the room locally. The client keeps it until it quits; a quit leaves the
+   channel to the server's own grace window.
 3. **Session (bounded 2 s).** Graceful WS close through the writer. Then abort
    and **join** every task of the session before continuing.
 4. **Cache** (sign-out and forget only): delete caches, keychain entries and

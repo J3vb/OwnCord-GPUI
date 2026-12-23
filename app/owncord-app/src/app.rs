@@ -606,6 +606,9 @@ pub fn install_quit(
             on_hang,
         },
     );
+    // `window_closed` alone decides what the last window's close does; by
+    // itself GPUI would quit, also with the app meant to stay in the tray.
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
     cx.on_window_closed(crate::platform::window_closed).detach();
     let terminated = spawn_tokio(cx, os::terminate_requested());
     cx.spawn(async move |cx| {
@@ -710,6 +713,7 @@ fn open_shell(
     let (m, registry, notices) = (models.clone(), Rc::clone(registry), Rc::clone(notices));
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
+        window.set_window_title(&Text::new(Key::TrayTooltip).resolve());
         cx.new(|cx| {
             crate::appearance::follow_os(window, cx);
             crate::health::follow_window(window, cx);

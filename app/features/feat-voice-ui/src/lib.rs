@@ -19,10 +19,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, AnyView, App, AppContext as _, Entity, KeyBinding, Task, Window, actions};
+use gpui::{
+    AnyElement, AnyView, App, AppContext as _, Entity, KeyBinding, KeyDownEvent, Task, Window,
+    actions,
+};
 use owncord_client::settings::registry;
 use owncord_client::types::{CallStatus, CameraState, DeviceInfo, SessionId, UserId, VideoViews};
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
+use owncord_ui::kit::Paste;
 use owncord_viewmodel::{CallViewChoices, ViewModels, VoiceControl};
 
 pub use call_view::CallView;
@@ -62,6 +66,15 @@ pub trait CallActions: 'static {
 
     /// The user's own mute or deafen.
     fn set_voice_control(&self, control: VoiceControl, cx: &mut App);
+
+    /// A key press in one of the call's own windows; whether it was a voice
+    /// shortcut.
+    fn key_down(&self, _: &KeyDownEvent, _: &mut App) -> bool {
+        false
+    }
+
+    /// A key went up there, or `None` when the window lost the focus.
+    fn key_up(&self, _: Option<&str>, _: &mut App) {}
 
     /// Leaves the call of `session`.
     fn leave(&self, session: SessionId, cx: &mut App);
@@ -130,6 +143,11 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
         let (models, preview) = (models.clone(), preview.clone());
         cx.on_action(move |_: &ToggleCamera, cx| {
             let m = models.read(cx);
+            if !m.voice.read(cx).held() {
+                // Outside a call the keys paste, which here is plain text.
+                cx.dispatch_action(&Paste);
+                return;
+            }
             let place = if m.call_grid.read(cx).out() {
                 PreviewPlace::CallWindow
             } else if m.call_open(cx) {

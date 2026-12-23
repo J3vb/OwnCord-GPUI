@@ -152,7 +152,9 @@ impl SelfVoice {
         if self.deafened {
             self.deafened = false;
             let mut out = vec![VoiceControl::Deafen(false)];
-            if !moderation.muted && !self.muted_before_deafen {
+            // Also under a moderator's mute, which holds by itself: this
+            // mute came with the deafen and goes with it.
+            if !self.muted_before_deafen {
                 self.muted = false;
                 out.push(VoiceControl::Mute(false));
             }
@@ -1040,6 +1042,22 @@ mod tests {
             later,
         );
         assert_eq!(call.panel(later).unwrap().elapsed, Duration::ZERO);
+    }
+
+    #[test]
+    fn an_undeafen_under_a_moderators_mute_leaves_no_mute_behind() {
+        let free = Moderation::default();
+        let muted = Moderation {
+            muted: true,
+            deafened: false,
+        };
+        let mut v = SelfVoice::default();
+        let _ = v.toggle_deafen(free);
+        assert_eq!(
+            v.toggle_deafen(muted),
+            [VoiceControl::Deafen(false), VoiceControl::Mute(false)]
+        );
+        assert!(!v.muted());
     }
 
     #[test]

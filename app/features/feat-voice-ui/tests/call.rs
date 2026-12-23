@@ -41,6 +41,7 @@ const HD: PictureSize = PictureSize {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Asked {
+    Key,
     Camera(bool),
     Watching(Vec<UserId>),
     Leave(SessionId),
@@ -76,6 +77,13 @@ impl CallActions for Fake {
     }
     fn set_watching(&self, users: Vec<UserId>, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Watching(users));
+    }
+    fn key_down(&self, event: &gpui::KeyDownEvent, _: &mut App) -> bool {
+        let shortcut = event.keystroke.modifiers.control && event.keystroke.key == "m";
+        if shortcut {
+            self.asked.borrow_mut().push(Asked::Key);
+        }
+        shortcut
     }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Control(control));

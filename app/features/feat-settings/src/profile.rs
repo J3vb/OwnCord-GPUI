@@ -45,6 +45,16 @@ impl ProfileValues {
     }
 }
 
+/// Edits left unsaved when the settings window went away without being
+/// left, as when it goes to the tray. They live as long as the app.
+struct Draft {
+    who: (SessionId, UserId),
+    saved: ProfileValues,
+    edited: ProfileValues,
+}
+
+impl gpui::Global for Draft {}
+
 /// Where a save stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveState {
@@ -160,6 +170,33 @@ impl ProfileEditor {
             self.show_banner(values.banner_color.clone(), window, cx);
         }
         self.saved = values;
+    }
+
+    /// Keeps unsaved edits for the next window.
+    pub(crate) fn keep_draft(&self, cx: &mut gpui::App) {
+        if let Some(who) = self.loaded_for.filter(|_| self.dirty(cx)) {
+            let draft = Draft {
+                who,
+                saved: self.saved.clone(),
+                edited: self.current(cx),
+            };
+            cx.set_global(draft);
+        }
+    }
+
+    /// Puts back the edits kept for `who`, on the values they were made on.
+    pub(crate) fn take_draft(
+        &mut self,
+        who: (SessionId, UserId),
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        if !cx.try_global::<Draft>().is_some_and(|d| d.who == who) {
+            return;
+        }
+        let draft = cx.remove_global::<Draft>();
+        self.load(who, draft.edited, window, cx);
+        self.saved = draft.saved;
     }
 
     /// Puts the fields back to what the server has.
