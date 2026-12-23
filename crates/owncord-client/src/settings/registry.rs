@@ -399,6 +399,8 @@ pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
 pub const START_MINIMIZED: &str = "app.start_minimized";
 /// `app.update_checks`: ask GitHub for newer versions now and then.
 pub const UPDATE_CHECKS: &str = "app.update_checks";
+/// `app.update_notice`: whether the user was told of [`UPDATE_CHECKS`].
+pub const UPDATE_NOTICE: &str = "app.update_notice";
 /// `app.seen_version`: the version that ran last, for "What's new".
 pub const SEEN_VERSION: &str = "app.seen_version";
 /// `app.feedback`: whether the card that asks for feedback is due.
@@ -1015,6 +1017,7 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["update", "upgrade", "version", "github"],
             ),
+            def(UPDATE_NOTICE, App, Bool, SettingValue::Bool(false), &[]),
             def(SEEN_VERSION, App, Version, text(""), &[]),
             def(
                 FEEDBACK,

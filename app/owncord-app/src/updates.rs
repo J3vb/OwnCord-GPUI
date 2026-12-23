@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use feat_settings::{UpdateBar, UpdateChecksLine};
-use gpui::{App, Entity, Subscription, Task};
+use feat_settings::{FirstStart, UpdateButton};
+use gpui::{AnyView, App, Entity, Subscription, Task};
 use owncord_bridge::spawn_tokio;
 use owncord_client::settings::{SettingGroup, SettingsStore, registry};
 use owncord_client::updater::{Offer, ServerEpoch, UpdateError, Updater, Verdict};
@@ -64,15 +64,26 @@ impl UpdateHost for Host {
     }
 }
 
+/// What runs once the app updates itself. Keep `task` and `signed_in` for as
+/// long as the app runs.
+pub struct Updating {
+    /// Follows the switch in the settings.
+    pub task: Task<()>,
+    /// Follows the saved servers.
+    pub signed_in: Subscription,
+    /// Says on the first start what the app will do; goes over every screen.
+    pub notice: AnyView,
+}
+
 /// Lets the app update itself, when this build can: `paths` is where it
-/// remembers what it saw. The view of the bar is drawn under the top bar.
+/// remembers what it saw. The button goes into the top bar.
 pub fn start(
     paths: Option<&AppPaths>,
     profiles: Arc<ProfileStore>,
     store: Arc<SettingsStore>,
     models: &Entity<ViewModels>,
     cx: &mut App,
-) -> Option<(Task<()>, Subscription)> {
+) -> Option<Updating> {
     let updater = Updater::of_this_app(env!("CARGO_PKG_VERSION"), paths?)?;
     let host = Host {
         updater: Arc::new(updater),
@@ -81,22 +92,26 @@ pub fn start(
     Some(start_with(Rc::new(host), profiles, store, models, cx))
 }
 
-/// [`start`] with a given host. Keep both for as long as the app runs.
+/// [`start`] with a given host.
 pub fn start_with(
     host: Rc<dyn UpdateHost>,
     profiles: Arc<ProfileStore>,
     store: Arc<SettingsStore>,
     models: &Entity<ViewModels>,
     cx: &mut App,
-) -> (Task<()>, Subscription) {
+) -> Updating {
     let updates = init_updates(host, cx);
-    let bar = UpdateBar::new(updates.clone(), cx);
-    owncord_ui::chrome::under_top_bar(bar, cx);
-    let first = {
+    let button = UpdateButton::new(updates.clone(), cx);
+    owncord_ui::chrome::set_in_top_bar(button.into(), cx);
+    let notice = {
         let (store, profiles) = (Arc::clone(&store), Arc::clone(&profiles));
-        UpdateChecksLine::new(store, move || profiles.list().is_empty(), cx)
+        FirstStart::new(
+            store,
+            models.clone(),
+            move || profiles.list().is_empty(),
+            cx,
+        )
     };
-    owncord_ui::chrome::set_under_sign_in(first.into(), cx);
     // Nothing is asked before the sign-in screen has said so: with the first
     // saved server the user has been there (UI-134).
     let mut switch = store.subscribe(SettingGroup::App);
@@ -113,5 +128,9 @@ pub fn start_with(
             cx.update(&follow);
         }
     });
-    (task, signed_in)
+    Updating {
+        task,
+        signed_in,
+        notice: notice.into(),
+    }
 }

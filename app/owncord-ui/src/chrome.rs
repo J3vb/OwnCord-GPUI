@@ -40,19 +40,19 @@ pub fn under_top_bar(view: impl Into<AnyView>, cx: &mut App) {
     cx.default_global::<UnderTopBar>().0.push(view.into());
 }
 
-/// What is drawn under the form of the sign-in screen.
-struct UnderSignIn(AnyView);
+/// What the [`TopBar`] of every screen shows besides the screen's own parts.
+struct InTopBar(AnyView);
 
-impl Global for UnderSignIn {}
+impl Global for InTopBar {}
 
-/// Draws `view` under the form of the sign-in screen.
-pub fn set_under_sign_in(view: AnyView, cx: &mut App) {
-    cx.set_global(UnderSignIn(view));
+/// Gives the [`TopBar`] of every screen `view` to show.
+pub fn set_in_top_bar(view: AnyView, cx: &mut App) {
+    cx.set_global(InTopBar(view));
 }
 
-/// What [`set_under_sign_in`] put there.
-pub fn under_sign_in(cx: &App) -> Option<AnyView> {
-    cx.try_global::<UnderSignIn>().map(|u| u.0.clone())
+/// What [`set_in_top_bar`] gave; each screen places it in its bar.
+pub fn in_top_bar(cx: &App) -> Option<AnyView> {
+    cx.try_global::<InTopBar>().map(|v| v.0.clone())
 }
 
 /// The top bar: children fill the drag area; the window buttons follow.

@@ -275,7 +275,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         ));
         crate::moderation::start_notices(&handle, &models, cx);
-        let notices: Rc<[gpui::AnyView]> = Rc::new([
+        let updating = crate::updates::start(
+            persistence.disk().map(|(paths, _)| paths),
+            Arc::clone(&persistence.profiles),
+            handle.settings(),
+            &models,
+            cx,
+        );
+        let mut notices = vec![
             call_card.into(),
             profiles.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
@@ -289,14 +296,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             )
             .into(),
             KeptSecret::install(cx).into(),
-        ]);
-        let updating = crate::updates::start(
-            persistence.disk().map(|(paths, _)| paths),
-            Arc::clone(&persistence.profiles),
-            handle.settings(),
-            &models,
-            cx,
-        );
+        ];
         let quitting = connect.clone();
         if hidden {
             tracing::info!("started at login: the window waits in the tray");
@@ -317,10 +317,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(key_calls);
         let mut tasks = vec![pump, key_changes, health];
         tasks.extend(save_notice);
-        if let Some((task, watcher)) = updating {
-            tasks.push(task);
-            watchers.push(watcher);
+        if let Some(updating) = updating {
+            tasks.push(updating.task);
+            watchers.push(updating.signed_in);
+            notices.push(updating.notice);
         }
+        let notices: Rc<[gpui::AnyView]> = notices.into();
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
