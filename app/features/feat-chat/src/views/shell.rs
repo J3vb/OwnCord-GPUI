@@ -208,6 +208,8 @@ pub struct ServerShell {
     places: super::conversation::Places,
     /// The call's parts, drawn by another feature.
     pub(crate) call: Option<super::call::CallSlots>,
+    /// The views that take the chat's place, drawn by other features.
+    pub(crate) contents: super::content::ContentSlots,
     /// The voice channel password dialog, while it is up (UI-59).
     voice_password: Option<WeakEntity<VoicePasswordDialog>>,
     /// The open volume menu (UI-57).
@@ -606,6 +608,7 @@ impl ServerShell {
             voice_buttons,
             places,
             call: None,
+            contents: super::content::ContentSlots::default(),
             voice_password: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
@@ -660,7 +663,7 @@ impl ServerShell {
         }
     }
 
-    /// The open channel (tests).
+    /// The channel open as a chat.
     pub fn open_channel(&self) -> Option<ChannelId> {
         self.open.as_ref().map(|o| o.channel)
     }
@@ -721,8 +724,9 @@ impl ServerShell {
     }
 
     /// Follows the navigator: opens the first text channel of a fresh
-    /// session and swaps the message window when the channel changes.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// session and swaps the message window when the channel changes. Where
+    /// other content takes the chat's place, no window is open.
+    pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.shown_tree().clone());
         if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
@@ -762,7 +766,7 @@ impl ServerShell {
         if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
             self.replace_search_panel(window, cx);
         }
-        let target = session.zip(channel);
+        let target = (session.zip(channel)).filter(|_| self.content(cx).is_none());
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
         } else if let Some(open) = &self.open {
@@ -810,6 +814,11 @@ impl ServerShell {
         }
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
+            if self.content(cx).is_some() {
+                self.tray.update(cx, |t, cx| t.show(None, window, cx));
+                // The message box is gone: the shell has the keys.
+                window.focus(&self.focus, cx);
+            }
             return;
         };
         let entity = self
@@ -1072,7 +1081,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.open.as_ref().map(|o| o.session) else {
+        let Some(session) = self.session(cx) else {
             return;
         };
         if self.has_waved(message) {
