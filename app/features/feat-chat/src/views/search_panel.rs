@@ -186,10 +186,10 @@ impl ServerShell {
         {
             self.search_panel = None;
         }
-        // The panel takes the place of the member list, the pins or the
-        // thread, overlay or docked.
+        // The panel takes the place of the member list and the thread,
+        // overlay or docked.
         self.members_overlay = false;
-        self.close_pins(cx);
+        self.close_popout(cx);
         self.close_thread(cx);
         let panel = self.search_panel.get_or_insert_with(|| SearchPanel {
             session,

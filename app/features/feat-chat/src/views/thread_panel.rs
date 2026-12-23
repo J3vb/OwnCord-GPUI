@@ -1,5 +1,5 @@
-//! The thread panel (UI-31): a thread opens in the right panel while the
-//! channel stays readable. A header with the thread's name, Follow and
+//! The thread panel (UI-31): a thread opens in a column of its own between
+//! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: "<name> · N replies · last 5m ago".
@@ -55,7 +55,7 @@ struct OpenThread {
 
 type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
 
-/// The right panel's thread view.
+/// The view of the thread beside the chat.
 pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
@@ -1040,19 +1040,30 @@ pub(crate) fn thread_chip(
             .hover(move |s| s.bg(c.modifier_hover))
             .child(
                 icon(IconName::MessageSquare)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_link),
             )
             .child(
                 div()
+                    // The name keeps its room; the counts give way first.
+                    .flex_none()
+                    .max_w(gpui::relative(0.65))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
                     .child(UserText::new(thread.name.to_string()).0),
             )
-            .child(div().text_color(c.text_muted).child(detail))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c.text_muted)
+                    .child(detail),
+            )
             .child(
                 icon(IconName::ChevronRight)
+                    .flex_none()
                     .size(px(14.))
                     .text_color(c.text_muted),
             )
