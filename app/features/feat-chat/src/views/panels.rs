@@ -12,7 +12,7 @@ use owncord_ui::components::{
     section_label,
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText};
+use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
@@ -37,11 +37,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let server: SharedString = m
+    let (icon_key, server) = m
         .servers
         .read(cx)
         .active()
-        .map(|e| SharedString::from(e.name.to_string()))
+        .map(|e| (e.key.to_string(), SharedString::from(e.name.to_string())))
         .unwrap_or_default();
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
@@ -179,7 +179,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         }
     }
 
-    let header = session.map(|s| server_header(shell, s, server, online, cx));
+    let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
     div()
         .debug_selector(|| "sidebar".into())
         .w(t.layout.sidebar_width)
@@ -230,11 +230,12 @@ fn online_count(groups: &[MemberGroup]) -> usize {
     present.map(|g| g.entries.len()).sum()
 }
 
-/// The server's name over the channels, with how many are online: the
-/// button of the server menu (UI-48).
+/// The server's icon and name over the channels, with how many are online:
+/// the button of the server menu (UI-48, UI-79).
 fn server_header(
     shell: &ServerShell,
     session: SessionId,
+    key: String,
     server: SharedString,
     online: Option<usize>,
     cx: &Context<ServerShell>,
@@ -248,10 +249,16 @@ fn server_header(
         .px(t.space.s2)
         .flex()
         .items_center()
-        .justify_between()
         .gap(t.space.s2)
         .child(
             div()
+                .debug_selector(|| "server-icon".into())
+                .flex_none()
+                .child(ServerIcon::new(key, server.clone(), px(32.)).radius(t.radius.md)),
+        )
+        .child(
+            div()
+                .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -281,10 +288,14 @@ fn server_header(
                 })),
         )
         .child(
-            icon(IconName::ChevronDown)
-                .size(px(16.))
+            div()
+                .debug_selector(|| "server-menu-chevron".into())
                 .flex_none()
-                .text_color(c.header_primary),
+                .child(
+                    icon(IconName::ChevronDown)
+                        .size(px(16.))
+                        .text_color(c.header_primary),
+                ),
         );
     // The line under it takes the last pixel.
     Button::filled_by(

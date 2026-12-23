@@ -134,6 +134,8 @@ shows the full date and time.
 - When tabs do not fit, inactive tabs shrink to their icon (name in a
   tooltip); the active tab keeps its name. What still does not fit moves into a
   `+N` menu whose badge sums the hidden mentions.
+- The tabs are the first thing in the bar. The server icon and name this
+  picture shows before them are gone (UI-79).
 
 ## UI-09 Search field
 
