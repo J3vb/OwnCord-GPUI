@@ -62,6 +62,8 @@ pub struct SignedInfo {
     pub notes: Vec<SignInNote>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
+    /// The server gave no answer yet: the session waits for it.
+    pub waiting: bool,
 }
 
 /// A [`SignInNote`] as the screen shows it.
@@ -110,6 +112,9 @@ pub enum BackendStep {
     Registrations(Registrations),
     /// The account exists and waits for an admin; there is no session.
     PendingApproval,
+    /// The launch signed in to the saved server with this key just before:
+    /// its tab comes.
+    OpenAlready(SharedString),
     /// The password (and code) were accepted but the session did not
     /// start. Nothing stays pending: the sign-in starts over from the form.
     NotConnected(FailureKind),
@@ -146,6 +151,9 @@ impl SavedFileNotice {
 
 /// The result of a step.
 pub type StepTask = Task<Result<BackendStep, StepFailure>>;
+
+/// The answer to a sign-in of the launch; `None` when the user took over.
+pub type LaunchTask = Task<Option<Result<BackendStep, StepFailure>>>;
 
 /// Sign-in operations, each resolving on the UI thread.
 pub trait ConnectBackend: 'static {
@@ -236,12 +244,16 @@ pub trait ConnectBackend: 'static {
     /// Turns Auto connect on or off for a saved server; returns whether it
     /// is on now (it needs a remembered password).
     fn set_auto_login(&self, key: &str, on: bool) -> bool;
-    /// The saved server to sign in to at launch: `Some` at most once per
-    /// app run, so a later sign-in screen does not sign in by itself.
-    fn take_auto_connect(&self) -> Option<String>;
-    /// The launch sign-in did not get through before its screen closed: the
-    /// next one may try.
-    fn return_auto_connect(&self) {}
+    /// The saved servers to sign in to at launch, in list order.
+    fn launch_servers(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Signs in to a server of [`Self::launch_servers`], apart from the
+    /// steps of the sign-in screen; `None` when the user took over there.
+    /// Nothing stays pending.
+    fn launch(&self, _key: &str, _cx: &mut App) -> LaunchTask {
+        Task::ready(None)
+    }
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {

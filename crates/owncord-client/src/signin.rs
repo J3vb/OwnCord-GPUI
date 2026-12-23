@@ -94,6 +94,9 @@ pub struct SignedIn {
     /// The token came from the keychain, so it is not written there again:
     /// a sign-out that removed it meanwhile stays complete.
     pub kept: bool,
+    /// The server was not asked about the kept token: the session finds out
+    /// once it reaches the server.
+    pub unasked: bool,
 }
 
 impl std::fmt::Debug for SignedIn {
@@ -137,6 +140,7 @@ fn step(outcome: LoginOutcome, api: Arc<dyn SignInApi>) -> SignInStep {
             user,
             recovery_codes_remaining,
             kept: false,
+            unasked: false,
         }),
         LoginOutcome::NeedsTotp { partial_token } => {
             SignInStep::NeedsTotp(TotpChallenge { partial_token, api })
@@ -207,6 +211,7 @@ pub async fn check_kept_session(
             user: Some(found),
             recovery_codes_remaining: None,
             kept: true,
+            unasked: false,
         })),
         Ok(_) => Ok(KeptSession::Ended),
         Err(e) => match e.error {
@@ -274,6 +279,7 @@ pub async fn register(
             user,
             recovery_codes_remaining: None,
             kept: false,
+            unasked: false,
         }),
         RegisterOutcome::PendingApproval => RegisterStep::PendingApproval,
     })

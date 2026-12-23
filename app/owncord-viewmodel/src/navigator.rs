@@ -122,6 +122,9 @@ pub struct Navigator {
     /// The sign-in notice asked for the devices list.
     devices_requested: bool,
     settings_close_requested: bool,
+    /// The user fills in the sign-in screen: a sign-in of the launch does
+    /// not take it away.
+    connect_in_use: bool,
     /// DMs the user is closing here: their going away is no news.
     closing: Vec<(SessionId, ChannelId)>,
     /// The open conversation that went away, until the shell says so.
@@ -182,6 +185,7 @@ impl Default for Navigator {
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
             settings_close_requested: false,
+            connect_in_use: false,
             closing: Vec::new(),
             gone: None,
         }
@@ -520,6 +524,17 @@ impl Navigator {
         self.wish.as_ref().is_some_and(|w| w.after.is_none())
     }
 
+    /// The user does something on the sign-in screen.
+    pub fn use_connect(&mut self) {
+        self.connect_in_use = self.main == Route::Connect;
+    }
+
+    /// Whether the sign-in screen shows and nobody needs it: a server that
+    /// is there may take its place.
+    pub fn is_connect_idle(&self) -> bool {
+        self.main == Route::Connect && !self.connect_in_use && !self.is_wanted_on_connect()
+    }
+
     /// What the sign-in screen is to do, handed out once and only after the
     /// session it waits for ended.
     pub fn take_on_connect(&mut self) -> Option<OnConnect> {
@@ -533,6 +548,7 @@ impl Navigator {
             return false;
         }
         self.settings = None;
+        self.connect_in_use = false;
         self.main = Route::Connect;
         self.leave_channel();
         self.close_dm_surfaces();

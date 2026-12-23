@@ -29,7 +29,7 @@ use owncord_core::Warm;
 use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
-use owncord_proto::payloads::{HealthReply, ServerInfo};
+use owncord_proto::payloads::{HealthReply, RestUser, ServerInfo};
 use owncord_proto::{ChannelId, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId};
 use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
@@ -365,6 +365,8 @@ pub struct Connected {
     pub last_channel: Option<ChannelId>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
+    /// The server gave no answer yet: the session waits for it.
+    pub waiting: bool,
 }
 
 /// The flow's long-lived parts: the pin store the transports trust and the
@@ -750,6 +752,40 @@ impl SignInFlow {
         kept_session(&keychain, &account, &*target.api(), user).await
     }
 
+    /// The session kept for the remembered `user` at `target` as it is, for
+    /// a server that gives no answer now: the session asks it once it can.
+    /// `None` when none was kept.
+    pub async fn unasked_session(
+        &self,
+        target: &Target,
+        user: UserId,
+        username: String,
+    ) -> Option<SignedIn> {
+        let key = target.key().as_str();
+        let held = self.session_tokens().get(&(key.to_owned(), user)).cloned();
+        let token = match held {
+            Some(token) => token,
+            None => {
+                let keychain = self.opened_keychain().await?;
+                let account = KeychainAccount::new(AccountKind::Token, user, key).ok()?;
+                keychain.get(&account).await.ok()??
+            }
+        };
+        Some(SignedIn {
+            token,
+            user: Some(RestUser {
+                id: user,
+                username,
+                display_name: None,
+                avatar: None,
+                totp_enabled: false,
+            }),
+            recovery_codes_remaining: None,
+            kept: true,
+            unasked: true,
+        })
+    }
+
     /// Remembers `password` for `user` at the server `key` (read back
     /// before it counts). Call only after `connect` returned `Ok` for that
     /// profile (section 3.5). Without a keychain nothing is saved.
@@ -980,7 +1016,8 @@ impl SignInFlow {
             Arc::clone(&target.transport),
             signed.token.clone(),
         );
-        params.first_sign_in = true;
+        // One that nobody asked about waits for its server instead.
+        params.first_sign_in = !signed.unasked;
         let mut last_channel = None;
         let account = match (user, &keychain) {
             (Some(user), Some(keychain)) => {
@@ -1025,7 +1062,7 @@ impl SignInFlow {
             }
             _ => None,
         };
-        let kept = signed.kept;
+        let (kept, waiting) = (signed.kept, signed.unasked);
         let account = account.filter(|_| !kept && remembered);
         let token = signed.token.clone();
         match connect_then_remember(client, keychain.as_ref(), params, account, token.clone()).await
@@ -1051,6 +1088,7 @@ impl SignInFlow {
                     has_keychain: keychain.is_some(),
                     last_channel,
                     drafts: client.drafts(session),
+                    waiting,
                 })
             }
             Err(e) => Err(Box::new(Retry {
@@ -1163,6 +1201,26 @@ mod tests {
         assert_eq!(older, Some(ServerHealth::NeedsServerUpdate));
         let newer = needs_update(Some(PROTOCOL_EPOCH + 1));
         assert_eq!(newer, Some(ServerHealth::NeedsAppUpdate));
+    }
+
+    /// The kept token starts a session for a server that gives no answer, and only
+    /// the one of that account.
+    #[tokio::test]
+    async fn an_unasked_session_has_the_kept_token() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let (pins, policy) = (Arc::new(PinStore::new(None)), AddrPolicy::default());
+        let flow = SignInFlow::new(pins, Some(keychain.clone()), policy);
+        let target = flow.target("s.example").unwrap();
+        let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let entry = KeychainAccount::new(AccountKind::Token, a, target.key().as_str()).unwrap();
+        keychain.set(&entry, "token".into()).await.unwrap();
+        let signed = flow.unasked_session(&target, a, "alice".into()).await;
+        let signed = signed.unwrap();
+        assert_eq!(signed.token.expose_secret(), "token");
+        assert!(signed.kept && signed.unasked);
+        assert_eq!(signed.user.unwrap().id, a);
+        let other = flow.unasked_session(&target, b, "bob".into()).await;
+        assert!(other.is_none());
     }
 
     #[tokio::test]

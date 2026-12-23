@@ -102,6 +102,9 @@ pub struct LayoutFile {
     /// The thread panel's width in logical pixels, once the user chose one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_width: Option<u32>,
+    /// The server shown last, by key: a launch shows it first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_server: Option<String>,
     /// The layouts, by server key.
     #[serde(default)]
     pub servers: BTreeMap<String, ServerLayout>,
@@ -117,6 +120,7 @@ impl Document for LayoutFile {
         "recent_emoji",
         "skin_tone",
         "thread_width",
+        "shown_server",
         "servers",
     ];
 
@@ -133,6 +137,7 @@ impl LayoutFile {
         self.window.is_none_or(|w| w.within_bounds())
             && self.recent_emoji.len() <= MAX_LAYOUT_EMOJI
             && self.recent_emoji.iter().all(fits)
+            && self.shown_server.as_ref().is_none_or(fits)
             && self.servers.len() <= MAX_LAYOUT_SERVERS
             && self.servers.iter().all(|(key, s)| {
                 fits(key)

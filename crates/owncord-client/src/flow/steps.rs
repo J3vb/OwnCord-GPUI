@@ -57,6 +57,13 @@ pub trait SignInSteps: Send + Sync + 'static {
         user: UserId,
         remembered: bool,
     ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>>;
+    /// See [`SignInFlow::unasked_session`].
+    fn unasked_session<'a>(
+        &'a self,
+        target: &'a Target,
+        user: UserId,
+        username: String,
+    ) -> StepFuture<'a, Option<SignedIn>>;
     /// See [`SignInFlow::totp`].
     fn totp(
         &self,
@@ -166,6 +173,15 @@ impl SignInSteps for SignInFlow {
         remembered: bool,
     ) -> StepFuture<'a, Result<Option<SignedIn>, FlowError>> {
         Box::pin(SignInFlow::kept_session(self, target, user, remembered))
+    }
+
+    fn unasked_session<'a>(
+        &'a self,
+        target: &'a Target,
+        user: UserId,
+        username: String,
+    ) -> StepFuture<'a, Option<SignedIn>> {
+        Box::pin(SignInFlow::unasked_session(self, target, user, username))
     }
 
     fn totp(

@@ -17,19 +17,21 @@ use feat_connect::import_card::ImportCard;
 use feat_connect::register::FormError;
 use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ConnectView, ImportDone, ImportRowState, ImportServer,
-    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
-    SignedInfo, Stage, StepFailure, StepTask,
+    LaunchTask, RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote,
+    SignInRequest, SignedInfo, Stage, StepFailure, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
     ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind,
-    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow,
+    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow, UserId,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_ui::Key;
-use owncord_viewmodel::{DraftKey, OnConnect, Route, TimeZone, ViewModels};
+use owncord_ui::{DestinationRegistry, Key};
+use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, TimeZone, ViewModels};
+
+type LaunchReply = (Duration, Option<Result<BackendStep, StepFailure>>);
 
 #[derive(Default)]
 struct Fake {
@@ -44,14 +46,11 @@ struct Fake {
     let_go: Rc<std::cell::Cell<u32>>,
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
-    health: RefCell<std::collections::HashMap<String, ServerHealth>>,
+    health: RefCell<HashMap<String, ServerHealth>>,
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
-    auto: RefCell<Option<String>>,
-    /// Whether it can be taken again once given back, as in the app.
-    keeps_auto: std::cell::Cell<bool>,
-    /// How often the launch sign-in was given back.
-    returned: std::cell::Cell<u32>,
+    /// What each sign-in of the launch answers, and after how long.
+    launches: RefCell<HashMap<&'static str, VecDeque<LaunchReply>>>,
     /// The current client's servers the import offers.
     offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
@@ -255,14 +254,21 @@ impl ConnectBackend for Shared {
         s.auto_login = on && s.remembered.is_some();
         s.auto_login
     }
-    fn take_auto_connect(&self) -> Option<String> {
-        self.0.auto.borrow_mut().take()
+    fn launch_servers(&self) -> Vec<String> {
+        let servers = self.0.servers.borrow();
+        let auto = servers.iter().filter(|s| s.auto_login);
+        auto.map(|s| s.key.clone()).collect()
     }
-    fn return_auto_connect(&self) {
-        self.0.returned.set(self.0.returned.get() + 1);
-        if self.0.keeps_auto.get() {
-            *self.0.auto.borrow_mut() = Some("home".into());
-        }
+    fn launch(&self, key: &str, cx: &mut App) -> LaunchTask {
+        self.0.calls.borrow_mut().push(format!("launch {key}"));
+        let mut launches = self.0.launches.borrow_mut();
+        let (wait, reply) =
+            (launches.get_mut(key).and_then(VecDeque::pop_front)).unwrap_or((Duration::ZERO, None));
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            reply
+        })
     }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
@@ -331,6 +337,7 @@ fn session() -> SessionId {
 
 fn connected() -> BackendStep {
     BackendStep::Connected(SignedInfo {
+        waiting: false,
         notes: Vec::new(),
         session: session(),
         server: "chat.example:8443".into(),
@@ -341,17 +348,26 @@ fn connected() -> BackendStep {
     })
 }
 
+/// The app without a window: the launch signs in to its servers.
+fn launch(cx: &mut TestAppContext, fake: Rc<Fake>) -> (Entity<ViewModels>, Rc<dyn ConnectBackend>) {
+    owncord_ui::testing::init(cx);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(fake));
+    cx.update(|cx| {
+        let registry = &mut DestinationRegistry::default();
+        feat_connect::register(registry, models.clone(), Rc::clone(&backend), cx);
+    });
+    (models, backend)
+}
+
 fn open(
     cx: &mut TestAppContext,
     fake: Rc<Fake>,
 ) -> (Entity<ConnectView>, Entity<ViewModels>, VisualTestContext) {
-    owncord_ui::testing::init(cx);
-    cx.update(feat_connect::view::bind_keys);
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let (models, backend) = launch(cx, fake);
     let m = models.clone();
     let (view, _, vcx) =
         owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(fake));
             cx.new(|cx| ConnectView::new(backend, m, w, cx))
         });
     (view, models, vcx)
@@ -959,6 +975,7 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
     fake.replies
         .borrow_mut()
         .push_back(Ok(BackendStep::Connected(SignedInfo {
+            waiting: false,
             drafts: vec![(channel, draft)],
             ..info
         })));
@@ -981,26 +998,17 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
     assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
 }
 
-/// UI-01: typing a different username, or a password, stops the saved
-/// password from being used; Auto connect signs in once at launch and the
-/// row menu can turn it off.
+/// UI-01: typing a password stops the saved password from being used; the
+/// row menu can turn Auto connect off.
 #[gpui::test]
-fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppContext) {
+fn a_typed_password_wins_and_the_menu_turns_auto_connect_off(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
     fake.servers
         .borrow_mut()
         .push(remembered("home", "Home", "alice", true));
-    *fake.auto.borrow_mut() = Some("home".into());
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.run_until_parked();
-    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
     assert!(vcx.debug_bounds("auto-login-home").is_some());
-    vcx.run_until_parked();
-    assert_eq!(
-        stage(&view, &mut vcx),
-        Stage::Form,
-        "the failed sign-in returns to the form"
-    );
 
     vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
     vcx.simulate_input("x");
@@ -1016,75 +1024,6 @@ fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppCon
     );
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("auto-login-home").is_none());
-}
-
-/// Lets the unseen sign-in run for `secs`.
-fn pass(cx: &mut TestAppContext, secs: u64) {
-    cx.executor().advance_clock(Duration::from_secs(secs));
-    cx.run_until_parked();
-}
-
-fn unseen(cx: &mut TestAppContext, fake: &Rc<Fake>) -> Entity<ViewModels> {
-    fake.servers
-        .borrow_mut()
-        .push(remembered("home", "Home", "alice", true));
-    *fake.auto.borrow_mut() = Some("home".into());
-    fake.keeps_auto.set(true);
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
-    let (backend, m) = (Rc::new(Shared(Rc::clone(fake))), models.clone());
-    cx.update(|cx| feat_connect::unseen::sign_in_unseen(backend, m, cx).detach());
-    cx.run_until_parked();
-    models
-}
-
-/// D-361: started in the tray at login, with the network not up yet: the
-/// app signs in by itself once the server answers.
-#[gpui::test]
-fn an_app_without_a_window_signs_in_once_the_server_answers(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake::default());
-    fake.replies.borrow_mut().extend([
-        Err(FailureKind::Unreachable(Unreached::Down).into()),
-        Err(FailureKind::Unreachable(Unreached::Down).into()),
-        Ok(connected()),
-    ]);
-    let models = unseen(cx, &fake);
-    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
-    pass(cx, 5);
-    assert_eq!(fake.choices.borrow().len(), 2);
-    let signed_in = |cx: &mut TestAppContext| {
-        cx.read(|cx| {
-            (models.read(cx).servers.read(cx).entries().iter()).any(|e| e.session.is_some())
-        })
-    };
-    assert!(!signed_in(cx));
-    pass(cx, 15);
-    assert!(signed_in(cx));
-    pass(cx, 600);
-    assert_eq!(fake.choices.borrow().len(), 3, "done");
-    assert_eq!((fake.returned.get(), fake.let_go.get()), (2, 2));
-}
-
-/// Only the user can answer a code, and a window signs in by itself: the
-/// unseen sign-in stops for both and leaves Auto connect to the screen.
-#[gpui::test]
-fn the_unseen_sign_in_leaves_the_rest_to_the_window(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake::default());
-    fake.replies
-        .borrow_mut()
-        .push_back(Ok(BackendStep::NeedsTotp));
-    unseen(cx, &fake);
-    pass(cx, 600);
-    assert_eq!(fake.choices.borrow().len(), 1);
-    assert_eq!((fake.returned.get(), fake.let_go.get()), (1, 1));
-
-    let fake = Rc::new(Fake::default());
-    let unreachable = Err(FailureKind::Unreachable(Unreached::Down).into());
-    fake.replies.borrow_mut().push_back(unreachable);
-    unseen(cx, &fake);
-    cx.add_window(|_, _| gpui::Empty);
-    pass(cx, 600);
-    assert_eq!(fake.choices.borrow().len(), 1);
-    assert_eq!(fake.returned.get(), 1);
 }
 
 fn offered(key: &str, name: &str) -> ImportServer {
@@ -1712,7 +1651,6 @@ fn a_recovery_code_without_its_dash_is_sent_with_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn coming_back_to_a_server_signs_in_once(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
-    use owncord_viewmodel::ComeBack;
     let ended = SessionId::new(3).unwrap();
     let fake = Rc::new(Fake::default());
     fake.servers
@@ -1785,7 +1723,6 @@ fn invite(link: &str) -> OnConnect {
 /// itself, and an invite to a server with an account fills the form.
 #[gpui::test]
 fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
-    use owncord_viewmodel::ComeBack;
     let fake = Rc::new(Fake::default());
     let used = |mut s: SavedServer| {
         s.accounts = vec![owncord_client::types::UserId::new(7).unwrap()];
@@ -2157,52 +2094,147 @@ fn a_code_asked_after_the_window_closed_is_let_go(cx: &mut TestAppContext) {
     assert_eq!(fake.let_go.get(), 2);
 }
 
-/// The launch sign-in whose window closed while its first step ran is handed
-/// on when that step fails.
-#[gpui::test]
-fn a_launch_sign_in_that_fails_unseen_is_tried_again(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake {
-        sign_in_delay: Duration::from_secs(1),
-        servers: RefCell::new(vec![remembered("chat.example:8443", "Chat", "alice", true)]),
-        auto: RefCell::new(Some("chat.example:8443".into())),
-        ..Fake::default()
-    });
-    fake.replies
-        .borrow_mut()
-        .push_back(Err(FailureKind::Unreachable(Unreached::Down).into()));
-    let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
-    vcx.run_until_parked();
-    assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
-    vcx.update(|window, _| window.remove_window());
-    drop(view);
-    cx.run_until_parked();
-    assert_eq!(fake.returned.get(), 0, "the step still runs");
-    cx.executor().advance_clock(Duration::from_secs(2));
-    cx.run_until_parked();
-    assert_eq!(fake.returned.get(), 1);
+/// A sign-in to `key` that worked, as session `id`.
+fn signed_in_to(key: &str, id: u64) -> Option<Result<BackendStep, StepFailure>> {
+    let BackendStep::Connected(mut info) = connected() else {
+        unreachable!();
+    };
+    info.session = SessionId::new(id).unwrap();
+    info.server = key.to_owned().into();
+    Some(Ok(BackendStep::Connected(info)))
 }
 
-/// Auto connect that did not get through before the window closed is handed
-/// to the next sign-in screen.
+fn launching(
+    servers: &[&str],
+    replies: impl IntoIterator<Item = (&'static str, u64, Option<Result<BackendStep, StepFailure>>)>,
+) -> Rc<Fake> {
+    let fake = Fake::default();
+    let list = servers.iter().map(|k| remembered(k, k, "alice", true));
+    fake.servers.borrow_mut().extend(list);
+    for (key, secs, reply) in replies {
+        let mut launches = fake.launches.borrow_mut();
+        let line = launches.entry(key).or_default();
+        line.push_back((Duration::from_secs(secs), reply));
+    }
+    Rc::new(fake)
+}
+
+fn main_session(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Option<u64> {
+    let shown = |m: &ViewModels, cx: &App| m.navigator.read(cx).session().map(SessionId::get);
+    vcx.read_entity(models, shown)
+}
+
+fn tabs(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.read_entity(models, |m, cx| {
+        let entries = m.servers.read(cx).entries();
+        entries.iter().map(|e| e.key.to_string()).collect()
+    })
+}
+
+fn wait(vcx: &mut VisualTestContext, secs: u64) {
+    vcx.executor().advance_clock(Duration::from_secs(secs));
+    vcx.run_until_parked();
+}
+
+/// Every server with Auto connect signs in at launch (UI-151). The first in
+/// line is shown, also when another was faster; the others wait in their
+/// tabs, one that gives no answer too.
 #[gpui::test]
-fn an_unfinished_auto_connect_is_tried_again(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake {
-        retry_delay: Duration::from_secs(1),
-        servers: RefCell::new(vec![remembered("chat.example:8443", "Chat", "alice", true)]),
-        auto: RefCell::new(Some("chat.example:8443".into())),
-        ..Fake::default()
+fn a_launch_signs_in_to_every_server(cx: &mut TestAppContext) {
+    let waiting = match signed_in_to("work", 2) {
+        Some(Ok(BackendStep::Connected(info))) => BackendStep::Connected(SignedInfo {
+            waiting: true,
+            ..info
+        }),
+        _ => unreachable!(),
+    };
+    let fake = launching(
+        &["home", "work"],
+        [
+            ("home", 2, signed_in_to("home", 1)),
+            ("work", 1, Some(Ok(waiting))),
+        ],
+    );
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), ["launch home", "launch work"]);
+    wait(&mut vcx, 1);
+    assert_eq!(tabs(&models, &mut vcx), ["work"]);
+    assert_eq!(main_session(&models, &mut vcx), None, "home comes first");
+    wait(&mut vcx, 1);
+    assert_eq!(tabs(&models, &mut vcx), ["home", "work"]);
+    assert_eq!(main_session(&models, &mut vcx), Some(1));
+    vcx.read_entity(&models, |m, cx| {
+        let entries = m.servers.read(cx).entries();
+        assert_eq!(entries[0].lost, None);
+        assert!(entries[1].lost.is_some(), "work is waited for");
     });
+    drop(view);
+}
+
+/// A server that cannot be asked, with no session kept, is tried again later
+/// and shown once it is there.
+#[gpui::test]
+fn an_unreachable_server_is_tried_again(cx: &mut TestAppContext) {
+    let away = Some(Err(FailureKind::Unreachable(Unreached::Down).into()));
+    let replies = [("home", 0, away), ("home", 0, signed_in_to("home", 1))];
+    let fake = launching(&["home"], replies);
+    let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), ["launch home"]);
+    assert_eq!(main_session(&models, &mut vcx), None);
+    wait(&mut vcx, 8);
+    assert_eq!(calls(&fake).len(), 2);
+    assert_eq!(main_session(&models, &mut vcx), Some(1));
+    wait(&mut vcx, 600);
+    assert_eq!(calls(&fake).len(), 2, "done");
+}
+
+/// D-361: an app started in the tray has no window. It signs in all the
+/// same, and a code waits for the sign-in screen.
+#[gpui::test]
+fn a_launch_needs_no_window(cx: &mut TestAppContext) {
+    let fake = launching(
+        &["home", "work"],
+        [
+            ("home", 0, Some(Ok(BackendStep::NeedsTotp))),
+            ("work", 1, None),
+        ],
+    );
+    let models = launch(cx, Rc::clone(&fake)).0;
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let navigator = models.read(cx).navigator.clone();
+        let to = navigator.update(cx, |n, _| n.take_on_connect());
+        let (server, user) = ("home".into(), UserId::new(7));
+        assert_eq!(to, Some(OnConnect::SignIn(ComeBack { server, user })));
+    });
+}
+
+/// What the user types on the sign-in screen is not taken away: the server
+/// waits in its tab.
+#[gpui::test]
+fn a_launch_leaves_a_sign_in_screen_in_use_alone(cx: &mut TestAppContext) {
+    let fake = launching(&["home"], [("home", 2, signed_in_to("home", 1))]);
+    let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat");
+    wait(&mut vcx, 2);
+    assert_eq!(tabs(&models, &mut vcx), ["home"]);
+    assert_eq!(main_session(&models, &mut vcx), None);
+}
+
+/// A code is a question for the sign-in screen when no other server shows.
+#[gpui::test]
+fn a_launch_that_needs_the_user_goes_on_in_the_form(cx: &mut TestAppContext) {
+    let fake = launching(&["home"], [("home", 0, Some(Ok(BackendStep::NeedsTotp)))]);
     fake.replies
         .borrow_mut()
-        .push_back(Err(FailureKind::Unreachable(Unreached::Down).into()));
+        .push_back(Ok(BackendStep::NeedsTotp));
     let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.run_until_parked();
-    assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
-    vcx.update(|window, _| window.remove_window());
-    drop(view);
-    cx.executor().advance_clock(Duration::from_secs(2));
-    cx.run_until_parked();
-    assert_eq!(fake.returned.get(), 1);
+    assert_eq!(calls(&fake), ["launch home", "come_back home 7"]);
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
 }
 
 /// One click on a server with a remembered login signs in to it; one without
@@ -2361,6 +2393,24 @@ fn a_typed_address_takes_the_choices_of_its_server(cx: &mut TestAppContext) {
     let (choices, values) = vcx.read_entity(&view, |v, cx| (v.login_choices(), v.form_values(cx)));
     assert_eq!(choices, (true, true));
     assert_eq!(values.1.as_ref(), "al");
+}
+
+/// The user picked a server whose session the launch started just before:
+/// its tab is shown as soon as it is there, without an error.
+#[gpui::test]
+fn a_server_the_launch_opened_first_is_shown(cx: &mut TestAppContext) {
+    let fake = launching(&["home"], [("home", 2, signed_in_to("home", 1))]);
+    let open_already = BackendStep::OpenAlready("home".into());
+    fake.replies.borrow_mut().push_back(Ok(open_already));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let row = vcx.debug_bounds("server-home").expect("the row").center();
+    vcx.simulate_click(row, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(vcx.read_entity(&view, |v, _| v.flow().error()), None);
+    assert_eq!(main_session(&models, &mut vcx), None);
+    wait(&mut vcx, 2);
+    assert_eq!(main_session(&models, &mut vcx), Some(1));
 }
 
 /// While streaming the address of a saved server is under a bar and the field

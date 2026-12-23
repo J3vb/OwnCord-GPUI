@@ -7,6 +7,7 @@
 //! the remembered password is read from the keychain here too, so it never
 //! reaches the form.
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +17,7 @@ use std::time::Duration;
 use owncord_persist::AppPaths;
 use owncord_proto::payloads::ServerInfo;
 use owncord_proto::{SessionId, UserId};
-use owncord_transport::{PendingCert, PinStore};
+use owncord_transport::{PendingCert, PinStore, TransportError};
 use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
@@ -34,6 +35,13 @@ use crate::types::{FailureKind, RegistrationMode};
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
 const RESUME_RETRY: Duration = Duration::from_millis(100);
+
+/// How long a server may take at launch to say whether the kept session
+/// still runs, before its tab opens without the answer.
+const LAUNCH_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often a session of the launch that starts already is looked for.
+const LAUNCH_POLL: Duration = Duration::from_millis(20);
 
 /// What the sign-in form submits.
 #[derive(Debug)]
@@ -124,6 +132,9 @@ pub enum Step {
     Registrations(Registrations),
     /// The account exists and waits for an admin; there is no session.
     PendingApproval,
+    /// The launch signed in to this saved server just before: it has its
+    /// session, and nothing was sent.
+    OpenAlready(String),
     /// The password (and code) were accepted but the session did not
     /// start. Nothing stays pending: the sign-in starts over from the form.
     NotConnected(FailureKind),
@@ -178,6 +189,9 @@ struct Pending {
     who: Option<(String, String)>,
     /// What to remember once it connects.
     keep: Keep,
+    /// The attempt is one of the launch: a server that gives no answer is
+    /// waited for by the session.
+    launch: bool,
     /// The account whose saved password this attempt sent, so a refusal
     /// forgets it.
     saved_from: Option<UserId>,
@@ -282,6 +296,36 @@ impl Drop for Running {
     }
 }
 
+/// The servers of the launch, by key.
+#[derive(Default)]
+struct Launches {
+    /// The sign-ins still under way.
+    under_way: HashMap<String, Arc<Attempt>>,
+    /// The servers the user took over, also between two tries: the launch
+    /// leaves them alone from then on.
+    taken: HashSet<String>,
+}
+
+impl Launches {
+    /// Whether `attempt` is the sign-in under way at the server `key`.
+    fn is(&self, key: &str, attempt: &Arc<Attempt>) -> bool {
+        (self.under_way.get(key)).is_some_and(|a| Arc::ptr_eq(a, attempt))
+    }
+}
+
+/// Keeps a sign-in of the launch findable while it is under way.
+struct Launching {
+    sign_ins: SignIns,
+    key: String,
+    attempt: Arc<Attempt>,
+}
+
+impl Drop for Launching {
+    fn drop(&mut self) {
+        self.sign_ins.launch_over(&self.key, &self.attempt);
+    }
+}
+
 /// The sign-ins of this run. Clones share everything; one made for a step
 /// also holds the attempt it works on.
 #[derive(Clone)]
@@ -295,6 +339,7 @@ pub struct SignIns {
     /// The newest attempt. A step still running for an older one keeps its
     /// own state, so the two never mix.
     latest: Arc<Mutex<Arc<Attempt>>>,
+    launches: Arc<Mutex<Launches>>,
     /// Held to remove what a log out left behind, shared by sign-ins: a
     /// removal never takes what a new one just saved.
     removals: Arc<RwLock<()>>,
@@ -323,6 +368,7 @@ impl SignIns {
             client,
             attempt: Arc::default(),
             latest: Arc::default(),
+            launches: Arc::default(),
             removals: Arc::default(),
             deleted: Arc::default(),
             paths,
@@ -384,6 +430,10 @@ impl SignIns {
                 .await
                 .target(&request.address)
                 .map_err(|e| failure(&e))?;
+            let key = target.key().as_str();
+            if !this.take_over(key).await {
+                return Ok(Step::OpenAlready(key.to_owned()));
+            }
             let SignInForm {
                 username,
                 password,
@@ -427,30 +477,132 @@ impl SignIns {
         user: Option<UserId>,
     ) -> impl Future<Output = StepResult> + Send + 'static {
         let (this, key) = (self.starting(), key.to_owned());
+        let taken_over = self.take_over(&key);
         self.run(async move {
-            let server = this.profiles.list().into_iter().find(|s| s.key == key);
-            // Without a user: the remembered account, else the last one.
-            let user = user.or_else(|| {
-                let server = server.as_ref()?;
-                server.remembered.or(server.accounts.last().copied())
-            });
-            let (Some(server), Some(user)) = (server, user) else {
-                return Err(FailureKind::SignInAgain.into());
-            };
-            let target = this.flow().await.target(&server.address);
-            let target = target.map_err(|e| failure(&e))?;
-            this.with(|s| {
-                s.target = Some(target);
-                s.who = Some((server.address, server.username.clone()));
-                s.keep = Keep::AsItWas;
-            });
-            this.resume(Resume::Kept {
-                username: server.username,
-                user,
-                saved: server.remembered == Some(user),
-            })
-            .await
+            if !taken_over.await {
+                return Ok(Step::OpenAlready(key));
+            }
+            this.back_to(key, user, false).await
         })
+    }
+
+    /// Signs in to the saved server `key` at launch, apart from the attempts
+    /// of the sign-in screen and of other servers. A server that gives no
+    /// answer in time gets its session all the same, when one was kept: it
+    /// waits for the server. `None` when the user took over (they sign in to
+    /// that server themselves, or removed it).
+    pub fn launch(&self, key: &str) -> impl Future<Output = Option<StepResult>> + Send + 'static {
+        let this = self.apart(Arc::default());
+        let (attempt, key) = (Arc::clone(&this.attempt), key.to_owned());
+        let taken = {
+            let mut launches = self.launches();
+            let taken = launches.taken.contains(&key);
+            if !taken {
+                let attempt = Arc::clone(&attempt);
+                launches.under_way.insert(key.clone(), attempt);
+            }
+            taken
+        };
+        let under_way = Launching {
+            sign_ins: this.clone(),
+            key: key.clone(),
+            attempt,
+        };
+        async move {
+            if taken {
+                return None;
+            }
+            // Turned off, or removed, since the launch began.
+            let mut servers = this.profiles.auto_logins().into_iter();
+            let server = servers.find(|s| s.key == key)?;
+            let step = this.clone().back_to(key, server.remembered, true);
+            let result = this.run(step).await;
+            let cancelled = under_way.attempt.is_cancelled();
+            // Nobody answers a code or a certificate here.
+            if !matches!(result, Ok(Step::Connected(..)))
+                && let Some(end) = this.clear()
+            {
+                end.await;
+            }
+            drop(under_way);
+            (!cancelled).then_some(result)
+        }
+    }
+
+    /// The user signs in to the server `key`, or removes it: a sign-in of
+    /// the launch still under way there is cancelled by this call, and ends
+    /// without a trace, and none comes after it. Run what it returns before
+    /// going on: `false` when it was too late, and the server has its session
+    /// by then.
+    fn take_over(&self, key: &str) -> impl Future<Output = bool> + Send + use<> {
+        let attempt = {
+            let mut launches = self.launches();
+            launches.taken.insert(key.to_owned());
+            launches.under_way.get(key).cloned()
+        };
+        let end = attempt.map(|attempt| {
+            let end = self.apart(Arc::clone(&attempt)).cancel();
+            if end.is_some() {
+                self.launch_over(key, &attempt);
+            }
+            (attempt, end)
+        });
+        let (this, key) = (self.clone(), key.to_owned());
+        async move {
+            match end {
+                None => true,
+                Some((_, Some(end))) => {
+                    end.await;
+                    true
+                }
+                Some((attempt, None)) => {
+                    while this.launches().is(&key, &attempt) {
+                        tokio::time::sleep(LAUNCH_POLL).await;
+                    }
+                    // Its session may not have started after all.
+                    !this.client.is_signed_in_to(&key)
+                }
+            }
+        }
+    }
+
+    /// Takes `attempt` off the sign-ins of the launch.
+    fn launch_over(&self, key: &str, attempt: &Arc<Attempt>) {
+        let mut launches = self.launches();
+        if launches.is(key, attempt) {
+            launches.under_way.remove(key);
+        }
+    }
+
+    fn launches(&self) -> std::sync::MutexGuard<'_, Launches> {
+        self.launches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn back_to(self, key: String, user: Option<UserId>, launch: bool) -> StepResult {
+        let this = self;
+        let server = this.profiles.list().into_iter().find(|s| s.key == key);
+        // Without a user: the remembered account, else the last one.
+        let user = user.or_else(|| {
+            let server = server.as_ref()?;
+            server.remembered.or(server.accounts.last().copied())
+        });
+        let (Some(server), Some(user)) = (server, user) else {
+            return Err(FailureKind::SignInAgain.into());
+        };
+        let target = this.flow().await.target(&server.address);
+        let target = target.map_err(|e| failure(&e))?;
+        this.with(|s| {
+            s.target = Some(target);
+            s.who = Some((server.address, server.username.clone()));
+            s.keep = Keep::AsItWas;
+            s.launch = launch;
+        });
+        this.resume(Resume::Kept {
+            username: server.username,
+            user,
+            saved: server.remembered == Some(user),
+        })
+        .await
     }
 
     /// Sends the TOTP or recovery code of the newest attempt.
@@ -524,6 +676,10 @@ impl SignIns {
         self.run(async move {
             let target = this.flow().await.target(&address);
             let target = target.map_err(|e| failure(&e))?;
+            let key = target.key().as_str();
+            if username.is_some() && !this.take_over(key).await {
+                return Ok(Step::OpenAlready(key.to_owned()));
+            }
             this.with(|s| {
                 s.who = username.map(|u| (target.address().to_owned(), u));
                 s.target = Some(target);
@@ -607,7 +763,7 @@ impl SignIns {
     /// unseen: no session starts, nothing is remembered, and one the server
     /// made is ended. Run what this returns: it does so for a sign-in that
     /// waited to connect.
-    pub fn cancel(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+    pub fn cancel(&self) -> Option<impl Future<Output = ()> + Send + use<>> {
         if !self.newest().enter(Phase::Cancelled) {
             return None;
         }
@@ -769,10 +925,14 @@ impl SignIns {
         &self,
         server: SavedServer,
     ) -> impl Future<Output = Vec<SignInNote>> + Send + 'static {
-        let sessions = self.client.take_sign_ins_for(&server.key);
+        let taken_over = self.take_over(&server.key);
+        let mut sessions = self.client.take_sign_ins_for(&server.key);
         let this = self.clone();
         async move {
             let mut whole = true;
+            if !taken_over.await {
+                sessions.extend(this.client.take_sign_ins_for(&server.key));
+            }
             for session in sessions {
                 let report = this.client.teardown(session, TeardownKind::Forget).await;
                 if report.cleanup_failed || report.logout_failed {
@@ -865,6 +1025,15 @@ impl SignIns {
     #[must_use]
     pub fn account_deleted(&self) -> bool {
         self.deleted.load(Ordering::SeqCst)
+    }
+
+    /// A handle working on `attempt` alone: the attempts of the sign-in
+    /// screen are not touched, nor touch it.
+    fn apart(&self, attempt: Arc<Attempt>) -> Self {
+        let mut apart = self.clone();
+        apart.latest = Arc::new(Mutex::new(Arc::clone(&attempt)));
+        apart.attempt = attempt;
+        apart
     }
 
     /// A handle for a new attempt, with nothing pending.
@@ -1098,7 +1267,22 @@ impl SignIns {
             saved,
         })?;
         let flow = self.flow().await;
-        match flow.kept_session(&target, user, saved).await {
+        let launch = self.with(|s| s.launch);
+        let asked = flow.kept_session(&target, user, saved);
+        let asked = if launch {
+            let answer = tokio::time::timeout(LAUNCH_PATIENCE, asked).await;
+            answer.unwrap_or(Err(FlowError::Transport(TransportError::Connect)))
+        } else {
+            asked.await
+        };
+        // Whatever kept the server from answering, the session waits it out.
+        if launch
+            && asked.is_err()
+            && let Some(signed) = flow.unasked_session(&target, user, username.clone()).await
+        {
+            return self.connect(signed).await;
+        }
+        match asked {
             Ok(Some(signed)) => return self.connect(signed).await,
             Ok(None) => {}
             Err(e) if e.kind() == FailureKind::Busy => return Ok(busy(&e)),
@@ -1146,6 +1330,8 @@ impl SignIns {
         let saved_from = self.with(|s| s.saved_from);
         let stopped = self.stopped(&e);
         match (&stopped, saved_from) {
+            // Another sign-in may have saved a new one since a cancel.
+            _ if self.attempt.is_cancelled() => stopped,
             (Err(f), Some(user)) if f.kind == FailureKind::InvalidCredentials => {
                 self.forget_saved(target.key().as_str(), user).await;
                 Err(FailureKind::SavedPasswordGone.into())
@@ -1255,10 +1441,16 @@ impl SignIns {
                     .map(SignInNote::RecoveryCodesLeft)
                     .into_iter()
                     .collect();
-                let Pending { who, keep, .. } = self.with(std::mem::take);
+                let Pending {
+                    who, keep, launch, ..
+                } = self.with(std::mem::take);
+                // A server that waits is saved in full, and did not connect
+                // yet; one removed during its launch stays away.
+                let key = target.key().as_str();
+                let listed = || self.profiles.list().iter().any(|s| s.key == key);
+                let who = who.filter(|_| !done.waiting && (!launch || listed()));
                 if let Some((address, username)) = who {
                     let listed = self.remember(&target, &address, &username, done.user);
-                    let key = target.key().as_str();
                     let kept = self.keep_login(&*flow, key, done.user, keep).await;
                     if !kept {
                         notes.push(SignInNote::PasswordNotSaved);
