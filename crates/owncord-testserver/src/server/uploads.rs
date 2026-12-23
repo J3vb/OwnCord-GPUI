@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use owncord_core::connection::BoxFuture;
 use owncord_core::{ApiError, UploadSource};
 use owncord_proto::payloads::UploadReply;
-use owncord_transport::{TransportError, UploadBody, UploadError};
+use owncord_transport::{PicturePlace, TransportError, UploadBody, UploadError};
 use serde_json::{Value, json};
 
 use super::{FakeServer, State};
@@ -32,6 +32,8 @@ pub(super) struct Uploads {
     faults: VecDeque<UploadFault>,
     names: Vec<String>,
     withdrawn: Vec<String>,
+    pictures: Vec<(PicturePlace, Option<Vec<u8>>)>,
+    picture_failures: VecDeque<UploadError>,
     next: u64,
     /// Uploads running now, and the most at once.
     running: usize,
@@ -104,6 +106,17 @@ impl FakeServer {
     /// The ids withdrawn so far, in order.
     pub fn withdrawn_uploads(&self) -> Vec<String> {
         self.lock().uploads.withdrawn.clone()
+    }
+
+    /// The profile pictures, banners and group icons set so far, in order;
+    /// `None` for one removed.
+    pub fn pictures(&self) -> Vec<(PicturePlace, Option<Vec<u8>>)> {
+        self.lock().uploads.pictures.clone()
+    }
+
+    /// Refuses the next picture, set or removed, with `error`.
+    pub fn fail_next_picture(&self, error: UploadError) {
+        self.lock().uploads.picture_failures.push_back(error);
     }
 
     /// Uploads running now, and the most that ever ran at once.
@@ -237,6 +250,35 @@ impl UploadSource for FakeUploads {
                     api_code: None,
                 }))
             }
+        })
+    }
+
+    fn set_picture(
+        &self,
+        place: PicturePlace,
+        body: Option<UploadBody>,
+    ) -> BoxFuture<'static, Result<(), UploadError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let bytes = match body {
+                Some(mut body) => {
+                    let mut all = Vec::new();
+                    while let Some(piece) = body.piece().await.map_err(|_| UploadError::File)? {
+                        all.extend_from_slice(&piece);
+                    }
+                    Some(all)
+                }
+                None => None,
+            };
+            {
+                let mut st = server.lock();
+                if let Some(error) = st.uploads.picture_failures.pop_front() {
+                    return Err(error);
+                }
+                st.uploads.pictures.push((place, bytes));
+            }
+            server.touched();
+            Ok(())
         })
     }
 }

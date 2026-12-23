@@ -10,14 +10,18 @@ pub mod avatars;
 pub mod clips;
 pub mod downloads;
 pub mod external;
+pub mod picture_upload;
 pub mod pictures;
 pub mod uploads;
 pub mod youtube;
 
-pub use avatars::{Spot, avatar_picture, file_picture, member_picture, moving_picture};
+pub use avatars::{
+    Spot, avatar_picture, banner_picture, file_picture, member_picture, moving_picture,
+};
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
+pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
 pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
 pub use uploads::{UploadActions, init_uploads};
 pub use youtube::{YouTube, init_youtube};
