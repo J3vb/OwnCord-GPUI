@@ -1300,6 +1300,8 @@ mod mentions;
 mod menus;
 #[path = "shell/message_actions.rs"]
 mod message_actions;
+#[path = "shell/message_pick.rs"]
+mod message_pick;
 #[path = "shell/navigation.rs"]
 mod navigation;
 #[path = "shell/own_status.rs"]

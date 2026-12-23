@@ -40,6 +40,10 @@ keys! {
     /// Keybinds row.
     KeybindsScrollChat = "Scroll the messages";
     /// Keybinds row.
+    KeybindsPickMessage = "Pick a message";
+    /// When the pick-a-message key works.
+    KeybindsPickMessageNote = "In a message box.";
+    /// Keybinds row.
     KeybindsNextChannel = "Previous / next channel";
     /// Keybinds row.
     KeybindsCloseOverlay = "Close overlay / cancel";

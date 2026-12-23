@@ -21,7 +21,8 @@ use crate::Theme;
 /// The width of the ring, which lies inside the row: a list clips its rows.
 const RING: f32 = 2.;
 
-fn ring(cx: &App) -> Vec<BoxShadow> {
+/// The ring around what has the keyboard, inside its bounds.
+pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
     let color = Theme::of(cx).colors.focus_ring;
     vec![BoxShadow {
         color,
@@ -35,7 +36,7 @@ fn ring(cx: &App) -> Vec<BoxShadow> {
 /// Makes `el` a stop for Tab that Enter and Space click. A press of the
 /// mouse leaves the focus where it is, as a press of a button does.
 pub fn pressable(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-    let ring = ring(cx);
+    let ring = focus_ring(cx);
     el.tab_index(0)
         .focus_visible(move |s| s.shadow(ring))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -60,7 +61,7 @@ impl RowHandle {
 
     /// Gives the focus to `el`, the element whose click the row is.
     pub fn on(self, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-        let (ring, home, at) = (ring(cx), self.home, self.at);
+        let (ring, home, at) = (focus_ring(cx), self.home, self.at);
         el.relative()
             .track_focus(&self.focus)
             .focus_visible(move |s| s.shadow(ring))

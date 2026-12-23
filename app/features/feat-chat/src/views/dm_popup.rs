@@ -417,7 +417,8 @@ impl DirectDock {
                         .pb(t.space.s3)
                         .child(self.message_box.clone())
                         .children(self.posting.line(&self.composer, cx))
-                        .child(self.tray.clone()),
+                        .child(self.tray.clone())
+                        .children(super::message_pick::hint(&self.message_box, cx)),
                 )
                 .child(self.tray.read(cx).zone())
                 .children(self.resize_handles(window, cx))

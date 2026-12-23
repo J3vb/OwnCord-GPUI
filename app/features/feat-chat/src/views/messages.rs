@@ -551,14 +551,14 @@ fn message(
             .upgrade()
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        if !gates.can.delete {
+        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+        if !gates.can.delete && picked.is_none() {
             return el;
         }
         // A server row's menu holds Delete only (the current client's).
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
-        let holder = div()
-            .id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64))
-            .child(el);
+        let holder = div().id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64));
+        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx).child(el);
         return owncord_ui::kit::context_menu(holder, move |_: &App| {
             super::message_actions::server_row_menu(&row, &gates, &shell)
         })
@@ -783,7 +783,9 @@ fn message(
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let el = play_on_hover(div().id(row_element(key)), &picture)
+    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+    let el = play_on_hover(div().id(row_element(key)), &picture);
+    let el = super::message_pick::picked_look(el, picked.as_ref(), cx)
         .debug_selector(move || format!("message-row-{ix}"))
         .when_some(
             r.row.server_id().filter(|_| gates.can.mark_unread),
@@ -829,6 +831,7 @@ fn message(
             MessageRowView::new(UserText::new(author), body, time, starts_group)
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
                 .picture(picture)
+                .picked(picked.is_some())
                 .look(look)
                 .day(day)
                 .new_line(new_line)
@@ -1350,7 +1353,9 @@ fn chat_body(
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
-    let keys = (call.is_none() && !shell.composer.is_locked())
+    // The keys of a picked message take the place of the box's own.
+    let pick = super::message_pick::hint(&shell.message_box, cx);
+    let keys = (pick.is_none() && call.is_none() && !shell.composer.is_locked())
         .then(|| super::chat_bar::key_hints(window, cx))
         .flatten();
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
@@ -1373,7 +1378,7 @@ fn chat_body(
                     .child(shell.message_box.clone())
                     .children(shell.posting.line(&shell.composer, cx))
                     .child(shell.tray.clone())
-                    .children(keys),
+                    .children(pick.or(keys)),
             ),
     };
     match call {

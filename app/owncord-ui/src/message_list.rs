@@ -351,6 +351,10 @@ impl MessageList {
     /// Holds the row that has the focus (a message being edited): the list
     /// goes on drawing it out of view, so it keeps the focus.
     pub fn hold_row(&mut self, row: Option<(MessageKey, FocusHandle)>, cx: &mut Context<Self>) {
+        // The list draws the first row its focus is tied to.
+        if let Some((key, _)) = self.held.take() {
+            self.tie_focus(key, None);
+        }
         self.held = row;
         self.keep_held();
         cx.notify();
@@ -358,15 +362,17 @@ impl MessageList {
 
     /// Ties the focus to the held row's item: a splice or reset loses it.
     fn keep_held(&self) {
-        let Some((key, focus)) = &self.held else {
-            return;
-        };
-        let Some(ix) = self.keys.iter().position(|k| k == key) else {
+        if let Some((key, focus)) = &self.held {
+            self.tie_focus(*key, Some(focus.clone()));
+        }
+    }
+
+    fn tie_focus(&self, key: MessageKey, focus: Option<FocusHandle>) {
+        let Some(ix) = self.keys.iter().position(|k| *k == key) else {
             return;
         };
         let top = self.list.logical_scroll_top();
-        self.list
-            .splice_focusable(ix..ix + 1, [Some(focus.clone())]);
+        self.list.splice_focusable(ix..ix + 1, [focus]);
         if !self.list.is_following_tail() && top.item_ix == ix {
             self.list.scroll_to(top);
         }
@@ -669,15 +675,10 @@ impl MessageList {
         if self.at_bottom {
             return;
         }
-        let top = self.list.logical_scroll_top().item_ix;
         let seen = self
-            .keys
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take_while(|(ix, _)| self.list.item_is_below_viewport(*ix) == Some(false))
-            .filter_map(|(_, key)| match key {
-                MessageKey::Server(id) => Some(*id),
+            .in_view()
+            .filter_map(|key| match key {
+                MessageKey::Server(id) => Some(id),
                 MessageKey::Local(_) => None,
             })
             .last();
@@ -685,6 +686,24 @@ impl MessageList {
             self.seen = seen;
             cx.emit(MessageListEvent::Seen(id));
         }
+    }
+
+    /// The rows from the first in view to the last, while the reader is above
+    /// the live edge (following it, the list names its end as its top).
+    fn in_view(&self) -> impl Iterator<Item = MessageKey> {
+        let top = self.list.logical_scroll_top().item_ix;
+        (self.keys.iter().enumerate())
+            .skip(top)
+            .take_while(|(ix, _)| self.list.item_is_below_viewport(*ix) == Some(false))
+            .map(|(_, key)| *key)
+    }
+
+    /// The newest message the reader sees.
+    pub fn newest_in_view(&self) -> Option<MessageKey> {
+        if self.at_bottom {
+            return self.keys.last().copied();
+        }
+        self.in_view().last()
     }
 
     fn check_bottom(&mut self, following: bool, cx: &mut Context<Self>) {
