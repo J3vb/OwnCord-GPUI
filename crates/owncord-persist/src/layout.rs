@@ -90,6 +90,9 @@ pub struct LayoutFile {
     /// The sidebar leaves out the channels the user muted.
     #[serde(default)]
     pub hide_muted: bool,
+    /// The user was told that closing the window leaves the app in the tray.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tray_told: bool,
     /// The emoji picked last, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_emoji: Vec<String>,
@@ -110,6 +113,7 @@ impl Document for LayoutFile {
         "window",
         "members_hidden",
         "hide_muted",
+        "tray_told",
         "recent_emoji",
         "skin_tone",
         "thread_width",

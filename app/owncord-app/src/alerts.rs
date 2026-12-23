@@ -103,6 +103,13 @@ pub(crate) fn clicked(token: &str, cx: &App) -> Option<NoticeTarget> {
     cx.try_global::<Alerts>()?.notifier.clicked(token)
 }
 
+/// Tells the user something about the app itself, whatever the user set for
+/// messages. Returns whether the desktop could show it.
+pub(crate) fn tell(title: &str, body: &str, cx: &App) -> bool {
+    cx.try_global::<Alerts>()
+        .is_some_and(|a| a.notifier.tell(title, body))
+}
+
 /// Sessions that have a policy now.
 pub fn tracked_sessions(cx: &App) -> usize {
     cx.try_global::<Alerts>().map_or(0, |a| a.policies.len())

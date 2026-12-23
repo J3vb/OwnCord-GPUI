@@ -106,6 +106,16 @@ keys! {
     ToastLinkCopied = "Link copied";
     /// "Show/Hide" (tray menu).
     TrayShowHide = "Show/Hide";
+    /// "Status" (tray menu).
+    TrayStatus = "Status";
+    /// "Mute / Unmute" (tray menu).
+    TrayMute = "Mute / Unmute";
+    /// "Deafen / Undeafen" (tray menu).
+    TrayDeafen = "Deafen / Undeafen";
+    /// "Open Log Folder" (tray menu).
+    TrayOpenLogs = "Open Log Folder";
+    /// What the first close to the tray says.
+    TrayStillRunning = "OwnCord is still running in the tray";
     /// "Quit" (tray menu).
     TrayQuit = "Quit";
     /// "OwnCord" (tray tooltip).
