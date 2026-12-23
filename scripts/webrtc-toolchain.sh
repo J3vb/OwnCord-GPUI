@@ -26,7 +26,13 @@ fetch_webrtc() {
     curl -sSfL --retry 3 -o "$zip" "https://github.com/livekit/rust-sdks/releases/download/$WEBRTC_TAG/webrtc-$platform-release.zip"
     echo "$digest  $zip" | sha256sum -c -
   fi
-  rm -rf "$out"; mkdir -p "$out"; unzip -q "$zip" -d "$out"
+  rm -rf "$out"; mkdir -p "$out"
+  # Git Bash on the Windows runners has 7-Zip and no unzip.
+  if command -v unzip >/dev/null; then
+    unzip -q "$zip" -d "$out"
+  else
+    7z x -y -bso0 -bsp0 "-o$(cygpath -w "$out")" "$(cygpath -w "$zip")"
+  fi
   DIR="$out/$platform-release"
 }
 
