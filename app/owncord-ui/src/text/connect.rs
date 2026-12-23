@@ -82,6 +82,8 @@ keys! {
         "{server} is open as {user}. Log out there first to sign in with another account.";
     /// A saved server that speaks a newer protocol.
     ServerNeedsAppUpdate = "App update needed";
+    /// A saved server whose certificate is new or changed: picking it asks.
+    ServerUntrusted = "Check its certificate";
     /// A saved server that speaks an older protocol.
     ServerNeedsServerUpdate = "Server update needed";
     /// "Signed out", the connection state of a session that ended for good.

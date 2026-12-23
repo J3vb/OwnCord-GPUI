@@ -796,6 +796,33 @@ impl SignIns {
         }
     }
 
+    /// The certificate of the server at `address` when it needs the user's
+    /// answer, outside an attempt; `None` when it is trusted or no server
+    /// answered. Nothing of the user is sent.
+    pub fn certificate_of(
+        &self,
+        address: String,
+    ) -> impl Future<Output = Option<PendingCert>> + Send + 'static {
+        let this = self.clone();
+        async move {
+            let flow = this.flow().await;
+            let target = flow.target(&address).ok()?;
+            match flow.server_info(&target).await {
+                Err(FlowError::Certificate(pending)) => Some(pending),
+                _ => None,
+            }
+        }
+    }
+
+    /// Pins a certificate of [`Self::certificate_of`] the user accepted.
+    pub fn trust(
+        &self,
+        pending: PendingCert,
+    ) -> impl Future<Output = Result<(), StepFailure>> + Send + 'static {
+        let this = self.clone();
+        async move { this.flow().await.trust(&pending).map_err(|e| failure(&e)) }
+    }
+
     /// Pins the certificate the user accepted while `session` waited for the
     /// answer, and lets it dial again. A pin that was not stored makes the
     /// session ask again.

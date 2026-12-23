@@ -89,6 +89,10 @@ pub struct ConnectView {
     notices: Vec<SavedFileNotice>,
     /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
+    /// The question about the certificate of the form's server, and the
+    /// address it was last about.
+    asking: Option<Task<()>>,
+    asked: SharedString,
     /// Counts the steps started: only the newest one's answer is shown.
     job: u64,
     /// The running sign-in is the one Auto connect started.
@@ -142,6 +146,7 @@ impl ConnectView {
             host.subscribe(window, cx, on_form),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
+            host.on_blur(window, cx, Self::address_left),
             code.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit_code(window, cx),
                 FieldEvent::Changed => this.code_changed(window, cx),
@@ -200,6 +205,8 @@ impl ConnectView {
             auto_login: false,
             notices,
             step: None,
+            asking: None,
+            asked: SharedString::default(),
             job: 0,
             auto: false,
             health: std::collections::HashMap::new(),
@@ -377,6 +384,18 @@ impl ConnectView {
         field.focus(window, cx);
     }
 
+    /// A server that was not trusted may be so now: its row asks again.
+    fn check_untrusted(&mut self, cx: &mut Context<Self>) {
+        let servers = self.servers.iter();
+        let untrusted: Vec<_> = servers
+            .filter(|s| self.health.get(&s.key) == Some(&ServerHealth::Untrusted))
+            .map(|s| (s.key.clone(), s.address.clone()))
+            .collect();
+        for (key, address) in untrusted {
+            self.check_one(key, address, cx);
+        }
+    }
+
     fn check_one(&mut self, key: String, address: String, cx: &mut Context<Self>) {
         let check = self.backend.check_health(&address, cx);
         cx.spawn(async move |this, cx| {
@@ -419,7 +438,7 @@ impl ConnectView {
             ServerHealth::NeedsServerUpdate => {
                 Some(Text::new(Key::ServerNeedsServerUpdate).resolve())
             }
-            ServerHealth::Untrusted => None,
+            ServerHealth::Untrusted => Some(Text::new(Key::ServerUntrusted).resolve()),
         }
     }
 
@@ -584,7 +603,69 @@ impl ConnectView {
             self.sign_in_to(&ComeBack { server, user }, window, cx);
         } else if !self.show_open_server(Some(key), cx) {
             self.pick_server(key, window, cx);
+            self.ask_certificate(window, cx);
         }
+    }
+
+    /// The user is done with the address field: a saved server typed there
+    /// counts as picked, and its certificate is asked about before a
+    /// password is typed.
+    pub fn address_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.host.value(cx);
+        // A dialog took the focus, or a step runs.
+        if self.overlay.read(cx).depth() > 0 || self.flow.stage() != &Stage::Form {
+            return;
+        }
+        let key = server_key_of(&host);
+        let saved = (self.servers.iter())
+            .find(|s| key.as_ref().is_some_and(|k| k.as_str() == s.key))
+            .filter(|s| self.selected.as_deref() != Some(s.key.as_str()));
+        if let Some(server) = saved.cloned() {
+            let username = self.username.value(cx);
+            if username.trim().is_empty() {
+                self.username.set_value(server.username.clone(), window, cx);
+            }
+            // A box the user ticked already stays.
+            self.remember |= server.remembered.is_some();
+            self.auto_login |= server.auto_login;
+            self.selected = Some(server.key);
+            cx.notify();
+        }
+        if host.trim() != self.asked.as_ref() {
+            self.ask_certificate(window, cx);
+        }
+    }
+
+    /// Asks the user about the certificate of the form's server when it is
+    /// not trusted yet. Whoever is faster and signs in gets the question
+    /// from the sign-in.
+    fn ask_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let address: SharedString = self.host.value(cx).trim().to_owned().into();
+        let Some(key) = server_key_of(&address) else {
+            return;
+        };
+        let open = self.models.read(cx).session_of(key.as_str(), cx);
+        if open.is_some() || self.sign_in_blocked() || self.flow.stage() != &Stage::Form {
+            return;
+        }
+        self.asked = address.clone();
+        let answer = self.backend.certificate(&address, cx);
+        self.asking = Some(cx.spawn_in(window, async move |this, cx| {
+            let Some(prompt) = answer.await else {
+                return;
+            };
+            this.update_in(cx, |v, window, cx| {
+                // Over a password being typed the prompt would take the keys;
+                // the sign-in asks then.
+                let there =
+                    v.shown && v.overlay.read(cx).depth() == 0 && v.password.value(cx).is_empty();
+                if there && v.host.value(cx).trim() == address.as_ref() && v.flow.ask(prompt) {
+                    v.show_stage(window, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     /// The server the user came from: the active one of those signed in to.
@@ -690,6 +771,7 @@ impl ConnectView {
         self.close_dialog(window, cx);
         self.servers = self.backend.saved_servers();
         self.pick_server(&key, window, cx);
+        self.ask_certificate(window, cx);
         Ok(())
     }
 
@@ -719,6 +801,7 @@ impl ConnectView {
         }
         if self.selected.as_deref() == Some(key) {
             self.pick_server(&now, window, cx);
+            self.ask_certificate(window, cx);
         }
         Ok(())
     }
@@ -975,6 +1058,18 @@ impl ConnectView {
         self.code.set_value(code.to_owned(), window, cx);
     }
 
+    /// Fills in the address, username and password (tests).
+    pub fn fill_form_for_test(
+        &mut self,
+        [host, username, password]: [&str; 3],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.set_value(host.to_owned(), window, cx);
+        self.username.set_value(username.to_owned(), window, cx);
+        self.password.set_value(password.to_owned(), window, cx);
+    }
+
     /// The certificate prompt shown, if any (tests).
     pub fn certificate_card(&self) -> Option<Entity<CertificateCard>> {
         self.cert.clone()
@@ -1100,11 +1195,20 @@ impl ConnectView {
         if ticked == Some(false) || (changed && ticked.is_none()) {
             return;
         }
+        let checking = match self.flow.stage() {
+            Stage::Certificate(shown) if self.flow.job() == Job::Check => Some(shown.clone()),
+            _ => None,
+        };
         if let Some(fingerprint) = self.flow.trust() {
             self.cert = None;
             self.close_prompts(cx);
-            self.refocus(window, cx);
-            let task = self.backend.trust_certificate(fingerprint, cx);
+            let task = if let Some(shown) = checking {
+                self.focus_form(window, cx);
+                self.backend.trust_offered(&shown, cx)
+            } else {
+                self.refocus(window, cx);
+                self.backend.trust_certificate(fingerprint, cx)
+            };
             self.run(task, window, cx);
         }
     }
@@ -1131,6 +1235,7 @@ impl ConnectView {
         self.hold_dialog(cx);
         cx.notify();
         self.step = None;
+        self.asking = None;
         self.job += 1;
         let job = self.job;
         let auto = self.auto;
@@ -1210,6 +1315,7 @@ impl ConnectView {
                 if self.flow.stage() == &Stage::Form {
                     // A failed sign-in may have forgotten a saved password.
                     self.servers = self.backend.saved_servers();
+                    self.check_untrusted(cx);
                 }
                 self.show_stage(window, cx);
             }
@@ -1448,10 +1554,11 @@ impl ConnectView {
                 ServerHealth::Up { .. }
                 | ServerHealth::Degraded
                 | ServerHealth::NeedsAppUpdate
-                | ServerHealth::NeedsServerUpdate,
+                | ServerHealth::NeedsServerUpdate
+                | ServerHealth::Untrusted,
             ) => (Some(c.yellow), c.text_warning),
             Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
-            Some(ServerHealth::Untrusted) | None => (None, c.text_muted),
+            None => (None, c.text_muted),
         };
         div()
             .id(gpui::ElementId::Name(id.clone()))

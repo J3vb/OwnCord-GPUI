@@ -20,6 +20,9 @@ pub enum Job {
     Register,
     /// Recovering an account from its dialog.
     Recover,
+    /// Asking about the certificate of the form's server before a password
+    /// is typed.
+    Check,
 }
 
 /// What the screen shows.
@@ -340,6 +343,18 @@ impl ConnectFlow {
         true
     }
 
+    /// The server of the form has a certificate that needs an answer.
+    /// Returns whether the question may show now.
+    pub fn ask(&mut self, prompt: CertPrompt) -> bool {
+        if self.stage != Stage::Form {
+            return false;
+        }
+        self.set_error(None);
+        self.job = Job::Check;
+        self.stage = Stage::Certificate(prompt);
+        true
+    }
+
     /// The user trusts the certificate. Returns the fingerprint of the
     /// certificate shown, to resume with; `None` when no prompt is shown.
     pub fn trust(&mut self) -> Option<SharedString> {
@@ -435,6 +450,10 @@ impl ConnectFlow {
                 self.set_error(None);
                 Next::Show
             }
+            Ok(BackendStep::Trusted) => {
+                *self = Self::default();
+                Next::Show
+            }
             Ok(BackendStep::Busy(asked)) => self.busy(asked),
             Ok(BackendStep::Registrations(found)) => {
                 self.stage = Stage::Form;
@@ -490,7 +509,7 @@ impl ConnectFlow {
     /// The error when the account was accepted but no session started.
     fn no_session_text(&self, kind: FailureKind) -> Key {
         match self.job {
-            Job::SignIn => failure_text(kind, Job::SignIn, false),
+            Job::SignIn | Job::Check => failure_text(kind, Job::SignIn, false),
             Job::Register => Key::ErrorRegisteredSignInFailed,
             Job::Recover => Key::ErrorRecoveredSignInFailed,
         }

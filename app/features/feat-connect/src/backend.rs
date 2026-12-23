@@ -96,6 +96,8 @@ pub enum BackendStep {
     /// The certificate needs confirmation; the step resumes after
     /// [`ConnectBackend::trust_certificate`].
     Certificate(CertPrompt),
+    /// The certificate of [`ConnectBackend::trust_offered`] is pinned.
+    Trusted,
     /// A sign-out of the same profile still runs (`connect` returned
     /// `BarrierPending`); call [`ConnectBackend::retry_connect`].
     SigningOut,
@@ -167,6 +169,17 @@ pub trait ConnectBackend: 'static {
     /// Pins the pending certificate, when it is the one with `fingerprint`
     /// (the one the user saw), and resumes the step it stopped.
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask;
+    /// The certificate of the server at `address` when it needs the user's
+    /// answer, before anything of the user is sent; `None` when it is
+    /// trusted or no server answered. Apart from the steps.
+    fn certificate(&self, _address: &str, _cx: &mut App) -> Task<Option<CertPrompt>> {
+        Task::ready(None)
+    }
+    /// Pins the certificate [`Self::certificate`] last asked about, when it
+    /// is the one `shown`; leads to [`BackendStep::Trusted`].
+    fn trust_offered(&self, _shown: &CertPrompt, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::Certificate.into()))
+    }
     /// Tries again after [`BackendStep::SigningOut`] (`connect`) or
     /// [`BackendStep::Busy`] (the password step).
     fn retry_connect(&self, cx: &mut App) -> StepTask;
