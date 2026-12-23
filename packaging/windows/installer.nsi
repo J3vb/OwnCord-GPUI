@@ -163,13 +163,13 @@ Function IdOfShortcut
       ${IPersistFile::Load} $1 '("$R7", 2)'
       ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
       ${If} $2 P<> 0
-        System::Call 'Oleaut32::SysAllocString(w "${APP_ID}") p.r3'
+        System::Call '*(&w64 "${APP_ID}")p.r3'
         System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
-        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&p $3)p.r5'
+        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_LPWSTR},,&i${NSIS_PTR_SIZE} $3)p.r5'
         ${IPropertyStore::SetValue} $2 '($4,$5)'
         ${IPropertyStore::Commit} $2 ""
         ${IPersistFile::Save} $1 '("$R7", 1)'
-        System::Call 'Oleaut32::SysFreeString(p r3)'
+        System::Free $3
         System::Free $4
         System::Free $5
         ${IUnknown::Release} $2 ""
@@ -202,18 +202,7 @@ Section "Install"
     Rename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.old"
   ${EndIf}
   ${IfNot} ${Errors}
-    ; A virus scanner may be reading the file that was just written.
-    StrCpy $R9 0
-    ${Do}
-      ClearErrors
-      Rename "$INSTDIR\${EXE}.new" "$INSTDIR\${EXE}"
-      ${IfNot} ${Errors}
-      ${OrIf} $R9 >= 50
-        ${ExitDo}
-      ${EndIf}
-      IntOp $R9 $R9 + 1
-      Sleep 200
-    ${Loop}
+    Rename "$INSTDIR\${EXE}.new" "$INSTDIR\${EXE}"
     ${If} ${Errors}
       Rename "$INSTDIR\${EXE}.old" "$INSTDIR\${EXE}"
       SetErrors
@@ -222,7 +211,7 @@ Section "Install"
   ${If} ${Errors}
     Delete "$INSTDIR\${EXE}.new"
     MessageBox MB_ICONSTOP "OwnCord could not be replaced. Nothing was changed." /SD IDOK
-    SetErrorLevel 3
+    SetErrorLevel 2
     Quit
   ${EndIf}
   Delete "$INSTDIR\${EXE}.old"
