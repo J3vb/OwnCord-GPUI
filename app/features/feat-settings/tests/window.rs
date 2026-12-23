@@ -291,6 +291,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-emoji_button-off", registry::EMOJI_BUTTON),
         ("settings-sticker_button-off", registry::STICKER_BUTTON),
         ("settings-gif_button-off", registry::GIF_BUTTON),
+        ("settings-poll_button-off", registry::POLL_BUTTON),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);

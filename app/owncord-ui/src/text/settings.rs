@@ -119,11 +119,13 @@ keys! {
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
-    ImagesStickerButton = "Show sticker button";
+    ImagesStickerButton = "Show Sticker in the + menu";
     /// Text & images settings.
     ImagesGifButton = "Show GIF button";
     /// Text & images settings.
     ImagesGifButtonDesc = "Ctrl+G still opens the picker";
+    /// Text & images settings.
+    ImagesPollButton = "Show Poll in the + menu";
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.

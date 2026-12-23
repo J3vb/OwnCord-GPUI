@@ -35,6 +35,7 @@ fn apply(store: &SettingsStore, cx: &mut App) {
         emoji: on.bool(registry::EMOJI_BUTTON),
         stickers: on.bool(registry::STICKER_BUTTON),
         gifs: on.bool(registry::GIF_BUTTON),
+        polls: on.bool(registry::POLL_BUTTON),
         send_gifs_at_once: on.bool(registry::SEND_GIFS_AT_ONCE),
     }
     .set(cx);
