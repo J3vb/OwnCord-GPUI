@@ -1314,6 +1314,7 @@ async fn a_lossy_resync_reconciles_the_held_call() {
         VoiceSignal::Resync {
             roster: Vec::new(),
             announces: Vec::new(),
+            watching: Arc::default(),
             lost: false,
         },
     );
@@ -1323,6 +1324,7 @@ async fn a_lossy_resync_reconciles_the_held_call() {
         VoiceSignal::Resync {
             roster: Vec::new(),
             announces: Vec::new(),
+            watching: Arc::default(),
             lost: true,
         },
     );
@@ -1352,6 +1354,7 @@ async fn a_lossy_resync_gives_up_an_outstanding_join() {
         VoiceSignal::Resync {
             roster: Vec::new(),
             announces: Vec::new(),
+            watching: Arc::default(),
             lost: true,
         },
     );
@@ -4233,6 +4236,7 @@ async fn a_moderator_lift_in_a_resync_restates_the_users_own_state() {
     let resync = |row: VoiceStateRow| VoiceSignal::Resync {
         roster: vec![row],
         announces: Vec::new(),
+        watching: Arc::default(),
         lost: false,
     };
     let count = |f: &str| self_frames(&server).iter().filter(|x| *x == f).count();

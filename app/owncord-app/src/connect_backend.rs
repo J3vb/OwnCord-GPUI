@@ -19,6 +19,7 @@ use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
 use owncord_client::{
@@ -86,6 +87,8 @@ pub struct ClientConnect {
     import: Option<ImportTarget>,
     /// What the last offer read from the current client.
     found: Arc<Mutex<Option<Found>>>,
+    /// The certificate [`ConnectBackend::certificate`] last asked about.
+    offered: Arc<Mutex<Option<PendingCert>>>,
 }
 
 impl ClientConnect {
@@ -112,6 +115,7 @@ impl ClientConnect {
             paths,
             import: Some(import),
             found: Arc::default(),
+            offered: Arc::default(),
         }
     }
 
@@ -133,6 +137,7 @@ impl ClientConnect {
             paths: None,
             import: None,
             found: Arc::default(),
+            offered: Arc::default(),
         }
     }
 
@@ -239,16 +244,20 @@ fn backend_step(step: Step) -> BackendStep {
             drafts: done.drafts,
         }),
         Step::NeedsTotp => BackendStep::NeedsTotp,
-        Step::Certificate(p) => BackendStep::Certificate(CertPrompt {
-            host: SharedString::from(p.server_key().as_str().to_owned()),
-            fingerprint: SharedString::from(p.fingerprint().to_owned()),
-            previous: p.previous().map(|v| SharedString::from(v.to_owned())),
-        }),
+        Step::Certificate(p) => BackendStep::Certificate(cert_prompt(&p)),
         Step::SigningOut => BackendStep::SigningOut,
         Step::Busy(wait) => BackendStep::Busy(wait),
         Step::Registrations(r) => BackendStep::Registrations(r),
         Step::PendingApproval => BackendStep::PendingApproval,
         Step::NotConnected(kind) => BackendStep::NotConnected(kind),
+    }
+}
+
+fn cert_prompt(p: &PendingCert) -> CertPrompt {
+    CertPrompt {
+        host: SharedString::from(p.server_key().as_str().to_owned()),
+        fingerprint: SharedString::from(p.fingerprint().to_owned()),
+        previous: p.previous().map(|v| SharedString::from(v.to_owned())),
     }
 }
 
@@ -328,6 +337,41 @@ impl ConnectBackend for ClientConnect {
 
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
         self.spawn(cx, self.sign_ins.trust_certificate(fingerprint.to_string()))
+    }
+
+    fn certificate(&self, address: &str, cx: &mut App) -> gpui::Task<Option<CertPrompt>> {
+        if self.blocked() {
+            return gpui::Task::ready(None);
+        }
+        let task = spawn_tokio(cx, self.sign_ins.certificate_of(address.to_owned()));
+        let offered = Arc::clone(&self.offered);
+        cx.spawn(async move |_| {
+            let pending = task.await.ok().flatten()?;
+            let prompt = cert_prompt(&pending);
+            *offered.lock().unwrap_or_else(PoisonError::into_inner) = Some(pending);
+            Some(prompt)
+        })
+    }
+
+    fn vouch(&self, invite: &InviteInput) {
+        self.sign_ins.vouch(invite);
+    }
+
+    fn trust_offered(&self, shown: &CertPrompt, cx: &mut App) -> StepTask {
+        // Only the certificate the user saw is pinned.
+        let mut offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
+        let pending = offered.take();
+        drop(offered);
+        let Some(pending) = pending.filter(|p| cert_prompt(p) == *shown) else {
+            return gpui::Task::ready(Err(FailureKind::Certificate.into()));
+        };
+        let task = spawn_tokio(cx, self.sign_ins.trust(pending));
+        cx.background_executor().spawn(async move {
+            match task.await {
+                Ok(done) => done.map(|()| BackendStep::Trusted),
+                Err(_) => Err(FailureKind::Certificate.into()),
+            }
+        })
     }
 
     fn retry_connect(&self, cx: &mut App) -> StepTask {
@@ -1392,6 +1436,56 @@ mod tests {
             s.backend.sign_ins.newest_attempt().step_pending(),
             "kept to resume"
         );
+    }
+
+    /// The question before a password pins what it showed and nothing else,
+    /// and leaves the attempts alone.
+    #[gpui::test]
+    fn a_certificate_is_asked_about_before_a_sign_in(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let ask = |cx: &mut TestAppContext| {
+            let found = Rc::new(RefCell::new(None));
+            let (b, f) = (s.backend.clone(), Rc::clone(&found));
+            cx.update(|cx| {
+                let task = b.certificate("chat.example", cx);
+                cx.spawn(async move |_| *f.borrow_mut() = Some(task.await))
+                    .detach();
+            });
+            wait_for(cx, |_| found.borrow().is_some());
+            found.take().unwrap()
+        };
+        s.steps.account.lock().unwrap().push_back(Account::Ok);
+        assert_eq!(ask(cx), None, "trusted");
+        let shown = |host: &str, fingerprint: &str| CertPrompt {
+            host: host.to_owned().into(),
+            fingerprint: fingerprint.to_owned().into(),
+            previous: None,
+        };
+        let mut last = shown("", "");
+        for (other, trusted) in [("BB", false), ("host", false), ("", true)] {
+            s.steps
+                .account
+                .lock()
+                .unwrap()
+                .push_back(Account::Cert("AA"));
+            let prompt = ask(cx).expect("a prompt");
+            assert_eq!(prompt.fingerprint.as_ref(), "AA");
+            let given = match other {
+                "BB" => shown(&prompt.host, "BB"),
+                "host" => shown("other.example", "AA"),
+                _ => prompt.clone(),
+            };
+            last = prompt;
+            let b = s.backend.clone();
+            let step = run(cx, |cx| b.trust_offered(&given, cx));
+            assert_eq!(step == Ok(BackendStep::Trusted), trusted);
+        }
+        assert_eq!(*s.steps.trusted.lock().unwrap(), ["AA"]);
+        let b = s.backend.clone();
+        let again = run(cx, |cx| b.trust_offered(&last, cx));
+        assert_eq!(again, Err(FailureKind::Certificate.into()), "once");
+        assert!(nothing_pending(&s.backend));
+        assert!(s.steps.typed.lock().unwrap().is_empty());
     }
 
     /// Trust pins only the certificate the prompt showed; a different

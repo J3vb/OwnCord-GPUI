@@ -199,8 +199,12 @@ impl RegisterDialog {
         if typed == self.invite_read {
             return;
         }
-        let link = invite_input(&typed).and_then(|i| i.host);
+        let link = invite_input(&typed);
         self.invite_read = typed;
+        if let (Some(link), Some(screen)) = (&link, self.screen.upgrade()) {
+            screen.read(cx).backend().vouch(link);
+        }
+        let link = link.and_then(|i| i.host);
         if let Some(host) = link
             && !self
                 .host

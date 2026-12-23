@@ -49,8 +49,16 @@ keys! {
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
     /// The Send button.
     ComposerSend = "Send";
+    /// The GIF button, and the tag on a GIF.
+    ComposerGif = "GIF";
     /// The sticker button.
     ComposerStickers = "Stickers";
+    /// Clicking the GIF that waits in the message box.
+    ComposerGifChange = "Change GIF";
+    /// Takes the GIF out of the message box.
+    ComposerGifRemove = "Remove GIF";
+    /// The popup's tab with GIFs.
+    PickerGifs = "GIFs";
     /// The popup's tab with stickers.
     PickerStickers = "Stickers";
     /// The popup's tab with emoji.

@@ -1,6 +1,7 @@
 //! Warm start (sections 8 "Startup" and 11.1, O-08, D-194): the channel
 //! tree, the unread counters and the last channel of an account, and
-//! whether its Idle was chosen (D-265), kept on disk so the next session shows them before the server answers.
+//! how its status was chosen (D-265, D-313), kept on disk so the next session
+//! has them before the server answers.
 //!
 //! The session seeds its state from a [`WarmStart`] when it starts and
 //! hands a fresh one to its [`WarmSink`] at most every
@@ -12,12 +13,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_persist::{
-    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
+    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
+    SnapshotUnread,
 };
-use owncord_proto::payloads::{ChannelKind, NotificationLevel};
+use owncord_proto::payloads::{ChannelKind, NotificationLevel, UserStatus};
 use owncord_proto::{CategoryId, ChannelId, MessageId};
 
 use crate::connection::BoxFuture;
+use crate::presence::StatusTimer;
 use crate::read_state::UNREAD_CAP;
 use crate::rows::{ChannelRow, UnreadRow, VoiceRules, clean_name};
 
@@ -39,6 +42,8 @@ pub struct WarmStart {
     /// The viewer's Idle was chosen, not automatic
     /// ([`crate::presence::PresenceOut::idle_chosen`]).
     pub idle_chosen: bool,
+    /// The viewer's status ends by itself.
+    pub status_timer: Option<StatusTimer>,
 }
 
 /// Saves a session's [`WarmStart`].
@@ -184,6 +189,8 @@ impl WarmStart {
             unread,
             last_channel,
             idle_chosen: file.idle_chosen,
+            status_timer: (file.status_timer.as_ref())
+                .and_then(|t| StatusTimer::new(UserStatus::from_wire(&t.status), t.until_ms)),
         }
     }
 
@@ -223,6 +230,10 @@ impl WarmStart {
                 .collect(),
             last_channel: self.last_channel.map(ChannelId::get),
             idle_chosen: self.idle_chosen,
+            status_timer: self.status_timer.map(|t| SnapshotTimer {
+                status: t.status.as_str().to_owned(),
+                until_ms: t.until_ms,
+            }),
         }
     }
 }
@@ -274,6 +285,7 @@ mod tests {
             unread: vec![(ChannelId::new(6).unwrap(), unread(4))],
             last_channel: ChannelId::new(6),
             idle_chosen: true,
+            status_timer: StatusTimer::new(UserStatus::Idle, 1_800_000_000_000),
         };
         assert_eq!(WarmStart::from_file(&warm.to_file()), warm);
     }
@@ -285,6 +297,7 @@ mod tests {
             unread: vec![(ChannelId::new(5).unwrap(), unread(500))],
             last_channel: None,
             idle_chosen: false,
+            status_timer: None,
         }
         .to_file();
         let good = file.channels[0].clone();

@@ -122,7 +122,10 @@ fn an_invite_link_goes_to_the_sign_in_screen_unless_already_in(cx: &mut TestAppC
     let navigator = cx.update(|cx| models.read(cx).navigator.clone());
     cx.update(|cx| {
         apply(
-            link("owncord-next://invite/abc?host=new.example"),
+            link(&format!(
+                "owncord-next://invite/abc?host=new.example&fp={}",
+                "0a".repeat(32)
+            )),
             &models,
             cx,
         );
@@ -136,6 +139,7 @@ fn an_invite_link_goes_to_the_sign_in_screen_unless_already_in(cx: &mut TestAppC
         };
         assert_eq!(invite.code.as_str(), "abc");
         assert_eq!(invite.host.unwrap().as_str(), "new.example");
+        assert!(invite.cert.is_some());
         apply(
             link("owncord-next://invite/abc?host=chat.example:8443"),
             &models,
@@ -397,8 +401,8 @@ fn quit_shows_a_kept_secret_first(cx: &mut TestAppContext) {
 
 fn tray_text() -> TrayText {
     TrayText {
-        open: "Open".into(),
-        quit: "Quit".into(),
+        item: |command| format!("{command:?}"),
+        status: "Status".into(),
         tooltip: "App".into(),
         tooltip_unread: std::sync::Arc::new(|n| format!("App: {n} unread")),
     }

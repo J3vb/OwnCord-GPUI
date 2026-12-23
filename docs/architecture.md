@@ -1,7 +1,7 @@
 # OwnCord native desktop client: architecture
 
-Status: baseline for the first code PR, revised 2026-12-16 after the
-architecture and concurrency reviews. Changes go through a PR that edits this
+Status: baseline revised 2026-12-16 after the architecture and concurrency
+reviews; the full build is under way. Changes go through a PR that edits this
 file and adds a decision to section 15.
 
 This client is written in Rust with GPUI for Windows and Linux. It is planned to
@@ -62,8 +62,10 @@ is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
   `indexing_slicing` and `arithmetic_side_effects`.
 - `unsafe_code = "forbid"` everywhere except `owncord-platform` (section 2).
 - Budgets (gating on mid-tier reference hardware: 4C/8T laptop, 16 GB,
-  integrated GPU, 1080p 60 Hz). They live in `perf/budgets.toml`; changing a
-  number is a reviewed PR with before and after data.
+  integrated GPU, 1080p 60 Hz). The table below holds them; changing a number
+  is a reviewed PR with before and after data. CI gates the scroll budget
+  (`.github/workflows/perf.yml`), and `scripts/measure.sh` and `measure.ps1`
+  measure a release build.
 
 | ID | Budget | Target | Hard fail |
 | --- | --- | --- | --- |
@@ -142,7 +144,7 @@ it receives typed, validated, bounded values (rule B-1).
 ```
 Cargo.toml                 workspace, [workspace.dependencies] with exact pins
 rust-toolchain.toml        pinned toolchain (the app's toolchain)
-deny.toml  clippy.toml  .config/nextest.toml  perf/budgets.toml
+deny.toml  clippy.toml  .config/nextest.toml
 crates/                    no crate here depends on GPUI
   owncord-proto/           L0  wire types: generated constants + payload shapes + fixtures
   owncord-text/            L0  message markup parser -> RichText AST, link and unicode policy
@@ -166,20 +168,20 @@ app/                       GPUI and gpui-kit live only here
   owncord-services/        L4  what every feature shares and that fetches or saves (D-449)
   features/feat-*/         L5  one crate per feature area, owns its screens
   owncord-app/             L6  binary: shell, composition, OS integration, real voice engine
-xtask/                     repo checks (deps, egress, unsafe, ui-strings, ids, gpui version)
-fuzz/                      cargo-fuzz targets (own lockfile, excluded from workspace)
+xtask/                     repo checks (deps, unsafe, egress, clippy config, patches)
+fuzz/                      cargo-fuzz targets (own lockfile, excluded from workspace; markup's are in crates/owncord-text/fuzz)
 tests/interop/             dev: voice interop test (real client stack + synthetic audio device vs the current web client)
-vendor/                    patched third-party crates, only when unavoidable (section 9.8)
-scripts/                   update-protocol.sh, webrtc-toolchain.sh, ci-check.sh
-docs/                      this file, parity.md, gotchas.md, spike-plan.md, spike-results.md
+patches/                   patched third-party crates, only when unavoidable (section 9.8)
+scripts/                   update-protocol.sh, webrtc-toolchain.sh, realserver.sh, measure.sh and .ps1
+docs/                      this file, parity.md, gotchas, decisions, design, spike plan and results
 ```
 
-Feature crates are created when their lane starts. Initial set: `feat-connect`
-(sign-in, servers, certificate prompts), `feat-chat` (channel tree, message
-pane, composer wiring), `feat-voice-ui` (voice panel, participants in the
-tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
-`feat-threads`, `feat-forums`, `feat-members`, `feat-moderation`,
-`feat-search`, `feat-profiles`, `feat-safety`, `feat-media-viewer`.
+Feature crates today: `feat-connect` (sign-in, servers, certificate prompts),
+`feat-chat` (channel tree, messages, composer, and the DMs, threads, members,
+search and viewer screens), `feat-voice-ui` (the call surface and its video),
+`feat-settings`, `feat-profiles` (the profile card, the note on it and the
+menu of a person) and `feat-moderation` (reporting to the moderators). A new
+area gets its own crate when it grows too large for one of these.
 
 ### 2.3 Crate responsibilities
 
@@ -191,7 +193,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-voice-api` | `trait VoiceEngine`, `VoiceDirective`, `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and stats value types; a `FakeVoiceEngine` behind a `test-support` feature | Any implementation |
 | `owncord-transport` | `ServerAddr`; rustls `CryptoProvider` install; TOFU `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory (`Transport`): REST client with byte caps, split WS reader/writer, file download/upload streams, image fetch with origin checks, the process-global LiveKit WS/HTTP clients; the external-content broker client; the update-manifest client | Domain logic, UI, disk writes (pin persistence goes through an injected sink) |
 | `owncord-persist` | Data/cache/log directories (`directories`), atomic writes (`tempfile` + fsync + rename + dir fsync), versioned JSON documents with migrations, a sealed outbox/drafts file, a writer task with its own stop message, size-capped blob cache | Knowing what the data means, network |
-| `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain stores and sealed-file fallback key storage, owner-only file ACLs, single-instance lock and IPC (`interprocess`), deep-link registration, tray (`tray-icon`), global shortcut and input backends, idle sources, process and media-session enumeration, autostart entries, taskbar badge and attention, URL and file opening, Mark-of-the-Web, process hardening, native crash records, realtime thread limits, YouTube's player in a web view (D-456) | Policy or domain logic; each adapter is a small trait implementation per OS |
+| `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain store, owner-only file permissions, single-instance lock and IPC (`interprocess`), deep-link registration, autostart entries, tray (`tray-icon`), global keys, idle time, cameras, screen and app sound capture, graphics card list, notifications, taskbar badge and attention, window requests, region format, Mark-of-the-Web, facts about this process and where the app is installed, YouTube's player in a web view (D-456). Planned: sealed-file key storage, process hardening, native crash records, media-session enumeration, realtime thread limits | Policy or domain logic; each adapter is a small trait implementation per OS |
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
 | `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
@@ -1031,8 +1033,9 @@ Requirements with stable IDs; PRs and tests cite them.
 - **TLS-3** Pin = SHA-256 of the leaf DER, lowercase colon-hex; key from the
   shared `owncord-parse` normalisation (port, case, IPv6 brackets).
 - **TLS-4** Only the user's confirmation of a certificate the client observed,
-  or the public-CA renewal rule for DNS names (never IP hosts), writes a pin.
-  Deciding never writes.
+  the public-CA renewal rule for DNS names (never IP hosts), or an invite link
+  the user opened or pasted that names the certificate of a server without a
+  pin (D-488), writes a pin. Deciding never writes.
 - **TLS-5** The confirmation API takes an opaque `PendingCert` from the failed
   handshake. First use shows host and full fingerprint; a change shows old and
   new, uses warning styling, defaults to Cancel and needs a deliberate second
@@ -1557,7 +1560,7 @@ Decided layout (D-27). Regions:
 | Main pane | The `main` route: channel header, message list, typing line, composer; or another feature's content in place of the chat, such as a forum (D-330) |
 | Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |
-| Overlay host | Every modal, popover, context menu, tooltip, toast and quick switcher |
+| Overlay host | Every modal (also the media window, UI-98), popover, context menu, tooltip, toast and quick switcher |
 
 Additional windows: video pop-outs, optionally a compact incoming-call window.
 
@@ -1606,7 +1609,7 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   area under `owncord-ui/i18n/en/`.
 - `build.rs` generates a typed key enum; components accept `Text` (key plus
   arguments) for UI text and `UserText` for user content, so "no literal UI
-  strings" is type-enforced; `xtask check-ui-strings` catches the rest.
+  strings" is type-enforced.
 - Dates, times and numbers use the system region from `owncord-platform`.
   Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
   group headers and English day names in day dividers
@@ -1705,9 +1708,14 @@ alone except pins and call volumes.
 
 ### 11.2 Writes and migrations
 
-- All writes go through the persist writer: `tempfile` in the same directory,
-  `fsync`, rename, directory `fsync` on Linux; one writer process (single-
-  instance lock).
+- Documents are written through the persist writer: `tempfile` in the same
+  directory, `fsync`, rename, directory `fsync` on Linux; one writer process
+  (single-instance lock). Four writers make their own atomic write, each safe
+  and ordered by itself: the picture cache (`owncord-persist/src/blobs.rs`,
+  its own lock), the unsent messages and the warm-start snapshot
+  (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
+  graphics card mark (`owncord-client/src/graphics.rs`, written before the
+  writer exists).
 - JSON documents carry `version`; migrations are ordered pure functions with
   tests from real old files. A newer document is opened read-only and the user
   is told. Unknown keys are preserved.
@@ -1754,19 +1762,18 @@ speaker and camera choices stay behind.
 | Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
 | UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
-| Visual | Golden screenshots on lavapipe, perceptual diff | nightly, advisory until stable |
+| Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
 | Fuzz | markup, server frames, pictures, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
-| Mutation | `cargo-mutants` sharded, score ratchets | nightly; diff-only on PR |
-| Perf and memory | `dhat`, iai-callgrind, criterion, soak; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | PR counters; nightly soak and release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
+| Mutation | `cargo-mutants` sharded, score ratchets | off until the first release (D-461) |
+| Perf and memory | the scroll benchmark (`owncord-bench`, perf.yml); `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that touch what it measures (D-460); nightly release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
-Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
-checks, generated-code drift, workflow lint), secret scan, and the performance
+Windows, cargo-deny, hygiene (xtask checks, the protocol copy, workflow
+lint), secret scan, and the performance
 gate and voice interop when their paths changed (D-460). Expected PR wall clock: about 9 min with warm caches, about 16
-without (D-400). Coverage floors, the duplication baseline, the quarantine list
-and the mutants score ratchet in one direction. Until the go/stop decision the
-spike runs the trimmed set in O-14; everything here is restored at phase 2
-entry.
+without (D-400). Coverage floors, the duplication baseline, the quarantine
+list, the mutants score and the minimum Rust version job are off until the
+first release (D-461).
 
 Review roles, each with an explicit approval line: architecture, concurrency,
 security, voice, protocol, performance, design and UX. The independent reviewer
@@ -1962,7 +1969,7 @@ are edited in place; no new rows are added.
 | D-11 | Own markup parser (port of the current client's grammar) | The chat grammar is not CommonMark |
 | D-12 | Payload structs hand-written, verified by fixtures | The schema carries types, not shapes |
 | D-13 | `VoiceEngine` trait and types in `owncord-voice-api`; only `owncord-app` links `owncord-voice` | libwebrtc stays out of client, UI and feature builds and tests |
-| D-14 | Video path B with explicit image release; path A only through an upstream GPUI API | Works on stock GPUI; no renderer fork |
+| D-14 | Video path B with explicit image release; path A only through an upstream GPUI API | Works on stock GPUI; the one renderer patch we carry is for the graphics card choice (D-284) |
 | D-15 | Windows camera library chosen in the voice lane by a short spike | No measured basis yet |
 | D-16 | `keyring-core =1.1.0` with per-OS store crates; service `com.owncord.native` | Real backend guaranteed at compile time |
 | D-17 | No database in v1: versioned JSON documents for settings, profiles, pins, updater state and the structure-only warm snapshot; one sealed file for drafts and outbox | O-08 |
@@ -2090,7 +2097,7 @@ was chosen in every case and is now binding.
 | O-11 | Windows code signing | Apply to a free open-source signing service now; unsigned only until approval | Publisher shown as the service vs cost of a certificate |
 | O-12 | Update source and default | GitHub Releases directly, background checks on by default with a first-run disclosure and a setting; server relay optional later | Timely updates vs a default contact with a third party |
 | O-13 | Linux `.deb` updates | Signed apt repository before the first stable release | Native apt flow vs a privileged helper |
-| O-14 | Trim CI and review load during the spike? | Apply only until the go/stop decision: defer mutation testing, duplication and coverage ratchets, iai-callgrind, golden screenshots, the reproducibility gate, MSRV and the weekly drift job; three reviewer roles (security, concurrency/protocol, voice); restore everything at phase 2 entry | Faster go/stop with fewer gates vs the full quality process from day one |
+| O-14 | Trim CI and review load during the spike? | Apply only until the go/stop decision: defer mutation testing, duplication and coverage ratchets, iai-callgrind, golden screenshots, the reproducibility gate, MSRV and the weekly drift job; three reviewer roles (security, concurrency/protocol, voice); restore everything at phase 2 entry. Answered by D-461: fuzzing is back, the rest waits for the first release | Faster go/stop with fewer gates vs the full quality process from day one |
 
 ### 15.3 Pending technical evidence
 
@@ -2183,16 +2190,14 @@ at the top. Command-layer glue is not copied.
   environment (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
   `+crt-static` rustflags in `.cargo/config.toml`. Only `owncord-voice` and
   `owncord-app` need it.
-- **Local server:** `cargo xtask dev-server up` starts the OwnCord server at the
-  pinned commit in Docker with a self-signed certificate and a local LiveKit,
-  runs the setup wizard, creates test users and seeds a channel with the
-  10,000-message fixture from `owncord-bench`. `down` removes it with its
-  volume.
+- **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
+  the pinned commit and `scripts/realserver.sh test` runs the scenarios against
+  it, one fresh server and LiveKit per test (D-32).
 - **Plain HTTP for local work:** enable the developer setting and connect to
   `http://127.0.0.1:<port>` (NET-2); the UI marks it unencrypted.
-- **Checks:** `scripts/ci-check.sh` runs the PR gate locally in CI order
-  (fmt, clippy, nextest, doc tests, xtask checks, deny) and prints only
-  failures.
+- **Checks:** `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo nextest run --workspace`,
+  `cargo test --workspace --doc` and `cargo xtask all`.
 - **Logs:** `OWNCORD_LOG=debug` raises our targets; LiveKit and libwebrtc stay
   capped at `warn` unless `OWNCORD_LOG_MEDIA=1` is also set on a development
   build.

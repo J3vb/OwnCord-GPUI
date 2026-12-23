@@ -17,6 +17,12 @@ fn the_server_tabs_come_first_in_the_top_bar(cx: &mut TestAppContext) {
     let tab = bounds(&mut vcx, "server-tab-0");
     assert!(menu.right() <= tab.left() && tab.left() - menu.right() < px(20.));
     assert_eq!(tab.size.width, whole, "the narrow tab keeps the whole name");
+    // The window buttons take 138 px of the bar on Windows and may be absent
+    // here, so the room for them is part of the check.
+    if cfg!(not(target_os = "windows")) {
+        let room = bounds(&mut vcx, "server-tabs").size.width;
+        assert!(room - px(138.) >= whole, "{room:?} leaves too little");
+    }
 }
 
 /// UI-08: tabs that do not fit shrink to icons, then the rest go behind
@@ -352,7 +358,10 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
     );
     assert_eq!(
         sent.statuses.borrow().as_slice(),
-        &[(Some(UserStatus::Dnd), None)]
+        &[PresenceChange {
+            status: Some(UserStatus::Dnd),
+            ..PresenceChange::default()
+        }]
     );
     // The session puts the pick in the viewer's member row at once; the bar
     // reads it there.
@@ -383,7 +392,10 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(
         sent.statuses.borrow().last(),
-        Some(&(None, Some("heads down".to_owned()))),
+        Some(&PresenceChange {
+            custom_status: Some("heads down".to_owned()),
+            ..PresenceChange::default()
+        }),
         "a custom status keeps the chosen status"
     );
     assert!(vcx.debug_bounds("status-menu").is_none());

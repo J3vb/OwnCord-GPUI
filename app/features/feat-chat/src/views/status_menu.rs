@@ -1,21 +1,14 @@
-//! The user bar's status menu (design UI-14): Online, Idle, Do Not Disturb
-//! and Invisible with their notes, the custom status line, Copy User ID and
-//! Log out (UI-17, after a confirm). Edit profile joins it with the
-//! settings work.
-//! Contents as the current client's own-profile card
-//! (`Client/src/features/profiles/SelfProfileCard.ts` in J3vb/OwnCord).
+//! The viewer's own presence, how a custom status is cleaned before it is
+//! sent, and what the entries under the status card do: Edit profile, Copy
+//! User ID and Log out (UI-17, after a confirm). The card itself is
+//! `super::own_status`.
 
-use owncord_ui::dialog::popup;
 use std::sync::Arc;
 
-use gpui::{
-    Anchor, AnchoredPositionMode, ClipboardItem, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
-};
+use gpui::{ClipboardItem, Context, SharedString, Window};
 use owncord_client::types::{SessionId, UserId, UserStatus};
-use owncord_ui::components::{status_color, status_label};
-use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
+use owncord_ui::components::status_label;
+use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::shell::ServerShell;
 
@@ -44,12 +37,9 @@ fn is_hidden(c: char) -> bool {
     )
 }
 
-/// The custom status as sent: line breaks become spaces, control and
-/// hidden format characters go, runs of spaces become one, and the text is
-/// trimmed and cut to [`CUSTOM_STATUS_MAX`] characters without leaving a
-/// joiner or variation selector dangling at the end (as the server's
-/// `visible_text.go` checks it).
-pub fn custom_status_text(raw: &str) -> String {
+/// `raw` as one clean line: line breaks become spaces, control and hidden
+/// format characters go, runs of spaces become one, and the ends are trimmed.
+pub(super) fn one_line(raw: &str) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in raw.chars() {
@@ -68,7 +58,14 @@ pub fn custom_status_text(raw: &str) -> String {
         }
         out.push(c);
     }
-    let mut cut: String = out.chars().take(CUSTOM_STATUS_MAX).collect();
+    out
+}
+
+/// A status line as sent: [`one_line`], cut to [`CUSTOM_STATUS_MAX`]
+/// characters without leaving a joiner or variation selector dangling at the
+/// end (as the server's `visible_text.go` checks it).
+pub fn custom_status_text(raw: &str) -> String {
+    let mut cut: String = one_line(raw).chars().take(CUSTOM_STATUS_MAX).collect();
     while cut
         .ends_with(|c: char| c == '\u{200D}' || ('\u{FE00}'..='\u{FE0F}').contains(&c) || c == ' ')
     {
@@ -87,8 +84,12 @@ pub struct OwnPresence {
     /// The status in the viewer's member row, which the session keeps on
     /// what this device shows (a pick at once); `Online` until one arrives.
     pub status: UserStatus,
+    /// When that status ends, Unix ms, when it was set for a while here.
+    pub until_ms: Option<i64>,
     /// The custom status line.
     pub custom: Option<Arc<str>>,
+    /// When the server clears it, Unix ms.
+    pub custom_until_ms: Option<i64>,
 }
 
 /// The status name the user bar shows.
@@ -112,44 +113,12 @@ impl ServerShell {
             session,
             user,
             status,
+            until_ms: me.as_ref().and_then(|p| p.until_ms),
+            custom_until_ms: me.as_ref().and_then(|p| p.custom_until_ms),
             custom: me
                 .and_then(|p| p.custom_status.clone())
                 .filter(|c| !c.trim().is_empty()),
         }
-    }
-
-    /// Opens or closes the status menu (a click on the avatar or name).
-    pub fn toggle_status_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.status_menu = !self.status_menu;
-        if self.status_menu {
-            let custom = self.own_presence(cx).custom.unwrap_or_default();
-            self.custom_status.set_value(custom.to_string(), window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Picks `status`, keeping the custom status.
-    pub fn pick_status(&mut self, status: UserStatus, cx: &mut Context<Self>) {
-        if let Some(session) = self.own_presence(cx).session {
-            self.chat.set_presence(session, Some(status), None, cx);
-        }
-        self.status_menu = false;
-        cx.notify();
-    }
-
-    /// Sets the custom status from the field (Enter); an empty field clears
-    /// it.
-    pub fn commit_custom_status(&mut self, cx: &mut Context<Self>) {
-        let text = custom_status_text(&self.custom_status.value(cx));
-        self.send_custom(text, cx);
-    }
-
-    fn send_custom(&mut self, text: String, cx: &mut Context<Self>) {
-        if let Some(session) = self.own_presence(cx).session {
-            self.chat.set_presence(session, None, Some(text), cx);
-        }
-        self.status_menu = false;
-        cx.notify();
     }
 
     /// Opens the settings window (the user bar's gear) on the tab it showed
@@ -200,7 +169,7 @@ impl ServerShell {
         Some(dialog.read(cx).cancel_focused(window))
     }
 
-    fn copy_user_id(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
             cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
             Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
@@ -208,136 +177,6 @@ impl ServerShell {
         self.status_menu = false;
         cx.notify();
     }
-}
-
-fn status_row(
-    status: UserStatus,
-    note: Option<Key>,
-    current: bool,
-    cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    div()
-        .id(SharedString::from(format!("status-{}", status.as_str())))
-        .debug_selector(move || format!("status-{}", status.as_str()))
-        .px(t.space.s2)
-        .py(px(6.))
-        .rounded(t.radius.sm)
-        .flex()
-        .gap(t.space.s2)
-        .cursor_pointer()
-        .when(current, |d| d.bg(c.bg_active))
-        .hover(move |s| s.bg(c.bg_hover))
-        .on_click(cx.listener(move |this, _, _, cx| this.pick_status(status, cx)))
-        .child(
-            div()
-                .mt(px(4.))
-                .flex_none()
-                .size(px(10.))
-                .rounded_full()
-                .bg(status_color(status, &c)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_color(c.text_normal)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(status_name(status)),
-                )
-                .children(note.map(|k| {
-                    div()
-                        .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(Text::new(k).resolve())
-                })),
-        )
-}
-
-/// The open menu, drawn above the user bar.
-pub fn status_menu(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let own = shell.own_presence(cx);
-    let rows = [
-        (UserStatus::Online, None),
-        (UserStatus::Idle, None),
-        (UserStatus::Dnd, Some(Key::StatusDndNote)),
-        (UserStatus::Invisible, Some(Key::StatusInvisibleNote)),
-    ]
-    .map(|(s, note)| status_row(s, note, own.status == s, cx).into_any_element());
-    let has_custom = own.custom.is_some();
-    let divider = || div().my(t.space.s1).h(px(1.)).bg(c.border);
-    let action = |id: &'static str, key: Key| {
-        div()
-            .id(id)
-            .debug_selector(move || id.into())
-            .px(t.space.s2)
-            .py(px(6.))
-            .rounded(t.radius.sm)
-            .cursor_pointer()
-            .text_color(c.text_normal)
-            .hover(move |s| s.bg(c.bg_hover))
-            .child(Text::new(key).resolve())
-    };
-    deferred(
-        anchored()
-            .position_mode(AnchoredPositionMode::Local)
-            .anchor(Anchor::BottomLeft)
-            .position(point(px(0.), px(-4.)))
-            .snap_to_window()
-            .child(
-                popup(&t)
-                    .id("status-menu")
-                    .debug_selector(|| "status-menu".into())
-                    .w(px(260.))
-                    .p(t.space.s2)
-                    .text_size(t.text.sm)
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.status_menu = false;
-                        cx.notify();
-                    }))
-                    .children(rows)
-                    .child(divider())
-                    .child(
-                        div()
-                            .debug_selector(|| "custom-status".into())
-                            .px(t.space.s1)
-                            .py(t.space.s1)
-                            .child(shell.custom_status.render("custom-status".into())),
-                    )
-                    .when(has_custom, |d| {
-                        d.child(
-                            action("status-clear-custom", Key::StatusClearCustom).on_click(
-                                cx.listener(|this, _, _, cx| this.send_custom(String::new(), cx)),
-                            ),
-                        )
-                    })
-                    .child(divider())
-                    .child(
-                        action("edit-profile", Key::EditProfile)
-                            .on_click(cx.listener(|this, _, _, cx| this.edit_profile(cx))),
-                    )
-                    .child(
-                        action("copy-user-id", Key::CopyUserId)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_user_id(cx))),
-                    )
-                    .child(divider())
-                    .child(
-                        action("log-out", Key::LogOut)
-                            .text_color(c.red)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_log_out(window, cx);
-                            })),
-                    ),
-            ),
-    )
-    .with_priority(1)
 }
 
 #[cfg(test)]

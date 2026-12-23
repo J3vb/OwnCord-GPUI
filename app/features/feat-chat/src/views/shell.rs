@@ -33,6 +33,7 @@ use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
+use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
 use super::search_panel::SearchMode;
@@ -120,8 +121,8 @@ pub struct ServerShell {
     pub(crate) all_threads: std::collections::HashSet<ChannelId>,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
-    /// The status menu's custom status field.
-    pub(crate) custom_status: TextField,
+    /// What the open status menu holds.
+    pub(crate) own_status: OwnStatus,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
     /// The group DM screens' state: the dialog that is open (D-133).
@@ -146,6 +147,8 @@ pub struct ServerShell {
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
+    /// The media window, while it is open (UI-98).
+    pub(crate) media: Option<WeakEntity<super::media_window::MediaWindow>>,
     pub(crate) popout_focus: FocusHandle,
     /// Where the buttons that open a pop-out were at the last frame.
     pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -245,8 +248,7 @@ impl ServerShell {
             cx,
         );
         let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
-        let custom_status =
-            TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
+        let own_status = OwnStatus::new(window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
@@ -283,9 +285,11 @@ impl ServerShell {
                     cx.notify();
                 }
             }),
-            custom_status.subscribe(window, cx, |this, ev, _, cx| {
+            own_status.field.subscribe(window, cx, |this, ev, _, cx| {
                 if ev == FieldEvent::Submit {
                     this.commit_custom_status(cx);
+                } else {
+                    cx.notify();
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -563,6 +567,7 @@ impl ServerShell {
             thread_pins: None,
             pins_ticket: 0,
             threads: None,
+            media: None,
             popout_focus: cx.focus_handle(),
             popout_buttons: Rc::default(),
             reaction_picker: None,
@@ -590,7 +595,7 @@ impl ServerShell {
             sidebar_overlay: false,
             all_threads: std::collections::HashSet::new(),
             status_menu: false,
-            custom_status,
+            own_status,
             overlay,
             confirm: None,
             consent: None,
@@ -788,6 +793,7 @@ impl ServerShell {
         self.open_pending_thread(cx);
         self.sync_pins(cx);
         self.sync_threads(cx);
+        self.sync_media(window, cx);
         cx.notify();
     }
 
@@ -1534,7 +1540,7 @@ impl Render for ServerShell {
                     })
                     .children(popout),
             )
-            .child(super::chrome::bottom_bar(self, fold, cx))
+            .child(super::chrome::bottom_bar(self, fold, window, cx))
             .children(self.picker_view())
             .children(self.volume_menu.clone())
             .child(self.overlay.clone())
@@ -1674,8 +1680,7 @@ mod tests {
         fn set_presence(
             &self,
             _: SessionId,
-            _: Option<owncord_client::types::UserStatus>,
-            _: Option<String>,
+            _: owncord_client::types::PresenceChange,
             _: &mut gpui::App,
         ) {
         }

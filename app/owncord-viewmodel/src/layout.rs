@@ -115,6 +115,21 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Whether the user was told that the app goes on in the tray.
+    #[must_use]
+    pub fn tray_told(&self) -> bool {
+        self.file.tray_told
+    }
+
+    /// The user was told that the app goes on in the tray.
+    pub fn set_tray_told(&mut self) {
+        if !self.file.tray_told {
+            let mut next = self.file.clone();
+            next.tray_told = true;
+            self.replace(next);
+        }
+    }
+
     /// The emoji picked last and the skin tone, as they were kept.
     #[must_use]
     pub fn recent_emoji(&self) -> RecentEmoji {

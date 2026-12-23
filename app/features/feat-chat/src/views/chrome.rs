@@ -22,9 +22,10 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, Use
 use owncord_viewmodel::{ConnectionBadge, Popout};
 
 use super::dm_bar::probe;
+use super::own_status::status_menu;
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
-use super::status_menu::{status_menu, status_name};
+use super::status_menu::status_name;
 use super::tabs::{Fitted, TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -412,7 +413,11 @@ pub fn top_bar(
                         .text_size(t.text.sm)
                         .text_color(c.text_muted)
                         .child(div().size(px(8.)).rounded_full().bg(dot))
-                        .child(Text::new(badge_text(badge)).resolve()),
+                        // A narrow window needs the room for the tab; the
+                        // ping beside it says "connected" there.
+                        .when(!narrow || badge != ConnectionBadge::Connected, |d| {
+                            d.child(Text::new(badge_text(badge)).resolve())
+                        }),
                 )
                 .when(shell.open.is_some() && !ended, |d| {
                     d.child(popout_buttons(shell, cx))
@@ -444,10 +449,11 @@ pub fn top_bar(
         .child(bar)
 }
 
-/// The buttons that open the channel's pop-outs (UI-80). The Threads button
-/// is there only where the channel has threads.
+/// The buttons that open the channel's pop-outs (UI-80) and its media window
+/// (UI-98). The Threads button is there only where the channel has threads.
 fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoElement + use<> {
     let nav = shell.models.read(cx).navigator.read(cx);
+    let me = cx.entity().downgrade();
     let button = |popout: Popout, id: &'static str, icon: IconName, label: Key| {
         let me = cx.entity().downgrade();
         div()
@@ -477,7 +483,19 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
             ))
         })
         .when(!shell.asks_age(), |d| {
-            d.child(button(
+            d.child(
+                div()
+                    .debug_selector(|| "toggle-media".into())
+                    .top_bar_control()
+                    .child(
+                        Button::icon("toggle-media", IconName::Image, Text::new(Key::MediaLabel))
+                            .selected(shell.open_media().is_some())
+                            .on_click(move |window, cx| {
+                                me.update(cx, |s, cx| s.toggle_media(window, cx)).ok();
+                            }),
+                    ),
+            )
+            .child(button(
                 Popout::Pins,
                 "toggle-pins",
                 IconName::Pin,
@@ -491,6 +509,7 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
 pub fn bottom_bar(
     shell: &ServerShell,
     fold: Fold,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
@@ -593,7 +612,17 @@ pub fn bottom_bar(
                                 ),
                         ),
                 )
-                .when(shell.status_menu, |d| d.child(status_menu(shell, cx)))
+                // The bar centres its children, a floating one too: the menu
+                // hangs from a corner of its own.
+                .when(shell.status_menu, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .child(status_menu(shell, window, cx)),
+                    )
+                })
                 // Mic and deafen work in and out of a call (UI-14, D-59);
                 // deafened shows the mic muted too, as the current client.
                 .child(

@@ -12,10 +12,12 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
+use owncord_client::channel_media::{ChannelMediaMonths, ChannelMediaPage, MediaQuery};
+use owncord_client::my_uploads::StorageUsage;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, MessageSticker,
-    PendingCert, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
-    SessionId, TrustedKey, UserId, UserStatus, WindowKey,
+    PendingCert, PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest,
+    SecretString, SessionId, TrustedKey, UserId, WindowKey,
 };
 use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
@@ -230,6 +232,34 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>>;
 
+    /// Reads a page of the files posted in `channel` (UI-98). `None` when the
+    /// read failed.
+    fn load_media(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _query: MediaQuery,
+        _cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaPage>> {
+        gpui::Task::ready(None)
+    }
+
+    /// Reads how many of those files each month holds.
+    fn load_media_months(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _query: MediaQuery,
+        _cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaMonths>> {
+        gpui::Task::ready(None)
+    }
+
+    /// Reads what the viewer's own files take on the server.
+    fn load_storage(&self, _session: SessionId, _cx: &mut App) -> gpui::Task<Option<StorageUsage>> {
+        gpui::Task::ready(None)
+    }
+
     /// Reads `message` of `channel` alone (the starter of a thread whose
     /// channel does not have it loaded). `None` when it is not there or the
     /// read failed.
@@ -324,16 +354,9 @@ pub trait ChatActions: 'static {
     /// it is read that far.
     fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one in
-    /// force) and, when `Some`, the custom status line (`""` clears it).
-    /// The viewer's member row shows the status at once (UI-14).
-    fn set_presence(
-        &self,
-        session: SessionId,
-        status: Option<UserStatus>,
-        custom_status: Option<String>,
-        cx: &mut App,
-    );
+    /// Makes `change` to the viewer's own status and custom status line in
+    /// `session`. The viewer's member row shows the status at once (UI-14).
+    fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App);
 
     /// Retry now (the offline banner): a session waiting to reconnect dials
     /// at once.

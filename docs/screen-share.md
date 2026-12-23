@@ -164,7 +164,7 @@ libwebrtc does these for its own encoders. For a pre-encoded track it does not.
 | Too little bandwidth | Crisp: fewer pictures first (30, 15, 5), then a smaller size. Smooth: a smaller size first (1080, 720, 540), then fewer pictures. A step back up needs 10 s of room. No step in the first 5 s, while the estimate still climbs |
 | Too slow a card | A picture that finds the encoder full is skipped before encoding, never after: a missing encoded picture breaks all that follow, and the SDK then holds everything until a keyframe. When more than a third is skipped for 3 s, a step down as above |
 | New size | The output follows once the source kept its size for 500 ms, until then the picture is fitted into the old one. Then a new encoder and a keyframe, in the same track, at most every 2 s |
-| Nobody watches | Known from `voice_watching`. Capture stays open and only the 2 a second go out, at the smallest rate, so asks still arrive. The first viewer gets a keyframe and the full rate |
+| Nobody watches | Known from `voice_watching`, which counts the first 16 screens a person watches. After 20 s, longer than the server keeps somebody with a lost connection in the call, capture stays open and only 2 pictures a second go out in the same publication, so asks still arrive. The capture itself slows down too, unless the user looks at their own tile. The first viewer gets every picture again at once, and the server asks for a keyframe |
 | Encoder can't change its rate while it runs | Make it again with a keyframe, at most every 5 s |
 
 Quality levels, their rates and sizes are the current client's

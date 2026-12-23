@@ -24,7 +24,7 @@ use owncord_core::{
     SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
     WindowKey,
 };
-use owncord_proto::payloads::{UserStatus, VoiceSpeak};
+use owncord_proto::payloads::{UserStatus, VoiceSpeak, VoiceWatching};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
 use secrecy::SecretString;
@@ -2269,10 +2269,11 @@ async fn a_members_new_identity_key_is_signalled_with_their_announce() {
     h.finish().await;
 }
 
-/// `voice_roster` is applied as every state, then every key; a key for a
+/// `voice_roster` is applied as every state, every key, then every watch set;
+/// a key for a
 /// member of the roster is signalled after that member's state.
 #[tokio::test(start_paused = true)]
-async fn a_voice_roster_frame_signals_states_then_keys() {
+async fn a_voice_roster_frame_signals_states_keys_then_watch_sets() {
     let mut h = Harness::mem(server());
     h.connected().await;
     while h.voice.try_recv().is_ok() {}
@@ -2291,7 +2292,7 @@ async fn a_voice_roster_frame_signals_states_then_keys() {
         .to_string(),
     );
     let mut got = Vec::new();
-    while got.len() < 3 {
+    while got.len() < 4 {
         let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
             .await
             .expect("a voice signal")
@@ -2299,10 +2300,87 @@ async fn a_voice_roster_frame_signals_states_then_keys() {
         got.push(match sig {
             VoiceSignal::State(r) => format!("state {}", r.user_id.get()),
             VoiceSignal::Announce(a) => format!("key {}", a.user_id.get()),
+            VoiceSignal::Watching(w) => format!("watching {}", watched(&w)),
             other => format!("{other:?}"),
         });
     }
-    assert_eq!(got, vec!["state 7", "state 2", "key 2"]);
+    assert_eq!(got, vec!["state 7", "state 2", "key 2", "watching 2:[5]"]);
+    h.finish().await;
+}
+
+/// Watch sets as `who:[screens]`, with `+music` for a listener.
+fn watched(sets: &[VoiceWatching]) -> String {
+    let set = |w: &VoiceWatching| {
+        let screens: Vec<_> = w.user_ids.iter().map(|u| u.get()).collect();
+        let music = w.music_id.map(|u| format!("+{}", u.get()));
+        format!(
+            "{}:{screens:?}{}",
+            w.user_id.get(),
+            music.unwrap_or_default()
+        )
+    };
+    sets.iter().map(set).collect::<Vec<_>>().join(" ")
+}
+
+/// Who watches and listens follows the frames of this user's own channel,
+/// each change once; who leaves is out of it, and a resume starts over.
+#[tokio::test(start_paused = true)]
+async fn who_watches_and_listens_follows_the_channel() {
+    async fn sets(h: &mut Harness) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Ok(Some(sig)) = tokio::time::timeout(Duration::from_secs(1), h.voice.recv()).await
+        {
+            if let VoiceSignal::Watching(w) = sig {
+                out.push(watched(&w));
+            }
+        }
+        out
+    }
+    let watching =
+        |payload: Value| json!({"type": "voice_watching", "payload": payload}).to_string();
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for (user, channel) in [(ME, 10), (2, 10), (3, 10), (4, 11)] {
+        let state: Value = serde_json::from_str(&voice_state(user, channel)).unwrap();
+        h.server.broadcast("voice_state", state["payload"].clone());
+    }
+    assert_eq!(sets(&mut h).await, [""; 0]);
+    h.server
+        .inject(&watching(json!({"user_id": 2, "user_ids": [ME]})));
+    h.server
+        .inject(&watching(json!({"user_id": 2, "user_ids": [ME]})));
+    h.server.inject(&watching(
+        json!({"user_id": 3, "user_ids": [], "music_id": ME}),
+    ));
+    h.server
+        .inject(&watching(json!({"user_id": 4, "user_ids": [ME]})));
+    h.server
+        .inject(&watching(json!({"user_id": ME, "user_ids": [2]})));
+    assert_eq!(sets(&mut h).await, ["2:[7]", "2:[7] 3:[]+7"]);
+    h.server
+        .inject(&watching(json!({"user_id": 3, "user_ids": []})));
+    assert_eq!(sets(&mut h).await, ["2:[7]"]);
+    h.server.inject(
+        &json!({"type": "voice_leave", "payload": {"channel_id": 10, "user_id": 2}}).to_string(),
+    );
+    assert_eq!(sets(&mut h).await, [""]);
+
+    h.server
+        .inject(&watching(json!({"user_id": 3, "user_ids": [ME]})));
+    assert_eq!(sets(&mut h).await, ["3:[7]"]);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
+    assert_eq!(sets(&mut h).await, [""]);
+    // The roster after it names who still does.
+    h.server.inject(
+        &json!({"type": "voice_roster", "payload": {
+            "channel_id": 10, "states": [], "keys": [],
+            "watching": [{"user_id": 3, "user_ids": [ME]}],
+        }})
+        .to_string(),
+    );
+    assert_eq!(sets(&mut h).await, ["3:[7]"]);
     h.finish().await;
 }
 
@@ -2433,6 +2511,7 @@ fn presence(status: UserStatus, custom: Option<&str>) -> SessionCommand {
     SessionCommand::SetPresence(PresenceChange {
         status: Some(status),
         custom_status: custom.map(str::to_owned),
+        ..PresenceChange::default()
     })
 }
 
@@ -2526,14 +2605,82 @@ async fn a_reconnect_keeps_the_status_another_device_chose() {
     assert_eq!(sent(&h), 1, "nothing was put back");
     h.handle
         .command(SessionCommand::SetPresence(PresenceChange {
-            status: None,
             custom_status: Some("brb".to_owned()),
+            ..PresenceChange::default()
         }))
         .unwrap();
     h.until("text", Duration::from_secs(5), |h| sent(h) == 2)
         .await;
     let last = &h.server.client_frames("presence_update")[1]["payload"];
     assert_eq!(last["status"], "invisible");
+    h.finish().await;
+}
+
+/// UI-84: a status for an hour shows when it ends and goes back to Online by
+/// itself. One another device chose meanwhile stays.
+#[tokio::test(start_paused = true)]
+async fn a_status_for_an_hour_ends_unless_another_device_chose_one() {
+    use owncord_core::WallClock as _;
+
+    const HOUR: i64 = 3_600_000;
+    let fake = server();
+    fake.script(|s| {
+        s.ready_patches.push_back(json!({"members": [{
+            "id": ME, "username": "me", "role": "member", "status": "online",
+        }]}));
+    });
+    let mut h = Harness::mem(fake);
+    h.connected().await;
+    let me = owncord_proto::UserId::new(ME).unwrap();
+    let sent = |h: &Harness| -> Vec<String> {
+        (h.server.client_frames("presence_update").iter())
+            .map(|f| f["payload"]["status"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let for_an_hour = |h: &Harness| {
+        let until = i64::try_from(h.clock.now_ms()).unwrap() + HOUR;
+        h.handle
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status: Some(UserStatus::Dnd),
+                until_ms: Some(until),
+                ..PresenceChange::default()
+            }))
+            .unwrap();
+        until
+    };
+    let until = for_an_hour(&h);
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == ["dnd"])
+        .await;
+    h.until("the end shows", Duration::from_secs(5), |h| {
+        h.pump();
+        (h.view.presence.get(&me)).is_some_and(|p| p.until_ms == Some(until))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3_500)).await;
+    assert_eq!(sent(&h), ["dnd"], "the hour is not over");
+    h.until("the end", Duration::from_secs(120), |h| {
+        sent(h) == ["dnd", "online"]
+    })
+    .await;
+    h.pump();
+    assert_eq!(h.view.presence[&me].status, UserStatus::Online);
+    assert_eq!(h.view.presence[&me].until_ms, None);
+
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    for_an_hour(&h);
+    h.until("sent again", Duration::from_secs(5), |h| sent(h).len() == 3)
+        .await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    h.server.inject(
+        &json!({"type": "presence", "payload": {"user_id": ME, "status": "invisible"}}).to_string(),
+    );
+    h.until("the other device", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.presence[&me].status == UserStatus::Invisible
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(7_200)).await;
+    assert_eq!(sent(&h).len(), 3, "nothing put Online over it");
     h.finish().await;
 }
 

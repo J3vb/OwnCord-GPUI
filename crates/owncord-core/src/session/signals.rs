@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use owncord_proto::payloads::{
     VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
     VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::PendingCert;
@@ -176,6 +177,9 @@ pub enum VoiceSignal {
     /// The most this server lets a person send in video, in bit/s (`0`: no
     /// limit). Sent once it is known and when it changes.
     VideoCap(u64),
+    /// What the others in this user's voice channel watch and hear, all of
+    /// it each time; those who do neither are not in it.
+    Watching(Arc<[VoiceWatching]>),
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -183,6 +187,8 @@ pub enum VoiceSignal {
         /// The latest announce of each peer still in this user's channel,
         /// identity keys filled in as for [`VoiceSignal::Announce`].
         announces: Vec<Arc<VoiceE2eeAnnounceIn>>,
+        /// As [`VoiceSignal::Watching`].
+        watching: Arc<[VoiceWatching]>,
         /// Signals a roster cannot rebuild (more than the parked limit)
         /// were dropped too: the held call and an outstanding join are
         /// reconciled against the roster.
@@ -265,6 +271,7 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("bitrate", bitrate)
                 .field("quality", quality)
                 .finish(),
+            Self::Watching(watching) => f.debug_tuple("Watching").field(&watching.len()).finish(),
             Self::Speaking { user, speaking } => f
                 .debug_struct("Speaking")
                 .field("user", user)
@@ -284,11 +291,13 @@ impl std::fmt::Debug for VoiceSignal {
             Self::Resync {
                 roster,
                 announces,
+                watching,
                 lost,
             } => f
                 .debug_struct("Resync")
                 .field("roster", &roster.len())
                 .field("announces", &announces.len())
+                .field("watching", &watching.len())
                 .field("lost", lost)
                 .finish(),
         }
@@ -301,7 +310,11 @@ impl VoiceSignal {
     pub(super) fn rebuilt_by_resync(&self) -> bool {
         matches!(
             self,
-            Self::State(_) | Self::Left { .. } | Self::Announce(_) | Self::Resync { .. }
+            Self::State(_)
+                | Self::Left { .. }
+                | Self::Announce(_)
+                | Self::Watching(_)
+                | Self::Resync { .. }
         )
     }
 

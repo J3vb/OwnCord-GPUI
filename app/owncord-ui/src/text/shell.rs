@@ -54,6 +54,44 @@ keys! {
     StatusCustomPlaceholder = "Set a custom status";
     /// Clears the custom status.
     StatusClearCustom = "Clear custom status";
+    /// The emoji button of the custom status field.
+    StatusEmoji = "Add an emoji to your custom status";
+    /// A custom status past the limit: `{max}`.
+    StatusTooLong = "At most {max} characters";
+    /// When the custom status goes away by itself.
+    StatusClearAfter = "Clear after";
+    /// "Today": at midnight.
+    StatusClearToday = "Today";
+    /// "4 hours".
+    StatusClear4h = "4 hours";
+    /// "1 hour".
+    StatusClear1h = "1 hour";
+    /// "30 minutes".
+    StatusClear30m = "30 minutes";
+    /// The custom status stays.
+    StatusClearNever = "Don't clear";
+    /// The end the custom status has already: `{when}`.
+    StatusClearKeep = "As set (until {when})";
+    /// The custom status goes later today: `{time}`.
+    StatusClearsAt = "Clears at {time}";
+    /// It goes on another day: `{date}`, `{time}`.
+    StatusClearsOn = "Clears {date} at {time}";
+    /// It goes at midnight.
+    StatusClearsToday = "Clears today";
+    /// The times a status can hold.
+    StatusFor15m = "For 15 minutes";
+    /// "For 1 hour".
+    StatusFor1h = "For 1 hour";
+    /// "For 8 hours".
+    StatusFor8h = "For 8 hours";
+    /// "For 24 hours".
+    StatusFor24h = "For 24 hours";
+    /// "For 3 days".
+    StatusFor3d = "For 3 days";
+    /// The status stays.
+    StatusForever = "Until I turn it off";
+    /// Folds the times of a status open or shut.
+    StatusTimes = "Choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
     /// "Copy User ID".
@@ -68,6 +106,16 @@ keys! {
     ToastLinkCopied = "Link copied";
     /// "Show/Hide" (tray menu).
     TrayShowHide = "Show/Hide";
+    /// "Status" (tray menu).
+    TrayStatus = "Status";
+    /// "Mute / Unmute" (tray menu).
+    TrayMute = "Mute / Unmute";
+    /// "Deafen / Undeafen" (tray menu).
+    TrayDeafen = "Deafen / Undeafen";
+    /// "Open Log Folder" (tray menu).
+    TrayOpenLogs = "Open Log Folder";
+    /// What the first close to the tray says.
+    TrayStillRunning = "OwnCord is still running in the tray";
     /// "Quit" (tray menu).
     TrayQuit = "Quit";
     /// "OwnCord" (tray tooltip).

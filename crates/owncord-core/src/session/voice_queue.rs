@@ -103,10 +103,12 @@ impl Task {
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
             let announces = self.domain.voice_keys();
+            let watching = self.domain.voice_watching();
             let lost = self.voice_lost;
             match self.voice_tx.try_send(VoiceSignal::Resync {
                 roster,
                 announces,
+                watching,
                 lost,
             }) {
                 Ok(()) => {

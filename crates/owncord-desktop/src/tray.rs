@@ -6,9 +6,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-pub use owncord_platform::tray::TrayIcon;
-pub use owncord_platform::tray::TrayState;
-use owncord_platform::tray::{TrayAction, TrayEntry, TrayEvent, TrayHandler};
+pub use owncord_platform::tray::{TrayEntry, TrayEntryKind, TrayIcon, TrayState};
+use owncord_platform::tray::{TrayEvent, TrayHandler};
+use owncord_proto::payloads::UserStatus;
 
 use crate::event::{PlatformEvent, PlatformEventSender, TrayCommand};
 
@@ -16,10 +16,10 @@ use crate::event::{PlatformEvent, PlatformEventSender, TrayCommand};
 /// no UI strings.
 #[derive(Clone)]
 pub struct TrayText {
-    /// The Open item.
-    pub open: String,
-    /// The Quit item.
-    pub quit: String,
+    /// The label of each item.
+    pub item: fn(TrayCommand) -> String,
+    /// The menu that holds the statuses.
+    pub status: String,
     /// The tooltip with nothing unread.
     pub tooltip: String,
     /// The tooltip for a count of unread messages.
@@ -29,27 +29,54 @@ pub struct TrayText {
 impl fmt::Debug for TrayText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TrayText")
-            .field("open", &self.open)
-            .field("quit", &self.quit)
+            .field("status", &self.status)
             .field("tooltip", &self.tooltip)
             .finish_non_exhaustive()
     }
 }
 
-/// One menu item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrayItem {
-    /// What a click sends.
-    pub command: TrayCommand,
-    /// The label.
-    pub label: String,
+/// The statuses to pick from, as the user bar's menu lists them.
+const STATUSES: [TrayCommand; 4] = [
+    TrayCommand::Status(UserStatus::Online),
+    TrayCommand::Status(UserStatus::Idle),
+    TrayCommand::Status(UserStatus::Dnd),
+    TrayCommand::Status(UserStatus::Invisible),
+];
+
+/// The number the OS menu carries for `command`; [`command_of`] reads it
+/// back.
+fn number_of(command: TrayCommand) -> u8 {
+    match command {
+        TrayCommand::Open => 0,
+        TrayCommand::Status(UserStatus::Online) => 1,
+        TrayCommand::Status(UserStatus::Idle) => 2,
+        TrayCommand::Status(UserStatus::Dnd) => 3,
+        TrayCommand::Status(UserStatus::Invisible | UserStatus::Offline) => 4,
+        TrayCommand::Mute => 5,
+        TrayCommand::Deafen => 6,
+        TrayCommand::LogFolder => 7,
+        TrayCommand::Quit => 8,
+    }
+}
+
+fn command_of(number: u8) -> Option<TrayCommand> {
+    [
+        TrayCommand::Open,
+        TrayCommand::Mute,
+        TrayCommand::Deafen,
+        TrayCommand::LogFolder,
+        TrayCommand::Quit,
+    ]
+    .into_iter()
+    .chain(STATUSES)
+    .find(|c| number_of(*c) == number)
 }
 
 /// The menu and tooltip to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayMenu {
     /// Items, top to bottom.
-    pub items: Vec<TrayItem>,
+    pub items: Vec<TrayEntry>,
     /// The tooltip.
     pub tooltip: String,
     /// The unread badge label ([`crate::badge_label`]); while there is one
@@ -58,10 +85,11 @@ pub struct TrayMenu {
     pub badge: Option<String>,
 }
 
-/// The tray's state. Voice and status items join when their lanes land.
+/// The tray's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrayModel {
     unread: u32,
+    signed_in: bool,
 }
 
 impl TrayModel {
@@ -72,9 +100,13 @@ impl TrayModel {
 
     /// Sets the unread count; returns whether the menu changed.
     pub fn set_unread(&mut self, unread: u32) -> bool {
-        let changed = self.unread != unread;
-        self.unread = unread;
-        changed
+        std::mem::replace(&mut self.unread, unread) != unread
+    }
+
+    /// Whether a server is signed in to, which a status and the user's own
+    /// mute need; returns whether the menu changed.
+    pub fn set_signed_in(&mut self, signed_in: bool) -> bool {
+        std::mem::replace(&mut self.signed_in, signed_in) != signed_in
     }
 
     /// The menu to draw, worded by `text`.
@@ -83,16 +115,28 @@ impl TrayModel {
             0 => text.tooltip.clone(),
             n => (text.tooltip_unread)(n),
         };
+        let pick = |command, enabled| TrayEntry {
+            label: (text.item)(command),
+            enabled,
+            kind: TrayEntryKind::Pick(number_of(command)),
+        };
         TrayMenu {
             items: vec![
-                TrayItem {
-                    command: TrayCommand::Open,
-                    label: text.open.clone(),
+                pick(TrayCommand::Open, true),
+                TrayEntry {
+                    label: text.status.clone(),
+                    enabled: self.signed_in,
+                    kind: TrayEntryKind::Menu(
+                        STATUSES
+                            .map(|s| pick(s, self.signed_in))
+                            .into_iter()
+                            .collect(),
+                    ),
                 },
-                TrayItem {
-                    command: TrayCommand::Quit,
-                    label: text.quit.clone(),
-                },
+                pick(TrayCommand::Mute, self.signed_in),
+                pick(TrayCommand::Deafen, self.signed_in),
+                pick(TrayCommand::LogFolder, true),
+                pick(TrayCommand::Quit, true),
             ],
             tooltip,
             badge: crate::badge_label(self.unread),
@@ -108,28 +152,18 @@ impl TrayMenu {
             icon: self.badge.as_ref().map(|_| dotted.clone()),
             label: self.badge.clone(),
             tooltip: self.tooltip.clone(),
-            entries: self
-                .items
-                .iter()
-                .map(|item| TrayEntry {
-                    action: match item.command {
-                        TrayCommand::Open => TrayAction::Open,
-                        TrayCommand::Quit => TrayAction::Quit,
-                    },
-                    label: item.label.clone(),
-                })
-                .collect(),
+            entries: self.items.clone(),
         }
     }
 }
 
-/// What a tray event asks of the app.
-fn event_for(event: TrayEvent) -> PlatformEvent {
-    match event {
-        TrayEvent::Action(TrayAction::Open) => PlatformEvent::Tray(TrayCommand::Open),
-        TrayEvent::Action(TrayAction::Quit) => PlatformEvent::Tray(TrayCommand::Quit),
+/// What a tray event asks of the app; `None` for a number no item has.
+fn event_for(event: TrayEvent) -> Option<PlatformEvent> {
+    Some(match event {
+        TrayEvent::Clicked => PlatformEvent::Tray(TrayCommand::Open),
+        TrayEvent::Picked(number) => PlatformEvent::Tray(command_of(number)?),
         TrayEvent::Shown(shown) => PlatformEvent::TrayShown(shown),
-    }
+    })
 }
 
 /// The OS tray icon. Dropping it removes the icon.
@@ -225,7 +259,9 @@ impl SystemTray {
         events: PlatformEventSender,
     ) -> TrayStart {
         let handler: TrayHandler = Arc::new(move |e| {
-            events.offer(event_for(e));
+            if let Some(event) = event_for(e) {
+                events.offer(event);
+            }
         });
         #[cfg(target_os = "linux")]
         {
@@ -289,67 +325,92 @@ mod tests {
 
     fn text() -> TrayText {
         TrayText {
-            open: "Open".into(),
-            quit: "Quit".into(),
+            item: |command| format!("{command:?}"),
+            status: "Status".into(),
             tooltip: "App".into(),
             tooltip_unread: Arc::new(|n| format!("App: {n} unread")),
         }
     }
 
-    #[test]
-    fn tray_events_become_platform_events_and_the_menu_maps_to_os_entries() {
-        assert_eq!(
-            event_for(TrayEvent::Action(TrayAction::Quit)),
-            PlatformEvent::Tray(TrayCommand::Quit)
-        );
-        assert_eq!(
-            event_for(TrayEvent::Shown(false)),
-            PlatformEvent::TrayShown(false)
-        );
-        let dotted = TrayIcon {
+    fn dotted() -> TrayIcon {
+        TrayIcon {
             width: 1,
             height: 1,
             rgba: vec![1, 2, 3, 4],
-        };
-        let state = TrayModel::default().menu(&text()).state(&dotted);
-        assert_eq!(state.tooltip, "App");
-        assert_eq!((state.icon, state.label), (None, None), "no unread: no dot");
+        }
+    }
+
+    /// What a pick of each item sends, a menu's items after its label.
+    fn picks(items: &[TrayEntry]) -> Vec<Option<PlatformEvent>> {
+        items
+            .iter()
+            .flat_map(|item| match &item.kind {
+                TrayEntryKind::Pick(n) => vec![event_for(TrayEvent::Picked(*n))],
+                TrayEntryKind::Menu(items) => {
+                    let mut all = vec![None];
+                    all.extend(picks(items));
+                    all
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_item_sends_what_its_label_says() {
+        let menu = TrayModel::default().menu(&text());
+        let sent = |c| Some(PlatformEvent::Tray(c));
+        let status = |s| sent(TrayCommand::Status(s));
         assert_eq!(
-            state.entries,
+            picks(&menu.items),
             [
-                TrayEntry {
-                    action: TrayAction::Open,
-                    label: "Open".into()
-                },
-                TrayEntry {
-                    action: TrayAction::Quit,
-                    label: "Quit".into()
-                },
+                sent(TrayCommand::Open),
+                None,
+                status(UserStatus::Online),
+                status(UserStatus::Idle),
+                status(UserStatus::Dnd),
+                status(UserStatus::Invisible),
+                sent(TrayCommand::Mute),
+                sent(TrayCommand::Deafen),
+                sent(TrayCommand::LogFolder),
+                sent(TrayCommand::Quit),
             ]
+        );
+        assert_eq!(event_for(TrayEvent::Picked(200)), None);
+        assert_eq!(event_for(TrayEvent::Clicked), sent(TrayCommand::Open));
+        assert_eq!(
+            event_for(TrayEvent::Shown(false)),
+            Some(PlatformEvent::TrayShown(false))
         );
     }
 
     #[test]
-    fn the_menu_opens_and_quits_and_the_tooltip_counts_unread() {
-        let dotted = TrayIcon {
-            width: 1,
-            height: 1,
-            rgba: vec![1, 2, 3, 4],
+    fn status_and_mute_wait_for_a_server() {
+        let mut m = TrayModel::default();
+        let enabled = |m: &TrayModel| {
+            let items = m.menu(&text()).items;
+            items.iter().map(|i| i.enabled).collect::<Vec<_>>()
         };
+        assert_eq!(enabled(&m), [true, false, false, false, true, true]);
+        assert!(m.set_signed_in(true));
+        assert!(!m.set_signed_in(true));
+        assert_eq!(enabled(&m), [true; 6]);
+    }
+
+    #[test]
+    fn the_tooltip_counts_unread_and_the_icon_gets_a_dot() {
         let mut m = TrayModel::default();
         let menu = m.menu(&text());
-        assert_eq!(
-            menu.items.iter().map(|i| i.command).collect::<Vec<_>>(),
-            [TrayCommand::Open, TrayCommand::Quit]
-        );
         assert_eq!(menu.tooltip, "App");
+        let state = menu.state(&dotted());
+        assert_eq!((state.icon, state.label), (None, None), "no unread: no dot");
+        assert_eq!(state.entries, menu.items);
         assert!(m.set_unread(3));
         assert!(!m.set_unread(3));
         assert_eq!(m.menu(&text()).tooltip, "App: 3 unread");
         m.set_unread(500);
         assert_eq!(m.menu(&text()).tooltip, "App: 500 unread");
-        let state = m.menu(&text()).state(&dotted);
-        assert_eq!(state.icon, Some(dotted), "unread: the dot");
+        let state = m.menu(&text()).state(&dotted());
+        assert_eq!(state.icon, Some(dotted()), "unread: the dot");
         assert_eq!(state.label.as_deref(), Some("9+"));
     }
 }

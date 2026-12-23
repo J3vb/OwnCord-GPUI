@@ -37,8 +37,8 @@ pub(super) enum Place {
     Message,
     /// A sticker: no mark, and hovering plays it again.
     Sticker,
-    /// A picker's cell: as a sticker, without a play button, so a click
-    /// always picks.
+    /// A picker's cell, or the GIF that waits in a message box: as a sticker,
+    /// without a play button, so a click always picks.
     Picker,
     /// The viewer: plays for as long as it is open.
     Viewer,

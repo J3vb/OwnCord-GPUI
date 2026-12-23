@@ -322,10 +322,15 @@ pub const SELF_DEAFENED: &str = "voice.self_deafened";
 pub const MUTED_BEFORE_DEAFEN: &str = "voice.muted_before_deafen";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
+/// `text_images.send_gifs_at_once`: a picked GIF goes out as a message of
+/// its own instead of waiting in the message box.
+pub const SEND_GIFS_AT_ONCE: &str = "text_images.send_gifs_at_once";
 /// `text_images.emoji_button`: the message box shows its emoji button.
 pub const EMOJI_BUTTON: &str = "text_images.emoji_button";
 /// `text_images.sticker_button`: the same for stickers.
 pub const STICKER_BUTTON: &str = "text_images.sticker_button";
+/// `text_images.gif_button`: the same for GIFs.
+pub const GIF_BUTTON: &str = "text_images.gif_button";
 /// `text_images.forum_layout`: how a forum lays out its posts. Set on the
 /// forum itself, as the next one; no page shows them.
 pub const FORUM_LAYOUT: &str = "text_images.forum_layout";
@@ -701,6 +706,13 @@ pub fn all() -> &'static [SettingDef] {
                 &["animation", "stickers", "motion", "autoplay"],
             ),
             def(
+                SEND_GIFS_AT_ONCE,
+                TextImages,
+                Bool,
+                SettingValue::Bool(false),
+                &["klipy", "immediately"],
+            ),
+            def(
                 EMOJI_BUTTON,
                 TextImages,
                 Bool,
@@ -713,6 +725,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["chat bar", "hide"],
+            ),
+            def(
+                GIF_BUTTON,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["chat bar", "klipy", "hide"],
             ),
             def(
                 FORUM_LAYOUT,

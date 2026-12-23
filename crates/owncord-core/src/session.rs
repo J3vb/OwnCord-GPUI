@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::time::Duration;
 
-use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload};
+use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload, VoiceWatching};
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, RequestId, SessionId, UserId, WsErrorCode,
 };
@@ -373,6 +373,8 @@ struct Task {
     video_frames: Vec<(OwnVideo, RequestId, bool)>,
     /// The video limit last signalled.
     video_cap: u64,
+    /// The watch sets last signalled.
+    watching: Arc<[VoiceWatching]>,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
@@ -466,6 +468,7 @@ impl Task {
         let now = Instant::now();
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
+        let status_timer = seed.and_then(|s| s.status_timer);
         let mut domain = DomainState::new();
         if let Some(unsent) = p.unsent {
             domain.outbox_mut().restore(unsent);
@@ -544,7 +547,8 @@ impl Task {
             desk: call_frames::CallDesk::default(),
             video_frames: Vec::new(),
             video_cap: 0,
-            presence: crate::presence::PresenceOut::new(idle_chosen),
+            watching: Arc::default(),
+            presence: crate::presence::PresenceOut::new(idle_chosen, status_timer),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,

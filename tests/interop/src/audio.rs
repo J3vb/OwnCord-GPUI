@@ -140,24 +140,39 @@ impl SyntheticAudio {
         self.born.elapsed().as_millis()
     }
 
+    /// The newest `samples` of every track `pick` takes, with their number
+    /// and the time since the last. Copied, so that a sink never waits for a
+    /// measurement: one that does loses samples (G-655).
+    fn newest<K>(
+        &self,
+        samples: usize,
+        pick: impl Fn(Option<UserId>, Sound) -> Option<K>,
+    ) -> Vec<(K, u64, Option<Duration>, Vec<i16>)> {
+        let rec = lock(&self.recorder);
+        rec.tracks
+            .iter()
+            .filter_map(|((user, sound), heard)| {
+                let key = pick(*user, *sound)?;
+                let skip = heard.recent.len().saturating_sub(samples);
+                let window = heard.recent.iter().skip(skip).copied().collect();
+                let idle = heard.last.map(|at| at.elapsed());
+                Some((key, heard.total, idle, window))
+            })
+            .collect()
+    }
+
     /// Per user: samples of their voice received in total and the
     /// measurement of the last `window_ms` against `expected_hz`.
     pub fn heard(&self, window_ms: u32, expected_hz: f64) -> Vec<Heard> {
         let want = (SAMPLE_RATE as usize * window_ms as usize) / 1000;
-        let rec = lock(&self.recorder);
-        let mut out: Vec<_> = rec
-            .tracks
-            .iter()
-            .filter(|((_, sound), _)| *sound == Sound::Voice)
-            .map(|((user, _), heard)| {
-                let skip = heard.recent.len().saturating_sub(want);
-                let window: Vec<i16> = heard.recent.iter().skip(skip).copied().collect();
-                Heard {
-                    user: *user,
-                    total: heard.total,
-                    idle: heard.last.map(|at| at.elapsed()),
-                    report: analyze(&window, expected_hz),
-                }
+        let voices = self.newest(want, |user, sound| (sound == Sound::Voice).then_some(user));
+        let mut out: Vec<_> = voices
+            .into_iter()
+            .map(|(user, total, idle, window)| Heard {
+                user,
+                total,
+                idle,
+                report: analyze(&window, expected_hz),
             })
             .collect();
         out.sort_by_key(|h| h.user.map(UserId::get));
@@ -167,28 +182,25 @@ impl SyntheticAudio {
     /// Every shared sound that played, measured over the last `window_ms`.
     pub fn heard_shared(&self, window_ms: u32) -> Vec<HeardShared> {
         let want = (SAMPLE_RATE as usize * window_ms as usize) / 1000;
-        let rec = lock(&self.recorder);
-        let mut out: Vec<_> = rec
-            .tracks
-            .iter()
-            .filter_map(|((user, sound), heard)| {
-                let Sound::Shared(sound) = *sound else {
-                    return None;
-                };
-                let skip = heard.recent.len().saturating_sub(want * 2);
-                let window: Vec<i16> = heard.recent.iter().skip(skip).copied().collect();
+        let shared = self.newest(want * 2, |user, sound| match sound {
+            Sound::Shared(sound) => Some((user, sound)),
+            Sound::Voice => None,
+        });
+        let mut out: Vec<_> = shared
+            .into_iter()
+            .map(|((user, sound), _, idle, window)| {
                 let (pairs, _) = window.as_chunks::<2>();
                 let side = |at: usize| {
                     let side: Vec<i16> = pairs.iter().map(|pair| pair[at]).collect();
                     let hz = analyze(&side, 0.0).dominant_hz;
                     (hz, analyze(&side, hz).expected_share)
                 };
-                Some(HeardShared {
-                    user: *user,
+                HeardShared {
+                    user,
                     sound,
-                    idle: heard.last.map(|at| at.elapsed()),
+                    idle,
                     sides: [side(0), side(1)],
-                })
+                }
             })
             .collect();
         out.sort_by_key(|h| (h.user.map(UserId::get), h.sound));

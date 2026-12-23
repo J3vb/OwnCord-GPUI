@@ -20,8 +20,9 @@ use gpui::{
     Size, TestAppContext, VisualTestContext, point, px, size,
 };
 use owncord_client::types::{
-    CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE,
-    SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, PresenceChange, ReplyTo,
+    SEARCH_PAGE, SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus,
+    WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -37,7 +38,7 @@ struct Sent {
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     paging: RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
-    statuses: RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
+    statuses: RefCell<Vec<PresenceChange>>,
     /// Retry now presses, by session.
     retries: RefCell<Vec<SessionId>>,
     /// Voice asks, in order: joins, leaves and controls.
@@ -55,6 +56,8 @@ struct Sent {
     /// The pins the server has, and how many times they were read.
     pins: RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     pin_reads: Cell<usize>,
+    /// The media window's reads.
+    media: media::Asked,
     /// Thread list pages asked, in order, and the answers to come: how long
     /// each takes, and what it brings.
     thread_lists: RefCell<Vec<(ChannelId, owncord_client::types::ThreadQuery)>>,
@@ -304,6 +307,31 @@ impl ChatActions for Chat {
             page
         })
     }
+    fn load_media(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        query: owncord_client::channel_media::MediaQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaPage>> {
+        self.0.media.page(channel, query, cx)
+    }
+    fn load_media_months(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        query: owncord_client::channel_media::MediaQuery,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaMonths>> {
+        self.0.media.months(query)
+    }
+    fn load_storage(
+        &self,
+        _: SessionId,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::my_uploads::StorageUsage>> {
+        gpui::Task::ready(Some(media::STORAGE))
+    }
     fn load_pins(
         &self,
         _: SessionId,
@@ -345,14 +373,8 @@ impl ChatActions for Chat {
     fn mark_seen(&self, _: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
         self.0.seen_reads.borrow_mut().push((channel, message));
     }
-    fn set_presence(
-        &self,
-        _: SessionId,
-        status: Option<UserStatus>,
-        custom: Option<String>,
-        _: &mut App,
-    ) {
-        self.0.statuses.borrow_mut().push((status, custom));
+    fn set_presence(&self, _: SessionId, change: PresenceChange, _: &mut App) {
+        self.0.statuses.borrow_mut().push(change);
     }
     fn retry_now(&self, session: SessionId, _: &mut App) {
         self.0.retries.borrow_mut().push(session);
@@ -1227,12 +1249,16 @@ mod emoji;
 mod external;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/gifs.rs"]
+mod gifs;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/jumps.rs"]
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/media.rs"]
+mod media;
 #[path = "shell/mentions.rs"]
 mod mentions;
 #[path = "shell/menus.rs"]
@@ -1241,6 +1267,8 @@ mod menus;
 mod message_actions;
 #[path = "shell/navigation.rs"]
 mod navigation;
+#[path = "shell/own_status.rs"]
+mod own_status;
 #[path = "shell/panels.rs"]
 mod panels;
 #[path = "shell/people.rs"]

@@ -104,12 +104,21 @@ keys! {
     /// Text & images settings.
     ImagesAnimateDesc =
         "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
+    /// Text & images settings.
+    ImagesSendGifs = "Send GIFs right away";
+    /// Text & images settings.
+    ImagesSendGifsDesc =
+        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text";
     /// Text & images settings: the heading over the button switches.
     ImagesChatBar = "Chat bar buttons";
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
     ImagesStickerButton = "Show sticker button";
+    /// Text & images settings.
+    ImagesGifButton = "Show GIF button";
+    /// Text & images settings.
+    ImagesGifButtonDesc = "Ctrl+G still opens the picker";
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.

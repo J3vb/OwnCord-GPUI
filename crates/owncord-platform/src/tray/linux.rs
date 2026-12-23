@@ -6,9 +6,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ksni::TrayMethods as _;
-use ksni::menu::{MenuItem, StandardItem};
+use ksni::menu::{MenuItem, StandardItem, SubMenu};
 
-use super::{TrayAction, TrayEvent, TrayHandler, TrayIcon, TrayState};
+use super::{TrayEntry, TrayEntryKind, TrayEvent, TrayHandler, TrayIcon, TrayState};
 
 /// Why no tray icon could be shown.
 #[derive(Debug, thiserror::Error)]
@@ -61,25 +61,11 @@ impl ksni::Tray for Item {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        (self.handler)(TrayEvent::Action(TrayAction::Open));
+        (self.handler)(TrayEvent::Clicked);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        self.state
-            .entries
-            .iter()
-            .map(|entry| {
-                let action = entry.action;
-                StandardItem {
-                    label: mnemonic_safe(&entry.label),
-                    activate: Box::new(move |item: &mut Self| {
-                        (item.handler)(TrayEvent::Action(action));
-                    }),
-                    ..StandardItem::default()
-                }
-                .into()
-            })
-            .collect()
+        self.state.entries.iter().map(menu_item).collect()
     }
 
     fn watcher_online(&self) {
@@ -90,6 +76,31 @@ impl ksni::Tray for Item {
         (self.handler)(TrayEvent::Shown(false));
         // Keep the item so it registers again when the tray comes back.
         true
+    }
+}
+
+fn menu_item(entry: &TrayEntry) -> MenuItem<Item> {
+    let label = mnemonic_safe(&entry.label);
+    match &entry.kind {
+        TrayEntryKind::Pick(number) => {
+            let number = *number;
+            StandardItem {
+                label,
+                enabled: entry.enabled,
+                activate: Box::new(move |item: &mut Item| {
+                    (item.handler)(TrayEvent::Picked(number));
+                }),
+                ..StandardItem::default()
+            }
+            .into()
+        }
+        TrayEntryKind::Menu(entries) => SubMenu {
+            label,
+            enabled: entry.enabled,
+            submenu: entries.iter().map(menu_item).collect(),
+            ..SubMenu::default()
+        }
+        .into(),
     }
 }
 

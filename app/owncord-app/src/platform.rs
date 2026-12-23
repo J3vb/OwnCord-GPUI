@@ -14,7 +14,8 @@ use owncord_client::platform::NoticeTarget;
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::{
     APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
-    SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
+    SystemTray, TaskbarBadge, TrayCommand, TrayMenu, TrayModel, TrayText, TrayUpdate,
+    server_key_for,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, MessageId, SessionId};
@@ -151,8 +152,8 @@ pub fn set_tray(tray: SystemTray, cx: &mut App) {
     }
 }
 
-/// What the tray shows besides its fixed items: the unread count over all
-/// signed-in servers, and the words for it.
+/// What the tray shows: the unread count over all signed-in servers,
+/// whether there is one, and the words for it.
 struct TrayUnread {
     model: TrayModel,
     text: TrayText,
@@ -202,8 +203,13 @@ pub fn recount(cx: &mut App) {
     } else {
         0
     };
-    if cx.global_mut::<TrayUnread>().model.set_unread(count) {
+    let signed_in = (servers.read(cx).active()).is_some_and(|e| e.session.is_some());
+    let model = &mut cx.global_mut::<TrayUnread>().model;
+    let (counted, signed) = (model.set_unread(count), model.set_signed_in(signed_in));
+    if counted || signed {
         push_menu(cx);
+    }
+    if counted {
         push_badge(cx);
     }
 }
@@ -277,6 +283,12 @@ pub(crate) fn native(window: &gpui::Window) -> Option<NativeWindow> {
 pub fn tray_tooltip(cx: &App) -> Option<String> {
     cx.try_global::<TrayUnread>()
         .map(|t| t.model.menu(&t.text).tooltip)
+}
+
+/// The menu the tray would show now (tests).
+#[doc(hidden)]
+pub fn tray_menu(cx: &App) -> Option<TrayMenu> {
+    cx.try_global::<TrayUnread>().map(|t| t.model.menu(&t.text))
 }
 
 /// Draws the current menu on the live icon, if there is one. The OS call
@@ -400,11 +412,14 @@ pub fn start_hidden(cx: &mut App) {
     .detach();
 }
 
+fn hidden_to_tray(cx: &App) -> bool {
+    cx.try_global::<HiddenToTray>().is_some_and(|h| h.0)
+}
+
 /// Whether the app goes on without a window: a live tray can bring it
 /// back, and the user hid it there or has Close to tray on (D-42, D-185).
 fn stays_in_tray(cx: &App) -> bool {
-    let hidden = cx.try_global::<HiddenToTray>().is_some_and(|h| h.0);
-    running(cx) && tray_live(cx) && (hidden || close_to_tray(cx))
+    running(cx) && tray_live(cx) && (hidden_to_tray(cx) || close_to_tray(cx))
 }
 
 /// A window closed: forget it if it was the main window. Without the main
@@ -423,8 +438,13 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
         // Later: the closed window lets go of what it showed first.
         cx.defer(move |cx| {
             let gone = main_window(cx).is_none();
-            if ((main && gone) || cx.windows().is_empty()) && !stays_in_tray(cx) {
+            if !((main && gone) || cx.windows().is_empty()) {
+                return;
+            }
+            if !stays_in_tray(cx) {
                 quit(cx);
+            } else if main && gone && !hidden_to_tray(cx) {
+                crate::tray::tell_once(cx);
             }
         });
     }
@@ -561,6 +581,10 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
             quit(cx);
             return;
         }
+        PlatformEvent::Tray(command) => {
+            crate::tray::pick(command, cx);
+            return;
+        }
         _ => {}
     }
     bring_forward(cx);
@@ -691,10 +715,11 @@ fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Atte
             }
             attempt
         }
-        DeepLink::Invite { code, host } => {
+        DeepLink::Invite { code, host, cert } => {
             let invite = InviteInput {
                 code: code.clone(),
                 host: host.clone(),
+                cert: cert.clone(),
             };
             ViewModels::open_invite(models, invite, cx);
             Attempt::Done

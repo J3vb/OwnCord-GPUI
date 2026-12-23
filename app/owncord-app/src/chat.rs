@@ -7,12 +7,16 @@ use feat_chat::{
 use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::channel_media::{
+    ChannelMedia, ChannelMediaMonths, ChannelMediaPage, MediaError, MediaQuery,
+};
+use owncord_client::my_uploads::StorageUsage;
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, ReplyTo,
-    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
-    UserId, UserStatus, WindowKey, WsErrorCode,
+    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
+    TrustedKey, UserId, WindowKey, WsErrorCode,
 };
 use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
@@ -210,6 +214,32 @@ impl ClientChat {
     }
 }
 
+/// Runs `read` on tokio over the media calls of a session, if it is there.
+/// Dropping the answer ends the read.
+fn read_media<T: Send + 'static, F>(
+    media: Option<ChannelMedia>,
+    read: impl FnOnce(ChannelMedia) -> F,
+    cx: &mut App,
+) -> gpui::Task<Option<T>>
+where
+    F: Future<Output = Result<T, MediaError>> + Send + 'static,
+{
+    let Some(media) = media else {
+        return gpui::Task::ready(None);
+    };
+    let read = spawn_tokio(cx, read(media));
+    cx.background_executor().spawn(async move {
+        match read.await {
+            Ok(Ok(answer)) => Some(answer),
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "channel media not read");
+                None
+            }
+            Err(_) => None,
+        }
+    })
+}
+
 /// Turns a queued send into the answer the message box waits for.
 fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAnswer, SendRejected> {
     let ticket = sent.map_err(|e| {
@@ -372,6 +402,33 @@ impl ChatActions for ClientChat {
                 Err(_) => None,
             }
         })
+    }
+
+    fn load_media(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: MediaQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaPage>> {
+        let read = |m: ChannelMedia| async move { m.page(channel, &query).await };
+        read_media(self.0.channel_media(session), read, cx)
+    }
+
+    fn load_media_months(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: MediaQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<ChannelMediaMonths>> {
+        let read = |m: ChannelMedia| async move { m.months(channel, &query).await };
+        read_media(self.0.channel_media(session), read, cx)
+    }
+
+    fn load_storage(&self, session: SessionId, cx: &mut App) -> gpui::Task<Option<StorageUsage>> {
+        let read = |m: ChannelMedia| async move { m.usage().await };
+        read_media(self.0.channel_media(session), read, cx)
     }
 
     fn load_pins(
@@ -768,14 +825,8 @@ impl ChatActions for ClientChat {
         }
     }
 
-    fn set_presence(
-        &self,
-        session: SessionId,
-        status: Option<UserStatus>,
-        custom_status: Option<String>,
-        cx: &mut App,
-    ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status) {
+    fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App) {
+        if let Err(e) = self.0.set_presence(session, change) {
             not_queued("status change", e, cx);
         }
     }

@@ -9,7 +9,7 @@
 )]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -59,6 +59,10 @@ struct Fake {
     registrations: std::cell::Cell<Option<Registrations>>,
     /// The addresses it was asked about.
     questions: RefCell<Vec<String>>,
+    /// The certificates that need an answer, by address.
+    certificates: RefCell<HashMap<String, CertPrompt>>,
+    certificates_asked: RefCell<Vec<String>>,
+    vouched: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -165,6 +169,24 @@ impl ConnectBackend for Shared {
             form.new_password.expose_secret()
         ));
         self.0.reply(cx)
+    }
+    fn certificate(&self, address: &str, _cx: &mut App) -> Task<Option<CertPrompt>> {
+        self.0.certificates_asked.borrow_mut().push(address.into());
+        Task::ready(self.0.certificates.borrow().get(address).cloned())
+    }
+    fn vouch(&self, invite: &owncord_client::platform::deep_link::InviteInput) {
+        if let (Some(host), Some(cert)) = (&invite.host, &invite.cert) {
+            let said = format!("{} {}", host.as_str(), &cert.as_str()[..5]);
+            self.0.vouched.borrow_mut().push(said);
+        }
+    }
+    fn trust_offered(&self, shown: &CertPrompt, _cx: &mut App) -> StepTask {
+        self.0.certificates.borrow_mut().clear();
+        let calls = &self.0.calls;
+        calls
+            .borrow_mut()
+            .push(format!("trust offered {}", shown.fingerprint));
+        Task::ready(Ok(BackendStep::Trusted))
     }
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
         self.0
@@ -1829,6 +1851,40 @@ fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
     assert_eq!(user.as_ref(), "alice");
 }
 
+/// What an invite link names for its server's certificate is handed on
+/// before anything asks that server, from a link that opened the screen and
+/// from one pasted in the register dialog.
+#[gpui::test]
+fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let mut known = saved("home:8443", "Home", "alice");
+    known.accounts = vec![owncord_client::types::UserId::new(7).unwrap()];
+    fake.servers.borrow_mut().push(known);
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let with = |host: &str, byte: &str| {
+        format!("owncord://invite/abc123?host={host}&fp={}", byte.repeat(32))
+    };
+    go_to(&models, &mut vcx, invite(&with("home:8443", "ab")));
+    assert_eq!(fake.vouched.borrow().as_slice(), ["home:8443 ab:ab"]);
+
+    go_to(&models, &mut vcx, invite("owncord://invite/abc123?host=x"));
+    assert_eq!(fake.vouched.borrow().len(), 1, "this link names none");
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("the invite opened it");
+    let pasted = with("chat.example", "cd");
+    let form = ["x", "alice", "long enough", &pasted];
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(form, w, cx)));
+    vcx.run_until_parked();
+    let asked = |fake: &Fake| fake.questions.borrow().iter().any(|q| q == "chat.example");
+    assert!(!asked(&fake));
+    assert_eq!(
+        fake.vouched.borrow().as_slice(),
+        ["home:8443 ab:ab", "chat.example cd:cd"]
+    );
+}
+
 /// A server has one session: registering or recovering at a server that is
 /// signed in to shows it and sends nothing.
 #[gpui::test]
@@ -2208,4 +2264,101 @@ fn a_registration_takes_the_boxes_of_its_own_server(cx: &mut TestAppContext) {
             "register work:8443 alice long enough -"
         ]
     );
+}
+
+fn untrusted(address: &str) -> Rc<Fake> {
+    let fake = Fake::default();
+    let prompt = CertPrompt {
+        host: address.to_owned().into(),
+        fingerprint: "AA:BB".into(),
+        previous: None,
+    };
+    let mut certificates = fake.certificates.borrow_mut();
+    certificates.insert(address.into(), prompt);
+    drop(certificates);
+    Rc::new(fake)
+}
+
+/// The certificate of a typed address is asked about on the way to the
+/// password, once; trusting it goes on in the form (D-484).
+#[gpui::test]
+fn a_certificate_is_asked_about_before_the_password(cx: &mut TestAppContext) {
+    let fake = untrusted("h");
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|window, _| window.activate_window());
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(*fake.calls.borrow(), ["trust offered AA:BB"]);
+    vcx.simulate_input("u");
+    let values = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!(values, ("h".into(), "u".into()), "the next field has it");
+
+    // The address did not change: no second question.
+    vcx.simulate_keystrokes("shift-tab tab");
+    vcx.run_until_parked();
+    assert_eq!(*fake.certificates_asked.borrow(), ["h"]);
+}
+
+/// A sign-in that starts before the answer goes first: its own step asks.
+#[gpui::test]
+fn a_sign_in_is_not_interrupted_by_the_certificate_question(cx: &mut TestAppContext) {
+    let fake = untrusted("h");
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.fill_form_for_test(["h", "u", "p"], w, cx);
+            v.address_left(w, cx);
+            v.submit(w, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(*fake.certificates_asked.borrow(), ["h"]);
+    assert_eq!(*fake.calls.borrow(), ["sign_in h u p"]);
+}
+
+/// A refused certificate leaves the form as it is and says so; the server
+/// is asked about again once it is picked again.
+#[gpui::test]
+fn a_picked_server_asks_about_its_certificate(cx: &mut TestAppContext) {
+    let fake = untrusted("home:8443");
+    fake.servers.borrow_mut().push(saved("home", "Home", "al"));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("server-home").expect("the row").center();
+    for _ in 0..2 {
+        vcx.simulate_click(row, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(stage(&view, &mut vcx), Stage::Form);
+        let error = vcx.read_entity(&view, |v, _| v.flow().error());
+        assert_eq!(error, Some(Key::CertNotAccepted));
+    }
+    assert!(!(fake.calls.borrow().iter()).any(|c| c.starts_with("trust")));
+}
+
+/// Typing the address of a saved server counts as picking it.
+#[gpui::test]
+fn a_typed_address_takes_the_choices_of_its_server(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let server = remembered("home", "Home", "al", true);
+    fake.servers.borrow_mut().push(server);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.fill_form_for_test(["HOME", "", ""], w, cx);
+            v.address_left(w, cx);
+        });
+    });
+    let (choices, values) = vcx.read_entity(&view, |v, cx| (v.login_choices(), v.form_values(cx)));
+    assert_eq!(choices, (true, true));
+    assert_eq!(values.1.as_ref(), "al");
 }

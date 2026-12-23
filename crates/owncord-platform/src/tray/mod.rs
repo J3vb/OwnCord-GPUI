@@ -14,22 +14,24 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{TrayError, WindowsTray};
 
-/// What a tray click asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayAction {
-    /// Show the main window.
-    Open,
-    /// Quit the app.
-    Quit,
+/// What a menu entry does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrayEntryKind {
+    /// A click reports [`TrayEvent::Picked`] with this number.
+    Pick(u8),
+    /// It opens a menu of its own.
+    Menu(Vec<TrayEntry>),
 }
 
 /// One menu entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayEntry {
-    /// What a click sends.
-    pub action: TrayAction,
     /// The label, plain text.
     pub label: String,
+    /// Whether it can be picked now; greyed out if not.
+    pub enabled: bool,
+    /// What it does.
+    pub kind: TrayEntryKind,
 }
 
 /// The tooltip and menu to draw.
@@ -61,8 +63,10 @@ pub struct TrayIcon {
 /// What the tray reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
-    /// The icon or a menu entry was clicked.
-    Action(TrayAction),
+    /// The icon was clicked.
+    Clicked,
+    /// The menu entry with this number was picked.
+    Picked(u8),
     /// Whether a tray host shows the icon now. `false` when the desktop's
     /// tray went away; `true` when it came back.
     Shown(bool),

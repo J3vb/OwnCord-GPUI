@@ -11,7 +11,7 @@ use std::sync::Arc;
 use owncord_proto::payloads::{
     Capabilities, ChannelKind, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest,
     DmRequestList, DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn,
-    VoiceStateRow,
+    VoiceStateRow, VoiceWatching,
 };
 use owncord_proto::{
     ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
@@ -51,6 +51,8 @@ pub const HELD_LIVE_ROWS: usize = 500;
 const RECENT_DELETES: usize = 1_024;
 /// Edits remembered per window for pages and revalidations in flight.
 const RECENT_EDITS: usize = 256;
+/// The most screens the server lets one person watch.
+const MAX_WATCHED: usize = 16;
 /// Rows kept per cached window that is not visible (section 8).
 pub const CACHED_ROWS: usize = 100;
 /// Non-visible windows kept in the recent cache (section 8).
@@ -428,6 +430,9 @@ pub struct DomainState {
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
+    /// What each peer in this user's voice channel watches and hears; those
+    /// who do neither are left out.
+    voice_watching: BTreeMap<UserId, VoiceWatching>,
     members: Members,
     server: ServerState,
     moderation: crate::moderation::ModerationChanges,
@@ -840,6 +845,7 @@ impl DomainState {
             unread,
             last_channel,
             idle_chosen: false,
+            status_timer: None,
         }
     }
 
@@ -1330,9 +1336,38 @@ impl DomainState {
         true
     }
 
-    /// Drops the keys of peers that left voice or changed channel, and
-    /// every key once this user is out of the channel they were stored
-    /// for.
+    /// `voice_watching`, live or from `voice_roster`: kept only for another
+    /// user in this user's voice channel.
+    pub fn apply_voice_watching(&mut self, mut watching: VoiceWatching) {
+        let user = watching.user_id;
+        let Some(me) = self.me.as_ref().map(|m| m.id).filter(|me| *me != user) else {
+            return;
+        };
+        let channel_of = |u: &UserId| self.voice.get(u).map(|v| v.channel_id);
+        if channel_of(&user).is_none() || channel_of(&user) != channel_of(&me) {
+            return;
+        }
+        watching.user_ids.truncate(MAX_WATCHED);
+        if watching.user_ids.is_empty() && watching.music_id.is_none() {
+            self.voice_watching.remove(&user);
+        } else {
+            self.voice_watching.insert(user, watching);
+        }
+    }
+
+    /// The server says it all again after a resume.
+    pub fn forget_voice_watching(&mut self) {
+        self.voice_watching.clear();
+    }
+
+    /// What the peers in this user's voice channel watch and hear.
+    pub fn voice_watching(&self) -> Arc<[VoiceWatching]> {
+        self.voice_watching.values().cloned().collect()
+    }
+
+    /// Drops the keys and the watch sets of peers that left voice or changed
+    /// channel, and all of them once this user is out of the channel they
+    /// were stored for.
     fn retain_voice_keys(&mut self) {
         let mine = self
             .me
@@ -1343,6 +1378,8 @@ impl DomainState {
         self.voice_keys.retain(|user, (channel, _)| {
             Some(*channel) == mine && voice.get(user).is_some_and(|v| v.channel_id == *channel)
         });
+        self.voice_watching
+            .retain(|user, _| mine.is_some() && voice.get(user).map(|v| v.channel_id) == mine);
     }
 
     /// `voice_leave` broadcast. Returns whether the roster changed.

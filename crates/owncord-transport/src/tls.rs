@@ -6,11 +6,13 @@
 //! failure carries a typed [`PinRejected`] holding an opaque [`PendingCert`],
 //! which is the only input [`PinStore::confirm`] accepts. Deciding never
 //! writes a pin except the public-CA renewal rule (TLS-4); the verifier does
-//! no I/O and hands changes to an injected [`PinSink`] (TLS-13).
+//! no I/O and hands changes to an injected [`PinSink`] (TLS-13). An invite
+//! link can answer a first use beforehand ([`PinStore::vouch`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::Instant;
 
 use owncord_parse::pins::{
     Observed, TofuOutcome, decide, is_valid_cert_fingerprint, web_pki_record,
@@ -23,6 +25,7 @@ use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, OtherError, 
 use crate::addr::ServerKey;
 use crate::error::TransportError;
 use crate::provider::crypto_provider;
+use crate::vouch::Vouches;
 
 /// Most entries per pin map, matching the persisted file's cap.
 const MAX_PIN_ENTRIES: usize = 4096;
@@ -158,6 +161,8 @@ pub struct PinImport {
 pub struct PinStore {
     pins: RwLock<PinSnapshot>,
     sink: Option<Arc<dyn PinSink>>,
+    /// Taken before `pins`, never after it.
+    vouches: Mutex<Vouches>,
 }
 
 impl fmt::Debug for PinStore {
@@ -175,6 +180,7 @@ impl PinStore {
         Self {
             pins: RwLock::new(PinSnapshot::default()),
             sink,
+            vouches: Mutex::default(),
         }
     }
 
@@ -203,6 +209,7 @@ impl PinStore {
         Ok(Self {
             pins: RwLock::new(snapshot),
             sink,
+            vouches: Mutex::default(),
         })
     }
 
@@ -225,6 +232,14 @@ impl PinStore {
     ///
     /// [`PinError::Stale`], [`PinError::InvalidEntry`] or [`PinError::Full`].
     pub fn confirm(&self, pending: &PendingCert) -> Result<(), PinError> {
+        let mut vouches = self.vouches.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_pin(pending)?;
+        // The user's own answer goes over what a link said.
+        vouches.remove(pending.key.as_str());
+        Ok(())
+    }
+
+    fn write_pin(&self, pending: &PendingCert) -> Result<(), PinError> {
         // A first-use prompt cloned and kept past a `forget` still matches
         // (no pin then, no pin now) and may be confirmed. That is accepted:
         // only the user's explicit action reaches here, and the fingerprint
@@ -248,10 +263,44 @@ impl PinStore {
         })
     }
 
+    /// An invite link the user opened names `fingerprint` for the server
+    /// `key`. A first connection there within half an hour that shows exactly
+    /// this certificate pins it without a question, once (TLS-4). A server
+    /// that is pinned keeps its pin and its questions.
+    pub fn vouch(&self, key: &ServerKey, fingerprint: &str) {
+        self.vouch_at(key, fingerprint, Instant::now());
+    }
+
+    fn vouch_at(&self, key: &ServerKey, fingerprint: &str, now: Instant) {
+        if is_valid_cert_fingerprint(fingerprint) && self.pin(key).is_none() {
+            let mut vouches = self.vouches.lock().unwrap_or_else(PoisonError::into_inner);
+            vouches.add(key.as_str(), fingerprint, now);
+        }
+    }
+
+    /// Pins a first-use certificate an invite link vouched for; anything
+    /// else stays a question.
+    fn settle_first_use(&self, pending: PendingCert, now: Instant) -> Result<(), PendingCert> {
+        // Held until the pin is written: of two first handshakes at once the
+        // second finds the pin of the first.
+        let mut vouches = self.vouches.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.pin(&pending.key).as_deref() == Some(&pending.fingerprint) {
+            return Ok(());
+        }
+        let key = pending.key.as_str();
+        if !vouches.holds(key, &pending.fingerprint, now) || self.write_pin(&pending).is_err() {
+            return Err(pending);
+        }
+        vouches.remove(key);
+        Ok(())
+    }
+
     /// Forgets the pin and renewal record for `key`. Connections built
     /// earlier keep no session tickets (TLS-11), so the next handshake asks
     /// again.
     pub fn forget(&self, key: &ServerKey) {
+        let mut vouches = self.vouches.lock().unwrap_or_else(PoisonError::into_inner);
+        vouches.remove(key.as_str());
         let _ = self.update(|pins| {
             let a = pins.certs.remove(key.as_str()).is_some();
             let b = pins.web_pki.remove(key.as_str()).is_some();
@@ -310,13 +359,26 @@ impl PinStore {
         Ok(())
     }
 
-    /// The verifier's decision step; writes only on renewal (TLS-4).
+    /// The verifier's decision step; writes only on renewal and for a first
+    /// use an invite link vouched for (TLS-4).
     fn evaluate(&self, key: &ServerKey, observed: &Observed) -> Result<(), PendingCert> {
+        self.evaluate_at(key, observed, Instant::now())
+    }
+
+    fn evaluate_at(
+        &self,
+        key: &ServerKey,
+        observed: &Observed,
+        now: Instant,
+    ) -> Result<(), PendingCert> {
         let (verdict, write) = self.decide(key, observed);
         if let Some(write) = write {
             self.apply(&write);
         }
-        verdict
+        match verdict {
+            Err(pending) if !pending.is_change() => self.settle_first_use(pending, now),
+            verdict => verdict,
+        }
     }
 
     /// The decision against the pins as read now, and the write it implies
@@ -550,6 +612,71 @@ mod tests {
         assert!(is_valid_cert_fingerprint(&fp));
         assert!(fp.starts_with("ba:78:16:bf"));
         assert_eq!(fp, fp.to_ascii_lowercase());
+    }
+
+    #[test]
+    fn a_vouched_first_use_is_pinned_once_and_only_to_that_certificate() {
+        let sink = Arc::new(Recorder::default());
+        let store = PinStore::new(Some(sink.clone()));
+        let (server, now) = (key("new.example.org"), Instant::now());
+        store.vouch_at(&server, &fingerprint_hex(b"right"), now);
+
+        let wrong = store.evaluate_at(&server, &observed(b"wrong", false), now);
+        assert!(!wrong.unwrap_err().is_change());
+        let other = key("other.example.org");
+        assert!(
+            store
+                .evaluate_at(&other, &observed(b"right", false), now)
+                .is_err()
+        );
+        assert!(sink.0.lock().unwrap().is_empty(), "nothing was pinned");
+
+        store
+            .evaluate_at(&server, &observed(b"right", false), now)
+            .unwrap();
+        assert_eq!(store.pin(&server), Some(fingerprint_hex(b"right")));
+        assert_eq!(sink.0.lock().unwrap().len(), 1);
+
+        store.forget(&server);
+        let again = store.evaluate_at(&server, &observed(b"right", false), now);
+        assert!(again.is_err(), "a vouch is used once");
+    }
+
+    #[test]
+    fn a_vouch_never_touches_a_pin_and_runs_out() {
+        let store = PinStore::new(None);
+        let (server, now) = (key("here.example.org"), Instant::now());
+        // It arrived before the user answered for another certificate.
+        store.vouch_at(&server, &fingerprint_hex(b"link"), now);
+        let mine = store.evaluate_at(&server, &observed(b"mine", false), now);
+        store.confirm(&mine.unwrap_err()).unwrap();
+        let changed = store.evaluate_at(&server, &observed(b"link", false), now);
+        assert!(changed.unwrap_err().is_change());
+        assert_eq!(store.pin(&server), Some(fingerprint_hex(b"mine")));
+        store.forget(&server);
+        let again = store.evaluate_at(&server, &observed(b"link", false), now);
+        assert!(again.is_err(), "the user's answer ended the vouch");
+
+        let late = key("late.example.org");
+        store.vouch_at(&late, &fingerprint_hex(b"link"), now);
+        let then = now + crate::vouch::VOUCH_FOR;
+        assert!(
+            store
+                .evaluate_at(&late, &observed(b"link", false), then)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn two_first_handshakes_at_once_share_one_vouch() {
+        let store = PinStore::new(None);
+        let (server, now) = (key("new.example.org"), Instant::now());
+        store.vouch_at(&server, &fingerprint_hex(b"right"), now);
+        // Both decided before either wrote.
+        let first = store.decide(&server, &observed(b"right", false)).0;
+        let second = store.decide(&server, &observed(b"right", false)).0;
+        store.settle_first_use(first.unwrap_err(), now).unwrap();
+        store.settle_first_use(second.unwrap_err(), now).unwrap();
     }
 
     #[test]

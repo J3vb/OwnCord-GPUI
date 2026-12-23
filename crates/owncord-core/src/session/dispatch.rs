@@ -12,7 +12,7 @@ use owncord_proto::payloads::{
     ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged,
     ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
     UserUpdate, VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft,
-    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
+    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
@@ -231,6 +231,14 @@ impl Task {
                 .as_deref()
                 .map(owncord_proto::payloads::UserStatus::from_wire),
         );
+        let clears_at = (ok.user.custom_status_expires_at.as_deref())
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+            .map(|at| {
+                at.as_millisecond()
+                    .saturating_sub(self.domain.clock_offset_ms())
+            });
+        self.presence
+            .clears(ok.user.custom_status.clone(), clears_at);
         self.show_own_status();
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
@@ -276,6 +284,15 @@ impl Task {
         self.flush_outbox(live);
     }
 
+    /// Tells the orchestrator when somebody watches or hears something else.
+    pub(super) fn signal_watching(&mut self) {
+        let watching = self.domain.voice_watching();
+        if watching != self.watching {
+            self.watching = Arc::clone(&watching);
+            self.voice(VoiceSignal::Watching(watching));
+        }
+    }
+
     /// Tells the orchestrator when the server's video limit changed.
     pub(super) fn signal_video_cap(&mut self) {
         let cap = self.domain.server().policies().max_video_bitrate;
@@ -288,6 +305,8 @@ impl Task {
     pub(super) fn signal_resumed(&mut self) {
         if let Some(me) = self.domain.me().map(|m| m.id) {
             let after_restart = std::mem::take(&mut self.restart_recovery);
+            self.domain.forget_voice_watching();
+            self.signal_watching();
             self.voice(VoiceSignal::Resumed { me, after_restart });
         }
     }
@@ -642,8 +661,8 @@ impl Task {
                 }
             }),
             ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys (protocol.md `voice_roster`); watch sets
-                // have no consumer yet.
+                // States, then keys, then watch sets (protocol.md
+                // `voice_roster`).
                 let mut changed = false;
                 for s in r.states {
                     self.voice_left_behind(&s);
@@ -657,6 +676,14 @@ impl Task {
                 for a in r.keys {
                     self.voice_announce(a);
                 }
+                for w in r.watching {
+                    self.domain.apply_voice_watching(w);
+                }
+                self.signal_watching();
+            }),
+            ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
+                self.domain.apply_voice_watching(w);
+                self.signal_watching();
             }),
             ServerMsgType::VoiceMoved => decode(env).map(|m: VoiceMoved| {
                 self.voice(VoiceSignal::Moved {
@@ -890,8 +917,9 @@ impl Task {
     // ----- commands --------------------------------------------------------
 
     pub(super) fn flush_presence(&mut self, live: &Live) {
-        let now = Instant::now();
-        let due = self.presence.take_due(now);
+        let (now, now_ms) = (Instant::now(), self.wall_ms());
+        self.presence.end_timer(now_ms);
+        let due = self.presence.take_due(now, now_ms);
         self.show_own_status();
         let Some((waiting, frame)) = due else {
             return;
@@ -915,6 +943,11 @@ impl Task {
         self.show_own_status();
     }
 
+    /// This device's clock, Unix ms.
+    pub(super) fn wall_ms(&self) -> i64 {
+        i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX)
+    }
+
     /// Puts the status this device shows for the viewer in their member
     /// row, where every view reads it.
     pub(super) fn show_own_status(&mut self) {
@@ -924,9 +957,14 @@ impl Task {
         });
         if let Some((me, mut row)) = row
             && let Some(own) = self.presence.own()
-            && row.status != own
         {
+            let before = row.clone();
             row.status = own;
+            row.until_ms = self.presence.timer().map(|t| t.until_ms);
+            row.custom_until_ms = self.presence.clears_at(row.custom_status.as_deref());
+            if row == before {
+                return self.calls_changed(Vec::new(), Vec::new());
+            }
             let d = self.domain.members_mut().set_presence(me, row);
             self.emit(d);
         }

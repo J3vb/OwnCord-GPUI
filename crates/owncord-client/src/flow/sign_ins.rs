@@ -25,6 +25,8 @@ use super::{
 };
 use crate::client::{ClientHandle, TeardownKind};
 use crate::error::ClientError;
+use crate::platform::deep_link::InviteInput;
+use crate::platform::{LinkCert, LinkHost, server_key_for};
 use crate::profiles::{ProfileStore, SavedServer};
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 use crate::types::{FailureKind, RegistrationMode};
@@ -794,6 +796,50 @@ impl SignIns {
             let note = (!whole).then_some(SignInNote::ServerNotCleared);
             note.into_iter().collect()
         }
+    }
+
+    /// The certificate of the server at `address` when it needs the user's
+    /// answer, outside an attempt; `None` when it is trusted or no server
+    /// answered. Nothing of the user is sent.
+    pub fn certificate_of(
+        &self,
+        address: String,
+    ) -> impl Future<Output = Option<PendingCert>> + Send + 'static {
+        let this = self.clone();
+        async move {
+            let flow = this.flow().await;
+            let target = flow.target(&address).ok()?;
+            match flow.server_info(&target).await {
+                Err(FlowError::Certificate(pending)) => Some(pending),
+                _ => None,
+            }
+        }
+    }
+
+    /// Notes the certificate an invite link the user opened names for its
+    /// server: a first connection there that shows it asks no question.
+    pub fn vouch(&self, invite: &InviteInput) {
+        if let (Some(host), Some(cert)) = (&invite.host, &invite.cert)
+            && let Some(key) = server_key_for(host)
+        {
+            tracing::info!("an invite link names its server's certificate");
+            self.pins.vouch(&key, cert.as_str());
+        }
+    }
+
+    /// The certificate trusted at `host`, for an invite link to it.
+    #[must_use]
+    pub fn cert_of(&self, host: &LinkHost) -> Option<LinkCert> {
+        LinkCert::new(&self.pins.pin(&server_key_for(host)?)?)
+    }
+
+    /// Pins a certificate of [`Self::certificate_of`] the user accepted.
+    pub fn trust(
+        &self,
+        pending: PendingCert,
+    ) -> impl Future<Output = Result<(), StepFailure>> + Send + 'static {
+        let this = self.clone();
+        async move { this.flow().await.trust(&pending).map_err(|e| failure(&e)) }
     }
 
     /// Pins the certificate the user accepted while `session` waited for the
