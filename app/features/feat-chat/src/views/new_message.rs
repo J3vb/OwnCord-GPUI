@@ -121,7 +121,7 @@ impl NewMessageDialog {
             // under the picker.
             let (members, navigator) = {
                 let m = models.read(cx);
-                (m.members.clone(), m.navigator.clone())
+                (m.shown_members().clone(), m.navigator.clone())
             };
             let subs = vec![
                 picking,

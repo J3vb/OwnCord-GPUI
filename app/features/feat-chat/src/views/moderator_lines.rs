@@ -48,7 +48,7 @@ impl ModeratorLines {
         cx: &mut Context<Self>,
     ) -> Self {
         let m = models.read(cx);
-        let (tree, servers) = (m.tree.clone(), m.servers.clone());
+        let (tree, servers) = (m.shown_tree().clone(), m.servers.clone());
         Self {
             chat,
             session,
@@ -72,7 +72,7 @@ impl ModeratorLines {
     /// Where they are and what may be done to them now.
     fn offer(&self, cx: &App) -> Option<(VoiceStateRow, VoiceModeration)> {
         let m = self.models.read(cx);
-        if m.tree.read(cx).session() != Some(self.session) {
+        if m.shown_tree().read(cx).session() != Some(self.session) {
             return None;
         }
         let row = m.voice_row(self.session, self.user)?.clone();
@@ -160,7 +160,7 @@ impl ModeratorLines {
     ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let tree = self.models.read(cx).tree.read(cx);
+        let tree = self.models.read(cx).shown_tree().read(cx);
         let rows: Vec<_> = (to.iter())
             .map(|(id, name)| {
                 let id = *id;

@@ -477,7 +477,7 @@ impl ProfilePage {
         let servers = m.servers.read(cx);
         let entry = servers.active()?;
         let (session, user) = (entry.session?, entry.user?);
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         // The list may still hold another server's members.
         if members.session() != Some(session) {
             return None;

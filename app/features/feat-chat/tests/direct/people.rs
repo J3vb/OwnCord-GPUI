@@ -132,7 +132,7 @@ fn in_voice(r: &mut Rig, rooms: &[(i64, &[i64])]) {
             (super::ch(*channel), people)
         })
         .collect();
-    let tree = r.vcx.read_entity(&r.models, |m, _| m.tree.clone());
+    let tree = r.vcx.read_entity(&r.models, |m, _| m.shown_tree().clone());
     r.vcx.update(|_, cx| {
         tree.update(cx, |t, cx| {
             t.set_voice(rooms);

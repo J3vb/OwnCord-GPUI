@@ -98,7 +98,7 @@ fn rank(name: &str, query: &str) -> Option<u8> {
 /// was last, then what is unread, so Enter goes back.
 pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     let query = query.trim().to_lowercase();
-    let tree = m.tree.read(cx);
+    let tree = m.shown_tree().read(cx);
     let (open, activity) = (tree.session(), m.activity.read(cx));
     let mut places: Vec<(u8, JumpItem)> = Vec::new();
     if let Some(session) = open {
@@ -154,7 +154,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             .flat_map(|d| d.row.peers.iter().map(|p| p.id))
             .collect();
         let me = m.servers.read(cx).user(session);
-        let members = m.members.read(cx);
+        let members = m.shown_members().read(cx);
         let shown = members.session() == Some(session);
         for p in members.members().iter().filter(|_| shown) {
             let fresh = Some(p.user) != me && !known.contains(&p.user);
@@ -229,7 +229,7 @@ impl ServerShell {
     /// The results for the field's text.
     pub fn jump_results(&self, cx: &App) -> Rc<Vec<JumpItem>> {
         let m = self.models.read(cx);
-        let key = (self.search.value(cx), m.tree.read(cx).session());
+        let key = (self.search.value(cx), m.shown_tree().read(cx).session());
         let mut kept = self.jump_list.0.borrow_mut();
         match &*kept {
             Some((k, items)) if *k == key => Rc::clone(items),

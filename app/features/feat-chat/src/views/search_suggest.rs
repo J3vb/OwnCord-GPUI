@@ -72,14 +72,14 @@ impl ServerShell {
         };
         let m = self.models.read(cx);
         let members: Vec<_> = m
-            .members
+            .shown_members()
             .read(cx)
             .members()
             .iter()
             .map(|x| Arc::clone(&x.row))
             .collect();
         let channels: Vec<Arc<ChannelRow>> = m
-            .tree
+            .shown_tree()
             .read(cx)
             .groups()
             .iter()

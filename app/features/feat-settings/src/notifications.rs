@@ -185,7 +185,7 @@ impl NotificationsPage {
         });
         let m = models.read(cx);
         let (levels, servers) = (m.notify_levels.clone(), m.servers.clone());
-        let (tree, direct) = (m.tree.clone(), m.direct.clone());
+        let (tree, direct) = (m.shown_tree().clone(), m.direct.clone());
         let subs = vec![
             changed,
             let_go,

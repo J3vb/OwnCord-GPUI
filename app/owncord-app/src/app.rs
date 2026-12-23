@@ -822,7 +822,10 @@ mod tests {
                 WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
             let window = models.update(cx, |m, cx| m.window(general, cx));
             assert_eq!(window.read(cx).len(), 5);
-            assert_eq!(models.read(cx).tree.read(cx).text_channels().len(), 4);
+            assert_eq!(
+                models.read(cx).shown_tree().read(cx).text_channels().len(),
+                4
+            );
         });
     }
 }

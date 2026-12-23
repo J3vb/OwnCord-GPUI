@@ -127,8 +127,8 @@ impl ThreadPanel {
             m.navigator.clone(),
             m.servers.clone(),
             m.threads.clone(),
-            m.members.clone(),
-            m.tree.clone(),
+            m.shown_members().clone(),
+            m.shown_tree().clone(),
             m.times.clone(),
         );
         let subs = vec![
@@ -519,7 +519,7 @@ impl ThreadPanel {
             return ThreadRights::default();
         };
         let m = self.models.read(cx);
-        let parent = m.tree.read(cx).channel(row.parent).cloned();
+        let parent = m.shown_tree().read(cx).channel(row.parent).cloned();
         row.rights(parent.as_deref(), m.servers.read(cx).user(open.session))
     }
 
@@ -657,7 +657,7 @@ impl ThreadPanel {
 
     /// "in #general · Archived · Locked".
     fn place(&self, row: &ThreadRow, cx: &App) -> SharedString {
-        let tree = self.models.read(cx).tree.read(cx);
+        let tree = self.models.read(cx).shown_tree().read(cx);
         let parent = tree.channel(row.parent).map(|c| {
             Text::new(Key::ThreadIn)
                 .arg("channel", c.name.to_string())
@@ -716,8 +716,8 @@ fn starter_view(
             .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
     });
     // A forum post has no starter: its first message is in the list.
-    let forum =
-        (m.tree.read(cx).channel(thread.parent)).is_some_and(|c| c.kind == ChannelKind::Forum);
+    let forum = (m.shown_tree().read(cx).channel(thread.parent))
+        .is_some_and(|c| c.kind == ChannelKind::Forum);
     let deleted = !forum
         && match thread.starter {
             None => true,

@@ -89,7 +89,7 @@ impl ServerShell {
     ) {
         let m = self.models.read(cx);
         let name = m
-            .tree
+            .shown_tree()
             .read(cx)
             .participant_name(user)
             .filter(|n| !n.is_empty())
@@ -98,7 +98,7 @@ impl ServerShell {
                 |n| SharedString::from(n.to_string()),
             );
         let status = m
-            .members
+            .shown_members()
             .read(cx)
             .members()
             .iter()

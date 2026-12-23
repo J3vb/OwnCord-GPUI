@@ -85,8 +85,11 @@ impl CallCard {
     ) -> Self {
         let m = models.read(cx);
         let (calls, servers, voice) = (m.calls.clone(), m.servers.clone(), m.voice.clone());
-        let (direct, members, navigator) =
-            (m.direct.clone(), m.members.clone(), m.navigator.clone());
+        let (direct, members, navigator) = (
+            m.direct.clone(),
+            m.shown_members().clone(),
+            m.navigator.clone(),
+        );
         let mut this = Self {
             models,
             chat,
