@@ -21,7 +21,7 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{
-    BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, RecoverForm,
+    BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, NoteToast, RecoverForm,
     RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest, SignedInfo,
     StepFailure, StepTask,
 };

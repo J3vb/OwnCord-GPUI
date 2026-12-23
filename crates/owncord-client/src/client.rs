@@ -56,6 +56,7 @@ use crate::alert_queue::AlertQueue;
 use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
+use crate::flow::Live;
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -344,6 +345,9 @@ struct Registry {
     barriers: HashMap<String, SessionId>,
     /// Profiles whose last session could not send its `voice_leave`.
     owed_leaves: HashSet<String>,
+    /// What each live session signed in as; [`ClientHandle::teardown`]
+    /// drops it.
+    sign_ins: HashMap<SessionId, Live>,
 }
 
 impl Registry {
@@ -923,6 +927,42 @@ impl ClientHandle {
     /// teardown on, before its call ends and long before `SessionEnded`.
     pub fn has_session(&self, session: SessionId) -> bool {
         lock(&self.inner.registry).sessions.contains_key(&session)
+    }
+
+    /// Notes what `session` signed in as, until it is taken or torn down.
+    pub(crate) fn note_sign_in(&self, session: SessionId, live: Live) {
+        lock(&self.inner.registry).sign_ins.insert(session, live);
+    }
+
+    /// What `session` signed in as; `None` once it is not live.
+    pub(crate) fn sign_in_of(&self, session: SessionId) -> Option<Live> {
+        lock(&self.inner.registry).sign_ins.get(&session).cloned()
+    }
+
+    /// [`Self::sign_in_of`], once: whoever gets it ends the session.
+    pub(crate) fn take_sign_in(&self, session: SessionId) -> Option<Live> {
+        lock(&self.inner.registry).sign_ins.remove(&session)
+    }
+
+    /// Takes every live sign-in of the saved server `key`, oldest first.
+    pub(crate) fn take_sign_ins_for(&self, key: &str) -> Vec<SessionId> {
+        let mut reg = lock(&self.inner.registry);
+        let mut sessions: Vec<SessionId> = (reg.sign_ins.iter())
+            .filter(|(_, l)| l.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        sessions.sort_unstable_by_key(|s| s.get());
+        for session in &sessions {
+            reg.sign_ins.remove(session);
+        }
+        sessions
+    }
+
+    /// How many sign-ins are live (tests).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn live_sign_ins(&self) -> usize {
+        lock(&self.inner.registry).sign_ins.len()
     }
 
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
@@ -2409,6 +2449,9 @@ impl ClientHandle {
 
     /// Ordered teardown of one session (section 3.5).
     pub async fn teardown(&self, session: SessionId, kind: TeardownKind) -> TeardownReport {
+        // Here and not in `shutdown`: a sign-out that answers while the app
+        // quits must still find its sign-in.
+        lock(&self.inner.registry).sign_ins.remove(&session);
         self.teardown_by(session, kind, None).await
     }
 
@@ -2879,41 +2922,66 @@ mod tests {
 
     use super::*;
 
+    async fn connect_fake(h: &ClientHandle, server: &FakeServer, device: &str) -> SessionId {
+        server.add_account(device, 7, "me");
+        h.connect(ConnectParams {
+            profile: format!("fake/{device}"),
+            token: SecretString::from(device),
+            connector: Arc::new(MemConnector::new(server.clone())),
+            history: server.history(),
+            dms: server.dms(),
+            assets: server.assets(),
+            warm: None,
+            search: server.search(),
+            profile_source: server.profile(),
+            privacy_source: server.privacy(),
+            uploads: server.uploads(),
+            config: SessionConfig::default(),
+            clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+            identity_public_key: None,
+            first_sign_in: false,
+            leave_owed: false,
+            account: None,
+            server: None,
+            media: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_teardown_drops_the_sign_in_and_shutdown_does_not() {
+        let server = FakeServer::new();
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let live = || Live {
+            key: "chat.example:443".to_owned(),
+            user: None,
+        };
+        let closed = connect_fake(&h, &server, "device-a").await;
+        let open = connect_fake(&h, &server, "device-b").await;
+        h.note_sign_in(closed, live());
+        h.note_sign_in(open, live());
+
+        h.teardown(closed, TeardownKind::SwitchServer).await;
+        assert_eq!(h.sign_in_of(closed), None);
+        h.shutdown().await;
+        assert_eq!(h.sign_in_of(open), Some(live()));
+    }
+
     /// Shutdown that starts while a UI teardown has removed its session
     /// from the registry, but not yet run the rest of step 1, still waits
     /// for that teardown before it closes the voice engine.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn shutdown_waits_for_a_teardown_just_past_its_registry_section() {
         let server = FakeServer::new();
-        server.add_account("device-a", 7, "me");
         let (tx, rx) = output_channel();
         let engine = Arc::new(FakeVoiceEngine::new(tx));
         let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
         let h = client.handle();
-        let sid = h
-            .connect(ConnectParams {
-                profile: "fake/device-a".into(),
-                token: SecretString::from("device-a"),
-                connector: Arc::new(MemConnector::new(server.clone())),
-                history: server.history(),
-                dms: server.dms(),
-                assets: server.assets(),
-                warm: None,
-                search: server.search(),
-                profile_source: server.profile(),
-                privacy_source: server.privacy(),
-                uploads: server.uploads(),
-                config: SessionConfig::default(),
-                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-                identity_public_key: None,
-                first_sign_in: false,
-                leave_owed: false,
-                account: None,
-                server: None,
-                media: None,
-            })
-            .await
-            .unwrap();
+        let sid = connect_fake(&h, &server, "device-a").await;
 
         // The teardown stops right after its registry section until released.
         let (reached_tx, reached_rx) = sync_channel::<()>(1);
