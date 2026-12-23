@@ -82,6 +82,8 @@ pub enum SettingKind {
     /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
     /// theme.
     Color,
+    /// `Text`, a version the app keeps for itself; empty is none.
+    Version,
 }
 
 /// Longest device id kept, in bytes.
@@ -162,6 +164,9 @@ impl SettingDef {
                 t.len() <= MAX_DEVICE_ID_BYTES && !t.chars().any(char::is_control)
             }
             (SettingKind::Color, SettingValue::Text(t)) => t.is_empty() || is_color(t),
+            (SettingKind::Version, SettingValue::Text(t)) => {
+                t.is_empty() || (t.len() <= 64 && semver::Version::parse(t).is_ok())
+            }
             _ => false,
         };
         ok.then_some(value)
@@ -373,6 +378,12 @@ pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
 /// Whether a start at login leaves the window in the tray.
 pub const START_MINIMIZED: &str = "app.start_minimized";
+/// `app.update_checks`: ask GitHub for newer versions now and then.
+pub const UPDATE_CHECKS: &str = "app.update_checks";
+/// `app.seen_version`: the version that ran last, for "What's new".
+pub const SEEN_VERSION: &str = "app.seen_version";
+/// `app.feedback`: whether the card that asks for feedback is due.
+pub const FEEDBACK: &str = "app.feedback";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
 
@@ -407,7 +418,7 @@ fn text(s: &'static str) -> SettingValue {
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -917,6 +928,21 @@ pub fn all() -> &'static [SettingDef] {
                 &["hidden", "startup", "login", "background"],
             ),
             def(
+                UPDATE_CHECKS,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                &["update", "upgrade", "version", "github"],
+            ),
+            def(SEEN_VERSION, App, Version, text(""), &[]),
+            def(
+                FEEDBACK,
+                App,
+                Choice(&["none", "due", "done"]),
+                text("none"),
+                &[],
+            ),
+            def(
                 DEVELOPER_MODE,
                 App,
                 Bool,
@@ -994,6 +1020,10 @@ mod tests {
         }
         for bad in ["#FF7A45", "ff7a45", "#ff7a4", "#ff7a4g", "#ff7a45ff", "red"] {
             assert!(accent.check(text(bad)).is_none(), "{bad}");
+        }
+        let seen = find(SEEN_VERSION).unwrap();
+        for (version, ok) in [("", true), ("1.2.0", true), ("1.2", false), ("new", false)] {
+            assert_eq!(seen.check(text(version)).is_some(), ok, "{version}");
         }
         let mic = find(INPUT_DEVICE).unwrap();
         assert!(

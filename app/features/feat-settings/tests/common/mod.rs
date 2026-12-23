@@ -11,6 +11,7 @@
 
 mod fake_account;
 mod fake_keys;
+pub mod fake_updates;
 mod fake_uploads;
 
 pub use fake_account::FakeAccount;

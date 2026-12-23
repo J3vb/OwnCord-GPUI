@@ -37,6 +37,7 @@ pub mod shell;
 pub mod sounds;
 pub mod text_images;
 pub mod time_format;
+pub mod updates;
 pub mod voice;
 pub mod voice_keys;
 pub mod voice_notices;

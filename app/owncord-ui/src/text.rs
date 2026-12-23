@@ -60,6 +60,7 @@ mod servers;
 mod settings;
 mod shell;
 mod standing;
+mod updates;
 mod video;
 mod voice;
 mod voice_keys_trust;

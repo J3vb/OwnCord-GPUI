@@ -7076,6 +7076,7 @@ dependencies = [
 name = "owncord-services"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "gpui",
  "owncord-bridge",
  "owncord-client",

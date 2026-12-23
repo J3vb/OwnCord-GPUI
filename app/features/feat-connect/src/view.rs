@@ -1762,6 +1762,7 @@ impl ConnectView {
                     }),
             )
             .child(self.account_links(cx))
+            .children(owncord_ui::chrome::under_sign_in(cx))
             .into_any_element()
     }
 

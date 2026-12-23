@@ -5,6 +5,7 @@
 //!
 //! Tabs appear only once their page works (no dead UI).
 
+pub mod about;
 pub mod accessibility;
 pub mod account;
 pub mod actions;
@@ -24,14 +25,19 @@ pub mod privacy;
 mod privacy_page;
 pub mod profile;
 mod profile_page;
+pub mod release_notes;
 pub mod search;
 pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod text_images;
+pub mod update_bar;
+pub mod update_checks;
 pub mod voice_keys;
+pub mod whats_new;
 pub mod window;
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -55,7 +61,10 @@ pub use kept_secret::KeptSecret;
 pub use microphone::MicMeter;
 pub use shortcut_list::Shortcuts;
 pub use sign_in_notice::SignInNotice;
+pub use update_bar::UpdateBar;
+pub use update_checks::UpdateChecksLine;
 pub use voice_keys::{KeysNow, VoiceKeysApi};
+pub use whats_new::WhatsNew;
 pub use window::SettingsWindow;
 
 /// Hears the steps of a connection test, on any thread.
@@ -225,6 +234,12 @@ pub trait SettingsActions: 'static {
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
+
+    /// The file with the licences of the libraries in the app, which its
+    /// packages carry; `None` in a build without it.
+    fn third_party_notices(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Runs an account call through [`SettingsActions::run`] and brings its
