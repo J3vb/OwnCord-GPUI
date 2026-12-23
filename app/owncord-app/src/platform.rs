@@ -691,10 +691,11 @@ fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Atte
             }
             attempt
         }
-        DeepLink::Invite { code, host } => {
+        DeepLink::Invite { code, host, cert } => {
             let invite = InviteInput {
                 code: code.clone(),
                 host: host.clone(),
+                cert: cert.clone(),
             };
             ViewModels::open_invite(models, invite, cx);
             Attempt::Done

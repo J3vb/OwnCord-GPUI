@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{App, SharedString, Task};
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
@@ -175,6 +176,9 @@ pub trait ConnectBackend: 'static {
     fn certificate(&self, _address: &str, _cx: &mut App) -> Task<Option<CertPrompt>> {
         Task::ready(None)
     }
+    /// The user opened or pasted an invite link: the certificate it names for
+    /// its server answers the question of a first connection there.
+    fn vouch(&self, _invite: &InviteInput) {}
     /// Pins the certificate [`Self::certificate`] last asked about, when it
     /// is the one `shown`; leads to [`BackendStep::Trusted`].
     fn trust_offered(&self, _shown: &CertPrompt, _cx: &mut App) -> StepTask {

@@ -19,6 +19,7 @@ use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
 use owncord_client::{
@@ -350,6 +351,10 @@ impl ConnectBackend for ClientConnect {
             *offered.lock().unwrap_or_else(PoisonError::into_inner) = Some(pending);
             Some(prompt)
         })
+    }
+
+    fn vouch(&self, invite: &InviteInput) {
+        self.sign_ins.vouch(invite);
     }
 
     fn trust_offered(&self, shown: &CertPrompt, cx: &mut App) -> StepTask {

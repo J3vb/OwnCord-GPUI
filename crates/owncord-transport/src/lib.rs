@@ -25,6 +25,7 @@ pub mod test_support;
 mod tls;
 mod updates;
 mod upload;
+mod vouch;
 mod ws;
 
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};

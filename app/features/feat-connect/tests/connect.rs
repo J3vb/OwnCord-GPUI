@@ -62,6 +62,7 @@ struct Fake {
     /// The certificates that need an answer, by address.
     certificates: RefCell<HashMap<String, CertPrompt>>,
     certificates_asked: RefCell<Vec<String>>,
+    vouched: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -172,6 +173,12 @@ impl ConnectBackend for Shared {
     fn certificate(&self, address: &str, _cx: &mut App) -> Task<Option<CertPrompt>> {
         self.0.certificates_asked.borrow_mut().push(address.into());
         Task::ready(self.0.certificates.borrow().get(address).cloned())
+    }
+    fn vouch(&self, invite: &owncord_client::platform::deep_link::InviteInput) {
+        if let (Some(host), Some(cert)) = (&invite.host, &invite.cert) {
+            let said = format!("{} {}", host.as_str(), &cert.as_str()[..5]);
+            self.0.vouched.borrow_mut().push(said);
+        }
     }
     fn trust_offered(&self, shown: &CertPrompt, _cx: &mut App) -> StepTask {
         self.0.certificates.borrow_mut().clear();
@@ -1842,6 +1849,40 @@ fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
     assert_eq!(calls(&fake), sent, "the user signs in");
     let user = vcx.read_entity(&view, |v, cx| v.form_values(cx)).1;
     assert_eq!(user.as_ref(), "alice");
+}
+
+/// What an invite link names for its server's certificate is handed on
+/// before anything asks that server, from a link that opened the screen and
+/// from one pasted in the register dialog.
+#[gpui::test]
+fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let mut known = saved("home:8443", "Home", "alice");
+    known.accounts = vec![owncord_client::types::UserId::new(7).unwrap()];
+    fake.servers.borrow_mut().push(known);
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let with = |host: &str, byte: &str| {
+        format!("owncord://invite/abc123?host={host}&fp={}", byte.repeat(32))
+    };
+    go_to(&models, &mut vcx, invite(&with("home:8443", "ab")));
+    assert_eq!(fake.vouched.borrow().as_slice(), ["home:8443 ab:ab"]);
+
+    go_to(&models, &mut vcx, invite("owncord://invite/abc123?host=x"));
+    assert_eq!(fake.vouched.borrow().len(), 1, "this link names none");
+    let dialog = vcx
+        .read_entity(&view, |v, _| v.register_dialog())
+        .expect("the invite opened it");
+    let pasted = with("chat.example", "cd");
+    let form = ["x", "alice", "long enough", &pasted];
+    vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(form, w, cx)));
+    vcx.run_until_parked();
+    let asked = |fake: &Fake| fake.questions.borrow().iter().any(|q| q == "chat.example");
+    assert!(!asked(&fake));
+    assert_eq!(
+        fake.vouched.borrow().as_slice(),
+        ["home:8443 ab:ab", "chat.example cd:cd"]
+    );
 }
 
 /// A server has one session: registering or recovering at a server that is

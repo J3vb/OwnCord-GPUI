@@ -28,7 +28,7 @@ pub use owncord_platform::region::region;
 pub use owncord_platform::scheme::Registration;
 pub use owncord_platform::taskbar::NativeWindow;
 pub use owncord_platform::window as native_window;
-pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};
+pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkCert, LinkHost};
 use owncord_transport::{AddrPolicy, ServerAddr, ServerKey};
 
 /// The app id everywhere (section 13).

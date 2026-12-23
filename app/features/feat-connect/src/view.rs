@@ -507,6 +507,7 @@ impl ConnectView {
             OnConnect::SignIn(to) => self.sign_in_to(&to, window, cx),
             OnConnect::AddServer => self.open_add_server(window, cx),
             OnConnect::Invite(invite) => {
+                self.backend.vouch(&invite);
                 let host = invite.host.as_ref().map_or("", |h| h.as_str());
                 let key = server_key_of(host);
                 let saved = self

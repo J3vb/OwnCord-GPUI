@@ -92,8 +92,8 @@ Grammar (`owncord-text::deep_link`), the current client's routes under this
 client's own scheme (D-26):
 
 ```
-owncord-next://invite/<code>[?host=<host>]
-owncord-next://<code>[?host=<host>]                  bare code = invite
+owncord-next://invite/<code>[?host=<host>[&fp=<sha256>]]
+owncord-next://<code>[?host=<host>[&fp=<sha256>]]    bare code = invite
 owncord-next://message/<channel>/<message>[?host=<host>]
 owncord-next://channel/<channel>[?host=<host>]
 ```
@@ -101,6 +101,8 @@ owncord-next://channel/<channel>[?host=<host>]
 - Whole link at most 2 KiB; ids positive `i64`, decimal, no sign, no leading
   zero; `code` 1-64 bytes of `[A-Za-z0-9_-]`; `host` percent-decoded, 1-300
   bytes of printable ASCII, checked again as a `ServerAddr` by the client.
+  `fp` is a SHA-256 as 64 hex digits, with or without a colon between pairs; a
+  malformed or repeated one, or one without `host`, counts as none (D-488).
   Other query keys are ignored; a repeated `host` or a fragment is refused;
   the scheme matches case-insensitively. `parse(format(x)) == x` is a
   property test.

@@ -5,7 +5,7 @@
 //! (D-26):
 //!
 //! ```text
-//! owncord-next://invite/<code>[?host=<host>]
+//! owncord-next://invite/<code>[?host=<host>[&fp=<sha256>]]
 //! owncord-next://<code>[?host=<host>]                     bare code = invite
 //! owncord-next://message/<channel>/<message>[?host=<host>]
 //! owncord-next://channel/<channel>[?host=<host>]
@@ -87,6 +87,35 @@ impl LinkHost {
     }
 }
 
+/// The certificate an invite link names for its server: a SHA-256
+/// fingerprint, read as 64 hex digits or as pairs with colons.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LinkCert(String);
+
+impl LinkCert {
+    /// Checks and wraps a fingerprint.
+    pub fn new(fingerprint: &str) -> Option<Self> {
+        let pairs: Vec<&[u8]> = match fingerprint.len() {
+            64 => fingerprint.as_bytes().chunks(2).collect(),
+            95 => fingerprint.as_bytes().split(|b| *b == b':').collect(),
+            _ => return None,
+        };
+        let ok = pairs.len() == 32
+            && (pairs.iter()).all(|p| p.len() == 2 && p.iter().all(u8::is_ascii_hexdigit));
+        ok.then(|| {
+            let pairs: Vec<String> = (pairs.iter())
+                .map(|p| String::from_utf8_lossy(p).to_ascii_lowercase())
+                .collect();
+            Self(pairs.join(":"))
+        })
+    }
+
+    /// The fingerprint as pins are kept: lower-case pairs with colons.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A parsed deep link. It may only navigate or pre-fill (DL-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeepLink {
@@ -96,6 +125,9 @@ pub enum DeepLink {
         code: InviteCode,
         /// The server it is for, when the link names one.
         host: Option<LinkHost>,
+        /// The certificate the sender's client trusts there. Only with
+        /// `host`; a link with a malformed or a second one has none.
+        cert: Option<LinkCert>,
     },
     /// A message permalink (also a message notification's target).
     Message {
@@ -154,6 +186,13 @@ impl DeepLink {
         if let Some(host) = self.host() {
             out.push_str("?host=");
             percent_encode_into(host.as_str(), &mut out);
+            if let Self::Invite {
+                cert: Some(cert), ..
+            } = self
+            {
+                out.push_str("&fp=");
+                out.extend(cert.as_str().chars().filter(|c| *c != ':'));
+            }
         }
         out
     }
@@ -234,6 +273,7 @@ pub fn parse(link: &str) -> Result<DeepLink, DeepLinkError> {
         }),
         [INVITE_ROUTE, code] | [code] if !is_route(code) => Ok(DeepLink::Invite {
             code: InviteCode::new(code).ok_or(DeepLinkError::BadCode)?,
+            cert: query.filter(|_| host.is_some()).and_then(cert_param),
             host,
         }),
         _ => Err(DeepLinkError::BadRoute),
@@ -252,6 +292,8 @@ pub struct InviteInput {
     pub code: InviteCode,
     /// The server, when a pasted link names one.
     pub host: Option<LinkHost>,
+    /// The certificate that link names for the server.
+    pub cert: Option<LinkCert>,
 }
 
 /// Reads an invite field: a code, or a whole invite link of this client or
@@ -259,8 +301,8 @@ pub struct InviteInput {
 /// `Client/src/lib/nav/deepLink.ts`). `None` when it holds neither.
 pub fn invite_input(typed: &str) -> Option<InviteInput> {
     let typed = typed.trim();
-    let (code, host) = match typed.split_once("://") {
-        None => (InviteCode::new(typed)?, None),
+    let (code, host, cert) = match typed.split_once("://") {
+        None => (InviteCode::new(typed)?, None, None),
         Some((scheme, rest)) => {
             let known = [SCHEME, CURRENT_CLIENT_SCHEME]
                 .iter()
@@ -269,7 +311,7 @@ pub fn invite_input(typed: &str) -> Option<InviteInput> {
                 return None;
             }
             match parse(&format!("{SCHEME}://{rest}")).ok()? {
-                DeepLink::Invite { code, host } => (code, host),
+                DeepLink::Invite { code, host, cert } => (code, host, cert),
                 _ => return None,
             }
         }
@@ -277,6 +319,7 @@ pub fn invite_input(typed: &str) -> Option<InviteInput> {
     Some(InviteInput {
         code: InviteCode::new(&code.as_str().to_ascii_lowercase())?,
         host,
+        cert,
     })
 }
 
@@ -317,6 +360,18 @@ fn host_param(query: &str) -> Result<Option<LinkHost>, DeepLinkError> {
         host = Some(LinkHost::new(&decoded).ok_or(DeepLinkError::BadQuery)?);
     }
     Ok(host)
+}
+
+/// The `fp` query value of an invite; `None` when it is malformed or there
+/// is more than one. The link itself stays good: the person is asked about
+/// the certificate instead.
+fn cert_param(query: &str) -> Option<LinkCert> {
+    let mut found = (query.split('&')).filter_map(|p| p.strip_prefix("fp="));
+    let value = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    LinkCert::new(&percent_decode(value)?)
 }
 
 /// Decodes `%XX` escapes; `None` on a broken escape or a result that is not
@@ -406,6 +461,46 @@ mod tests {
     }
 
     #[test]
+    fn an_invite_names_one_well_formed_certificate_or_none() {
+        let hex = "0A".repeat(32);
+        let pairs = vec!["0a"; 32].join(":");
+        let cert = |query: &str| {
+            let read = invite_input(&format!("owncord://invite/3f9a?{query}")).expect(query);
+            read.cert.map(|c| c.as_str().to_owned())
+        };
+        for good in [
+            format!("host=h&fp={hex}"),
+            format!("fp={pairs}&host=h"),
+            format!("host=h&fp={}", pairs.replace(':', "%3A")),
+        ] {
+            assert_eq!(cert(&good).as_deref(), Some(pairs.as_str()), "{good}");
+        }
+        for bad in [
+            "host=h".to_owned(),
+            format!("fp={hex}"),
+            format!("host=h&fp={hex}&fp={hex}"),
+            format!("host=h&fp={hex}0"),
+            format!("host=h&fp={}", "0a".repeat(31)),
+            format!("host=h&fp={}", "0g".repeat(32)),
+            format!("host=h&fp={}", vec!["0a:"; 32].concat()),
+            format!("host=h&fp={}", pairs.replacen(":0a", "0a:", 1)),
+            format!("host=h&fp={}", "é".repeat(32)),
+            "host=h&fp=".to_owned(),
+        ] {
+            assert_eq!(cert(&bad), None, "{bad}");
+        }
+        let link = DeepLink::Invite {
+            code: InviteCode::new("3f9a").unwrap(),
+            host: host("h:8443"),
+            cert: LinkCert::new(&pairs),
+        };
+        assert_eq!(
+            link.format_shared(),
+            format!("owncord://invite/3f9a?host=h%3A8443&fp={}", "0a".repeat(32))
+        );
+    }
+
+    #[test]
     fn routes_of_the_current_client_parse_under_the_new_scheme() {
         assert_eq!(
             parse("owncord-next://message/12/34").unwrap(),
@@ -434,14 +529,16 @@ mod tests {
             parse("owncord-next://invite/ab12cd?host=example.org").unwrap(),
             DeepLink::Invite {
                 code: InviteCode::new("ab12cd").unwrap(),
-                host: host("example.org")
+                host: host("example.org"),
+                cert: None
             }
         );
         assert_eq!(
             parse("OwnCord-Next://ab12cd").unwrap(),
             DeepLink::Invite {
                 code: InviteCode::new("ab12cd").unwrap(),
-                host: None
+                host: None,
+                cert: None
             }
         );
     }
@@ -503,10 +600,16 @@ mod tests {
         let id = 1..=i64::MAX;
         let host = proptest::option::of("[!-~]{1,40}".prop_map(|h| LinkHost::new(&h).unwrap()));
         prop_oneof![
-            ("[A-Za-z0-9_-]{1,64}", host.clone()).prop_map(|(c, host)| DeepLink::Invite {
-                code: InviteCode::new(&c).unwrap(),
-                host
-            }),
+            (
+                "[A-Za-z0-9_-]{1,64}",
+                host.clone(),
+                proptest::option::of("[0-9a-fA-F]{64}")
+            )
+                .prop_map(|(c, host, fp)| DeepLink::Invite {
+                    code: InviteCode::new(&c).unwrap(),
+                    cert: host.as_ref().and(fp).and_then(|fp| LinkCert::new(&fp)),
+                    host,
+                }),
             (id.clone(), id.clone(), host.clone()).prop_map(|(c, m, host)| DeepLink::Message {
                 channel: ch(c),
                 message: msg(m),
