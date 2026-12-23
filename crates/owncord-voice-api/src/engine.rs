@@ -57,6 +57,13 @@ pub trait VoiceEngine: Send + Sync + 'static {
         Err(SoundShareProblem::Unsupported)
     }
 
+    /// Where the desktop's own dialog picks what is shared, the source that
+    /// opens it, another one each time; `None` where [`Self::screens`] lists
+    /// them.
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        None
+    }
+
     /// The screens that can be shared now, then the windows from front to
     /// back, without this app's own. Waits for the system, so off the UI
     /// thread.

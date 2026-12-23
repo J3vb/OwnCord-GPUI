@@ -21,7 +21,7 @@ use crate::chat::ClientChat;
 use crate::platform::native;
 
 /// Whether this client can share a screen of the system it runs on.
-pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(windows);
+pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(any(windows, target_os = "linux"));
 
 /// The production call actions; what the shell does too goes through its
 /// own actions.
@@ -47,6 +47,10 @@ impl CallActions for ClientCall {
 
     fn can_share_screens(&self) -> bool {
         CAN_SHARE_SCREENS
+    }
+
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        self.0.desktop_picks_screen()
     }
 
     fn shareable_screens(

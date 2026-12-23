@@ -55,6 +55,7 @@ fn the_list_leaves_out_this_process() {
         match source.id {
             SourceId::Screen { .. } => assert!(source.size.width > 0, "{source:?}"),
             SourceId::Window { process, .. } => assert_ne!(process, std::process::id()),
+            SourceId::Portal { .. } => panic!("{source:?}"),
         }
     }
 }

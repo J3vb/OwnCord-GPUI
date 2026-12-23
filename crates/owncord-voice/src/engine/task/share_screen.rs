@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_voice_api::{
-    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ShareQuality, VideoFormat,
-    VoiceError, VoiceOutputKind,
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareQuality,
+    SharedSound, VideoFormat, VoiceError, VoiceOutputKind,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -36,6 +36,9 @@ const REST_AFTER: Duration = Duration::from_secs(20);
 pub(super) struct LocalScreen {
     screens: Arc<dyn Screens>,
     capture: Option<ScreenCapture>,
+    /// The desktop asks the user for another source; the one before goes on
+    /// until they picked, and also when they do not.
+    next: Option<ScreenCapture>,
     changed: Arc<Notify>,
     /// The user's own tile, while a screen is shared.
     own: Option<TrackFrames>,
@@ -49,6 +52,7 @@ impl LocalScreen {
         Self {
             screens,
             capture: None,
+            next: None,
             changed: Arc::default(),
             own: None,
             black: None,
@@ -72,17 +76,53 @@ impl LocalScreen {
             self.stop();
             return None;
         };
-        self.capture.take_if(|c| !c.follow(share, rests));
-        let capture = self.capture.get_or_insert_with(|| {
-            ScreenCapture::start(&*self.screens, share, rests, self.changed.clone())
-        });
+        let (screens, changed) = (Arc::clone(&self.screens), &self.changed);
+        let start = || ScreenCapture::start(&*screens, share, rests, changed.clone());
+        self.next.take_if(|next| !next.follow(share, rests));
+        if self.next.is_none()
+            && let Some(before) = &mut self.capture
+            && !before.follow(share, rests)
+        {
+            let asks = matches!(share.source, ScreenSource::Desktop { .. });
+            if asks && matches!(before.state(), CaptureState::Running(_)) {
+                self.next = Some(start());
+            } else {
+                self.capture = None;
+            }
+        }
+        if let Some(mut next) = self.next.take() {
+            next.look(now);
+            // The one before goes on as it is wanted now.
+            if let Some(before) = &mut self.capture {
+                before.reshape(share, rests);
+            }
+            let before = self.capture.as_mut();
+            match before.filter(|c| !matches!(c.state(), CaptureState::Ended(_))) {
+                Some(before) if next.state() == CaptureState::Starting => {
+                    before.look(now);
+                    self.next = Some(next);
+                }
+                Some(before) if let CaptureState::Ended(why) = next.state() => {
+                    tracing::info!(target: "owncord_voice", ?why, "the share before goes on");
+                    before.stay_for(&next);
+                }
+                _ => self.capture = Some(next),
+            }
+        }
+        let capture = self.capture.get_or_insert_with(start);
         capture.look(now);
         Some(capture.state())
     }
 
+    /// The user was not asked yet what to share, or thinks about it: its
+    /// sound waits too.
+    pub(super) fn asks(&self) -> bool {
+        self.capture.as_ref().is_some_and(ScreenCapture::asks)
+    }
+
     /// Captures nothing any more.
     pub(super) fn stop(&mut self) {
-        (self.capture, self.black) = (None, None);
+        (self.capture, self.next, self.black) = (None, None, None);
     }
 
     /// The next source may give nothing for a while, as a minimised window
@@ -240,6 +280,8 @@ impl EngineTask {
                 call.forget_tries(Own::Screen);
                 capture = self.screen.run(None, false, now);
                 out.push(VoiceOutputKind::Error(VoiceError::ScreenShare(why)));
+                // Nor is it heard.
+                self.share_sound(SharedSound::Stream, None);
             }
         }
 

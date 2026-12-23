@@ -30,9 +30,10 @@ ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "
 # The GlobalShortcuts portal, and X11 for the keyboard (global_keys/) and for
 # keeping a window over the others (window/linux.rs); GPUI brings both at
 # these versions.
-ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
-x11rb = { version = "=0.13.2", default-features = false, features = ["xinput"] }
-# Cameras (camera/linux.rs, D-282): the system's GStreamer.
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "screencast"] }
+x11rb = { version = "=0.13.2", default-features = false, features = ["composite", "damage", "randr", "res", "shm", "xfixes", "xinput"] }
+# Cameras (camera/linux.rs, D-282) and what PipeWire gives of shared screens
+# (screen/linux/portal.rs): the system's GStreamer.
 gstreamer = "=0.25.4"
 gstreamer-app = "=0.25.2"
 gstreamer-video = "=0.25.4"

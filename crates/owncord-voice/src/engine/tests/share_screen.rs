@@ -6,7 +6,8 @@
 )]
 
 use owncord_voice_api::{
-    ScreenShare, ScreenSource, ShareMode, ShareQuality, ShareableScreen, VideoFormat,
+    ScreenShare, ScreenSource, ShareMode, ShareQuality, ShareableScreen, SoundAppId, SoundTarget,
+    VideoFormat,
 };
 
 use super::*;
@@ -590,5 +591,135 @@ async fn a_screen_that_nobody_watches_rests() {
     tokio::time::sleep(Duration::from_secs(20)).await;
     h.settle().await;
     assert_eq!(h.screens.fps(), 2);
+    h.engine.close().await;
+}
+
+/// What the desktop asks about.
+fn desktop(ask: u32) -> ScreenShare {
+    ScreenShare {
+        source: ScreenSource::Desktop { ask },
+        ..SHARE
+    }
+}
+
+const fn portal(ask: u32) -> SourceId {
+    SourceId::Portal { ask }
+}
+
+fn sound(h: &Harness, owner: VoiceOwner) {
+    h.submit(VoiceDirective::ShareSound {
+        owner,
+        sound: SharedSound::Stream,
+        target: Some(SoundTarget::App(SoundAppId {
+            process: 1,
+            program: Arc::from("player"),
+        })),
+    });
+}
+
+/// Nothing of this computer is heard before the user picked what to share,
+/// and a no ends the share.
+#[tokio::test(start_paused = true)]
+async fn the_sound_waits_for_what_the_user_picks_in_the_desktop() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(desktop(1)));
+    sound(&h, a);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Starting)"]);
+    assert_eq!(h.apps.captures().len(), 0);
+    h.screens.tell(Event::Ended(ScreenProblem::Declined));
+    assert_eq!(told(&mut h, a).await, off("Declined"));
+    assert_eq!(h.apps.captures().len(), 0);
+    share(&h, a, Some(desktop(2)));
+    sound(&h, a);
+    told(&mut h, a).await;
+    assert_eq!(h.apps.captures().len(), 0);
+    h.screens.picture(1920, 1080);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
+    assert_eq!(h.apps.captures().len(), 1);
+    h.engine.close().await;
+}
+
+/// Without a picture there is no sound either: when the question fails, and
+/// when the user stops the share before they answered it.
+#[tokio::test(start_paused = true)]
+async fn a_share_that_never_began_is_not_heard() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(desktop(1)));
+    sound(&h, a);
+    told(&mut h, a).await;
+    h.screens.tell(Event::Ended(ScreenProblem::Unsupported));
+    assert_eq!(told(&mut h, a).await, off("Unsupported"));
+
+    share(&h, a, Some(desktop(2)));
+    sound(&h, a);
+    told(&mut h, a).await;
+    share(&h, a, None);
+    h.settle().await;
+    sound(&h, a);
+    h.settle().await;
+    assert_eq!(h.apps.captures().len(), 0);
+    h.engine.close().await;
+}
+
+/// Edge case: the user is asked for something else to share while the first
+/// goes on. Without an answer, after a no and after a failure nothing
+/// changes.
+#[tokio::test(start_paused = true)]
+async fn a_share_goes_on_while_the_desktop_asks_for_another() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(desktop(1)));
+    told(&mut h, a).await;
+    h.screens.picture(1920, 1080);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
+    let running = Some(1080);
+
+    share(&h, a, Some(desktop(2)));
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    let both = [(portal(1), running), (portal(2), running)];
+    assert_eq!(h.screens.captures(), both);
+    h.screens.tell(Event::Ended(ScreenProblem::Declined));
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    let first = [(portal(1), running), (portal(2), None)];
+    assert_eq!(h.screens.captures(), first);
+
+    // Another quality is for the one that goes on, without a question.
+    let low = ScreenShare {
+        quality: ShareQuality::Low,
+        ..desktop(2)
+    };
+    share(&h, a, Some(low));
+    h.settle().await;
+    assert_eq!(
+        h.screens.captures(),
+        [(portal(1), Some(720)), (portal(2), None)]
+    );
+
+    // A yes: the first ends once the other one shows something. Until then it
+    // follows what is chosen.
+    share(&h, a, Some(desktop(5)));
+    h.settle().await;
+    assert_eq!(h.screens.captures()[0], (portal(1), running));
+    h.screens.tell(Event::Ended(ScreenProblem::Failed));
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    assert_eq!(h.screens.captures()[0], (portal(1), running));
+    share(&h, a, Some(desktop(3)));
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    assert_eq!(h.screens.captures()[0], (portal(1), None));
+    assert_eq!(h.screens.captures()[3], (portal(3), running));
+
+    // Stopped with a question open, both end.
+    share(&h, a, Some(desktop(4)));
+    h.settle().await;
+    share(&h, a, None);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(Off)"]);
+    assert!(h.screens.captures().iter().all(|c| c.1.is_none()));
     h.engine.close().await;
 }

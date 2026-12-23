@@ -87,10 +87,10 @@ impl Default for Share {
 }
 
 impl Share {
-    /// Captures what is shared now. How that goes; `None` when nothing is
-    /// shared.
-    fn run(&mut self, sounds: &Sounds) -> Option<CaptureState> {
-        let Some(target) = &self.target else {
+    /// Captures what is shared now, unless it `waits`. How that goes; `None`
+    /// when nothing is shared.
+    fn run(&mut self, sounds: &Sounds, waits: bool) -> Option<CaptureState> {
+        let Some(target) = self.target.as_ref().filter(|_| !waits) else {
             self.capture = None;
             return None;
         };
@@ -172,11 +172,14 @@ impl EngineTask {
 
     fn share_step(&mut self, sound: SharedSound) -> Vec<VoiceOutputKind> {
         let mut out = Vec::new();
+        let asks = self.screen.asks();
         let Some(call) = self.call.as_mut() else {
             return out;
         };
+        // Only heard with a picture.
+        let waits = sound == SharedSound::Stream && (asks || !call.screen.on());
         let share = call.shares.0.of_mut(sound);
-        let mut capture = share.run(&self.sounds);
+        let mut capture = share.run(&self.sounds, waits);
         let failed = match (&capture, &call.media) {
             (None, _) => None,
             _ if !call.sounds_allowed => Some(SoundShareProblem::NotAllowed),
@@ -189,7 +192,7 @@ impl EngineTask {
         if let Some(why) = failed {
             tracing::info!(target: "owncord_voice", ?sound, ?why, "a shared sound stopped");
             share.target = None;
-            capture = share.run(&self.sounds);
+            capture = share.run(&self.sounds, waits);
             if let Media::Live { shares, .. } = &mut call.media {
                 shares.0.of_mut(sound).tries = 0;
             }

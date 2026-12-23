@@ -75,6 +75,9 @@ impl CallActions for Fake {
     fn can_share_screens(&self) -> bool {
         true
     }
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        self.screens.asked_by_the_desktop()
+    }
     fn shareable_screens(
         &self,
         _: &mut App,

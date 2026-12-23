@@ -296,6 +296,13 @@ async fn a_screen_that_ends_by_itself_takes_its_sound_along() {
     asked(&engine, call);
     screen(&engine, call, ScreenShareState::Starting).await;
     assert_eq!(asked(&engine, call), [Asked::Sound(Some(SOUND))]);
+
+    // The user picked nothing in the desktop's dialog, and knows that.
+    let declined = VoiceError::ScreenShare(ScreenShareProblem::Declined);
+    while notices.try_recv().is_ok() {}
+    emit(&engine, call, VoiceOutputKind::Error(declined)).await;
+    assert_eq!(asked(&engine, call), [Asked::Sound(None)]);
+    assert!(notices.try_recv().is_err());
     h.shutdown().await;
 }
 

@@ -124,12 +124,14 @@ impl ClientHandle {
 
     /// Shares a screen or window in the held call, changes how that goes, or
     /// stops it with `None`; nothing without a call. With `sound`, the
-    /// window's app is heard too, or for a whole screen everything but this
-    /// app. Every other call starts without.
+    /// window's app is heard too, or for a whole screen, and for what the
+    /// desktop picked, everything but this app. Every other call starts without.
     pub fn share_screen(&self, share: Option<ScreenShare>, sound: bool) {
         let share = share.map(|share| {
             let target = match share.source {
-                ScreenSource::Screen { .. } => Some(SoundTarget::Everything),
+                ScreenSource::Screen { .. } | ScreenSource::Desktop { .. } => {
+                    Some(SoundTarget::Everything)
+                }
                 ScreenSource::Window { window, process } => {
                     Some(SoundTarget::Window { window, process })
                 }
@@ -138,6 +140,13 @@ impl ClientHandle {
             (share, target.filter(|_| sound))
         });
         self.inner.voice.share_screen(share);
+    }
+
+    /// Where the desktop's own dialog picks what is shared, the source that
+    /// opens it, another one each time; `None` where
+    /// [`Self::shareable_screens`] lists them.
+    pub fn desktop_picks_screen(&self) -> Option<ScreenSource> {
+        self.inner.engine.desktop_picks()
     }
 
     /// The screens that can be shared now, then the windows from front to

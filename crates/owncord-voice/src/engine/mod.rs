@@ -152,6 +152,10 @@ impl VoiceEngine for LiveKitEngine {
         self.devices.sounds.apps().map_err(problem)
     }
 
+    fn desktop_picks(&self) -> Option<ScreenSource> {
+        self.devices.screens.desktop_picks()
+    }
+
     fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
         self.devices.screens.list().map_err(screen::problem)
     }

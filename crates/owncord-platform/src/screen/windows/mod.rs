@@ -238,6 +238,7 @@ fn monitor_of(source: SourceId) -> Option<HMONITOR> {
             // SAFETY: a plain question; a dead window gives the nearest.
             Some(unsafe { MonitorFromWindow(HWND(pointer(window)), MONITOR_DEFAULTTONEAREST) })
         }
+        SourceId::Portal { .. } => None,
     }
 }
 
@@ -264,7 +265,13 @@ fn item(source: SourceId) -> Result<GraphicsCaptureItem, ScreenProblem> {
             // SAFETY: a window handle; a dead one is refused.
             unsafe { interop.CreateForWindow(window) }.map_err(gone)
         }
+        SourceId::Portal { .. } => Err(ScreenProblem::Unsupported),
     }
+}
+
+/// The app's own picker does.
+pub(super) fn desktop_picks() -> Option<SourceId> {
+    None
 }
 
 pub(in crate::screen) use previews::{previews, previews_show};
