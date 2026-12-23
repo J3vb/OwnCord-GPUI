@@ -708,16 +708,19 @@ impl ComposerEditor {
         self.framed(id, self.field())
     }
 
-    /// As [`Self::render`], with `end` px kept free at the box's right end
-    /// for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// As [`Self::render`], with room kept free at the box's left and right
+    /// ends for buttons drawn over it. `on_paste` sees what is pasted first (a
     /// picture, copied files): `true` takes it, `false` pastes its text.
     pub fn render_with(
         &self,
         id: ElementId,
-        end: Pixels,
+        (start, end): (Pixels, Pixels),
         on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        let field = self.field().on_paste(on_paste).pr(end);
+        let mut field = self.field().on_paste(on_paste).pr(end);
+        if start > Pixels::ZERO {
+            field = field.pl(start);
+        }
         self.framed(id, field)
     }
 
