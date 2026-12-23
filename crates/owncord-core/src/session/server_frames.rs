@@ -3,7 +3,7 @@
 //! "Policies"), kept out of the main dispatch so lanes do not collide in it.
 
 use owncord_proto::payloads::{
-    ChannelCategories, EmojiUpdate, GameActivityPolicy, NotificationDefault, NsfwAck,
+    ChannelCategories, EmojiUpdate, GameActivityPolicy, ModQueue, NotificationDefault, NsfwAck,
     ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
     UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat,
 };
@@ -57,6 +57,7 @@ pub(super) fn handles(kind: ServerMsgType) -> bool {
             | ServerMsgType::VideoBitrateCap
             | ServerMsgType::NotificationDefault
             | ServerMsgType::VoiceTextChat
+            | ServerMsgType::ModQueue
     )
 }
 
@@ -131,6 +132,10 @@ impl Task {
         env: &Envelope<'_>,
     ) -> Result<(), DecodeError> {
         let d = match kind {
+            ServerMsgType::ModQueue => {
+                let q: ModQueue = decode(env)?;
+                self.domain.moderation_mut().apply(&q)
+            }
             ServerMsgType::SidebarPinsUpdate => {
                 let p: SidebarPinsUpdate = decode(env)?;
                 self.domain.server_mut().apply_pins(&p.0)
