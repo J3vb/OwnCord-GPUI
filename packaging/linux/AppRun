@@ -1,0 +1,13 @@
+#!/bin/sh
+# Starts the app in the AppImage. The libraries are the system's (D-364), so
+# this says which one is missing: started from a menu nobody sees the error.
+app="$APPDIR/usr/bin/owncord-native"
+missing=$(LD_TRACE_LOADED_OBJECTS=1 "$app" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found$/\1/p' | tr '\n' ' ')
+if [ -n "$missing" ]; then
+    text="OwnCord needs these libraries, which are not installed: $missing"
+    echo "$text" >&2
+    zenity --error --text="$text" 2>/dev/null || kdialog --error "$text" 2>/dev/null ||
+        notify-send "OwnCord (Native)" "$text" 2>/dev/null
+    exit 127
+fi
+exec "$app" "$@"

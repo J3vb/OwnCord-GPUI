@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "feat-chat"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-bridge",
@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "feat-connect"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-bridge",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "feat-moderation"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-client",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "feat-profiles"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-bridge",
@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "feat-settings"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-bridge",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "feat-voice-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "owncord-bridge",
@@ -6835,7 +6835,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-app"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "embed-resource",
  "feat-chat",
@@ -6868,11 +6868,11 @@ dependencies = [
 
 [[package]]
 name = "owncord-bench"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "owncord-bridge"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "loom",
@@ -6882,7 +6882,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-client"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fastrand",
  "image",
@@ -6919,7 +6919,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fastrand",
  "jiff 1.1.1",
@@ -6941,7 +6941,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-crypto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-desktop"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "owncord-platform",
  "owncord-proto",
@@ -6966,7 +6966,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-interop-tests"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "owncord-client",
  "owncord-core",
@@ -6992,7 +6992,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-persist"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "directories",
  "owncord-platform",
@@ -7009,7 +7009,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-platform"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ashpd 0.13.13",
  "futures-util",
@@ -7041,7 +7041,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-proto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "owncord-testutil",
  "proptest",
@@ -7055,7 +7055,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-realserver-tests"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "data-encoding",
  "hmac 0.13.0",
@@ -7074,7 +7074,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-services"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fastrand",
  "gpui",
@@ -7086,7 +7086,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-testserver"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
  "owncord-core",
@@ -7104,11 +7104,11 @@ dependencies = [
 
 [[package]]
 name = "owncord-testutil"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "owncord-text"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "idna",
  "owncord-proto",
@@ -7123,7 +7123,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-transport"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -7148,7 +7148,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-kit",
@@ -7162,7 +7162,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-viewmodel"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "emojis",
  "gpui",
@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-voice"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cpal",
  "futures-util",
@@ -7204,7 +7204,7 @@ dependencies = [
 
 [[package]]
 name = "owncord-voice-api"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "owncord-proto",
  "secrecy",
@@ -12058,7 +12058,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "proc-macro2",

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OwnCord (Native)
+GenericName=Chat
+Comment=Chat, voice and video on your own server
+Exec=owncord-native -- %u
+Icon=com.owncord.native
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=chat;voice;video;
+MimeType=x-scheme-handler/owncord-next;
+StartupWMClass=com.owncord.native
