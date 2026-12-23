@@ -74,7 +74,9 @@ pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
-pub use profile_api::{NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile};
+pub use profile_api::{
+    MAX_NOTE_CHARS, NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile,
+};
 pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,

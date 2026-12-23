@@ -29,6 +29,7 @@ members = [
     "app/features/feat-chat",
     "app/features/feat-settings",
     "app/features/feat-voice-ui",
+    "app/features/feat-profiles",
     "app/owncord-app",
     "tests/interop",
     "xtask",
@@ -62,6 +63,7 @@ owncord-services = { path = "app/owncord-services" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 feat-settings = { path = "app/features/feat-settings" }
+feat-profiles = { path = "app/features/feat-profiles" }
 feat-voice-ui = { path = "app/features/feat-voice-ui" }
 owncord-testserver = { path = "crates/owncord-testserver" }
 owncord-bench = { path = "crates/owncord-bench" }

@@ -294,9 +294,8 @@ impl MessageBox {
         }
         if let Item::Mention(m) = &item
             && let Some(pick) = PickedMention::of(m)
-            && !self.autocomplete.picks.contains(&pick)
         {
-            self.autocomplete.picks.push(pick);
+            self.picked(pick);
         }
         // The text put in can still name members ("@al " is how "Al Miller"
         // begins): the pick is made, so the list stays shut over it.
@@ -306,6 +305,13 @@ impl MessageBox {
         self.autocomplete.dismissed = Some((list.token.start, insert.to_string()));
         self.composer.focus(window, cx);
         cx.notify();
+    }
+
+    /// Sends the text of `pick` as the one it names.
+    pub(super) fn picked(&mut self, pick: PickedMention) {
+        if !self.autocomplete.picks.contains(&pick) {
+            self.autocomplete.picks.push(pick);
+        }
     }
 }
 

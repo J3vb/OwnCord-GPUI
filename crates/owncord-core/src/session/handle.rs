@@ -342,6 +342,22 @@ impl SessionHandle {
         Ok(result)
     }
 
+    /// Reads the user's own note about `user`, or saves `text` as it; the
+    /// receiver answers the stored note.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn note(
+        &self,
+        user: owncord_proto::UserId,
+        text: Option<String>,
+    ) -> Result<oneshot::Receiver<Result<String, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::Note { user, text, reply })?;
+        Ok(result)
+    }
+
     /// Makes one call of the privacy routes; the receiver answers when the
     /// server has.
     ///

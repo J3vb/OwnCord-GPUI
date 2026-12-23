@@ -8,8 +8,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::play_on_hover;
+use owncord_services::{Person, opens_profile};
 use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{opens_person, play_on_hover};
 use owncord_viewmodel::{ViewModels, now_unix};
 
 use super::dm_bar::{DmPictures, dm_face};
@@ -24,6 +25,8 @@ pub(crate) struct DmHeading {
     /// The lower line without the activity: a presence, or a group's
     /// "3 members: You, ann, bo".
     below: SharedString,
+    /// Who a 1:1 DM is with.
+    person: Option<Person>,
 }
 
 impl DmHeading {
@@ -53,7 +56,17 @@ impl DmHeading {
                     .resolve()
             },
         );
-        Some(Self { line, below })
+        let person = (entry.row.peers.first())
+            .filter(|_| !entry.row.is_group)
+            .map(|p| Person {
+                session,
+                user: p.id,
+            });
+        Some(Self {
+            line,
+            below,
+            person,
+        })
     }
 
     pub(super) fn title(&self) -> SharedString {
@@ -97,6 +110,9 @@ impl DmHeading {
                     .on_click(move |_, window, cx| {
                         drop(shell.update(cx, |s, cx| s.open_rename(channel, window, cx)));
                     })
+            })
+            .when_some(self.person, |d, person| {
+                opens_person(d.hover(gpui::Styled::underline), opens_profile(person))
             });
         let pictures = DmPictures::of(&self.line, [name, "dm-heading-2"]);
         play_on_hover(div().id("dm-heading"), pictures.all())

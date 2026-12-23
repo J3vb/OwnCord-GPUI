@@ -787,7 +787,7 @@ fn starter_view(
                     Rc::make_mut(&mut open.borrow_mut()).insert(id);
                     window.refresh();
                 }
-                other => follow(&shell, &models, &rich, other, cx),
+                other => follow(&shell, &models, &rich, other, window, cx),
             });
             let files = row.attachments.iter().map(|a| {
                 div()

@@ -1,0 +1,464 @@
+//! The profile card and a person's menu: what they show, what they ask of
+//! the client, and how the note keeps what was typed.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use feat_profiles::{ProfileActions, Profiles};
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, ParentElement as _,
+    Pixels, Render, Styled as _, Task, TestAppContext, VisualTestContext, Window, div, point, px,
+    size,
+};
+use owncord_client::PrivacyError;
+use owncord_client::types::{
+    DeltaGroup, DeltaKind, MemberRow, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId,
+    UserStatus,
+};
+use owncord_services::{Person, open_profile, person_menu};
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+
+const READ_TAKES: Duration = Duration::from_millis(200);
+const SAVE_PAUSE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Asked {
+    Note(Person, String),
+    Blocked(Person, bool),
+    Message(Person),
+    Call(Person),
+}
+
+struct Fake {
+    stored: RefCell<Result<String, PrivacyError>>,
+    refuse: Cell<bool>,
+    developer: Cell<bool>,
+    asked: RefCell<Vec<Asked>>,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Self {
+            stored: RefCell::new(Ok(String::new())),
+            refuse: Cell::new(false),
+            developer: Cell::new(false),
+            asked: RefCell::default(),
+        }
+    }
+}
+
+struct Actions(Rc<Fake>);
+
+impl Actions {
+    fn answer<T: 'static>(&self, ok: T) -> Task<Result<T, PrivacyError>> {
+        Task::ready(if self.0.refuse.get() {
+            Err(PrivacyError::RateLimited)
+        } else {
+            Ok(ok)
+        })
+    }
+}
+
+impl ProfileActions for Actions {
+    fn note(&self, _: Person, cx: &mut App) -> Task<Result<String, PrivacyError>> {
+        let stored = match &*self.0.stored.borrow() {
+            Ok(text) => Ok(text.clone()),
+            Err(_) => Err(PrivacyError::RateLimited),
+        };
+        let executor = cx.background_executor().clone();
+        cx.background_executor().spawn(async move {
+            executor.timer(READ_TAKES).await;
+            stored
+        })
+    }
+    fn set_note(
+        &self,
+        person: Person,
+        text: String,
+        _: &mut App,
+    ) -> Task<Result<String, PrivacyError>> {
+        (self.0.asked.borrow_mut()).push(Asked::Note(person, text.clone()));
+        self.answer(text)
+    }
+    fn set_blocked(
+        &self,
+        person: Person,
+        blocked: bool,
+        _: &mut App,
+    ) -> Task<Result<(), PrivacyError>> {
+        (self.0.asked.borrow_mut()).push(Asked::Blocked(person, blocked));
+        self.answer(())
+    }
+    fn message(&self, person: Person, _: &mut App) {
+        self.0.asked.borrow_mut().push(Asked::Message(person));
+    }
+    fn call(&self, person: Person, _: &mut App) {
+        self.0.asked.borrow_mut().push(Asked::Call(person));
+    }
+    fn developer_mode(&self) -> bool {
+        self.0.developer.get()
+    }
+}
+
+/// A window with nothing but the profiles over it.
+struct Page(Entity<Profiles>);
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+struct Bench {
+    profiles: Entity<Profiles>,
+    models: Entity<ViewModels>,
+    fake: Rc<Fake>,
+    vcx: VisualTestContext,
+}
+
+fn session() -> SessionId {
+    SessionId::new(3).unwrap()
+}
+
+fn person(n: i64) -> Person {
+    Person {
+        session: session(),
+        user: UserId::new(n).unwrap(),
+    }
+}
+
+impl Bench {
+    /// The sample's five people, the viewer is owl (user 1).
+    fn new(cx: &mut TestAppContext) -> Self {
+        owncord_ui::testing::init(cx);
+        let fake = Rc::new(Fake::default());
+        let actions = Rc::new(Actions(Rc::clone(&fake)));
+        let (models, profiles) = cx.update(|cx| {
+            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            fixtures::load(&m, session(), 2, cx);
+            let p = feat_profiles::start(m.clone(), actions, cx);
+            (m, p)
+        });
+        let p = profiles.clone();
+        let (_, _, vcx) =
+            owncord_ui::testing::open_window(cx, size(px(1000.), px(800.)), |_, cx| {
+                cx.new(|_| Page(p))
+            });
+        Self {
+            profiles,
+            models,
+            fake,
+            vcx,
+        }
+    }
+
+    fn open(&mut self, n: i64) {
+        self.vcx.update(|window, cx| {
+            let row = Bounds::new(point(px(760.), px(200.)), size(px(220.), px(40.)));
+            open_profile(person(n), row, window, cx);
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.vcx.executor().advance_clock(time);
+        self.vcx.run_until_parked();
+    }
+
+    fn shown(&self) -> Option<Person> {
+        self.vcx.read_entity(&self.profiles, |p, _| p.shown())
+    }
+
+    fn note(&mut self) -> owncord_ui::ComposerEditor {
+        self.vcx.update(|_, cx| {
+            let card = self.profiles.read(cx).card().unwrap().read(cx);
+            card.note().unwrap().read(cx).editor().clone()
+        })
+    }
+
+    fn type_note(&mut self, text: &str) {
+        let editor = self.note();
+        self.vcx.update(|w, cx| editor.focus(w, cx));
+        self.vcx.simulate_input(text);
+        self.vcx.run_until_parked();
+    }
+
+    fn note_text(&mut self) -> String {
+        let editor = self.note();
+        self.vcx.update(|_, cx| editor.value(cx).to_string())
+    }
+
+    fn drawn(&mut self, name: &'static str) -> bool {
+        self.vcx.debug_bounds(name).is_some()
+    }
+
+    fn at(&mut self, name: &'static str) -> Bounds<Pixels> {
+        (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"))
+    }
+
+    fn click(&mut self, name: &'static str) {
+        let at = self.at(name).center();
+        self.vcx.simulate_click(at, Modifiers::none());
+        self.vcx.run_until_parked();
+    }
+
+    fn apply(&mut self, kinds: Vec<DeltaKind>) {
+        self.vcx.update(|_, cx| {
+            self.models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(200), kinds), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
+    /// Makes user 2 the only member besides the viewer, as `row`.
+    fn member(&mut self, row: MemberRow, presence: PresenceRow) {
+        let me = MemberRow::new(person(1).user, "owl");
+        let members = [
+            (Arc::new(me), Arc::new(PresenceRow::new(UserStatus::Online))),
+            (Arc::new(row), Arc::new(presence)),
+        ];
+        self.apply(vec![DeltaKind::MembersSnapshot {
+            members: members.to_vec().into(),
+        }]);
+    }
+
+    fn menu(&mut self, n: i64) -> Vec<String> {
+        self.vcx.update(|_, cx| {
+            (person_menu(person(n), cx).iter())
+                .filter(|i| !i.is_separator())
+                .map(|i| i.label().to_owned())
+                .collect()
+        })
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        self.fake.asked.borrow().clone()
+    }
+}
+
+/// UI-83: what is known about someone has its row, what is not has none.
+#[gpui::test]
+fn the_card_shows_what_is_known(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    assert_eq!(b.shown(), Some(person(2)));
+    for row in ["profile-voice", "profile-playing", "profile-note"] {
+        assert!(b.drawn(row), "{row}");
+    }
+    for row in ["profile-about", "profile-custom-status", "profile-role"] {
+        assert!(!b.drawn(row), "{row}");
+    }
+
+    let role = Arc::new(RoleRow::new(RoleId::new(4).unwrap(), "Moderator", 1));
+    b.apply(vec![DeltaKind::RolesChanged {
+        roles: Arc::from([role]),
+    }]);
+    let mut row = MemberRow::new(person(2).user, "ann");
+    row.about = Some("Likes maps".into());
+    row.created_at = Some("2026-01-02T10:00:00Z".into());
+    row.role_ids = Arc::from([RoleId::new(4).unwrap()]);
+    let mut presence = PresenceRow::new(UserStatus::Idle);
+    presence.custom_status = Some("back at eight".into());
+    b.member(row, presence);
+    for row in [
+        "profile-about",
+        "profile-custom-status",
+        "profile-role",
+        "profile-joined",
+    ] {
+        assert!(b.drawn(row), "{row}");
+    }
+}
+
+/// The card stands beside what was pressed and never over it.
+#[gpui::test]
+fn the_card_stands_beside_the_row(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    let card = b.at("profile-card");
+    assert!(card.right() <= px(750.), "{card:?}");
+    assert!(card.top() >= px(8.) && card.bottom() <= px(792.));
+}
+
+/// Escape, a press beside it, and leaving the server close the card.
+#[gpui::test]
+fn the_card_closes(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.vcx.simulate_keystrokes("escape");
+    assert_eq!(b.shown(), None, "Escape");
+
+    b.open(2);
+    b.vcx
+        .simulate_click(point(px(20.), px(700.)), Modifiers::none());
+    b.vcx.run_until_parked();
+    assert_eq!(b.shown(), None, "a press beside it");
+
+    // The person leaves the server while their card is open.
+    b.open(2);
+    b.apply(vec![DeltaKind::MemberRemoved {
+        user: person(2).user,
+    }]);
+    assert_eq!(b.shown(), None, "they left");
+    b.open(2);
+    assert_eq!(b.shown(), None, "nobody to show");
+}
+
+/// The viewer's own card has no note and no buttons for talking.
+#[gpui::test]
+fn the_own_card_offers_to_edit(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(1);
+    assert!(b.drawn("profile-edit"));
+    assert!(!b.drawn("profile-note") && !b.drawn("profile-message") && !b.drawn("profile-block"));
+    b.click("profile-edit");
+    assert_eq!(b.shown(), None);
+    let tab = b.vcx.update(|_, cx| {
+        let n = b.models.read(cx).navigator.read(cx);
+        n.settings()
+    });
+    assert_eq!(tab, Some(owncord_viewmodel::SettingsTab::Account));
+}
+
+/// Message and Call go to the person of the card, and close it.
+#[gpui::test]
+fn message_and_call(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.click("profile-message");
+    assert_eq!(b.shown(), None);
+    b.open(3);
+    b.click("profile-call");
+    assert_eq!(
+        b.asked(),
+        [Asked::Message(person(2)), Asked::Call(person(3))]
+    );
+
+    // Blocked: neither, until they are unblocked.
+    let blocked = b.models.clone();
+    b.vcx
+        .update(|_, cx| fixtures::set_blocks(&blocked, session(), vec![person(2).user], cx));
+    b.open(2);
+    b.click("profile-message");
+    b.click("profile-call");
+    assert_eq!(b.asked().len(), 2);
+    assert_eq!(b.shown(), Some(person(2)));
+}
+
+/// Blocking asks first; unblocking does not.
+#[gpui::test]
+fn blocking_asks_first(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.click("profile-block");
+    assert_eq!(b.shown(), None);
+    assert_eq!(b.asked(), [], "not before the answer");
+    b.click("block-person-confirm");
+    assert_eq!(b.asked(), [Asked::Blocked(person(2), true)]);
+
+    let models = b.models.clone();
+    b.vcx
+        .update(|_, cx| fixtures::set_blocks(&models, session(), vec![person(2).user], cx));
+    b.open(2);
+    b.click("profile-block");
+    assert_eq!(b.asked().last(), Some(&Asked::Blocked(person(2), false)));
+}
+
+/// The stored note cannot be typed over before it has arrived, and what is
+/// typed then is saved once, after a pause.
+#[gpui::test]
+fn a_note_is_read_before_it_can_change(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    *b.fake.stored.borrow_mut() = Ok("met in Ghent".into());
+    b.open(2);
+    b.type_note("x");
+    assert_eq!(b.note_text(), "", "not while it loads");
+    b.wait(READ_TAKES);
+    assert_eq!(b.note_text(), "met in Ghent");
+    b.wait(SAVE_PAUSE);
+    assert_eq!(b.asked(), [], "reading saves nothing");
+
+    b.type_note(" in May");
+    assert_eq!(b.asked(), [], "not at every key");
+    b.wait(SAVE_PAUSE);
+    assert_eq!(
+        b.asked(),
+        [Asked::Note(person(2), "met in Ghent in May".into())]
+    );
+}
+
+/// A note that could not be read stays as the server has it.
+#[gpui::test]
+fn a_note_that_did_not_load_stays(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    *b.fake.stored.borrow_mut() = Err(PrivacyError::RateLimited);
+    b.open(2);
+    b.wait(READ_TAKES);
+    assert!(b.drawn("profile-note-problem"));
+    b.type_note("new");
+    b.wait(SAVE_PAUSE);
+    b.vcx.simulate_keystrokes("escape");
+    b.vcx.run_until_parked();
+    assert_eq!(b.asked(), []);
+}
+
+/// Closing the card within the pause still saves what was typed.
+#[gpui::test]
+fn closing_saves_the_note(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.wait(READ_TAKES);
+    b.type_note("plays chess");
+    b.vcx.simulate_keystrokes("escape");
+    b.vcx.run_until_parked();
+    assert_eq!(b.shown(), None);
+    assert_eq!(b.asked(), [Asked::Note(person(2), "plays chess".into())]);
+    b.wait(SAVE_PAUSE);
+    assert_eq!(b.asked().len(), 1, "once");
+}
+
+/// A refused save says so and goes out again with the next change.
+#[gpui::test]
+fn a_refused_note_is_told(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.wait(READ_TAKES);
+    b.fake.refuse.set(true);
+    b.type_note("a");
+    b.wait(SAVE_PAUSE);
+    assert!(b.drawn("profile-note-problem"));
+    assert_eq!(b.note_text(), "a", "the text stays");
+    b.fake.refuse.set(false);
+    b.type_note("b");
+    b.wait(SAVE_PAUSE);
+    assert!(!b.drawn("profile-note-problem"));
+    assert_eq!(b.asked().last(), Some(&Asked::Note(person(2), "ab".into())));
+}
+
+/// The menu names what fits the person: talking to others, editing oneself,
+/// and the id only for developers.
+#[gpui::test]
+fn the_menu_fits_the_person(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let other = b.menu(2);
+    for label in ["Profile", "Mention", "Message", "Call", "Block"] {
+        assert!(other.iter().any(|l| l == label), "{label} in {other:?}");
+    }
+    let own = b.menu(1);
+    assert!(own.iter().any(|l| l == "Edit profile"), "{own:?}");
+    assert!(!own.iter().any(|l| l == "Block" || l == "Message"));
+    assert!(!other.iter().any(|l| l.contains("ID")));
+    b.fake.developer.set(true);
+    assert!(b.menu(2).iter().any(|l| l.contains("ID")));
+    assert_eq!(b.menu(99), Vec::<String>::new());
+}

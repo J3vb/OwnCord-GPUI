@@ -2398,6 +2398,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-profiles"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "owncord-bridge",
+ "owncord-client",
+ "owncord-services",
+ "owncord-ui",
+ "owncord-viewmodel",
+]
+
+[[package]]
 name = "feat-settings"
 version = "0.0.0"
 dependencies = [
@@ -6766,6 +6778,7 @@ dependencies = [
  "embed-resource",
  "feat-chat",
  "feat-connect",
+ "feat-profiles",
  "feat-settings",
  "feat-voice-ui",
  "gpui",

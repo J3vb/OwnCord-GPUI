@@ -39,7 +39,7 @@ pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use certificate::{CertPrompt, CertificateCard};
-pub use components::file_icon;
+pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
 pub use crop::{CropFrame, CropView};
 pub use destinations::DestinationRegistry;

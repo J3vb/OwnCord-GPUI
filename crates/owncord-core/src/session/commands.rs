@@ -48,6 +48,15 @@ impl Task {
                     let _ = reply.send(source.update_profile(edit).await);
                 });
             }
+            SessionCommand::Note { user, text, reply } => {
+                let source = Arc::clone(&self.profile_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(match text {
+                        Some(text) => source.set_note(user, text).await,
+                        None => source.note(user).await,
+                    });
+                });
+            }
             SessionCommand::Privacy { call, reply } => self.start_privacy(call, reply),
             SessionCommand::AgeConsent {
                 channel,

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
@@ -17,7 +17,7 @@ use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
     SessionId, UserId,
 };
-use owncord_services::Spot;
+use owncord_services::{Person, Spot, open_profile, opens_profile};
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
@@ -786,6 +786,12 @@ fn row(
                 .look(look)
                 .day(day)
                 .new_line(new_line)
+                .on_author(username.is_some().then(|| {
+                    opens_profile(Person {
+                        session: ctx.session,
+                        user: r.row.author,
+                    })
+                }))
                 .when_some(username, |v, name| {
                     v.author_tip("author-name", UserText::new(format!("@{name}")))
                 })
@@ -869,7 +875,7 @@ fn on_action(
 ) {
     match action {
         RichAction::Spoiler(id) => reveal(ctx, key, id, window),
-        other => follow(&ctx.shell, &ctx.models, rich, other, cx),
+        other => follow(&ctx.shell, &ctx.models, rich, other, window, cx),
     }
 }
 
@@ -879,6 +885,7 @@ pub(super) fn follow(
     models: &Entity<ViewModels>,
     rich: &RichText,
     action: RichAction,
+    window: &mut Window,
     cx: &mut App,
 ) {
     match action {
@@ -898,8 +905,13 @@ pub(super) fn follow(
         RichAction::Invite(invite) => {
             ViewModels::open_invite(models, invite, cx);
         }
-        // Profiles are a screen of a later lane.
-        RichAction::User(_) => {}
+        RichAction::User(user) => {
+            let session = models.read(cx).navigator.read(cx).session();
+            if let Some(session) = session {
+                let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+                open_profile(Person { session, user }, at, window, cx);
+            }
+        }
     }
 }
 

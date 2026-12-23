@@ -244,6 +244,10 @@ struct State {
     /// How many block list reads to park, and how many are parked.
     block_hold: u32,
     block_parked: u32,
+    /// The viewer's own notes, by the user they are about, and the HTTP
+    /// statuses of the next note calls to refuse.
+    notes: BTreeMap<i64, String>,
+    note_failures: VecDeque<u16>,
     /// The next privacy calls (any) to refuse: HTTP status and
     /// error code.
     privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
@@ -391,6 +395,8 @@ impl FakeServer {
                     blocked: Vec::new(),
                     block_hold: 0,
                     block_parked: 0,
+                    notes: BTreeMap::new(),
+                    note_failures: VecDeque::new(),
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
@@ -929,6 +935,16 @@ impl FakeServer {
     /// Refuses the next profile save with `status` and error `code`.
     pub fn fail_next_profile(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
         self.lock().profile_failures.push_back((status, code));
+    }
+
+    /// The viewer's stored note about `user`, empty for none.
+    pub fn stored_note(&self, user: i64) -> String {
+        self.lock().notes.get(&user).cloned().unwrap_or_default()
+    }
+
+    /// Refuses the next note call with `status`.
+    pub fn fail_next_note(&self, status: u16) {
+        self.lock().note_failures.push_back(status);
     }
 
     /// The privacy routes (`/users/me/privacy`, `/blocks`) over the
@@ -1888,6 +1904,51 @@ impl ProfileSource for FakeProfile {
             server.touched();
             Ok(())
         })
+    }
+
+    fn note(&self, user: UserId) -> BoxFuture<'static, Result<String, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            refuse_note(&mut st)?;
+            Ok(st.notes.get(&user.get()).cloned().unwrap_or_default())
+        })
+    }
+
+    fn set_note(&self, user: UserId, text: String) -> BoxFuture<'static, Result<String, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            refuse_note(&mut st)?;
+            let text = text.trim().to_owned();
+            if text.chars().count() > 256 {
+                return Err(ApiError::Transport(
+                    owncord_transport::TransportError::Http {
+                        status: 400,
+                        api_code: None,
+                    },
+                ));
+            }
+            if text.is_empty() {
+                st.notes.remove(&user.get());
+            } else {
+                st.notes.insert(user.get(), text.clone());
+            }
+            Ok(text)
+        })
+    }
+}
+
+/// The refusal queued with `fail_next_note`, if any.
+fn refuse_note(st: &mut State) -> Result<(), ApiError> {
+    match st.note_failures.pop_front() {
+        Some(status) => Err(ApiError::Transport(
+            owncord_transport::TransportError::Http {
+                status,
+                api_code: None,
+            },
+        )),
+        None => Ok(()),
     }
 }
 

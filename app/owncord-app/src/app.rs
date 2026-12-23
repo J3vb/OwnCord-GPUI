@@ -263,6 +263,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             connect.clone(),
             models.downgrade(),
         ));
+        let profiles = feat_profiles::start(models.clone(), Rc::clone(&chat) as _, cx);
         let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
         watchers.push(crate::call_keys::start(
             call_card.clone(),
@@ -271,6 +272,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         ));
         let notices: Rc<[gpui::AnyView]> = Rc::new([
             call_card.into(),
+            profiles.into(),
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             Shortcuts::start(&models, Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),
