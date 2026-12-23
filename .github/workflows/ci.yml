@@ -26,9 +26,10 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
-  # The two long jobs are left out for a draft (`ci-ok` stays red, so it can't
+  # The long jobs are left out for a draft (`ci-ok` stays red, so it can't
   # merge) and for a tree this PR already passed with: after the PR below it
   # merges, a stacked PR takes main in and holds the same files as before.
+  # Performance and interop also run only when their files changed (D-460).
   plan:
     name: Plan checks
     runs-on: ubuntu-24.04
@@ -38,10 +39,23 @@ jobs:
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       tree: ${{ steps.tree.outputs.tree }}
+      perf: ${{ steps.changed.outputs.perf }}
+      interop: ${{ steps.changed.outputs.interop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # The checkout is the merge with the base, so HEAD^1 is the base.
+      - id: changed
+        if: github.event_name == 'pull_request'
+        run: |
+          files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          changed() {
+            if grep -qE "$2" <<< "$files"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"
+          }
+          changed perf '^(app/owncord-(ui|viewmodel|services)/src/|app/features/feat-chat/src/views/|app/owncord-app/examples/scroll\.rs|patches/|crates/owncord-(text|bench)/|Cargo\.lock|scripts/webrtc-toolchain\.sh|\.github/workflows/(ci|perf)\.yml)'
+          changed interop '^(tests/interop/|crates/|Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/|scripts/webrtc-toolchain\.sh|\.github/workflows/(ci|interop)\.yml)'
       # On a PR this is the merge with main, the state that would land.
       - id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -109,10 +123,10 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
             dbus-daemon libglib2.0-dev libasound2-dev pkg-config
-      # clang >= 21 and the prebuilt libwebrtc, pinned by SHA-256 (G-026,
-      # G-059, G-024); sets CC, CXX and LK_CUSTOM_WEBRTC for later steps.
-      - name: libwebrtc toolchain (Linux)
-        if: runner.os == 'Linux'
+      # The prebuilt libwebrtc pinned by SHA-256, and clang >= 21 on Linux
+      # (G-024, G-026, G-059); sets LK_CUSTOM_WEBRTC for later steps.
+      - name: libwebrtc toolchain
+        shell: bash
         run: bash scripts/webrtc-toolchain.sh
       # Before the cache step: the linker is part of the cache key.
       - name: Link with lld (Windows)
@@ -276,10 +290,29 @@ jobs:
       - name: Run the scenarios
         run: scripts/realserver.sh test
 
+  perf:
+    name: Performance
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.perf == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/perf.yml
+    with:
+      # Looser than the 6 ms budget of the scheduled run: see D-460.
+      gate_p99_ms: "8"
+
+  interop:
+    name: Voice interop
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.interop == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/interop.yml
+
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [plan, fmt, rust, deny, xtask, workflow-lint, secret-scan, realserver]
+    needs: [plan, fmt, rust, deny, xtask, workflow-lint, secret-scan, realserver, perf, interop]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -288,6 +321,8 @@ jobs:
         env:
           MODE: ${{ needs.plan.outputs.mode }}
           LONG: ${{ needs.rust.result }} ${{ needs.realserver.result }}
+          PERF: ${{ needs.perf.result }}:${{ needs.plan.outputs.perf }}
+          INTEROP: ${{ needs.interop.result }}:${{ needs.plan.outputs.interop }}
           SHORT: ${{ needs.plan.result }} ${{ needs.fmt.result }} ${{ needs.deny.result }} ${{ needs.xtask.result }} ${{ needs.workflow-lint.result }} ${{ needs.secret-scan.result }}
         run: |
           echo "mode: $MODE; long jobs: $LONG; short jobs: $SHORT"
@@ -302,6 +337,13 @@ jobs:
           done
           for r in $LONG; do
             if [ "$r" != "$want" ]; then echo "a required job did not succeed"; exit 1; fi
+          done
+          # A path-filtered job has to pass when a full run wants it, and is
+          # skipped otherwise. Each value is "result:files changed".
+          for pair in "$PERF" "$INTEROP"; do
+            expect=skipped
+            if [ "$MODE" = "full" ] && [ "${pair##*:}" = "true" ]; then expect=success; fi
+            if [ "${pair%%:*}" != "$expect" ]; then echo "a required job did not succeed: $pair"; exit 1; fi
           done
           mkdir ci-passed
           echo "$GITHUB_RUN_ID" > ci-passed/run
