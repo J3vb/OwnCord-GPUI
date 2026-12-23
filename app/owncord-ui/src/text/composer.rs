@@ -150,6 +150,20 @@ keys! {
     AcRoleMembers = "{n} members";
     /// The autocomplete footer.
     AcHint = "Tab or Enter to pick \u{b7} Up / Down to move \u{b7} Esc to close";
+    /// Autocomplete heading over the built-in commands.
+    AcCommands = "Commands";
+    /// What /shrug does.
+    SlashShrug = "Appends \u{af}\\_(\u{30c4})_/\u{af} to your message";
+    /// What /tableflip does.
+    SlashTableflip = "Appends (╯°□°)╯︵ ┻━┻ to your message";
+    /// What /unflip does.
+    SlashUnflip = "Appends ┬─┬ノ( º _ ºノ) to your message";
+    /// What /spoiler does.
+    SlashSpoiler = "Marks your message as a spoiler";
+    /// What /me does.
+    SlashMe = "Shows your message in italics";
+    /// A command that needs text was sent without any.
+    SlashNeedsText = "/{name} needs some text";
     /// The edit hint: "enter to" before the save link.
     EditEnterTo = "enter to";
     /// The emoji picker's skin tone button.

@@ -1314,6 +1314,8 @@ mod reopen;
 mod search;
 #[path = "shell/shortcuts.rs"]
 mod shortcuts;
+#[path = "shell/slash.rs"]
+mod slash;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]

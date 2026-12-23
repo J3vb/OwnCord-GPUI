@@ -69,6 +69,8 @@ pub mod voice;
 pub mod voice_channel;
 pub mod voice_sounds;
 
+pub use owncord_text::slash;
+
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocked_runs::Fold;
 pub use blocks::Blocks;

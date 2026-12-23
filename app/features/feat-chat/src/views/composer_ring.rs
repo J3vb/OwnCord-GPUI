@@ -13,6 +13,7 @@ use owncord_ui::components::{RingTone, progress_ring};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::slash::SlashCommand;
 
 use super::offline::seconds_left;
 use crate::SendRejected;
@@ -35,6 +36,8 @@ enum Shown {
 enum Refusal {
     /// It is too long, and it still is.
     TooLong,
+    /// A command that needs text has none.
+    NeedsText(SlashCommand),
     /// The client did not take it.
     Rejected(SendRejected),
 }
@@ -161,6 +164,12 @@ impl ComposerRing {
         cx.notify();
     }
 
+    /// A command was sent without the text it needs.
+    pub(crate) fn needs_text(&mut self, command: SlashCommand, cx: &mut Context<Self>) {
+        self.refused = Some(Refusal::NeedsText(command));
+        cx.notify();
+    }
+
     /// How long slow mode still holds the viewer back, of how long.
     fn slow(&self, now: Instant, cx: &App) -> Option<(Duration, Duration)> {
         let (session, channel) = self.channel?;
@@ -213,6 +222,11 @@ impl ComposerRing {
                 "composer-too-long",
                 IconName::FileText,
                 too_long(-self.room),
+            ),
+            Refusal::NeedsText(command) => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::SlashNeedsText).arg("name", command.name()),
             ),
             Refusal::Rejected(SendRejected::Busy) => (
                 "composer-refused",

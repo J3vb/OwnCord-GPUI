@@ -1,5 +1,5 @@
-//! Composer autocomplete: which `@`, `#` or `:` token sits before the
-//! caret, and the suggestions for it (UI-30). The rules follow the current
+//! Composer autocomplete: which `@`, `#`, `:` or `/` token sits before the
+//! caret, and the suggestions for it (UI-30, UI-103). The rules follow the current
 //! client's composer (`Client/src/features/messaging/composer`).
 //!
 //! Pure functions over rows the view model already holds; the composer view
@@ -38,6 +38,8 @@ pub enum Trigger {
     Channel,
     /// `:`: emoji.
     Emoji,
+    /// `/` and letters as the whole text: the built-in commands.
+    Command,
 }
 
 /// The token before the caret that the list completes.
@@ -59,6 +61,14 @@ pub fn active_token(before_caret: &str, spaced_matches: impl Fn(&str) -> bool) -
     mention_token(before_caret, spaced_matches)
         .or_else(|| channel_token(before_caret))
         .or_else(|| emoji_token(before_caret))
+}
+
+/// The command being typed: all of the box's text is a `/` and letters, with
+/// the caret at the end.
+pub fn command_token(text: &str, before_caret: &str) -> Option<Token> {
+    let query = text.strip_prefix('/')?;
+    let typing = text == before_caret && query.chars().all(|c| c.is_ascii_alphabetic());
+    typing.then(|| token(Trigger::Command, query, 0))
 }
 
 /// The trigger character `c` closest to the end, with the text after it.
