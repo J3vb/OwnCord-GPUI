@@ -147,6 +147,8 @@ pub struct ServerShell {
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
+    /// The media window, while it is open (UI-98).
+    pub(crate) media: Option<WeakEntity<super::media_window::MediaWindow>>,
     pub(crate) popout_focus: FocusHandle,
     /// Where the buttons that open a pop-out were at the last frame.
     pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -565,6 +567,7 @@ impl ServerShell {
             thread_pins: None,
             pins_ticket: 0,
             threads: None,
+            media: None,
             popout_focus: cx.focus_handle(),
             popout_buttons: Rc::default(),
             reaction_picker: None,
@@ -790,6 +793,7 @@ impl ServerShell {
         self.open_pending_thread(cx);
         self.sync_pins(cx);
         self.sync_threads(cx);
+        self.sync_media(window, cx);
         cx.notify();
     }
 

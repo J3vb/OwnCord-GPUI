@@ -1560,7 +1560,7 @@ Decided layout (D-27). Regions:
 | Main pane | The `main` route: channel header, message list, typing line, composer; or another feature's content in place of the chat, such as a forum (D-330) |
 | Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |
-| Overlay host | Every modal, popover, context menu, tooltip, toast and quick switcher |
+| Overlay host | Every modal (also the media window, UI-98), popover, context menu, tooltip, toast and quick switcher |
 
 Additional windows: video pop-outs, optionally a compact incoming-call window.
 
