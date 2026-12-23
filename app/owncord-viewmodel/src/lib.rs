@@ -41,6 +41,7 @@ pub mod navigator;
 pub mod notify_levels;
 pub mod pins;
 mod posting;
+pub mod profile;
 pub mod requests;
 pub mod rights;
 pub mod room_info;
@@ -69,6 +70,7 @@ pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
+    step_in,
 };
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};

@@ -18,8 +18,10 @@ fn page(threads: &[(i64, &str, bool)], next: &str) -> Option<ThreadPage> {
             message_count: 3,
             last_message_at: None,
             created_at: Timestamp("2026-12-19T10:00:00Z".into()),
+            post: None,
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     Some(ThreadPage {
         threads,
         has_more: !next.is_empty(),
@@ -34,7 +36,12 @@ fn answers(sent: &Sent, pages: impl IntoIterator<Item = Option<ThreadPage>>) {
 
 fn query(archived: bool, before: Option<&str>) -> (ChannelId, ThreadQuery) {
     let before = before.map(Into::into);
-    (ch(fixtures::GENERAL), ThreadQuery { archived, before })
+    let query = ThreadQuery {
+        archived,
+        before,
+        ..ThreadQuery::default()
+    };
+    (ch(fixtures::GENERAL), query)
 }
 
 /// The Threads button is there only on a server with threads. It opens the

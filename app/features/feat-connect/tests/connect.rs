@@ -894,6 +894,7 @@ fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
         nsfw_acknowledged: false,
         voice: owncord_client::types::VoiceRules::default(),
         notification_default: owncord_client::types::NotificationLevel::Unset,
+        forum: None,
     };
     let mut unread = UnreadRow::default();
     unread.unread = 3;

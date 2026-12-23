@@ -51,6 +51,7 @@ mod manage;
 mod media;
 mod members;
 mod messages;
+mod people;
 mod profile;
 mod search;
 mod servers;

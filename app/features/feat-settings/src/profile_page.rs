@@ -341,7 +341,7 @@ impl ProfilePage {
             .banner_color
             .as_deref()
             .and_then(parse_hex)
-            .unwrap_or(c.bg_tertiary);
+            .unwrap_or(c.accent);
         div()
             .debug_selector(|| "settings-profile-preview".into())
             .w(px(280.))

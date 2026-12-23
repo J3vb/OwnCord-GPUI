@@ -154,6 +154,10 @@ pub struct ReadyChannel {
     /// The caller's read pointer; `0` when none.
     #[serde(default, deserialize_with = "zero_as_none")]
     pub last_read_message_id: Option<MessageId>,
+    /// A forum's tags and rules; absent on any other type and on older
+    /// servers.
+    #[serde(default, deserialize_with = "super::server::lenient")]
+    pub forum: Option<super::ForumBlock>,
     /// NSFW label.
     #[serde(default)]
     pub nsfw: bool,

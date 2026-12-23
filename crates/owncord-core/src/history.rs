@@ -5,12 +5,13 @@
 use std::sync::Arc;
 
 use owncord_proto::payloads::{AroundPage, MessagePage, ReactionUsers, ThreadInfo, ThreadPage};
-use owncord_proto::{ChannelId, MessageId};
+use owncord_proto::{ChannelId, MessageId, TagId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
 use crate::connection::BoxFuture;
 use crate::error::ApiError;
+use crate::forums::ForumSort;
 
 /// Largest page the server serves.
 pub const PAGE_LIMIT: u32 = 100;
@@ -112,12 +113,27 @@ pub struct ThreadQuery {
     pub archived: bool,
     /// The previous page's `next_before`; `None` for the first page.
     pub before: Option<String>,
+    /// The order.
+    pub sort: ForumSort,
+    /// Only posts with one of these tags of the forum; every one when empty.
+    pub tags: Vec<TagId>,
+    /// Threads per page; `None` leaves it to the server.
+    pub limit: Option<u32>,
 }
 
 impl ThreadQuery {
     /// The query string.
     fn to_query(&self) -> String {
         let mut q = format!("archived={}", u8::from(self.archived));
+        if self.sort == ForumSort::Created {
+            q.push_str("&sort=created");
+        }
+        if let Some(n) = self.limit {
+            q.push_str(&format!("&limit={n}"));
+        }
+        for tag in &self.tags {
+            q.push_str(&format!("&tag={tag}"));
+        }
         if let Some(b) = self.before.as_deref().filter(|b| !b.is_empty()) {
             q.push_str("&before=");
             q.push_str(&percent_encode(b));
@@ -321,12 +337,23 @@ mod thread_query_tests {
         let q = ThreadQuery {
             archived: true,
             before: Some("2026-12-19T10:00:00Z|91".into()),
+            ..ThreadQuery::default()
         };
         assert_eq!(
             q.to_query(),
             "archived=1&before=2026-12-19T10%3A00%3A00Z%7C91"
         );
         assert_eq!(ThreadQuery::default().to_query(), "archived=0");
+        let posts = ThreadQuery {
+            sort: ForumSort::Created,
+            tags: [3, 7].into_iter().filter_map(TagId::new).collect(),
+            limit: Some(25),
+            ..ThreadQuery::default()
+        };
+        assert_eq!(
+            posts.to_query(),
+            "archived=0&sort=created&limit=25&tag=3&tag=7"
+        );
     }
 
     #[test]

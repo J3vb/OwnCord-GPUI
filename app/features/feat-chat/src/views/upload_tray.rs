@@ -509,6 +509,19 @@ impl UploadTray {
         }
     }
 
+    /// The shortcut of Upload: the file window, where files may be attached.
+    pub(super) fn pick_with_key(&mut self, cx: &mut Context<Self>) {
+        let refused = (self.at).is_none_or(|at| gate(&self.models, at, cx).refused.is_some());
+        if !refused && UploadDesk::get(cx).is_some() {
+            self.pick(cx);
+        }
+    }
+
+    /// Whether the keyboard is in its message box.
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.composer.is_focused(window, cx)
+    }
+
     /// Upload in the "+" menu: the system's file picker.
     pub(super) fn pick(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.at else {

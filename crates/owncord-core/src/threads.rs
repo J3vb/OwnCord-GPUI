@@ -7,14 +7,16 @@
 //! about it was in flight stays deleted: a `thread_changed` read just
 //! before the delete may arrive after it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo};
-use owncord_proto::{ChannelId, MessageId, UserId};
+use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo, ThreadPage};
+use owncord_proto::{ChannelId, MessageId, TagId, UserId};
 
 use crate::delta::DeltaKind;
+use crate::forums::{PostRank, PostRow, has_a_tag};
+use crate::history::ThreadQuery;
 use crate::rows::clean_name;
 
 /// What the user asked to do to a thread.
@@ -43,6 +45,8 @@ pub enum ThreadAction {
         locked: Option<bool>,
         /// A new idle period.
         auto_archive_minutes: Option<u32>,
+        /// A forum post's tags, all of them (at most 5).
+        tags: Option<Vec<TagId>>,
     },
     /// Delete a thread and its messages (moderators).
     Delete {
@@ -134,6 +138,8 @@ pub struct ThreadRow {
     pub created_at: Arc<str>,
     /// The viewer follows it; `None` while unknown (the server did not say).
     pub following: Option<bool>,
+    /// A forum post's tags and opening message; `None` on any other thread.
+    pub post: Option<Arc<PostRow>>,
 }
 
 /// What the viewer may change about a thread. A thread has no verdicts of
@@ -196,7 +202,13 @@ impl ThreadRow {
             last_message_at: t.last_message_at.as_ref().map(|s| Arc::from(s.0.as_str())),
             created_at: Arc::from(t.created_at.0.as_str()),
             following,
+            post: t.post.as_ref().map(|p| Arc::new(PostRow::from_wire(p))),
         }
+    }
+
+    /// Replies of a forum post: every message but the opening one.
+    pub fn replies(&self) -> u32 {
+        self.message_count.saturating_sub(1)
     }
 }
 
@@ -204,6 +216,7 @@ impl ThreadRow {
 #[derive(Debug, Default)]
 pub struct Threads {
     by_id: BTreeMap<ChannelId, Arc<ThreadRow>>,
+    by_starter: HashMap<MessageId, ChannelId>,
     deleted: VecDeque<ChannelId>,
     /// Counts live changes; a REST read notes it when it starts.
     clock: u64,
@@ -224,7 +237,7 @@ impl Threads {
 
     /// The thread started on `message`, when known.
     pub fn of_starter(&self, message: MessageId) -> Option<&Arc<ThreadRow>> {
-        self.by_id.values().find(|t| t.starter == Some(message))
+        self.get(*self.by_starter.get(&message)?)
     }
 
     /// The live-change count now: a REST read started now passes it to
@@ -258,11 +271,28 @@ impl Threads {
         }
         let known = self.by_id.get(&t.id).and_then(|r| r.following);
         let row = ThreadRow::from_wire(t, following.or(known));
-        if self.by_id.get(&t.id).is_some_and(|old| **old == row) {
+        let old = self.by_id.get(&t.id);
+        if old.is_some_and(|old| **old == row) {
             return false;
+        }
+        if let Some(m) = old
+            .and_then(|o| o.starter)
+            .filter(|m| row.starter != Some(*m))
+        {
+            self.unlink(m, t.id);
+        }
+        if let Some(m) = row.starter {
+            self.by_starter.insert(m, t.id);
         }
         self.by_id.insert(t.id, Arc::new(row));
         true
+    }
+
+    /// `message` no longer starts `id`.
+    fn unlink(&mut self, message: MessageId, id: ChannelId) {
+        if self.by_starter.get(&message) == Some(&id) {
+            self.by_starter.remove(&message);
+        }
     }
 
     /// A live `thread_changed`.
@@ -387,9 +417,52 @@ impl Threads {
     /// it again. Returns what [`Threads::delete`] does.
     pub fn forget(&mut self, id: ChannelId) -> (Option<MessageId>, Vec<DeltaKind>) {
         match self.by_id.remove(&id) {
-            Some(row) => (row.starter, self.changed()),
+            Some(row) => {
+                if let Some(m) = row.starter {
+                    self.unlink(m, id);
+                }
+                (row.starter, self.changed())
+            }
             None => (None, Vec::new()),
         }
+    }
+
+    /// The first page of `parent`'s post list, read from `since` on, holds
+    /// every post down to its last one: a known post that should be on it
+    /// and is not was deleted, archived or reopened while nothing was
+    /// listening, and is dropped. One the viewer follows stays: its own
+    /// frames keep it right.
+    pub fn drop_missing(
+        &mut self,
+        parent: ChannelId,
+        query: &ThreadQuery,
+        page: &ThreadPage,
+        since: u64,
+    ) -> Vec<DeltaKind> {
+        if query.before.is_some() {
+            return Vec::new();
+        }
+        let listed = |id: ChannelId| {
+            page.threads.iter().any(|t| t.id == id)
+                || page.threads.skipped_ids().contains(&id.get())
+        };
+        let floor = (page.threads.last().filter(|_| page.has_more))
+            .map(|t| PostRank::of(&ThreadRow::from_wire(t, None), query.sort));
+        if page.has_more && floor.is_none() {
+            return Vec::new();
+        }
+        let gone: Vec<ChannelId> = (self.by_id.values())
+            .filter(|t| t.parent == parent && t.archived == query.archived)
+            .filter(|t| t.following != Some(true) && has_a_tag(t, &query.tags))
+            .filter(|t| (floor.as_ref()).is_none_or(|f| PostRank::of(t, query.sort) > *f))
+            .filter(|t| !listed(t.id) && !self.changed_since(t.id, since))
+            .map(|t| t.id)
+            .collect();
+        let mut out = Vec::new();
+        for id in gone {
+            out = self.forget(id).1;
+        }
+        out
     }
 
     /// Forgets the threads of a channel that is gone. Returns their ids with
@@ -402,7 +475,9 @@ impl Threads {
             .map(|t| t.id)
             .collect();
         for id in &gone {
-            self.by_id.remove(id);
+            if let Some(m) = self.by_id.remove(id).and_then(|t| t.starter) {
+                self.unlink(m, *id);
+            }
             self.live_at.remove(id);
         }
         let out = if gone.is_empty() {
@@ -435,6 +510,55 @@ mod tests {
 
     fn cid(n: i64) -> ChannelId {
         ChannelId::new(n).unwrap()
+    }
+
+    /// A post of forum 5 last written in at minute `at`.
+    fn post(id: i64, at: u32, tag: i64) -> ThreadInfo {
+        let mut t = info(id, 1, 1);
+        t.starter_message_id = None;
+        t.last_message_at = Some(owncord_proto::payloads::Timestamp(format!(
+            "2026-12-19T00:{at:02}:00Z"
+        )));
+        t.post = Some(owncord_proto::payloads::PostInfo {
+            tag_ids: TagId::new(tag).into_iter().collect(),
+            first_message: None,
+        });
+        t
+    }
+
+    #[test]
+    fn a_first_page_without_a_known_post_drops_it() {
+        let known = |t: &Threads| t.by_id.keys().map(|c| c.get()).collect::<Vec<_>>();
+        let page = |list: Vec<ThreadInfo>, has_more| ThreadPage {
+            threads: list.into(),
+            has_more,
+            next_before: String::new(),
+        };
+        let mut t = Threads::default();
+        t.learn([
+            &post(1, 1, 1),
+            &post(3, 30, 1),
+            &post(4, 40, 2),
+            &post(5, 50, 1),
+        ]);
+        t.set_following(cid(5), true);
+        let since = t.mark();
+        t.learn([&post(6, 45, 1)]);
+        let q = ThreadQuery::default();
+        // Down to minute 20: 3 and 4 are gone; 1 is further down, 5 is
+        // followed and 6 came after the read started.
+        t.drop_missing(cid(5), &q, &page(vec![post(2, 20, 1)], true), since);
+        assert_eq!(known(&t), [1, 5, 6]);
+        // A read of one tag says nothing about a post without it.
+        let tagged = ThreadQuery {
+            tags: vec![TagId::new(2).unwrap()],
+            ..q
+        };
+        let since = t.mark();
+        t.drop_missing(cid(5), &tagged, &page(vec![], false), since);
+        assert_eq!(known(&t), [1, 5, 6]);
+        t.drop_missing(cid(5), &ThreadQuery::default(), &page(vec![], false), since);
+        assert_eq!(known(&t), [5]);
     }
 
     #[test]

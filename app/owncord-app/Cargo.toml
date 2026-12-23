@@ -29,6 +29,7 @@ owncord-services.workspace = true
 feat-connect.workspace = true
 feat-chat.workspace = true
 feat-settings.workspace = true
+feat-profiles.workspace = true
 feat-voice-ui.workspace = true
 gpui.workspace = true
 thiserror.workspace = true

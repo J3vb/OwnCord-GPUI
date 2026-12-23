@@ -128,6 +128,7 @@ impl RenameThreadDialog {
                 archived: None,
                 locked: None,
                 auto_archive_minutes: None,
+                tags: None,
             },
             cx,
         );

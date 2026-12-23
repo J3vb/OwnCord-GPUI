@@ -53,7 +53,7 @@ impl World {
 }
 
 #[track_caller]
-fn done(
+pub fn done(
     rx: Result<oneshot::Receiver<ActionOutcome>, owncord_client::ClientError>,
 ) -> impl Future<Output = ()> {
     let at = std::panic::Location::caller();
@@ -223,6 +223,13 @@ async fn profile_privacy_and_presence() {
     h.unblock(sid, bob_id).await.unwrap();
     assert!(h.blocked_users(sid).await.unwrap().is_empty());
 
+    assert_eq!(h.note(sid, bob_id).await.unwrap(), "");
+    let note = "met on the hike".to_owned();
+    assert_eq!(h.set_note(sid, bob_id, note.clone()).await.unwrap(), note);
+    assert_eq!(h.note(sid, bob_id).await.unwrap(), note);
+    let theirs = bob.h().note(bob.sid(), alice_id).await.unwrap();
+    assert_eq!(theirs, "", "a note is its writer's own");
+
     // A newcomer's `member_join` follows their connect by a moment and holds
     // the profile as it was then, so the change waits for it.
     seen(&mut alice, "bob online", |d| {
@@ -373,16 +380,14 @@ async fn messages_threads_and_pins() {
         archived: None,
         locked: None,
         auto_archive_minutes: None,
+        tags: None,
     };
     done(h.thread_action(sid, update)).await;
     for follow in [true, false] {
         let follow = ThreadAction::Follow { thread, follow };
         done(bob.h().thread_action(bob.sid(), follow)).await;
     }
-    let open = ThreadQuery {
-        archived: false,
-        before: None,
-    };
+    let open = ThreadQuery::default();
     let page = h.load_threads(sid, general, open).unwrap().await;
     assert!(page.is_ok_and(|p| p.is_ok()));
     h.load_thread(sid, thread).unwrap().await.unwrap();
@@ -710,12 +715,13 @@ fn every_action_has_a_scenario() {
     let scenarios = concat!(
         include_str!("actions.rs"),
         include_str!("channels.rs"),
+        include_str!("forums.rs"),
         include_str!("../realserver.rs"),
         include_str!("../harness/mod.rs"),
     );
 
     let mut missing = BTreeSet::new();
-    for file in ["channels", "dms", "profile", "messages", "voice"] {
+    for file in ["channels", "dms", "forums", "profile", "messages", "voice"] {
         let source = read(&format!("owncord-client/src/client/{file}.rs"));
         for line in source.lines() {
             let Some(rest) = line

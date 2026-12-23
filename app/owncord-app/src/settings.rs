@@ -297,7 +297,7 @@ impl SettingsActions for ClientSettings {
 
 /// Runs a privacy call on the client's runtime; a runtime that is gone
 /// answers as a lost session.
-fn privacy_task<T: Send + 'static>(
+pub(crate) fn privacy_task<T: Send + 'static>(
     cx: &App,
     call: impl std::future::Future<Output = Result<T, PrivacyError>> + Send + 'static,
 ) -> Task<Result<T, PrivacyError>> {

@@ -352,6 +352,7 @@ mod tests {
                 private: false,
                 notification_default: owncord_client::types::NotificationLevel::Unset,
                 voice: owncord_client::types::VoiceRules::default(),
+                forum: None,
             })
         };
         let channels = [

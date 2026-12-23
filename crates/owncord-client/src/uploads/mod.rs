@@ -25,6 +25,7 @@
 //! never held across an await and never while taking another lock.
 
 mod file;
+mod post;
 mod send;
 
 use std::collections::{BTreeMap, HashMap};
@@ -44,6 +45,7 @@ pub use file::{
     UploadData, UploadFile, are_files, files_of_uri_list, has_preview, is_spoiler_name,
 };
 use file::{refused_extension, toggled_spoiler_name, trusted_for_ms};
+pub use post::PostFiles;
 use send::Send;
 
 /// Most files on one message (the server refuses more).

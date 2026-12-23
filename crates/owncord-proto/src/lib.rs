@@ -38,7 +38,7 @@ pub use generated::{
 };
 pub use ids::{
     CategoryId, ChannelId, ClientMessageId, DmRequestId, InvalidClientMessageId, InvalidId,
-    MessageId, RequestId, RoleId, SessionId, UserId, zero_as_none,
+    MessageId, RequestId, RoleId, SessionId, TagId, UserId, zero_as_none,
 };
 
 #[cfg(test)]

@@ -2,8 +2,9 @@
 //! `ThreadInfo` and the `thread_*` frames.
 
 use super::chat::Timestamp;
-use super::{ClientPayload, ServerPayload};
-use crate::ids::{ChannelId, MessageId, UserId};
+use super::wire::Entries;
+use super::{ClientPayload, PostInfo, ServerPayload};
+use crate::ids::{ChannelId, MessageId, TagId, UserId};
 use crate::{ClientMsgType, ServerMsgType};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -41,6 +42,10 @@ pub struct ThreadInfo {
     pub last_message_at: Option<Timestamp>,
     /// When it was started.
     pub created_at: Timestamp,
+    /// A forum post's tags and opening message; absent on a thread of a
+    /// text channel.
+    #[serde(default)]
+    pub post: Option<PostInfo>,
 }
 
 impl fmt::Debug for ThreadInfo {
@@ -114,6 +119,9 @@ pub struct ThreadUpdate {
     /// A new idle period.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_archive_minutes: Option<u32>,
+    /// A forum post's tags, all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_ids: Option<Vec<TagId>>,
 }
 
 impl ThreadUpdate {
@@ -125,6 +133,7 @@ impl ThreadUpdate {
             archived: None,
             locked: None,
             auto_archive_minutes: None,
+            tag_ids: None,
         }
     }
 }
@@ -141,6 +150,7 @@ impl fmt::Debug for ThreadUpdate {
             .field("archived", &self.archived)
             .field("locked", &self.locked)
             .field("auto_archive_minutes", &self.auto_archive_minutes)
+            .field("tag_ids", &self.tag_ids)
             .finish()
     }
 }
@@ -236,8 +246,8 @@ impl ServerPayload for ThreadDeleted {
 /// `GET /api/v1/channels/{id}/threads`: one page of a channel's threads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ThreadPage {
-    /// Newest activity first.
-    pub threads: Vec<ThreadInfo>,
+    /// Newest activity first, unless the read asked for the newest posts.
+    pub threads: Entries<ThreadInfo>,
     /// More follow.
     pub has_more: bool,
     /// The cursor for the next page; empty without one.
@@ -249,15 +259,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thread_info_reads_nulls_and_ignores_the_forum_block() {
+    fn thread_info_reads_nulls_and_the_forum_block() {
         let t: ThreadInfo = serde_json::from_value(serde_json::json!({
             "id": 91, "parent_id": 5, "name": "Release plan", "owner_id": null,
             "starter_message_id": null, "archived": false, "locked": true,
             "auto_archive_minutes": 1440, "message_count": 7,
             "last_message_at": null, "created_at": "2026-10-20T08:00:00Z",
-            "post": {"tag_ids": [3]}
+            "post": {"tag_ids": [3], "first_message": null}
         }))
         .unwrap();
+        let post = t.post.as_ref().unwrap();
+        assert_eq!(post.tag_ids, [TagId::new(3).unwrap()]);
+        assert!(post.first_message.is_none());
         assert!(t.locked && t.owner_id.is_none() && t.last_message_at.is_none());
         assert!(!format!("{t:?}").contains("Release"));
     }

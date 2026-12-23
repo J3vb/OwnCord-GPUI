@@ -40,9 +40,7 @@ use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
 use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
-use crate::actions::{
-    FocusMessageSearch, FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers,
-};
+use crate::actions::{SHELL_CONTEXT, ToggleMembers};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
@@ -622,6 +620,8 @@ impl ServerShell {
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
+        let people = super::people::ShellPeople(cx.entity().downgrade());
+        owncord_services::set_people_chat(Rc::new(people), cx);
         shell.sync_rooms(cx);
         shell.sync(window, cx);
         cx.defer_in(window, Self::sync_halted);
@@ -1143,34 +1143,6 @@ impl ServerShell {
         self.act(channel, message, MessageAction::React { emoji, action }, cx);
     }
 
-    fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        let navigator = m.navigator.clone();
-        let Some(session) = navigator.read(cx).session() else {
-            return;
-        };
-        let from = navigator.read(cx).main_channel();
-        let layout = m.layout.read(cx);
-        let folded = |key: &owncord_viewmodel::GroupKey| {
-            m.server_key(session, cx)
-                .is_some_and(|server| layout.folded(server, key))
-        };
-        let pins = m.sidebar_pins.read(cx);
-        if let Some(next) =
-            m.shown_tree()
-                .read(cx)
-                .step_text_channel(from, step, pins, folded, |c| {
-                    m.left_out(session, c, from == Some(c), cx)
-                })
-        {
-            navigator.update(cx, |n, cx| {
-                if n.open_channel(session, next) {
-                    cx.notify();
-                }
-            });
-        }
-    }
-
     /// Opens `channel` (a click in the tree).
     pub fn select_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.sidebar_overlay = false;
@@ -1460,15 +1432,8 @@ impl Render for ServerShell {
             .id("server-shell")
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
-            .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
+            .map(|el| super::shortcuts::on_actions(el, cx))
             .on_action(cx.listener(Self::toggle_members))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_search(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
-                this.focus_message_search(window, cx);
-            }))
             .on_key_down(cx.listener(Self::on_key))
             .relative()
             .size_full()

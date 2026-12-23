@@ -94,6 +94,10 @@ wire_id!(
     CategoryId
 );
 wire_id!(
+    /// A forum tag id.
+    TagId
+);
+wire_id!(
     /// A DM message request id (`message_requests` row; `dm_request`,
     /// `GET /api/v1/dm-requests`).
     DmRequestId

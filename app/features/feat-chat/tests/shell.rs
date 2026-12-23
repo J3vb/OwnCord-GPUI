@@ -707,6 +707,7 @@ fn map_vote(following: bool) -> owncord_client::types::ThreadRow {
         last_message_at: Some(Arc::from("2026-12-19T10:00:00Z")),
         created_at: Arc::from("2026-12-19T09:00:00Z"),
         following: Some(following),
+        post: None,
     }
 }
 
@@ -1203,6 +1204,8 @@ mod message_actions;
 mod navigation;
 #[path = "shell/panels.rs"]
 mod panels;
+#[path = "shell/people.rs"]
+mod people;
 #[path = "shell/pictures.rs"]
 mod pictures;
 #[path = "shell/posting.rs"]
@@ -1211,6 +1214,8 @@ mod posting;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/shortcuts.rs"]
+mod shortcuts;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]

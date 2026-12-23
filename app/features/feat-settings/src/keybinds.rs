@@ -75,9 +75,24 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 keys: Keys::Bound(&["chat::PreviousChannel", "chat::NextChannel"]),
             },
             Shortcut {
+                label: Key::KeybindsNextUnread,
+                note: None,
+                keys: Keys::Bound(&["chat::PreviousUnread", "chat::NextUnread"]),
+            },
+            Shortcut {
                 label: Key::KeybindsCloseOverlay,
                 note: None,
                 keys: Keys::Bound(&["overlay::DismissOverlay", "settings::CloseSettings"]),
+            },
+            Shortcut {
+                label: Key::KeybindsMarkChannelRead,
+                note: Some(Key::KeybindsMarkChannelReadNote),
+                keys: Keys::Fixed(&["escape"]),
+            },
+            Shortcut {
+                label: Key::KeybindsMarkServerRead,
+                note: None,
+                keys: Keys::Bound(&["chat::MarkServerRead"]),
             },
             Shortcut {
                 label: Key::KeybindsScrollChat,
@@ -118,11 +133,38 @@ pub const GROUPS: &[ShortcutGroup] = &[
     },
     ShortcutGroup {
         title: Key::KeybindsMessages,
-        rows: &[Shortcut {
-            label: Key::KeybindsEditLast,
-            note: Some(Key::KeybindsEditLastNote),
-            keys: Keys::Fixed(&["up"]),
-        }],
+        rows: &[
+            Shortcut {
+                label: Key::KeybindsAttachFiles,
+                note: None,
+                keys: Keys::Bound(&["chat::AttachFiles"]),
+            },
+            Shortcut {
+                label: Key::KeybindsEmoji,
+                note: None,
+                keys: Keys::Bound(&["chat::OpenEmoji"]),
+            },
+            Shortcut {
+                label: Key::KeybindsEditLast,
+                note: Some(Key::KeybindsEditLastNote),
+                keys: Keys::Fixed(&["up"]),
+            },
+            Shortcut {
+                label: Key::KeybindsBold,
+                note: None,
+                keys: Keys::Fixed(&["ctrl-b"]),
+            },
+            Shortcut {
+                label: Key::KeybindsItalic,
+                note: None,
+                keys: Keys::Fixed(&["ctrl-i"]),
+            },
+            Shortcut {
+                label: Key::KeybindsUnderline,
+                note: None,
+                keys: Keys::Fixed(&["ctrl-u"]),
+            },
+        ],
     },
 ];
 
