@@ -166,10 +166,9 @@ impl ThreadPanel {
             }),
         ];
         let tray = {
-            let ring = message_box.read(cx).ring().clone();
-            let (models, composer) = (models.clone(), (composer.clone(), ring));
+            let (models, message_box) = (models.clone(), message_box.clone());
             let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
+            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Thread, window, cx))
         };
         // A new window can open with a thread already shown (back from the
         // tray): no change would tell the panel.

@@ -62,9 +62,17 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let mut rows = Vec::new();
     let pins = m.sidebar_pins.read(cx);
     let may_pin = session.is_some_and(|s| pins.supported(s));
-    for group in tree.sidebar(pins).iter() {
+    let groups = session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx));
+    for group in &groups {
         let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
         rows.push(category_row(shell, session, group, folded, cx));
+        // Its channels may all be pinned: then it is not empty.
+        if !folded
+            && tree.groups().iter().all(|g| g.key != group.key)
+            && group.key != GroupKey::Pinned
+        {
+            rows.push(empty_category(group, cx));
+        }
         for ch in &group.channels {
             let id = ch.id;
             let me = me.clone();
@@ -314,6 +322,20 @@ fn server_header(
         content,
     )
     .with_menu_from(move |cx| server_items(&models, &me, session, cx))
+}
+
+/// The line under a category without a channel.
+fn empty_category(group: &ChannelGroup, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let id = group.key.id().unwrap_or_default();
+    div()
+        .debug_selector(move || format!("category-empty-{id}"))
+        .pl(px(34.))
+        .py(px(4.))
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_muted)
+        .child(Text::new(Key::CategoryEmpty).resolve())
+        .into_any_element()
 }
 
 /// A group's header: a click folds it, a right click opens its menu. The

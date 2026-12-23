@@ -380,6 +380,21 @@ impl SessionHandle {
         Ok(result)
     }
 
+    /// Changes the server's channels; the receiver answers when the server
+    /// has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn manage_channels(
+        &self,
+        op: crate::channels_api::ChannelOp,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::ManageChannels { op, reply })?;
+        Ok(result)
+    }
+
     /// Runs a group DM route; the receiver answers with the group (the new
     /// one for a create) once the route succeeded.
     ///

@@ -782,7 +782,8 @@ impl Task {
                 SessionCommand::Privacy { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
-                SessionCommand::AgeConsent { reply, .. } => {
+                SessionCommand::AgeConsent { reply, .. }
+                | SessionCommand::ManageChannels { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 other => self.handle_command(other, None),

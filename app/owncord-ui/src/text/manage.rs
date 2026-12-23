@@ -1,0 +1,40 @@
+//! Changing the server's channels and categories. The texts are those of
+//! J3vb/OwnCord (AGPL-3.0): `Client/src/i18n/shell.ts`.
+
+keys! {
+    /// The menu entry, the dialog's title and its button (UI-111).
+    CategoryCreate = "Create Category";
+    /// The same for another name.
+    CategoryRename = "Rename Category";
+    /// The same for removing one.
+    CategoryDelete = "Delete Category";
+    /// The menu's order entries.
+    CategoryMoveUp = "Move Category Up";
+    /// Down.
+    CategoryMoveDown = "Move Category Down";
+    /// The field's label.
+    CategoryName = "Category name";
+    /// The empty field.
+    CategoryNamePlaceholder = "New category";
+    /// Nothing was typed.
+    CategoryNameRequired = "Enter a category name";
+    /// More than `{max}` characters.
+    CategoryNameTooLong = "Use at most {max} characters";
+    /// The server has one of that name.
+    CategoryNameTaken = "A category with that name already exists";
+    /// The server did not make it.
+    CategoryCreateFailed = "Failed to create category";
+    /// The server did not rename it.
+    CategoryRenameFailed = "Failed to rename category";
+    /// The server did not remove it.
+    CategoryDeleteFailed = "Failed to delete category";
+    /// The server did not move it.
+    CategoryOrderFailed = "Failed to save category order";
+    /// Another manager was first.
+    CategoryListChanged = "The category list changed. Showing the latest order.";
+    /// What deleting `{category}` does.
+    CategoryDeleteWarning =
+        "Delete the category {category}? Its channels move to no category. No channels or messages are deleted.";
+    /// Under a category without a channel.
+    CategoryEmpty = "No channels here yet";
+}

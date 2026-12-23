@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use crate::identity::Shield;
 use owncord_client::types::{
-    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId, VoiceRoom,
+    CategoryId, CategoryRow, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId,
+    UserId, VoiceRoom,
 };
 
 use crate::sidebar_pins::SidebarPins;
@@ -106,6 +107,9 @@ pub struct ChannelTree {
     session: Option<SessionId>,
     channels: Arc<[Arc<ChannelRow>]>,
     groups: Vec<ChannelGroup>,
+    /// Every category, for someone who manages them, with the session it is
+    /// of: it may come before that session's channels.
+    categories: Option<(SessionId, Arc<[Arc<CategoryRow>]>)>,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
     rooms: Arc<[VoiceRoom]>,
 }
@@ -258,6 +262,52 @@ impl ChannelTree {
         // The group without a header is only its channels.
         let rest = rest.filter(|g| g.key != GroupKey::Uncategorized || !g.channels.is_empty());
         Cow::Owned(std::iter::once(first).chain(rest).collect())
+    }
+
+    /// [`Self::sidebar`] for someone who manages the channels: every
+    /// category is there, one without a channel too, in the server's order.
+    pub fn managed_sidebar(&self, pins: &SidebarPins) -> Vec<ChannelGroup> {
+        let mut groups = self.sidebar(pins).into_owned();
+        let at = (groups.iter())
+            .position(|g| matches!(g.key, GroupKey::Category(_) | GroupKey::Named(_)))
+            .unwrap_or(groups.len());
+        let mut rest = groups.split_off(at);
+        for c in self.categories() {
+            let key = GroupKey::Category(c.id);
+            let held = rest.iter().position(|g| g.key == key);
+            groups.push(match held {
+                Some(i) => rest.remove(i),
+                None => ChannelGroup {
+                    key,
+                    name: Some(Arc::clone(&c.name)),
+                    channels: Vec::new(),
+                },
+            });
+        }
+        groups.extend(rest);
+        groups
+    }
+
+    /// Every category in the server's order; none for someone who does not
+    /// manage them.
+    pub fn categories(&self) -> &[Arc<CategoryRow>] {
+        match &self.categories {
+            Some((session, list)) if self.session == Some(*session) => list,
+            _ => &[],
+        }
+    }
+
+    /// The order with `category` one place up or down, for the server;
+    /// `None` at the end of the list, or when it is not in it.
+    pub fn category_moved(&self, category: CategoryId, down: bool) -> Option<Vec<CategoryId>> {
+        let mut order: Vec<CategoryId> = self.categories().iter().map(|c| c.id).collect();
+        let at = order.iter().position(|c| *c == category)?;
+        let to = at.checked_add_signed(if down { 1 } else { -1 })?;
+        if to >= order.len() {
+            return None;
+        }
+        order.swap(at, to);
+        Some(order)
     }
 
     /// A channel by id.
@@ -426,6 +476,10 @@ impl ChannelTree {
                 self.voice.remove(channel);
                 true
             }
+            DeltaKind::CategoriesChanged { categories } => {
+                self.categories = Some((delta.session_id, Arc::clone(categories)));
+                self.session == Some(delta.session_id)
+            }
             DeltaKind::SessionEnded if self.session == Some(delta.session_id) => {
                 *self = Self::default();
                 true
@@ -470,6 +524,60 @@ mod tests {
             nsfw_acknowledged: false,
             notification_default: NotificationLevel::Unset,
         })
+    }
+
+    /// A manager's sidebar follows the server's list: an empty category has
+    /// its place, one the list does not have yet stays, and the list of
+    /// another session does not count.
+    #[test]
+    fn a_manager_sees_every_category() {
+        let session = SessionId::new(1).unwrap();
+        let mut t = ChannelTree::new();
+        let list = |ids: &[(i64, &str)]| DeltaKind::CategoriesChanged {
+            categories: (ids.iter().zip(0..))
+                .map(|((id, name), position)| {
+                    Arc::new(CategoryRow {
+                        id: CategoryId::new(*id).unwrap(),
+                        name: Arc::from(*name),
+                        position,
+                    })
+                })
+                .collect(),
+        };
+        let apply = |t: &mut ChannelTree, session_id, kind| {
+            t.apply(&Delta {
+                session_id,
+                rev: Rev(1),
+                kind,
+            })
+        };
+        // Before the channels.
+        apply(&mut t, session, list(&[(7, "Empty"), (5, "B"), (4, "A")]));
+        let channels = Arc::from(vec![
+            row(1, "loose", ChannelKind::Text, None, 0),
+            row(2, "a", ChannelKind::Text, Some((4, "A", 0)), 0),
+            row(3, "b", ChannelKind::Text, Some((5, "B", 1)), 0),
+            row(6, "new", ChannelKind::Text, Some((8, "New", 2)), 0),
+        ]);
+        apply(&mut t, session, DeltaKind::ChannelTreeChanged { channels });
+        let none = &SidebarPins::new();
+        let shown = |t: &ChannelTree| {
+            let groups = t.managed_sidebar(none);
+            names(&groups)
+                .into_iter()
+                .map(|(name, _)| name.unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&t), ["", "Empty", "B", "A", "New"]);
+        let id = |n| CategoryId::new(n).unwrap();
+        assert_eq!(t.category_moved(id(7), false), None);
+        assert_eq!(t.category_moved(id(8), true), None, "not in the list");
+        let moved = t.category_moved(id(5), true);
+        assert_eq!(moved, Some([7, 4, 5].map(id).to_vec()));
+
+        let other = SessionId::new(2).unwrap();
+        apply(&mut t, other, list(&[(9, "Other")]));
+        assert_eq!(shown(&t), ["", "A", "B", "New"]);
     }
 
     fn names(groups: &[ChannelGroup]) -> Vec<(Option<String>, Vec<String>)> {

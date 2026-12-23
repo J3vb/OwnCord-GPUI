@@ -251,6 +251,12 @@ impl ConnectFlow {
         self.set_error(Some(error));
     }
 
+    /// The same with a text of its own.
+    pub fn show_words(&mut self, words: SharedString) {
+        self.show_error(Key::ErrorServer);
+        self.server_words = Some(words);
+    }
+
     /// Clears the error (a dialog opens or closes).
     pub fn clear_error(&mut self) {
         self.set_error(None);
@@ -345,15 +351,31 @@ impl ConnectFlow {
         Some(fingerprint)
     }
 
-    /// The user refused the certificate, left the code form or stopped
-    /// waiting for a busy server: back to the form. Returns whether the stage changed.
+    /// Whether the user may give up on the step that runs: a sign-in, or
+    /// the wait for a busy server. An account that is being made or
+    /// recovered cannot be taken back.
+    pub fn can_cancel(&self) -> bool {
+        self.stage == Stage::Busy || (self.is_busy() && self.job == Job::SignIn)
+    }
+
+    /// The user gave up on the running sign-in: back to the form. Returns
+    /// whether there was one.
+    pub fn cancel(&mut self) -> bool {
+        if !self.can_cancel() {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+
+    /// The user refused the certificate or left the code form: back to the
+    /// form. Returns whether the stage changed.
     pub fn back_to_form(&mut self) -> bool {
         let refused = matches!(self.stage, Stage::Certificate(_));
-        if !refused && !matches!(self.stage, Stage::Totp | Stage::Busy) {
+        if !refused && self.stage != Stage::Totp {
             return false;
         }
         self.stage = Stage::Form;
-        self.busy_waited = Duration::ZERO;
         self.set_error(refused.then_some(Key::CertNotAccepted));
         true
     }
@@ -504,6 +526,24 @@ mod tests {
         assert!(f.submit("h", "u", "p"));
         assert!(f.is_busy());
         assert!(!f.submit("h", "u", "p"), "one step at a time");
+    }
+
+    /// A sign-in can be given up while it runs, a registration only while it
+    /// waits for a busy server: its account may be there already.
+    #[test]
+    fn only_what_can_be_taken_back_is_cancelled() {
+        let mut f = ConnectFlow::new();
+        assert!(!f.cancel(), "nothing runs");
+        f.submit("h", "u", "p");
+        assert!(f.cancel());
+        assert_eq!(f, ConnectFlow::new());
+
+        assert!(f.start(Job::Register));
+        assert!(!f.cancel());
+        f.finish(Ok(BackendStep::Busy(None)));
+        assert!(f.can_cancel());
+        f.retrying();
+        assert!(!f.can_cancel());
     }
 
     #[test]

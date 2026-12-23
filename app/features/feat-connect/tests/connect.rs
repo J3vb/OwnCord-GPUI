@@ -8,7 +8,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,6 +38,8 @@ struct Fake {
     retry_delay: Duration,
     totp_delay: Duration,
     sign_in_delay: Duration,
+    /// The session starts already: too late to cancel.
+    connecting: Cell<bool>,
     /// How often an attempt was let go.
     let_go: Rc<std::cell::Cell<u32>>,
     servers: RefCell<Vec<SavedServer>>,
@@ -175,8 +177,32 @@ impl ConnectBackend for Shared {
         self.0.calls.borrow_mut().push("retry".into());
         self.0.reply(cx)
     }
-    fn abandon(&self) {
+    fn abandon(&self, _cx: &mut App) {
         self.0.calls.borrow_mut().push("abandon".into());
+    }
+    fn cancel(&self, _cx: &mut App) -> bool {
+        self.0.calls.borrow_mut().push("cancel".into());
+        !self.0.connecting.get()
+    }
+    fn edit_server(
+        &self,
+        key: &str,
+        name: &str,
+        address: &str,
+        _cx: &mut App,
+    ) -> Result<String, ProfileError> {
+        let now = address.trim().to_lowercase();
+        let mut servers = self.0.servers.borrow_mut();
+        if now != key && servers.iter().any(|s| s.key == now) {
+            return Err(ProfileError::Duplicate);
+        }
+        let entry = servers.iter_mut().find(|s| s.key == key).unwrap();
+        let username = entry.username.clone();
+        *entry = SavedServer {
+            address: now.clone(),
+            ..saved(&now, name, &username)
+        };
+        Ok(now)
     }
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.0.servers.borrow().clone()
@@ -1154,7 +1180,7 @@ fn takes(mode: RegistrationMode) -> Option<Registrations> {
 
 fn calls(fake: &Fake) -> Vec<String> {
     let mut calls = fake.calls.borrow().clone();
-    calls.retain(|c| c != "abandon");
+    calls.retain(|c| c != "abandon" && c != "cancel");
     calls
 }
 
@@ -1533,11 +1559,110 @@ fn a_busy_server_is_tried_again_until_cancelled(cx: &mut TestAppContext) {
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
-        Some("abandon")
+        Some("cancel")
     );
     vcx.executor().advance_clock(Duration::from_secs(60));
     vcx.run_until_parked();
     assert_eq!(calls(&fake).len(), 2, "nothing more was sent");
+}
+
+/// A sign-in under way can be given up: the form is back at once, and the
+/// answer that comes later changes nothing on it.
+#[gpui::test]
+fn a_sign_in_under_way_is_cancelled(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(5),
+        ..Fake::default()
+    });
+    (fake.replies.borrow_mut()).extend([Ok(BackendStep::NeedsTotp), Ok(connected())]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    assert_eq!(stage(&view, &mut vcx), Stage::SigningIn);
+    let cancel = vcx.debug_bounds("sign-in-cancel").expect("a way out");
+    vcx.simulate_click(cancel.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("cancel")
+    );
+    assert!(vcx.debug_bounds("sign-in-cancel").is_none());
+
+    // The next one starts before the first is answered.
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::SigningIn);
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert_eq!(
+        stage(&view, &mut vcx),
+        Stage::SigningIn,
+        "the answer to the cancelled one is dropped"
+    );
+    // Once the session starts it opens: Escape changes nothing any more.
+    fake.connecting.set(true);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::SigningIn);
+    fake.connecting.set(false);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+}
+
+/// Edit Server starts with what is saved. A new name keeps the server; the
+/// address of another server says what that means before it is saved.
+#[gpui::test]
+fn a_saved_server_is_edited(cx: &mut TestAppContext) {
+    let at = |host: &str, name: &str, user: &str| SavedServer {
+        key: format!("{host}:8443"),
+        ..saved(host, name, user)
+    };
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([at("home", "Home", "alice"), at("work", "Work", "")]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.pick_server("home:8443", w, cx);
+            v.open_edit_server("home:8443", w, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let row = |vcx: &mut VisualTestContext, at: usize| {
+        vcx.read_entity(&view, |v, _| {
+            let s = &v.saved_servers()[at];
+            (s.key.clone(), s.name.clone())
+        })
+    };
+    // The name has the focus, with the caret after it.
+    vcx.simulate_input("lab");
+    assert!(vcx.debug_bounds("server-moves").is_none());
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("https://work:8443/i/abc");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("server-moves").is_some());
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("work:8443");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        row(&mut vcx, 0).1,
+        "Home",
+        "a server saved twice is refused"
+    );
+
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("lab:8443");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(row(&mut vcx, 0), ("lab:8443".into(), "Homelab".into()));
+    assert_eq!(row(&mut vcx, 1).0, "work:8443");
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("lab:8443", "alice"));
 }
 
 /// The dash of a recovery code may be left out.
@@ -1731,6 +1856,50 @@ fn a_dialog_for_an_open_server_shows_that_server(cx: &mut TestAppContext) {
         main,
         owncord_viewmodel::Route::Server { session: session() }
     );
+}
+
+/// Another username for a server that is open says who is signed in there:
+/// it does not show that account as if the sign-in had worked. The same
+/// username shows its tab, whatever name the user bar has.
+#[gpui::test]
+fn another_account_for_an_open_server_is_refused(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let key = owncord_client::platform::server_key_of("https://h/a/link").unwrap();
+    let key = key.as_str();
+    fake.servers.borrow_mut().push(SavedServer {
+        address: "h".into(),
+        ..saved(key, "Home", "alice")
+    });
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |s, _| {
+            s.signed_in(key, "Home", session());
+            s.set_user_name(session(), "Barn Owl");
+        });
+    });
+    sign_in_by_keyboard(&mut vcx);
+    assert_eq!(calls(&fake), [""; 0]);
+    let words = vcx.read_entity(&view, |v, _| v.flow().error_lines());
+    assert!(
+        words
+            .iter()
+            .any(|w| w.contains("alice") && w.contains("Home")),
+        "{words:?}"
+    );
+    let main =
+        |vcx: &mut VisualTestContext| vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
+    assert_eq!(main(&mut vcx), owncord_viewmodel::Route::Connect);
+
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.pick_server(key, w, cx);
+            v.submit(w, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), [""; 0]);
+    let session = session();
+    assert_eq!(main(&mut vcx), owncord_viewmodel::Route::Server { session });
 }
 
 /// The screen is kept while a server is open: servers imported in Settings

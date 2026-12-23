@@ -252,6 +252,14 @@ pub enum SessionCommand {
         /// same moment.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Changes the server's channels, for someone who manages them.
+    ManageChannels {
+        /// What to change.
+        op: crate::channels_api::ChannelOp,
+        /// The server's answer; [`crate::error::ApiError::Unavailable`]
+        /// while the session ends.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
+    },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
     Act {
@@ -391,6 +399,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::UpdateProfile { .. } => "UpdateProfile",
             Self::Privacy { .. } => "Privacy",
             Self::AgeConsent { .. } => "AgeConsent",
+            Self::ManageChannels { .. } => "ManageChannels",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadMessage { .. } => "LoadMessage",

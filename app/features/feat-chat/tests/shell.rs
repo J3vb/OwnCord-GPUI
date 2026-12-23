@@ -48,6 +48,8 @@ struct Sent {
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     message_asks: RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
+    /// Stickers sent, in order.
+    stickers: RefCell<Vec<(ChannelId, String, Option<ReplyTo>)>>,
     /// Replies sent, in order.
     replies: RefCell<Vec<(ChannelId, String, ReplyTo)>>,
     /// The pins the server has, and how many times they were read.
@@ -92,6 +94,10 @@ struct Sent {
     /// takes, and what it is (done at once without one).
     age_asks: RefCell<Vec<(ChannelId, bool)>>,
     age_answers: RefCell<VecDeque<(Duration, Result<(), owncord_client::ChannelError>)>>,
+    /// Channel changes asked, in order, and the answers to come (done at once
+    /// without one).
+    managed: RefCell<Vec<owncord_client::types::ChannelOp>>,
+    manage_answers: RefCell<VecDeque<Result<(), owncord_client::ChannelError>>>,
     /// Conversations read as far as they were seen, in order.
     seen_reads: RefCell<Vec<(ChannelId, MessageId)>>,
     /// Threads read alone, in order, and how such a read ends.
@@ -136,6 +142,23 @@ impl ChatActions for Chat {
         _: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
         self.0.replies.borrow_mut().push((channel, text, to));
+        Ok(SendAnswer::ready(Ok(())))
+    }
+    fn send_sticker(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        sticker: owncord_client::types::MessageSticker,
+        to: Option<ReplyTo>,
+        _: &mut App,
+    ) -> Result<SendAnswer, SendRejected> {
+        if let Some(rejected) = self.0.reject.get() {
+            return Err(rejected);
+        }
+        self.0
+            .stickers
+            .borrow_mut()
+            .push((channel, sticker.name, to));
         Ok(SendAnswer::ready(Ok(())))
     }
     fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
@@ -197,6 +220,16 @@ impl ChatActions for Chat {
             timer.await;
             answer
         })
+    }
+    fn manage_channels(
+        &self,
+        _: SessionId,
+        op: owncord_client::types::ChannelOp,
+        _: &mut App,
+    ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        self.0.managed.borrow_mut().push(op);
+        let answer = self.0.manage_answers.borrow_mut().pop_front();
+        gpui::Task::ready(answer.unwrap_or(Ok(())))
     }
     fn load_reaction_users(
         &self,
@@ -1140,6 +1173,8 @@ fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String 
 mod age_gate;
 #[path = "shell/avatars.rs"]
 mod avatars;
+#[path = "shell/categories.rs"]
+mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
 #[path = "shell/composer.rs"]
@@ -1176,6 +1211,8 @@ mod posting;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/stickers.rs"]
+mod stickers;
 #[path = "shell/thread_list.rs"]
 mod thread_list;
 #[path = "shell/threads.rs"]

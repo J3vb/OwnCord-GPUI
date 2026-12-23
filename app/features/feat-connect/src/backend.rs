@@ -168,7 +168,11 @@ pub trait ConnectBackend: 'static {
     fn retry_connect(&self, cx: &mut App) -> StepTask;
     /// Forgets every pending step (cancel, certificate refused). A step
     /// still running keeps its state.
-    fn abandon(&self);
+    fn abandon(&self, cx: &mut App);
+    /// Gives up on the sign-in under way: a step still running goes on
+    /// unseen and leaves nothing behind. `false` when its session starts
+    /// already; its answer comes as usual then.
+    fn cancel(&self, cx: &mut App) -> bool;
     /// What to run once the screen of the newest attempt is gone: it drops
     /// what that attempt keeps for an answer.
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
@@ -194,6 +198,20 @@ pub trait ConnectBackend: 'static {
     ///
     /// Why the list refused it.
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError>;
+    /// Changes a saved server's name and address (the Edit Server dialog);
+    /// returns its key now. Another server's address takes nothing over but
+    /// the username, and what was kept for the old one is removed.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it.
+    fn edit_server(
+        &self,
+        key: &str,
+        name: &str,
+        address: &str,
+        cx: &mut App,
+    ) -> Result<String, ProfileError>;
     /// Turns Auto connect on or off for a saved server; returns whether it
     /// is on now (it needs a remembered password).
     fn set_auto_login(&self, key: &str, on: bool) -> bool;

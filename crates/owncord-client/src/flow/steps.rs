@@ -69,6 +69,13 @@ pub trait SignInSteps: Send + Sync + 'static {
     ///
     /// As [`SignInFlow::trust`].
     fn trust(&self, pending: &PendingCert) -> Result<(), FlowError>;
+    /// See [`SignInFlow::ready`].
+    fn ready<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        user: Option<UserId>,
+    ) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::connect`].
     fn connect<'a>(
         &'a self,
@@ -171,6 +178,15 @@ impl SignInSteps for SignInFlow {
 
     fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
         SignInFlow::trust(self, pending)
+    }
+
+    fn ready<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        user: Option<UserId>,
+    ) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::ready(self, client, target, user))
     }
 
     fn connect<'a>(

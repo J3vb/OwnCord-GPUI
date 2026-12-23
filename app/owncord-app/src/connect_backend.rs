@@ -201,6 +201,16 @@ impl ClientConnect {
         spawn_tokio(cx, self.sign_ins.trust_for_session(session, pending)).detach();
     }
 
+    /// Clears what was kept for `server`, which left the saved list.
+    fn clear_server(&self, server: SavedServer, cx: &mut App) {
+        ServerPictures::remove(&server.key, cx);
+        if let Some(hash) = server.icon.clone() {
+            self.drop_icon(&server.key, hash, cx);
+        }
+        let name = server.shown_name().to_owned();
+        show_notes(name, self.sign_ins.forget_server(server), cx);
+    }
+
     fn blocked(&self) -> bool {
         self.notices.iter().any(SavedFileNotice::blocks_sign_in)
     }
@@ -322,8 +332,17 @@ impl ConnectBackend for ClientConnect {
         self.spawn(cx, self.sign_ins.retry_connect())
     }
 
-    fn abandon(&self) {
-        self.sign_ins.abandon();
+    fn abandon(&self, cx: &mut App) {
+        (self.letting_go())(cx);
+    }
+
+    fn cancel(&self, cx: &mut App) -> bool {
+        let end = self.sign_ins.cancel();
+        let cancelled = end.is_some();
+        if let Some(end) = end {
+            spawn_tokio(cx, end).detach();
+        }
+        cancelled
     }
 
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
@@ -340,15 +359,9 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn forget_server(&self, key: &str, cx: &mut App) {
-        let Some(server) = self.profiles.forget(key) else {
-            return;
-        };
-        ServerPictures::remove(key, cx);
-        if let Some(hash) = server.icon.clone() {
-            self.drop_icon(key, hash, cx);
+        if let Some(server) = self.profiles.forget(key) {
+            self.clear_server(server, cx);
         }
-        let name = server.shown_name().to_owned();
-        show_notes(name, self.sign_ins.forget_server(server), cx);
     }
 
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
@@ -361,6 +374,22 @@ impl ConnectBackend for ClientConnect {
 
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         self.profiles.add(name, address)
+    }
+
+    fn edit_server(
+        &self,
+        key: &str,
+        name: &str,
+        address: &str,
+        cx: &mut App,
+    ) -> Result<String, ProfileError> {
+        let (now, left) = self.profiles.edit(key, name, address)?;
+        if let Some(server) = left {
+            self.clear_server(server, cx);
+        } else {
+            self.name_tab(&now, cx);
+        }
+        Ok(now)
     }
 
     fn set_auto_login(&self, key: &str, on: bool) -> bool {
@@ -532,6 +561,8 @@ mod tests {
         );
     }
 
+    type Release = tokio::sync::oneshot::Receiver<()>;
+
     enum Password {
         Totp,
         SignedIn,
@@ -593,6 +624,8 @@ mod tests {
         run_only: Mutex<Vec<(String, i64)>>,
         /// Sessions of sign-ins that never connected, ended.
         ended: Mutex<u32>,
+        /// Steps that answer only once their sender is used.
+        held: Mutex<std::collections::HashMap<&'static str, Release>>,
         /// What a server says about itself with its health, and its icon.
         info: Mutex<Option<ServerInfo>>,
         icon: Mutex<Vec<u8>>,
@@ -618,7 +651,23 @@ mod tests {
                 removed: Mutex::default(),
                 run_only: Mutex::default(),
                 ended: Mutex::default(),
+                held: Mutex::default(),
             })
+        }
+
+        /// Holds the next `step` ("password", "ready", "connect") until the sender
+        /// goes.
+        fn hold(&self, step: &'static str) -> tokio::sync::oneshot::Sender<()> {
+            let (release, held) = tokio::sync::oneshot::channel();
+            self.held.lock().unwrap().insert(step, held);
+            release
+        }
+
+        async fn held(&self, step: &'static str) {
+            let held = self.held.lock().unwrap().remove(step);
+            if let Some(held) = held {
+                held.await.ok();
+            }
         }
     }
 
@@ -705,6 +754,7 @@ mod tests {
                 .push(password.expose_secret().to_owned());
             let next = self.password.lock().unwrap().pop_front();
             Box::pin(async move {
+                self.held("password").await;
                 match next {
                     Some(Password::Totp) => Ok(FakeSignIn::password_step(true).await.unwrap()),
                     Some(Password::SignedIn) => Ok(FakeSignIn::password_step(false).await.unwrap()),
@@ -765,6 +815,18 @@ mod tests {
             Ok(())
         }
 
+        fn ready<'a>(
+            &'a self,
+            _client: &'a ClientHandle,
+            _target: &'a Target,
+            _user: Option<UserId>,
+        ) -> StepFuture<'a, bool> {
+            Box::pin(async move {
+                self.held("ready").await;
+                true
+            })
+        }
+
         fn connect<'a>(
             &'a self,
             _client: &'a ClientHandle,
@@ -775,6 +837,7 @@ mod tests {
             self.remembered.lock().unwrap().push(remembered);
             let next = self.connect.lock().unwrap().pop_front();
             Box::pin(async move {
+                self.held("connect").await;
                 match next {
                     Some(connected @ (Connect::Ok | Connect::Next)) => Ok(Connected {
                         has_keychain: true,
@@ -1041,7 +1104,7 @@ mod tests {
 
         let b = s.backend.clone();
         assert_eq!(run(cx, |cx| b.sign_in(request(), cx)), busy);
-        s.backend.abandon();
+        cx.update(|cx| s.backend.abandon(cx));
         assert!(nothing_pending(&s.backend));
         let b = s.backend.clone();
         assert_eq!(
@@ -1401,7 +1464,7 @@ mod tests {
             s.backend.sign_ins.newest_attempt().saved_from(),
             UserId::new(2)
         );
-        s.backend.abandon();
+        cx.update(|cx| s.backend.abandon(cx));
         assert_eq!(older.saved_from(), UserId::new(1));
     }
 
@@ -1411,12 +1474,39 @@ mod tests {
         let attempt = s.backend.sign_ins.new_attempt();
         attempt.set_saved_from(UserId::new(1));
         let running = s.backend.sign_ins.hold_step();
-        s.backend.abandon();
+        cx.update(|cx| s.backend.abandon(cx));
         cx.update(|cx| (s.backend.letting_go())(cx));
         assert_eq!(attempt.saved_from(), UserId::new(1));
         drop(running);
-        s.backend.abandon();
+        cx.update(|cx| s.backend.abandon(cx));
         assert_eq!(attempt.saved_from(), None);
+    }
+
+    /// A sign-in that waits to connect ends its session when the wait is
+    /// given up, and one that cannot connect does so by itself.
+    #[gpui::test]
+    fn a_sign_in_that_does_not_connect_ends_its_session(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(
+                vec![Password::SignedIn, Password::SignedIn],
+                vec![Connect::SignOutPending, Connect::Fail],
+            ),
+        );
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::SigningOut)
+        ));
+        cx.update(|cx| s.backend.abandon(cx));
+        wait_for(cx, |_| *s.steps.ended.lock().unwrap() == 1);
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::NotConnected(_))
+        ));
+        assert_eq!(*s.steps.ended.lock().unwrap(), 2);
+        assert!(nothing_pending(&s.backend));
     }
 
     /// A sign-in that waits to connect when its screen goes ends its session.
@@ -1435,6 +1525,106 @@ mod tests {
         wait_for(cx, |_| *s.steps.ended.lock().unwrap() == 1);
         let b = s.backend.clone();
         assert!(run(cx, |cx| b.retry_connect(cx)).is_err());
+    }
+
+    /// Starts a sign-in, cancels it while `step` runs and lets the step go
+    /// on: whether the cancel was in time, and the answer.
+    fn cancelled_during(
+        cx: &mut TestAppContext,
+        s: &Setup,
+        step: &'static str,
+    ) -> (bool, StepResult) {
+        let release = s.steps.hold(step);
+        let b = s.backend.clone();
+        let task = cx.update(|cx| b.sign_in(remembering(true), cx));
+        wait_for(cx, |_| s.steps.held.lock().unwrap().is_empty());
+        let in_time = cx.update(|cx| s.backend.cancel(cx));
+        drop(release);
+        (in_time, run(cx, |_| task))
+    }
+
+    /// A sign-in cancelled on its way signs nobody in: the session the
+    /// server made ends, and nothing of it is saved. Once its session starts
+    /// it goes on as if nothing was asked.
+    #[gpui::test]
+    fn a_cancelled_sign_in_leaves_nothing_behind(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(
+                vec![
+                    Password::SignedIn,
+                    Password::SignedIn,
+                    Password::Totp,
+                    Password::SignedIn,
+                    Password::SignedIn,
+                ],
+                vec![Connect::SignOutPending, Connect::Ok],
+            ),
+        );
+        let gone = (true, Err(FailureKind::Session.into()));
+        assert_eq!(cancelled_during(cx, &s, "password"), gone);
+        assert_eq!(*s.steps.ended.lock().unwrap(), 1);
+        assert_eq!(cancelled_during(cx, &s, "ready"), gone);
+        assert_eq!(*s.steps.ended.lock().unwrap(), 2);
+        assert!(s.steps.remembered.lock().unwrap().is_empty());
+
+        // A question that waits goes too, and the next sign-in is its own.
+        assert_eq!(cancelled_during(cx, &s, "password"), gone);
+        assert!(nothing_pending(&s.backend));
+        assert!(s.backend.saved_servers().is_empty());
+        assert!(s.steps.kept.lock().unwrap().is_empty());
+
+        // Too late while it connects; in time again while it waits for a
+        // sign-out.
+        let (in_time, answer) = cancelled_during(cx, &s, "connect");
+        assert!(!in_time);
+        assert_eq!(answer, Ok(BackendStep::SigningOut));
+        assert!(cx.update(|cx| s.backend.cancel(cx)));
+        wait_for(cx, |_| *s.steps.ended.lock().unwrap() == 3);
+        assert!(s.backend.saved_servers().is_empty());
+
+        let (in_time, answer) = cancelled_during(cx, &s, "connect");
+        assert!(!in_time);
+        assert!(matches!(answer, Ok(BackendStep::Connected(_))));
+        assert_eq!(s.backend.saved_servers().len(), 1);
+        assert_eq!(s.steps.kept.lock().unwrap().len(), 1);
+    }
+
+    /// The Edit Server dialog's address of another server: the username goes
+    /// along, the password saved for the old one does not, and is removed.
+    #[gpui::test]
+    fn a_server_moved_to_another_address_starts_anew(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        let b = s.backend.clone();
+        assert!(run(cx, |cx| b.sign_in(remembering(true), cx)).is_ok());
+        let old = s.backend.saved_servers().remove(0);
+        assert!(old.remembered.is_some() && old.auto_login);
+
+        let edit = |cx: &mut TestAppContext, key: &str, name: &str, address: &str| {
+            cx.update(|cx| s.backend.edit_server(key, name, address, cx))
+        };
+        let same = edit(cx, &old.key, "Friends", &old.address).unwrap();
+        assert_eq!(same, old.key);
+        let named = s.backend.saved_servers().remove(0);
+        assert_eq!(named.shown_name(), "Friends");
+        assert_eq!(named.remembered, old.remembered, "a new name keeps it all");
+
+        let new = edit(cx, &old.key, "Friends", "other.example").unwrap();
+        assert_ne!(new, old.key);
+        wait_for(cx, |_| !s.steps.forgotten.lock().unwrap().is_empty());
+        let forgotten = s.steps.forgotten.lock().unwrap().clone();
+        assert_eq!(forgotten, [(old.key.clone(), vec![7])]);
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            (saved[0].key.as_str(), saved[0].username.as_str()),
+            (new.as_str(), "me")
+        );
+        assert!(saved[0].accounts.is_empty() && saved[0].remembered.is_none());
+        assert!(!saved[0].auto_login);
     }
 
     /// The password was to be remembered and could not be saved: the token

@@ -47,6 +47,27 @@ keys! {
     ComposerRoom = "{count} characters left";
     /// The message box ring's tooltip while slow mode counts down.
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
+    /// The Send button.
+    ComposerSend = "Send";
+    /// The sticker button.
+    ComposerStickers = "Stickers";
+    /// The popup's tab with stickers.
+    PickerStickers = "Stickers";
+    /// The popup's tab with emoji.
+    PickerEmoji = "Emoji";
+    /// The sticker search's placeholder.
+    StickerSearch = "Search stickers";
+    /// The stickers sent last.
+    StickerRecent = "Recent";
+    /// Every sticker of the server.
+    StickerAll = "All stickers";
+    /// A sticker search without a result.
+    StickerNoMatch = "No stickers match your search";
+    /// The server has no stickers.
+    StickerNone = "This server has no stickers yet";
+    /// Where to add stickers, for who can.
+    StickerNoneHint =
+        "Add some in the server admin panel under Stickers (you have the Manage Server permission).";
     /// The reaction picker's search placeholder.
     EmojiSearch = "Search emoji...";
     /// The reaction picker when nothing matches.
@@ -141,6 +162,8 @@ keys! {
     PlusLabel = "Add to your message";
     /// The "+" menu: files.
     PlusUpload = "Upload a file";
+    /// The "+" menu: the stickers.
+    PlusSticker = "Send a sticker";
     /// "File uploads not available".
     AttachUnavailable = "File uploads not available";
     /// "Uploads are disabled on this server".

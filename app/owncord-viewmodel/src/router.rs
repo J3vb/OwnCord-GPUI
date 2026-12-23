@@ -16,14 +16,15 @@ use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
     CallStatus, CameraState, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
-    ServerPolicies, SessionId, SharedAccumulator, UserId, VoiceRoom, WindowKey, voice_chat_on,
+    ServerPolicies, SessionId, SharedAccumulator, StickerRow, UserId, VoiceRoom, WindowKey,
+    voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
 use crate::blocks::Blocks;
 use crate::call_grid::{CallGrid, CallPerson, CallViewChoices};
 use crate::calls::{DmCallView, DmCalls};
-use crate::channel_tree::ChannelTree;
+use crate::channel_tree::{ChannelGroup, ChannelTree};
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
@@ -35,7 +36,7 @@ use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
-use crate::rights::Rights;
+use crate::rights::{Right, Rights};
 use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
@@ -135,6 +136,8 @@ pub struct ViewModels {
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
     /// Each session's custom emoji.
     emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
+    /// Each session's stickers.
+    stickers: HashMap<SessionId, Arc<[Arc<StickerRow>]>>,
     /// The message windows of [`ViewModels::held`] only: a server that is
     /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -214,6 +217,7 @@ impl ViewModels {
             rooms: _,
             policies: _,
             emoji: _,
+            stickers: _,
             windows: _,
             held: _,
             shown: _,
@@ -288,6 +292,7 @@ impl ViewModels {
             rooms: HashMap::new(),
             policies: HashMap::new(),
             emoji: HashMap::new(),
+            stickers: HashMap::new(),
             windows: HashMap::new(),
             held: None,
             shown: None,
@@ -486,6 +491,17 @@ impl ViewModels {
         })
     }
 
+    /// The groups of the server on screen as `session`'s sidebar draws them:
+    /// with the empty categories for someone who manages the channels.
+    pub fn sidebar_groups(&self, session: SessionId, cx: &App) -> Vec<ChannelGroup> {
+        let (tree, pins) = (self.shown_tree.read(cx), self.sidebar_pins.read(cx));
+        if self.rights(session, cx).has(Right::MANAGE_CHANNELS) {
+            tree.managed_sidebar(pins)
+        } else {
+            tree.sidebar(pins).into_owned()
+        }
+    }
+
     /// Whether the sidebar and the channel steps leave out `channel` of
     /// `session`: a muted one while the user hides those, unless it is
     /// `open` or holds a mention.
@@ -517,6 +533,12 @@ impl ViewModels {
     /// The custom emoji of `session`'s server; empty until they are read.
     pub fn emoji(&self, session: SessionId) -> &[Arc<EmojiRow>] {
         self.emoji.get(&session).map_or(&[], |e| &**e)
+    }
+
+    /// The stickers of `session`'s server, by name; the server list tells
+    /// when they change.
+    pub fn stickers(&self, session: SessionId) -> &[Arc<StickerRow>] {
+        self.stickers.get(&session).map_or(&[], |s| &**s)
     }
 
     /// Whether the server's own emoji are known: before, a `:shortcode:`
@@ -797,6 +819,13 @@ impl ViewModels {
                         });
                     }
                 }
+                DeltaKind::CategoriesChanged { .. } => {
+                    if holds {
+                        out.tree |= self.shown_tree.update(cx, |t, _| t.apply(delta));
+                    } else {
+                        self.rest.entry(session).or_default().tree.apply(delta);
+                    }
+                }
                 DeltaKind::ThreadsChanged { threads } => {
                     self.threads.update(cx, |t, cx| {
                         t.set(session, Arc::clone(threads));
@@ -846,6 +875,10 @@ impl ViewModels {
                         }
                     }
                 }
+                DeltaKind::StickersChanged { stickers } => {
+                    self.stickers.insert(session, Arc::clone(stickers));
+                    self.servers.update(cx, |_, cx| cx.notify());
+                }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                 }
@@ -871,6 +904,7 @@ impl ViewModels {
                     });
                     self.policies.remove(&session);
                     self.emoji.remove(&session);
+                    self.stickers.remove(&session);
                     self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     voice |= self.rooms.remove(&session).is_some();

@@ -198,11 +198,44 @@ pub(crate) struct Live {
 struct Attempt {
     pending: Mutex<Pending>,
     running: AtomicUsize,
+    phase: Mutex<Phase>,
+}
+
+/// Whether an attempt can be cancelled. One lock decides between a cancel and
+/// the start of the session: whichever comes first counts, so a cancelled
+/// attempt starts no session and has nothing of one to undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Phase {
+    /// The server is asked who this is.
+    #[default]
+    SigningIn,
+    /// The session starts, and its token and choices are saved. Brief.
+    Connecting,
+    /// The user gave up on it.
+    Cancelled,
 }
 
 impl Attempt {
     fn idle(&self) -> bool {
         self.running.load(Ordering::SeqCst) == 0
+    }
+
+    /// Moves to `next`; `false` when the phase now does not allow it.
+    fn enter(&self, next: Phase) -> bool {
+        let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+        let allowed = match next {
+            Phase::SigningIn => *phase == Phase::Connecting,
+            Phase::Connecting => *phase != Phase::Cancelled,
+            Phase::Cancelled => *phase == Phase::SigningIn,
+        };
+        if allowed {
+            *phase = next;
+        }
+        allowed
+    }
+
+    fn is_cancelled(&self) -> bool {
+        *self.phase.lock().unwrap_or_else(PoisonError::into_inner) == Phase::Cancelled
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
@@ -297,10 +330,20 @@ impl SignIns {
         &self,
         step: impl Future<Output = StepResult> + Send + 'static,
     ) -> impl Future<Output = StepResult> + Send + 'static {
-        let running = Running::start(self.newest());
+        let this = self.current();
+        let running = Running::start(Arc::clone(&this.attempt));
         async move {
-            let _running = running;
-            step.await
+            let result = step.await;
+            // Before the look at `cancelled`: a cancel that comes now finds
+            // the attempt idle and clears it itself.
+            drop(running);
+            if !this.attempt.is_cancelled() {
+                return result;
+            }
+            if let Some(end) = this.clear() {
+                end.await;
+            }
+            Err(FailureKind::Session.into())
         }
     }
 
@@ -511,14 +554,6 @@ impl SignIns {
         self.begin(address, Some(username), step)
     }
 
-    /// Drops what the newest attempt holds, unless a step of it still runs.
-    pub fn abandon(&self) {
-        let attempt = self.newest();
-        if attempt.idle() {
-            *attempt.lock() = Pending::default();
-        }
-    }
-
     /// For the screen going away: run what this returns when it is gone. It
     /// drops what the attempt current now holds, and gives the call that
     /// ends the session of a sign-in that waited to connect.
@@ -530,15 +565,38 @@ impl SignIns {
             if !this.attempt.idle() {
                 return None;
             }
-            let left = this.with(std::mem::take);
-            // A sign-in that waited to connect: the server ends its session.
-            let (Some(target), Some(signed)) = (left.target, left.signed) else {
-                return None;
-            };
-            Some(Box::pin(async move {
-                this.flow().await.end_session(&target, signed).await;
-            }))
+            this.clear()
         }
+    }
+
+    /// Gives up on the newest attempt; `None` when its session starts
+    /// already, and then the attempt goes on. A step still running goes on
+    /// unseen: no session starts, nothing is remembered, and one the server
+    /// made is ended. Run what this returns: it does so for a sign-in that
+    /// waited to connect.
+    pub fn cancel(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+        if !self.newest().enter(Phase::Cancelled) {
+            return None;
+        }
+        let end = self.let_go()();
+        Some(async move {
+            if let Some(end) = end {
+                end.await;
+            }
+        })
+    }
+
+    /// Drops what this attempt holds; the call returned ends the session of
+    /// a sign-in that waited to connect.
+    fn clear(&self) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
+        let left = self.with(std::mem::take);
+        let (Some(target), Some(signed)) = (left.target, left.signed) else {
+            return None;
+        };
+        let this = self.clone();
+        Some(Box::pin(async move {
+            this.flow().await.end_session(&target, signed).await;
+        }))
     }
 
     /// Ends the sign-ins that are not to outlive this run (at quit).
@@ -1100,11 +1158,23 @@ impl SignIns {
             return Err(FailureKind::Session.into());
         };
         let flow = self.flow().await;
+        let user = signed.user.as_ref().map(|u| u.id);
+        // Every wait comes first, while a cancel still counts.
+        let ready = flow.ready(&self.client, &target, user).await;
         // Until the account is saved, nothing an earlier log out left behind
         // is removed.
         let _saving = self.removals.read().await;
+        let connecting = ready && self.attempt.enter(Phase::Connecting);
+        if !connecting {
+            // Waiting, or cancelled: `run` ends the session then. A kept one
+            // stays good for the next time.
+            if !signed.kept {
+                self.with(|s| s.signed = Some(signed));
+            }
+            return Ok(Step::SigningOut);
+        }
         let codes_left = signed.recovery_codes_remaining;
-        let remembered = self.keeps(&target, signed.user.as_ref().map(|u| u.id));
+        let remembered = self.keeps(&target, user);
         match flow
             .connect(&self.client, &target, signed, remembered)
             .await
@@ -1151,15 +1221,18 @@ impl SignIns {
             }
             Err(retry) => {
                 let Retry { state, error } = *retry;
+                // A kept session may be the one that is signing out: the
+                // retry asks about it again.
+                if !state.kept {
+                    self.with(|s| s.signed = Some(state));
+                }
                 if error.kind() == FailureKind::SignOutPending {
-                    // A kept session may be the one that is signing out: the
-                    // retry asks about it again.
-                    if !state.kept {
-                        self.with(|s| s.signed = Some(state));
-                    }
+                    self.attempt.enter(Phase::SigningIn);
                     return Ok(Step::SigningOut);
                 }
-                self.with(|s| *s = Pending::default());
+                if let Some(end) = self.clear() {
+                    end.await;
+                }
                 Ok(Step::NotConnected(error.kind()))
             }
         }
