@@ -37,4 +37,10 @@ keys! {
         "Delete the category {category}? Its channels move to no category. No channels or messages are deleted.";
     /// Under a category without a channel.
     CategoryEmpty = "No channels here yet";
+    /// A channel's menu: one place up in its group.
+    ChannelMoveUp = "Move Up";
+    /// One place down.
+    ChannelMoveDown = "Move Down";
+    /// The server did not take a channel's new place.
+    ChannelMoveFailed = "Failed to move channel";
 }

@@ -203,6 +203,8 @@ pub struct ServerShell {
     pub(crate) ping: Entity<super::ping::PingView>,
     /// The voice channels' timers and the status line being written (UI-65).
     pub(crate) rooms: super::voice_rooms::Rooms,
+    /// The channel or category being dragged (UI-111).
+    pub(crate) in_air: Option<super::channel_moves::InAir>,
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
@@ -607,6 +609,7 @@ impl ServerShell {
             voice_strip,
             ping,
             rooms: super::voice_rooms::Rooms::default(),
+            in_air: None,
             voice_buttons,
             places,
             call: None,

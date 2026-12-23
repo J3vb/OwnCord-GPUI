@@ -2415,6 +2415,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-moderation"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "owncord-client",
+ "owncord-ui",
+ "owncord-viewmodel",
+ "serde_json",
+]
+
+[[package]]
 name = "feat-profiles"
 version = "0.0.0"
 dependencies = [
@@ -6829,6 +6840,7 @@ dependencies = [
  "embed-resource",
  "feat-chat",
  "feat-connect",
+ "feat-moderation",
  "feat-profiles",
  "feat-settings",
  "feat-voice-ui",

@@ -117,6 +117,18 @@ enum VoiceAsk {
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
+    fn report_message(
+        &self,
+        _: &Entity<owncord_ui::OverlayHost>,
+        session: SessionId,
+        row: &owncord_client::types::MessageRow,
+        _: &mut gpui::Window,
+        _: &mut App,
+    ) {
+        let message = row.server_id().unwrap().get();
+        let call = format!("report {message} on {}", session.get());
+        self.0.server_calls.borrow_mut().push(call);
+    }
     fn developer_mode(&self) -> bool {
         DEVELOPER_MODE.get()
     }
@@ -1181,6 +1193,8 @@ mod avatars;
 mod categories;
 #[path = "shell/channel_menu.rs"]
 mod channel_menu;
+#[path = "shell/channel_moves.rs"]
+mod channel_moves;
 #[path = "shell/composer.rs"]
 mod composer;
 #[path = "shell/content.rs"]

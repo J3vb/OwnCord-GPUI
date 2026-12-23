@@ -20,6 +20,12 @@ use owncord_client::types::{
 
 use crate::sidebar_pins::SidebarPins;
 
+mod moves;
+#[cfg(test)]
+mod moves_tests;
+
+pub use moves::ChannelSpot;
+
 /// What a group is keyed by (stable across renames).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKey {
@@ -110,6 +116,10 @@ pub struct ChannelTree {
     /// Every category, for someone who manages them, with the session it is
     /// of: it may come before that session's channels.
     categories: Option<(SessionId, Arc<[Arc<CategoryRow>]>)>,
+    /// Channels shown at a place the server does not have yet.
+    moved: HashMap<ChannelId, moves::Moved>,
+    /// How many moves were shown.
+    moves: u64,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
     rooms: Arc<[VoiceRoom]>,
 }
@@ -467,13 +477,14 @@ impl ChannelTree {
             DeltaKind::ChannelTreeChanged { channels } => {
                 if self.session != Some(delta.session_id) {
                     self.voice.clear();
+                    self.moved.clear();
                 }
                 self.session = Some(delta.session_id);
                 if Arc::ptr_eq(&self.channels, channels) {
                     return false;
                 }
                 self.channels = Arc::clone(channels);
-                self.groups = group_channels(channels);
+                self.regroup();
                 true
             }
             DeltaKind::ChannelRemoved { channel } if self.session == Some(delta.session_id) => {
@@ -487,7 +498,7 @@ impl ChannelTree {
                     .cloned()
                     .collect();
                 self.channels = Arc::from(kept);
-                self.groups = group_channels(&self.channels);
+                self.regroup();
                 self.voice.remove(channel);
                 true
             }
@@ -505,7 +516,7 @@ impl ChannelTree {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use owncord_client::types::{NotificationLevel, Rev, ServerPolicies};
 

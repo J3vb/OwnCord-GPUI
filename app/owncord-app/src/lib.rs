@@ -23,6 +23,7 @@ pub mod health;
 pub mod idle;
 pub mod logging;
 pub mod metrics;
+mod moderation;
 pub mod notifications;
 pub mod panics;
 mod people;
