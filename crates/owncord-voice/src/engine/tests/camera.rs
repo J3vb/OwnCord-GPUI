@@ -81,8 +81,8 @@ fn switch(h: &Harness, owner: VoiceOwner, on: bool) {
 
 fn rights(camera: bool) -> RoomSignal {
     RoomSignal::Rights(Rights {
-        microphone: true,
         camera,
+        ..Rights::ALL
     })
 }
 

@@ -128,6 +128,39 @@ impl ClientHandle {
         self.inner.voice.set_watching(users);
     }
 
+    /// Shares a sound of this computer in the held call, or stops that with
+    /// `None`; nothing without a call. Every other call starts without.
+    pub fn share_sound(&self, sound: SharedSound, target: Option<SoundTarget>) {
+        self.inner.voice.share_sound(sound, target);
+    }
+
+    /// The apps whose sound can be shared now, those that play first. Waits
+    /// for the system, so off the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no list.
+    pub fn sound_apps(&self) -> Result<Vec<SoundApp>, SoundShareProblem> {
+        self.inner.engine.sound_apps()
+    }
+
+    /// Listens to the music `user` shares in the held call, or to nobody's.
+    pub fn listen_to_music(&self, user: Option<UserId>) {
+        self.inner.voice.set_listening(user);
+    }
+
+    /// Changes how the music or the screen sound of somebody on `session`'s
+    /// server plays, until the app ends.
+    pub fn set_shared_sound(&self, session: SessionId, source: SoundSource, sound: PeerSound) {
+        self.inner.voice.set_shared_sound(session, source, sound);
+    }
+
+    /// How that plays.
+    #[must_use]
+    pub fn shared_sound(&self, session: SessionId, source: SoundSource) -> PeerSound {
+        self.inner.voice.shared_sound(session, source)
+    }
+
     /// Where the screen opens views on the cameras and shared screens of a
     /// call, and on this computer's camera.
     pub fn video(&self) -> owncord_voice_api::VideoViews {

@@ -2,6 +2,7 @@
 
 use std::f64::consts::TAU;
 
+use owncord_voice::app_sound::Block;
 use owncord_voice::audio::{FRAME, SAMPLE_RATE};
 
 /// Peak of the tone this side publishes (the web side's fake microphone
@@ -30,6 +31,29 @@ impl ToneGen {
             self.n += 1;
         }
         frame
+    }
+}
+
+/// A steady tone on the left and another on the right, in blocks of 10 ms,
+/// as the capture of an app gives them.
+#[derive(Debug, Clone)]
+pub struct StereoTone(ToneGen, ToneGen);
+
+impl StereoTone {
+    /// A generator at `left` and `right` Hz.
+    pub fn new(left: f64, right: f64) -> Self {
+        Self(ToneGen::new(left), ToneGen::new(right))
+    }
+
+    /// The next 10 ms, left and right in turn.
+    pub fn next_block(&mut self) -> Block {
+        let mut block = [0; FRAME * 2];
+        let sides = self.0.next_frame().into_iter().zip(self.1.next_frame());
+        let (pairs, _) = block.as_chunks_mut::<2>();
+        for (pair, (left, right)) in pairs.iter_mut().zip(sides) {
+            *pair = [left, right];
+        }
+        block
     }
 }
 

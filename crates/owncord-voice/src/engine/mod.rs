@@ -21,18 +21,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, MicLevel, TalkGate, VOICE_QUEUE_CAPACITY, VideoViews, VoiceDirective,
-    VoiceEngine, VoiceOutputReceiver, output_channel, video_channel,
+    DeviceInfo, EngineBusy, MicLevel, SoundApp, SoundShareProblem, TalkGate, VOICE_QUEUE_CAPACITY,
+    VideoViews, VoiceDirective, VoiceEngine, VoiceOutputReceiver, output_channel, video_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::app_sound::{AppSounds, problem};
 use crate::audio::AudioIo;
 use crate::camera::Cameras;
 use crate::room::{LiveKitConnector, RoomConnector};
 
-use task::EngineTask;
+use task::{Devices, EngineTask};
 
 /// The server each session is signed in to: a token's URL is resolved
 /// against it and must stay on its host (TLS-7).
@@ -47,6 +48,7 @@ pub struct LiveKitEngine {
     directives: mpsc::Sender<VoiceDirective>,
     audio: Arc<dyn AudioIo>,
     cameras: Arc<dyn Cameras>,
+    sounds: Arc<dyn AppSounds>,
     video: VideoViews,
     stop: CancellationToken,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -70,9 +72,11 @@ impl LiveKitEngine {
         servers: Arc<dyn SessionServers>,
         audio: Arc<dyn AudioIo>,
         cameras: Arc<dyn Cameras>,
+        sounds: Arc<dyn AppSounds>,
     ) -> (Arc<dyn VoiceEngine>, VoiceOutputReceiver) {
         let connector = Arc::new(LiveKitConnector);
-        let (engine, outputs) = Self::with_connector(runtime, connector, servers, audio, cameras);
+        let (engine, outputs) =
+            Self::with_connector(runtime, connector, servers, audio, cameras, sounds);
         (engine, outputs)
     }
 
@@ -82,6 +86,7 @@ impl LiveKitEngine {
         servers: Arc<dyn SessionServers>,
         audio: Arc<dyn AudioIo>,
         cameras: Arc<dyn Cameras>,
+        sounds: Arc<dyn AppSounds>,
     ) -> (Arc<Self>, VoiceOutputReceiver) {
         let (outputs, receiver) = output_channel();
         let (directives, inbox) = mpsc::channel(VOICE_QUEUE_CAPACITY);
@@ -92,8 +97,11 @@ impl LiveKitEngine {
             outputs,
             connector,
             servers,
-            audio.clone(),
-            cameras.clone(),
+            Devices {
+                audio: audio.clone(),
+                cameras: cameras.clone(),
+                sounds: sounds.clone(),
+            },
             stage,
             stop.clone(),
         );
@@ -105,6 +113,7 @@ impl LiveKitEngine {
             directives,
             audio,
             cameras,
+            sounds,
             video,
             stop,
             task: Mutex::new(Some(handle)),
@@ -128,6 +137,10 @@ impl VoiceEngine for LiveKitEngine {
         let mut devices = self.audio.listed_devices();
         devices.extend(self.cameras.list());
         devices
+    }
+
+    fn sound_apps(&self) -> Result<Vec<SoundApp>, SoundShareProblem> {
+        self.sounds.apps().map_err(problem)
     }
 
     fn video(&self) -> VideoViews {

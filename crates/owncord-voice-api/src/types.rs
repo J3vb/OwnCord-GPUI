@@ -207,6 +207,110 @@ impl PeerVolume {
     }
 }
 
+/// A sound somebody shares in the call beside their microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SharedSound {
+    /// The sound of their shared screen.
+    Stream,
+    /// The music of one of their apps.
+    Music,
+}
+
+/// One user's shared sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SoundSource {
+    /// Who shares it.
+    pub user: UserId,
+    /// Which one.
+    pub sound: SharedSound,
+}
+
+/// Whose sound on this computer to share.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SoundTarget {
+    /// Every app's except this one.
+    Everything,
+    /// The app a window belongs to.
+    Window {
+        /// The window, as the system names it.
+        window: u64,
+        /// The process that owns it.
+        process: u32,
+    },
+    /// An app from [`crate::VoiceEngine::sound_apps`].
+    App(SoundAppId),
+}
+
+/// Names an app that has the sound output open, while it runs. Only what
+/// [`crate::VoiceEngine::sound_apps`] gave means anything.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SoundAppId {
+    /// The system's number for it, or 0.
+    pub process: u32,
+    /// The system's name for it.
+    pub program: Arc<str>,
+}
+
+/// An app whose sound can be shared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundApp {
+    /// What names it.
+    pub id: SoundAppId,
+    /// Its name, as the app gave it (not sanitised).
+    pub name: Arc<str>,
+    /// Its icon, where the system has one.
+    pub icon: Option<AppIcon>,
+    /// It plays now.
+    pub playing: bool,
+}
+
+/// An app's icon, 4 bytes a pixel: red, green, blue, alpha.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppIcon {
+    /// Pixels from left to right.
+    pub width: u32,
+    /// Pixels from top to bottom.
+    pub height: u32,
+    /// The rows from top to bottom.
+    pub rgba: Arc<[u8]>,
+}
+
+impl fmt::Debug for AppIcon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "AppIcon({}x{})", self.width, self.height)
+    }
+}
+
+/// What one shared sound of this client does now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum SoundShareState {
+    /// Not shared.
+    #[default]
+    Off,
+    /// Asked for, not sent yet (or again: the call reconnects).
+    Starting,
+    /// Others can hear it.
+    On,
+}
+
+/// Why a shared sound of this client stopped by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SoundShareProblem {
+    /// The media server takes no such track from this user.
+    NotAllowed,
+    /// This system cannot give one app's sound.
+    Unsupported,
+    /// The app is not there (any more).
+    AppGone,
+    /// The sound could not be captured.
+    Failed,
+    /// It could not be sent.
+    NotSent,
+}
+
 /// How loud the microphone must be before it is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sensitivity {
@@ -623,6 +727,26 @@ pub enum VoiceDirective {
         /// Each peer's volume.
         volumes: Arc<[(UserId, PeerVolume)]>,
     },
+    /// Plays exactly these shared sounds from now on, each at its volume (a
+    /// call starts with none). They need not be shared yet; one that is not
+    /// named, or at volume 0, is not received either.
+    Hear {
+        /// The call.
+        owner: VoiceOwner,
+        /// Each sound to play.
+        sounds: Arc<[(SoundSource, PeerVolume)]>,
+    },
+    /// Shares a sound of this computer (a call starts with none), or stops
+    /// that with `None`. Another target takes the place of the one before.
+    /// It comes back by itself when the media connection does.
+    ShareSound {
+        /// The call.
+        owner: VoiceOwner,
+        /// Shared as this.
+        sound: SharedSound,
+        /// Whose sound.
+        target: Option<SoundTarget>,
+    },
     /// The user confirmed or removed one of `user`'s pinned keys: the engine
     /// re-reads the pins, re-checks the peer's announce, sends a new
     /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.
@@ -856,6 +980,9 @@ pub enum VoiceError {
     /// The camera went off by itself; a [`CameraState::Off`] follows.
     #[error("the camera is off: {0:?}")]
     Camera(CameraProblem),
+    /// A shared sound stopped by itself; a [`SoundShareState::Off`] follows.
+    #[error("the shared sound stopped: {1:?}")]
+    SoundShare(SharedSound, SoundShareProblem),
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,
@@ -885,6 +1012,12 @@ pub enum VoiceOutputKind {
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].
     Speaking(Arc<[UserId]>),
+    /// What a shared sound of this client does now, sent when it changes. A
+    /// call starts with both [`SoundShareState::Off`].
+    SoundShare(SharedSound, SoundShareState),
+    /// The sounds others share in the call now, in order, played or not;
+    /// sent when it changes. A call starts with none.
+    SharedSounds(Arc<[SoundSource]>),
     /// A device class failed, was replaced or works again.
     Device(DeviceReport),
     /// What this client's camera does now, sent when it changes. A call

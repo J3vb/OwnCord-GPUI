@@ -12,6 +12,7 @@ our change:
 | `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
 | `gpui_renderer_d3d11` | 0.3.0 | Apache-2.0 | `prefer_adapter`: the graphics card the windows are drawn with, and `preferred_adapter_failed` (D-284). Erases what lies over a native view, and presents to the window's topmost composition target (D-455) |
 | `gpui_platform_windows` | 0.3.0 | Apache-2.0 | Native views, which upstream has on macOS only: a WebView2 composition controller shows beneath the window's content and gets the mouse where nothing covers it (D-455) |
+| `livekit` | 0.13.0 | Apache-2.0 | Stereo sound for shared music and screens (D-291): `TrackPublishOptions::stereo` asks the server for it, the answer for received tracks says `stereo=1` with two peer connections too, and `LocalParticipant::renegotiate_publisher` asks for another negotiation |
 
 `<name>-<version>/` is the crate as published on crates.io, without the
 `.cargo-ok`, `.cargo_vcs_info.json` and `Cargo.lock` files cargo adds when it

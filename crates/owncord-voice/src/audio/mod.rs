@@ -43,7 +43,7 @@ pub use clip::{ClipFill, ClipOutput};
 pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
-pub use mixer::{PeerFeed, PeerKey};
+pub use mixer::{PeerFeed, PeerKey, Sound};
 pub use probe::{MicProbe, probe_microphone};
 pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
 pub use system::SystemAudio;
@@ -75,13 +75,15 @@ pub enum AudioEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MediaEvent {
-    /// A remote microphone track whose publication is encrypted with the
-    /// call's scheme is now played.
+    /// A remote microphone or shared sound whose publication is encrypted
+    /// with the call's scheme is now played.
     TrackPlayed {
         /// Its participant's user, when the identity names one.
         user: Option<UserId>,
+        /// What it carries.
+        sound: Sound,
     },
-    /// A remote microphone track whose publication is not encrypted with
+    /// A remote microphone or shared sound whose publication is not encrypted with
     /// the call's scheme was left unplayed and unsubscribed (E2E-5).
     TrackRefused {
         /// Its participant's user, when the identity names one.
@@ -127,8 +129,8 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn set_muted(&self, muted: bool);
     /// Deafens or undeafens playout.
     fn set_deafened(&self, deafened: bool);
-    /// One peer's playback volume.
-    fn set_volume(&self, user: UserId, volume: PeerVolume);
+    /// The playback volume of one kind of a peer's sound.
+    fn set_volume(&self, user: UserId, sound: Sound, volume: PeerVolume);
 
     /// Whether a microphone track is worth publishing (a capture device
     /// path exists).
@@ -146,7 +148,7 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn attach_microphone(&self, _sink: Option<Arc<dyn FrameSink>>) {}
     /// A playout ring for a new remote track of `user` (`None`: unknown
     /// participant, played at unity). `None` when nothing plays.
-    fn add_peer(&self, _user: Option<UserId>) -> Option<PeerFeed> {
+    fn add_peer(&self, _user: Option<UserId>, _sound: Sound) -> Option<PeerFeed> {
         None
     }
     /// The track behind `key` ended.
@@ -175,7 +177,7 @@ impl AudioIo for NoAudio {
 
     fn set_deafened(&self, _deafened: bool) {}
 
-    fn set_volume(&self, _user: UserId, _volume: PeerVolume) {}
+    fn set_volume(&self, _user: UserId, _sound: Sound, _volume: PeerVolume) {}
 }
 
 #[cfg(test)]

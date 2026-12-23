@@ -1314,10 +1314,10 @@ map, section 17), copied with source path and licence header, stripped of the
 command layer. Windows uses the same code with Windows device and capture
 backends.
 
-LiveKit version: `livekit =0.13.0` unpatched for audio-only voice. If the E2EE
-interop probe fails on 0.13, fall back to the version the current client ships,
-with its patch (D-07). The stereo publish patch is vendored only when
-screen-share audio lands, and offered upstream.
+LiveKit version: `livekit =0.13.0`. If the E2EE interop probe fails on
+0.13, fall back to the version the current client ships,
+with its patch (D-07). Shared music and share sound need stereo, which 0.13.0
+cannot negotiate, so the crate carries a small patch (D-291).
 
 ### 9.2 Call ownership and routing
 
@@ -1952,7 +1952,7 @@ are edited in place; no new rows are added.
 | D-04 | One thin platform crate owns all `unsafe` and OS API crates; safe OS-feature logic lives in `owncord-desktop` | Small audited surface without trapping logic in it |
 | D-05 | rustls with aws-lc-rs, installed once; the rustls `ring` feature banned. Fallback if the link probe fails: ring for TLS only, RustCrypto for E2EE | rustls default; ring's provider is deprecated and its ECDH key is single-use |
 | D-06 | `reqwest =0.13.x` with `rustls-no-provider`, `tokio-tungstenite =0.30.0` | Current lines; we install the provider |
-| D-07 | `livekit =0.13.0` unpatched for voice; fallback to the current client's pinned version and patch if interop fails | Newest SDK with E2EE fixes |
+| D-07 | `livekit =0.13.0` (patched for stereo since D-291); fallback to the current client's pinned version and patch if interop fails | Newest SDK with E2EE fixes |
 | D-08 | Bounded channels everywhere; reducer-to-UI is a non-blocking accumulator; mailboxes only for media-rate signals | Bounded memory; the socket is never paused |
 | D-09 | Own tokio-GPUI bridge crate | No published bridge supports gpui 0.3 |
 | D-10 | Authoritative state on the tokio side; deltas carry `Arc` rows and a revision | No UI-thread parsing; no reads of newer state |

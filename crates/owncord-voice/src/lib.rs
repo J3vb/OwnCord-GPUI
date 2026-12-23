@@ -10,6 +10,7 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod app_sound;
 pub mod audio;
 pub mod camera;
 pub mod e2ee;
