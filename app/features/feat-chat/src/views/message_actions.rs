@@ -714,6 +714,14 @@ impl ServerShell {
         }
     }
 
+    /// Opens the window that reports `row` to the moderators.
+    fn ask_report(&self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.as_ref() {
+            self.chat
+                .report_message(&self.overlay, open.session, row, window, cx);
+        }
+    }
+
     /// Opens the Create Thread dialog for `row` (UI-31).
     pub fn open_create_thread(
         &mut self,
@@ -1036,6 +1044,12 @@ fn menu_items(
         divide(&mut items);
         items.push(delete_item(row, off, shell));
     }
+    if gates.report {
+        if !gates.delete {
+            divide(&mut items);
+        }
+        items.push(report_item(row, shell));
+    }
     if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
         divide(&mut items);
         items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
@@ -1060,6 +1074,15 @@ fn delete_item(
     .icon(IconName::Trash)
     .danger();
     usable(delete, off, Some(MenuKey::Delete))
+}
+
+fn report_item(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuItem {
+    let (shell, row) = (shell.clone(), Arc::clone(row));
+    MenuItem::new(Text::new(Key::MenuReport), move |window, cx| {
+        drop(shell.update(cx, |s, cx| s.ask_report(&row, window, cx)));
+    })
+    .icon(IconName::Flag)
+    .danger()
 }
 
 /// Starts a new group in `items`, unless it is empty or one just started.

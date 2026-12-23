@@ -28,6 +28,7 @@ owncord-ui.workspace = true
 owncord-services.workspace = true
 feat-connect.workspace = true
 feat-chat.workspace = true
+feat-moderation.workspace = true
 feat-settings.workspace = true
 feat-voice-ui.workspace = true
 gpui.workspace = true

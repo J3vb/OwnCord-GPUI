@@ -1,0 +1,22 @@
+[package]
+name = "feat-moderation"
+description = "OwnCord-GPUI L5: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-client.workspace = true
+owncord-viewmodel.workspace = true
+owncord-ui.workspace = true
+gpui.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+owncord-ui = { workspace = true, features = ["test-support"] }
+owncord-viewmodel = { workspace = true, features = ["fixtures"] }
+
+[lints]
+workspace = true

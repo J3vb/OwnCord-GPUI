@@ -196,4 +196,6 @@ keys! {
     MenuUnpin = "Unpin Message";
     /// The message menu's Delete Message.
     MenuDelete = "Delete Message";
+    /// The message menu's Report, to the server's moderators.
+    MenuReport = "Report";
 }

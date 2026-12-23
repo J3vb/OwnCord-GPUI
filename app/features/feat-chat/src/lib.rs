@@ -181,6 +181,18 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
+    /// Opens the window on `overlay` that reports `row` to the server's
+    /// moderators.
+    fn report_message(
+        &self,
+        _overlay: &Entity<owncord_ui::OverlayHost>,
+        _session: SessionId,
+        _row: &owncord_client::types::MessageRow,
+        _window: &mut gpui::Window,
+        _cx: &mut App,
+    ) {
+    }
+
     /// Reads the pinned messages of `channel`, most recently pinned first
     /// (the pins panel, UI-29). `None` when the read failed.
     fn load_pins(
