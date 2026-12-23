@@ -10,6 +10,7 @@ use owncord_client::types::{
     ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
     WsErrorCode,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -77,10 +78,14 @@ fn message(
         VoiceNotice::JoinRefused { code, .. } => {
             let key = match code {
                 None => Key::VoiceJoinNoAnswer,
-                Some(WsErrorCode::ChannelFull) => Key::VoiceChannelFull,
-                Some(WsErrorCode::Forbidden) => Key::VoiceJoinForbidden,
-                Some(WsErrorCode::RateLimited) => Key::ErrorRateLimited,
-                Some(_) => Key::VoiceJoinRefused,
+                Some(_) => refusal(
+                    *code,
+                    &[
+                        (WsErrorCode::ChannelFull, Key::VoiceChannelFull),
+                        (WsErrorCode::Forbidden, Key::VoiceJoinForbidden),
+                    ],
+                    Key::VoiceJoinRefused,
+                ),
             };
             (Error, Text::new(key))
         }

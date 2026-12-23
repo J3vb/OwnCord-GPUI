@@ -9,6 +9,7 @@ use gpui::{
 use owncord_client::types::{
     ClientMessageId, FailReason, MessageKey, MessageRow, RowState, SessionId, WsErrorCode,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
@@ -25,15 +26,18 @@ fn why(reason: FailReason) -> Key {
         FailReason::Expired => Key::SendFailExpired,
         FailReason::UploadFailed => Key::UploadFailed,
         FailReason::UploadCancelled => Key::UploadCancelled,
-        FailReason::Refused(code) => match code {
-            Some(WsErrorCode::SlowMode) => Key::SendFailSlowMode,
-            Some(WsErrorCode::RateLimited) => Key::SendFailRateLimited,
-            Some(WsErrorCode::Forbidden) => Key::SendFailForbidden,
-            Some(WsErrorCode::TimedOut) => Key::SendFailTimedOut,
-            Some(WsErrorCode::NewMemberWait) => Key::SendFailNewMember,
-            Some(WsErrorCode::MentionLimit) => Key::SendFailMentions,
-            _ => Key::SendFailRejected,
-        },
+        FailReason::Refused(code) => refusal(
+            code,
+            &[
+                (WsErrorCode::SlowMode, Key::SendFailSlowMode),
+                (WsErrorCode::RateLimited, Key::SendFailRateLimited),
+                (WsErrorCode::Forbidden, Key::SendFailForbidden),
+                (WsErrorCode::TimedOut, Key::SendFailTimedOut),
+                (WsErrorCode::NewMemberWait, Key::SendFailNewMember),
+                (WsErrorCode::MentionLimit, Key::SendFailMentions),
+            ],
+            Key::SendFailRejected,
+        ),
     }
 }
 

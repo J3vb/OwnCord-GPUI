@@ -12,6 +12,7 @@ use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, SessionId, ThreadAction, ThreadRow,
     WsErrorCode, thread_name_is_valid,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind};
 
 use super::group_dialogs::{buttons, close_later, error_line, frame, present};
@@ -22,15 +23,18 @@ use crate::ChatActions;
 pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done) => None,
-        Some(ActionOutcome::Refused(Some(code))) => Some(match code {
-            WsErrorCode::Forbidden => Key::ThreadEditForbidden,
-            WsErrorCode::NotFound => Key::ThreadEditGone,
-            WsErrorCode::BadRequest => Key::ThreadCreateBadRequest,
-            _ => Key::ThreadEditFailed,
-        }),
+        Some(ActionOutcome::Refused(code)) => Some(refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::ThreadEditForbidden),
+                (WsErrorCode::NotFound, Key::ThreadEditGone),
+                (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
+            ],
+            Key::ThreadEditFailed,
+        )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
         Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
-        Some(ActionOutcome::Refused(None)) | None => Some(Key::ThreadEditFailed),
+        None => Some(Key::ThreadEditFailed),
     }
 }
 

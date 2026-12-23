@@ -784,6 +784,8 @@ impl Task {
         request: Option<RequestId>,
     ) -> Option<AttemptEnd> {
         let code = e.code();
+        // Whatever the screen then says, a report can be looked up by it.
+        tracing::info!(?code, "the server sent an error");
         match code {
             Some(WsErrorCode::SessionReplaced) => {
                 return Some(AttemptEnd::Terminal(TerminalReason::SessionReplaced));
