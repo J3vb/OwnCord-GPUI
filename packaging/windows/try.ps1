@@ -58,6 +58,7 @@ Check 'it does not replace a running app' ((Run-It $setup @('/S')) -eq 2)
 Stop-Process -Name owncord-native
 Start-Sleep 2
 
+if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 Set-ItemProperty $run OwnCordNative "`"$exe`" --minimized"
 cmdkey /generic:test.com.owncord.native /user:someone /pass:nothing | Out-Null
 cmdkey /generic:test.com.owncord.other /user:someone /pass:nothing | Out-Null
