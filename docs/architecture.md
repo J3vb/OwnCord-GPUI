@@ -1092,7 +1092,7 @@ Requirements with stable IDs; PRs and tests cite them.
 - **KEY-3** Never on disk in plain text: tokens, passwords, partial tokens,
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
-- **KEY-4** No Secret Service available: default "do not remember" with an
+- **KEY-4** No Secret Service available (D-486): default "do not remember" with an
   explanation; an opt-in sealed-file fallback with a visible warning.
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
@@ -1695,6 +1695,7 @@ golden screenshots document each accepted option.
 | The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
 | Call volume per person, per server | `<config>/peer_volumes.json` | versioned JSON | owner-only |
 | TLS pins and renewal records | `<data>/pins.json` | versioned JSON | owner-only; TLS-12 |
+| Secrets without a keychain, once chosen (D-486) | `<data>/sign-ins/` | one sealed file each, and their key | owner-only; KEY-4 |
 | Identity pins | `<data>/identity_pins.json` | versioned JSON | owner-only |
 | Updater state (highest accepted version and sequence, channel, install id) | `<data>/update_state.json` | versioned JSON, atomic | owner-only; **not disposable**: a corrupt file means "refuse to update and say why" |
 | Warm-start snapshot (channel tree, read state, last navigation; no message bodies) | `<data>/accounts/<server-key-hash>/<userId>/snapshot.json` | versioned JSON, disposable | owner-only (O-08) |
@@ -2149,7 +2150,7 @@ at the top. Command-layer glue is not copied.
 | `crates/owncord-parse` | git dependency | Used as is |
 | `tofu.rs` (verifier logic) | `owncord-transport::tls` | Adapted to `PendingCert` and the writer sink |
 | `credentials.rs`, `credentials/`, `secret_store.rs`, `secret_store/` | `owncord-platform::keychain` (store calls) + `owncord-client::credentials` (logic) | New service name and account scheme |
-| `dpapi.rs`, `fallback_crypto.rs` | `owncord-platform::sealed` | Opt-in fallback (KEY-4) |
+| `dpapi.rs`, `fallback_crypto.rs` | `owncord-client::sealed_secrets` | Opt-in fallback (KEY-4, D-486) |
 | `json_store.rs` | replaced by `owncord-persist` | `tempfile`-based |
 | `external_content.rs`, `external_content/` | `owncord-transport::broker` (fetching) + `owncord-desktop` (policy) | SSRF rules unchanged |
 | `external_open.rs` | `owncord-platform::open` + `owncord-desktop::open_policy` | |

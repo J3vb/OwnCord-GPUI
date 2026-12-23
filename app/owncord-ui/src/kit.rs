@@ -72,6 +72,7 @@ gpui_kit::assets::icon_assets!(
         FileImage,
         FileVideoCamera,
         Keyboard,
+        KeyRound,
         ScrollText,
         LogOut,
         Reply,

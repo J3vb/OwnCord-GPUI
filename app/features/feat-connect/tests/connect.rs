@@ -23,6 +23,7 @@ use feat_connect::{
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
+use owncord_client::flow::SecretStore;
 use owncord_client::types::{
     ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind,
     RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow, UserId,
@@ -62,6 +63,9 @@ struct Fake {
     certificates: RefCell<HashMap<String, CertPrompt>>,
     certificates_asked: RefCell<Vec<String>>,
     vouched: RefCell<Vec<String>>,
+    /// Where remembered sign-ins are kept, and whether a file can be made.
+    store: Cell<Option<SecretStore>>,
+    no_files: Cell<bool>,
 }
 
 impl Fake {
@@ -178,6 +182,16 @@ impl ConnectBackend for Shared {
             let said = format!("{} {}", host.as_str(), &cert.as_str()[..5]);
             self.0.vouched.borrow_mut().push(said);
         }
+    }
+    fn secret_store(&self, _cx: &mut App) -> Task<Option<SecretStore>> {
+        Task::ready(self.0.store.get())
+    }
+    fn keep_in_files(&self, _cx: &mut App) -> Task<Option<SecretStore>> {
+        self.0.calls.borrow_mut().push("keep in files".into());
+        if !self.0.no_files.get() {
+            self.0.store.set(Some(SecretStore::Files));
+        }
+        Task::ready(self.0.store.get())
     }
     fn trust_offered(&self, shown: &CertPrompt, _cx: &mut App) -> StepTask {
         self.0.certificates.borrow_mut().clear();
@@ -2438,4 +2452,58 @@ fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
         fake.calls.borrow().first().map(String::as_str),
         Some("sign_in new.example bob p")
     );
+}
+
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = vcx.debug_bounds(name).expect(name).center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// Without a keychain the question comes with the tick, and its answer is
+/// remembered for the next server; a file that cannot be made says so.
+#[gpui::test]
+fn without_a_keychain_the_user_chooses_a_file(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.store.set(Some(SecretStore::Nowhere));
+    fake.no_files.set(true);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    assert!(vcx.debug_bounds("no-store").is_none(), "nothing to keep");
+
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_remember(true, cx)));
+    vcx.run_until_parked();
+    click(&mut vcx, "no-store-forget");
+    assert!(vcx.debug_bounds("no-store").is_none());
+    let choices = vcx.read_entity(&view, |v, _| v.login_choices());
+    assert_eq!(choices, (false, false));
+
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_auto_login(true, cx)));
+    vcx.run_until_parked();
+    click(&mut vcx, "no-store-file");
+    assert!(vcx.debug_bounds("no-store").is_some(), "it did not work");
+    fake.no_files.set(false);
+    click(&mut vcx, "no-store-file");
+    assert!(vcx.debug_bounds("no-store").is_none());
+    assert!(vcx.debug_bounds("store-in-file").is_some());
+    assert_eq!(fake.calls.borrow().as_slice(), ["keep in files"; 2]);
+}
+
+/// Edge case: a keyring that is unlocked after the question came: ticking
+/// the box again finds it.
+#[gpui::test]
+fn a_keychain_that_opens_later_ends_the_question(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.store.set(Some(SecretStore::Nowhere));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    let tick = |vcx: &mut VisualTestContext, on| {
+        vcx.update(|_, cx| view.update(cx, |v, cx| v.set_remember(on, cx)));
+        vcx.run_until_parked();
+    };
+    tick(&mut vcx, true);
+    assert!(vcx.debug_bounds("no-store").is_some());
+    fake.store.set(Some(SecretStore::Keychain));
+    tick(&mut vcx, false);
+    tick(&mut vcx, true);
+    assert!(vcx.debug_bounds("no-store").is_none());
+    assert!(vcx.debug_bounds("store-in-file").is_none());
 }

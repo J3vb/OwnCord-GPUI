@@ -136,6 +136,22 @@ impl KeychainAccount {
         Ok(Self(format!("{}:{}@{}", kind.prefix(), user.get(), host)))
     }
 
+    /// Reads a name [`KeychainAccount::as_str`] gave.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let (kind, rest) = name.split_once(':')?;
+        let (user, host) = rest.split_once('@')?;
+        let kinds = [
+            AccountKind::Token,
+            AccountKind::Password,
+            AccountKind::Identity,
+            AccountKind::OutboxKey,
+        ];
+        let kind = kinds.into_iter().find(|k| k.prefix() == kind)?;
+        let user = UserId::new(user.parse().ok()?)?;
+        Self::new(kind, user, host).ok().filter(|a| a.0 == name)
+    }
+
     /// The account name as stored.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -449,6 +465,18 @@ mod tests {
             account(AccountKind::OutboxKey).as_str(),
             "outboxkey:7@chat.example.org:8443"
         );
+        let name = account(AccountKind::Identity);
+        assert_eq!(KeychainAccount::parse(name.as_str()), Some(name));
+        for bad in [
+            "",
+            "token",
+            "token:7",
+            "other:7@h",
+            "token:x@h",
+            "token:07@h",
+        ] {
+            assert_eq!(KeychainAccount::parse(bad), None, "{bad}");
+        }
         let user = UserId::new(1).unwrap();
         for host in ["", "a b", "a@b", "a/b", "a\u{7}b"] {
             assert_eq!(

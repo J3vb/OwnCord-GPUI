@@ -45,6 +45,7 @@ pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
 pub mod profiles;
+mod sealed_secrets;
 pub mod server_icons;
 pub mod servers;
 pub mod settings;

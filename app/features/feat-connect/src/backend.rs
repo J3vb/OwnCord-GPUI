@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
+use owncord_client::flow::SecretStore;
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
 use owncord_client::platform::deep_link::InviteInput;
@@ -191,6 +192,16 @@ pub trait ConnectBackend: 'static {
     /// is the one `shown`; leads to [`BackendStep::Trusted`].
     fn trust_offered(&self, _shown: &CertPrompt, _cx: &mut App) -> StepTask {
         Task::ready(Err(FailureKind::Certificate.into()))
+    }
+    /// Where a remembered sign-in is kept on this computer; `None` when that
+    /// could not be asked.
+    fn secret_store(&self, _cx: &mut App) -> Task<Option<SecretStore>> {
+        Task::ready(None)
+    }
+    /// The user chose files, as there is no keychain (KEY-4); answers as
+    /// [`Self::secret_store`].
+    fn keep_in_files(&self, _cx: &mut App) -> Task<Option<SecretStore>> {
+        Task::ready(None)
     }
     /// Tries again after [`BackendStep::SigningOut`] (`connect`) or
     /// [`BackendStep::Busy`] (the password step).

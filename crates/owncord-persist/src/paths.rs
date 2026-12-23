@@ -163,6 +163,13 @@ impl AppPaths {
         self.data.join("logs")
     }
 
+    /// `<data>/sign-ins/`: the sealed secrets of a computer without a
+    /// keychain (KEY-4). There only once the user chose it.
+    #[must_use]
+    pub fn sign_ins_dir(&self) -> PathBuf {
+        self.data.join("sign-ins")
+    }
+
     /// `<data>/graphics-card.try`: there while the app starts on a graphics
     /// card the user picked.
     #[must_use]

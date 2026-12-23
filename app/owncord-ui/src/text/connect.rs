@@ -289,6 +289,19 @@ keys! {
     CertCheckedWithOwner = "I checked the new fingerprint with the server owner";
     /// The code step took too long, or had too many wrong codes.
     ErrorTotpExpired = "This sign-in took too long or had too many wrong codes. Sign in again.";
+    /// Remember password is ticked and there is no keychain (UI-153).
+    NoStoreTitle = "No password store on this computer.";
+    /// What can be done about it, and what that means.
+    NoStoreHint =
+        "OwnCord can keep your sign-in in a locked file instead. Anyone who can open your files could then open it.";
+    /// Its button that chooses the file.
+    NoStoreFile = "Keep it in a file";
+    /// Its button that clears Remember password.
+    NoStoreForget = "Don't remember";
+    /// The file could not be made.
+    NoStoreFailed = "The file could not be made, so nothing is remembered.";
+    /// Under the tick boxes once the file was chosen.
+    StoredInFile = "Kept in a file on this computer: there is no password store.";
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved =
         "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
