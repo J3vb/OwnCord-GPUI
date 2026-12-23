@@ -32,6 +32,7 @@ pub mod idle;
 pub mod install;
 pub mod instance;
 pub mod keychain;
+pub mod launchers;
 #[cfg(windows)]
 mod media_foundation;
 pub mod notify;
