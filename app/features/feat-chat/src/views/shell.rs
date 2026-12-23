@@ -146,6 +146,7 @@ pub struct ServerShell {
     pub(crate) thread_pins_of: Option<ChannelId>,
     pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
+    pub(crate) threads: Option<super::thread_list::ThreadsOpen>,
     pub(crate) popout_focus: FocusHandle,
     /// Where the buttons that open a pop-out were at the last frame.
     pub(crate) popout_buttons: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -554,6 +555,7 @@ impl ServerShell {
             thread_pins_of: None,
             thread_pins: None,
             pins_ticket: 0,
+            threads: None,
             popout_focus: cx.focus_handle(),
             popout_buttons: Rc::default(),
             reaction_picker: None,
@@ -771,6 +773,7 @@ impl ServerShell {
         self.update_placeholder(window, cx);
         self.open_pending_thread(cx);
         self.sync_pins(cx);
+        self.sync_threads(cx);
         cx.notify();
     }
 
@@ -1399,7 +1402,8 @@ impl Render for ServerShell {
                 .child(self.thread_panel.clone())
                 .children(super::pins::thread_pins(self, scale, cx))
         });
-        let popout = super::pins::pins_popout(self, window, cx);
+        let popout = super::pins::pins_popout(self, window, cx)
+            .or_else(|| super::thread_list::threads_popout(self, window, cx));
         let search_in_layout = fold == Fold::Wide && searching;
         let members_in_layout = Self::members_docked(fold, members) && !searching;
         let (thread_docked, thread_over) = match thread {
@@ -1593,6 +1597,15 @@ mod tests {
             _: MessageId,
             _: &mut App,
         ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+            gpui::Task::ready(None)
+        }
+        fn load_threads(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::ThreadQuery,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
             gpui::Task::ready(None)
         }
         fn load_pins(

@@ -56,13 +56,15 @@ impl Route {
     }
 }
 
-/// A pop-out of the main pane's channel (UI-79): it floats over the chat and
+/// A pop-out of the main pane's channel (UI-80): it floats over the chat and
 /// the member list. One is open at a time, and it closes when the main pane
 /// leaves the channel it was opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Popout {
     /// The channel's pinned messages (UI-29).
     Pins,
+    /// The channel's threads.
+    Threads,
 }
 
 /// A conversation that went away while the user looked at it.

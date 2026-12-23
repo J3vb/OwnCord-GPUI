@@ -361,8 +361,6 @@ pub fn top_bar(
     };
     let tabs = server_tabs(shell, window, cx);
     let narrow = ServerShell::fold(window) == Fold::Narrow;
-    let nav = shell.models.read(cx).navigator.read(cx);
-    let popout_open = nav.popout_channel(Popout::Pins).is_some();
     let me = cx.entity().downgrade();
     let menu = cx.entity().downgrade();
     let bar = TopBar::new()
@@ -434,28 +432,7 @@ pub fn top_bar(
                         .child(Text::new(badge_text(badge)).resolve()),
                 )
                 .when(shell.open.is_some() && !ended, |d| {
-                    let me = me.clone();
-                    d.child(
-                        div()
-                            .debug_selector(|| "toggle-pins".into())
-                            .top_bar_control()
-                            .relative()
-                            .child(probe(Rc::clone(&shell.popout_buttons)))
-                            .child(
-                                Button::icon(
-                                    "toggle-pins",
-                                    IconName::Pin,
-                                    Text::new(Key::PinsToggle),
-                                )
-                                .selected(popout_open)
-                                .on_click(move |window, cx| {
-                                    me.update(cx, |s, cx| {
-                                        s.toggle_popout(Popout::Pins, window, cx)
-                                    })
-                                    .ok();
-                                }),
-                            ),
-                    )
+                    d.child(popout_buttons(shell, cx))
                 })
                 .when(!ended, |d| {
                     d.child(
@@ -482,6 +459,46 @@ pub fn top_bar(
         .flex_none()
         .debug_selector(|| "top-bar".into())
         .child(bar)
+}
+
+/// The buttons that open the channel's pop-outs (UI-80). The Threads button
+/// is there only where the channel has threads.
+fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoElement + use<> {
+    let nav = shell.models.read(cx).navigator.read(cx);
+    let button = |popout: Popout, id: &'static str, icon: IconName, label: Key| {
+        let me = cx.entity().downgrade();
+        div()
+            .debug_selector(move || id.into())
+            .top_bar_control()
+            .child(
+                Button::icon(id, icon, Text::new(label))
+                    .selected(nav.popout_channel(popout).is_some())
+                    .on_click(move |window, cx| {
+                        me.update(cx, |s, cx| s.toggle_popout(popout, window, cx))
+                            .ok();
+                    }),
+            )
+    };
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(Theme::of(cx).space.s3)
+        .child(probe(Rc::clone(&shell.popout_buttons)))
+        .when(shell.offers_threads(cx), |d| {
+            d.child(button(
+                Popout::Threads,
+                "toggle-threads",
+                IconName::MessageSquare,
+                Key::ThreadsTitle,
+            ))
+        })
+        .child(button(
+            Popout::Pins,
+            "toggle-pins",
+            IconName::Pin,
+            Key::PinsToggle,
+        ))
 }
 
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the

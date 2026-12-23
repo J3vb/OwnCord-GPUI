@@ -681,7 +681,7 @@ Navigator {
   main: Route,                       // channel, forum, search results, settings, ...
   members: bool,                     // the member list shows
   thread: Option<ChannelId>,         // the thread beside the chat (D-450)
-  popout: Option<(Popout, ChannelId)>, // pins, over the chat
+  popout: Option<(Popout, ChannelId)>, // pins or threads, over the chat
   dm_tabs: OrderedSet<DmChannelId>,  // bottom-right tabs
   open_dm: Option<DmChannelId>,      // the DM conversation popup shown beside main
   direct_open: bool,                 // the Direct popup (DM list and requests)
@@ -1521,11 +1521,12 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
 | Source | Linux | Windows |
 | --- | --- | --- |
 | Camera | GStreamer (v4l2/PipeWire), ported | Media Foundation, our own reader (D-283) |
-| Screen and window | libwebrtc `DesktopCapturer`: PipeWire + portal on Wayland (needs `glib-main-loop`, GPUI runs no GLib loop), X11 capturer with in-app picker | libwebrtc `DesktopCapturer` (WGC/DXGI) with in-app picker |
+| Screen and window | Our own pipeline (D-290): portal and PipeWire on Wayland, X11 with in-app picker, GStreamer encoders | Our own pipeline (D-290): WGC or DXGI with in-app picker, Media Foundation hardware encoder |
 | App audio | PulseAudio protocol per-app capture (X11), session audio on Wayland | WASAPI process loopback (ported) |
 | Music share track | ported | ported |
 
-Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated).
+Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated); a shared screen is
+H.264 where the graphics card makes it. The screen pipeline: `docs/screen-share.md`.
 
 ### 9.8 Other media
 
@@ -1548,7 +1549,7 @@ Decided layout (D-27). Regions:
 | Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
 | Left sidebar | Server header, channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
 | Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
-| Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins float over them in a pop-out (UI-80, D-450) |
+| Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |
 | Overlay host | Every modal, popover, context menu, tooltip, toast and quick switcher |
 

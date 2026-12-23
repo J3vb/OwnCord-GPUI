@@ -172,6 +172,15 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
         gpui::Task::ready(None)
     }
+    fn load_threads(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: owncord_client::types::ThreadQuery,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        gpui::Task::ready(None)
+    }
     fn load_pins(
         &self,
         _: SessionId,

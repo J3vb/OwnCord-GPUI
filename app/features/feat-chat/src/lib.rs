@@ -189,6 +189,16 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
 
+    /// Reads a page of `channel`'s threads (the thread list, UI-80). `None`
+    /// when the read failed.
+    fn load_threads(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: owncord_client::types::ThreadQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>>;
+
     /// Reads `message` of `channel` alone (the starter of a thread whose
     /// channel does not have it loaded). `None` when it is not there or the
     /// read failed.

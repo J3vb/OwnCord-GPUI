@@ -325,6 +325,32 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn load_threads(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: owncord_client::types::ThreadQuery,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        let rx = match self.0.load_threads(session, channel, query) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "threads not read");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(page)) => Some(page),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "threads not read");
+                    None
+                }
+                Err(_) => None,
+            }
+        })
+    }
+
     fn load_pins(
         &self,
         session: SessionId,
