@@ -408,7 +408,7 @@ impl DeltaAccumulator {
                     }
                     DeltaKind::EchoReconciled { local, row, .. } => {
                         // Where the confirmed row goes depends on the rows
-                        // with lower ids being there (G-774).
+                        // with lower ids being there (G-775).
                         let placed_by = matches!(
                             (key, row.server_id()),
                             (MessageKey::Server(k), Some(id)) if k < id

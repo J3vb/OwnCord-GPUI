@@ -105,13 +105,16 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
     messages_with(channel, &texts)
 }
 
-/// One message per text in `channel`, oldest first, one a minute up to now
-/// but none before today (UTC) began, so that just after midnight no day
-/// divider falls among them (G-773), from the sample's five members in turns of two.
+const DAY_S: i64 = 86_400;
+
+/// One message per text in `channel`, oldest first, one a minute up to now,
+/// from the sample's five members in turns of two. Just after midnight they
+/// are closer together, so no day divider falls between them.
 pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<MessageRow>]> {
     let now = Timestamp::now().as_second();
     let chan = id(channel, ChannelId::new);
     let count = i64::try_from(texts.len()).unwrap_or(i64::MAX);
+    let step = (now.rem_euclid(DAY_S) / count.max(1)).min(60);
     texts
         .iter()
         .enumerate()
@@ -119,7 +122,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
             let text = text.as_ref();
             let n = i64::try_from(i).unwrap_or(i64::MAX);
             let author = (n / 2) % 5 + 1;
-            let at = (now - 60 * (count - n)).max(now - now.rem_euclid(86_400));
+            let at = now - step * (count - n);
             let ts = Timestamp::from_second(at).unwrap_or(Timestamp::UNIX_EPOCH);
             Arc::new(MessageRow {
                 key: MessageKey::Server(id(n + 1, MessageId::new)),
@@ -562,9 +565,9 @@ pub fn group_row(
     kind: ChatMessageKind,
     event: GroupEvent,
 ) -> Arc<MessageRow> {
-    let at = Timestamp::now()
-        .checked_sub(jiff::SignedDuration::from_secs(60))
-        .unwrap_or_else(|_| Timestamp::now());
+    let now = Timestamp::now().as_second();
+    let at = Timestamp::from_second(now - now.rem_euclid(DAY_S).min(60))
+        .unwrap_or(Timestamp::UNIX_EPOCH);
     // The server's English fallback sentence, which the views never use.
     let content = "fallback sentence from the server";
     Arc::new(MessageRow {
