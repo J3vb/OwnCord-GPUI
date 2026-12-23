@@ -1,6 +1,7 @@
 //! `feat-forums` (L5): a forum channel in the main pane (`docs/design/
 //! UI-92.md`): its posts in four layouts, their order and tag filter, and
-//! the forum's guidelines; New Post (`docs/design/UI-93.md`). A post opens in
+//! the forum's guidelines; New Post (`docs/design/UI-93.md`); and the
+//! forum's settings (`docs/design/UI-94.md`). A post opens in
 //! the shell's thread column.
 //!
 //! The server shell shows the view in place of the chat (D-330); it does
@@ -14,12 +15,14 @@ mod names;
 mod new_post;
 mod post;
 mod rows;
+mod settings;
 pub mod view;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Task, Window};
+use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, NewPost, PostOutcome, SessionId, ThreadPage, ThreadQuery};
 use owncord_client::uploads::PostFiles;
@@ -29,6 +32,7 @@ use owncord_viewmodel::{ForumChoices, ForumLayout, ViewModels};
 use tokio::sync::mpsc;
 
 pub use new_post::NewPostDialog;
+pub use settings::ForumSettingsView;
 pub use view::ForumView;
 
 /// What the forum view asks of the app.
@@ -58,6 +62,15 @@ pub trait ForumActions: 'static {
     /// Ends that draft. With `keep` its files stay on the server, except the
     /// `skipped` ones.
     fn end_post(&self, session: SessionId, forum: ChannelId, keep: bool, skipped: &[String]);
+
+    /// Replaces a forum's tags and rules.
+    fn save_settings(
+        &self,
+        session: SessionId,
+        forum: ChannelId,
+        settings: ForumSettings,
+        cx: &mut App,
+    ) -> Task<Result<(), ForumSettingsError>>;
 }
 
 /// Builds the view, once per window.

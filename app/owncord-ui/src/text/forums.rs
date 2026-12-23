@@ -126,4 +126,58 @@ keys! {
     PostTagsSave = "Save";
     /// Any other refusal.
     ForumPostFailed = "Couldn't create the post";
+    /// Saves the forum's settings.
+    ForumSettingsSave = "Save forum settings";
+    /// While they are on their way.
+    ForumSettingsSaving = "Saving\u{2026}";
+    /// They are saved.
+    ForumSettingsSaved = "Forum settings saved";
+    /// Another manager's change was taken in.
+    ForumSettingsMerged = "Another admin changed these settings; their changes were merged in";
+    /// The user may not change them.
+    ForumSettingsForbidden = "You can't change this forum's settings";
+    /// The server did not take them.
+    ForumSettingsRefused = "The server didn't accept these settings. Check the tags, then try again";
+    /// No answer; saving again is safe.
+    ForumSettingsUnconfirmed = "No answer from the server. Save again to be sure";
+    /// Any other refusal.
+    ForumSettingsFailed = "Couldn't save the forum settings";
+    /// Under the tags.
+    ForumTagsHint = "Members pick up to 5 per post. Renaming a tag keeps it on its posts; removing one takes it off them.";
+    /// How many tags there are.
+    ForumTagsCount = "{count}/{max} tags";
+    /// A forum without tags.
+    ForumTagsEmpty = "No tags yet";
+    /// Adds a tag.
+    ForumTagAdd = "Add tag";
+    /// In an empty name field.
+    ForumTagName = "Name";
+    /// In an empty emoji field.
+    ForumTagEmoji = "Emoji";
+    /// Moves a tag.
+    ForumTagUp = "Move {name} up";
+    /// Moves a tag.
+    ForumTagDown = "Move {name} down";
+    /// Takes a tag away.
+    ForumTagRemove = "Remove {name}";
+    /// A tag without a name yet, in the three above.
+    ForumTagUnnamed = "this tag";
+    /// A post needs a tag.
+    ForumTagRequire = "Require a tag on new posts";
+    /// Under it.
+    ForumTagRequireHint = "A post can't be created without at least one tag.";
+    /// When a quiet post is archived.
+    ForumArchive = "Default auto-archive";
+    /// Under it.
+    ForumArchiveHint = "How long a new post may sit idle before it is archived.";
+    /// A tag without a name, or with a long one.
+    ForumTagNameWrong = "Every tag needs a name of 1 to {max} characters";
+    /// Two tags with one name.
+    ForumTagTwice = "Tag names must be different";
+    /// A tag's emoji is something else.
+    ForumTagEmojiWrong = "A tag's emoji must be a single emoji";
+    /// Over the limit.
+    ForumTagsTooMany = "A forum holds at most {max} tags";
+    /// A tag is asked for and there is none.
+    ForumTagsNone = "Add a tag before requiring one on every post";
 }

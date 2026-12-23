@@ -6,13 +6,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_forums::{ForumActions, ForumView};
+use feat_forums::{ForumActions, ForumSettingsView, ForumView};
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers,
     ParentElement as _, Pixels, Render, Size, Styled as _, Task, TestAppContext, VisualTestContext,
     Window, div,
 };
 use owncord_client::SettingsStore;
+use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::types::{
     AttemptId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup, DeltaKind,
     ForumBoard, ForumTag, NewPost, PostOutcome, Rev, SessionId, TagId, ThreadPage, ThreadQuery,
@@ -120,6 +121,8 @@ struct Posts {
     sent: RefCell<Vec<(NewPost, mpsc::Sender<PostOutcome>)>>,
     again: RefCell<Vec<bool>>,
     ended: RefCell<Vec<(bool, usize)>>,
+    settings: RefCell<Vec<ForumSettings>>,
+    refusal: Cell<Option<ForumSettingsError>>,
 }
 
 impl ForumActions for Fake {
@@ -181,6 +184,17 @@ impl ForumActions for Fake {
     fn end_post(&self, _: SessionId, _: ChannelId, keep: bool, skipped: &[String]) {
         self.posts.ended.borrow_mut().push((keep, skipped.len()));
     }
+
+    fn save_settings(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        settings: ForumSettings,
+        _: &mut App,
+    ) -> Task<Result<(), ForumSettingsError>> {
+        self.posts.settings.borrow_mut().push(settings);
+        Task::ready(self.posts.refusal.take().map_or(Ok(()), Err))
+    }
 }
 
 /// As the server shell: the content, with the dialogs over it.
@@ -205,6 +219,8 @@ pub struct Forum {
     /// Nothing can be sent.
     pub offline: Rc<Cell<bool>>,
     view: Entity<ForumView>,
+    host: Entity<Host>,
+    actions: Rc<dyn ForumActions>,
     posts: Rc<Posts>,
     board: ForumBoard,
     may_post: bool,
@@ -239,7 +255,8 @@ impl Forum {
             delay: Rc::clone(&delay),
             posts: Rc::clone(&did),
         };
-        let build = cx.update(|cx| feat_forums::init(&models, Rc::new(fake), cx));
+        let fake: Rc<dyn ForumActions> = Rc::new(fake);
+        let build = cx.update(|cx| feat_forums::init(&models, Rc::clone(&fake), cx));
         let (host, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
             let overlay = cx.new(OverlayHost::new);
             let view = build(&overlay, w, cx);
@@ -249,6 +266,8 @@ impl Forum {
         let mut f = Self {
             offline: Rc::clone(&did.offline),
             view,
+            host,
+            actions: fake,
             posts: did,
             board: ideas(&[1, 2, 3, 4, 5]),
             may_post: true,
@@ -299,6 +318,33 @@ impl Forum {
     pub fn may_post(&mut self, may_post: bool) {
         self.may_post = may_post;
         self.set_forum(self.board.clone());
+    }
+
+    /// Shows the settings of the ideas forum in place of its posts.
+    pub fn open_settings(&mut self) -> Entity<ForumSettingsView> {
+        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+        let host = self.host.clone();
+        let view = self.vcx.update(|window, cx| {
+            let at = (session(), ch(IDEAS));
+            let view = ForumSettingsView::open(&models, actions, at, window, cx).unwrap();
+            host.update(cx, |h, cx| {
+                h.0 = view.clone().into();
+                cx.notify();
+            });
+            view
+        });
+        self.settle();
+        view
+    }
+
+    /// The settings sent since the last look.
+    pub fn saved(&mut self) -> Vec<ForumSettings> {
+        self.posts.settings.take()
+    }
+
+    /// The next save is refused.
+    pub fn refuse(&mut self, why: ForumSettingsError) {
+        self.posts.refusal.set(Some(why));
     }
 
     /// What the files of the post are said to be.
