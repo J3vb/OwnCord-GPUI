@@ -15,6 +15,7 @@ pub mod chrome;
 pub mod color_field;
 pub mod components;
 pub mod confirm;
+pub mod crop;
 pub mod destinations;
 pub mod dialog;
 pub mod errors;
@@ -36,10 +37,11 @@ pub mod theme;
 pub mod toast;
 pub mod voice;
 
-pub use avatar::{Avatar, AvatarImages, AvatarPicture, play_on_hover};
+pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::file_icon;
 pub use confirm::{ConfirmDialog, OnChoice};
+pub use crop::{CropFrame, CropView};
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,

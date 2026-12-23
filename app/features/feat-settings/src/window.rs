@@ -152,9 +152,10 @@ impl SettingsWindow {
             let m = models.read(cx);
             (m.shown_members().clone(), m.servers.clone())
         };
+        let overlay = cx.new(OverlayHost::new);
         let profile = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
-            ProfilePage::new(models, actions, window, cx)
+            ProfilePage::new(models, actions, overlay.clone(), window, cx)
         });
         let privacy = cx.new(|cx| PrivacyPage::new(models.clone(), Rc::clone(&actions), cx));
         let scroll = ScrollHandle::new();
@@ -162,7 +163,6 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             AccountPage::new(models, actions, scroll.clone(), window, cx)
         });
-        let overlay = cx.new(OverlayHost::new);
         let uploads = cx.new(|cx| {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             UploadsPage::new(models, actions, overlay.clone(), window, cx)

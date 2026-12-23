@@ -41,7 +41,9 @@ pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
+pub use owncord_transport::{
+    AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, UploadError,
+};
 pub use owncord_voice_api::{
     CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
     DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,

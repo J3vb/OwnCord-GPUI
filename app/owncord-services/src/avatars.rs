@@ -31,6 +31,12 @@ pub fn moving_picture(session: SessionId, avatar: &str, spot: Spot) -> Option<Av
     face(session, avatar, spot).map(|f| AvatarPicture::new(Face { always: true, ..f }))
 }
 
+/// The banner `banner` names, for an `owncord_ui::Banner`; a moving one
+/// plays all the time it is on screen.
+pub fn banner_picture(session: SessionId, banner: &str, spot: Spot) -> Option<AvatarPicture> {
+    moving_picture(session, banner, spot)
+}
+
 /// The stored picture with the file id `id` (a webhook's).
 pub fn file_picture(session: SessionId, id: &str, spot: Spot) -> Option<AvatarPicture> {
     let from = From::Server(Arc::from(id));
@@ -72,8 +78,8 @@ struct Face {
     from: From,
     spot: Spot,
     always: bool,
-    /// The side it was last drawn with, in physical pixels.
-    side: Cell<u32>,
+    /// The size it was last drawn with, in physical pixels.
+    size: Cell<(u32, u32)>,
 }
 
 impl Face {
@@ -83,32 +89,40 @@ impl Face {
             from,
             spot,
             always: false,
-            side: Cell::new(0),
+            size: Cell::new((0, 0)),
         }
     }
 
     /// The still to draw, and the file that plays, when it may be loaded.
-    fn keys(&self, side: u32, cx: &App) -> Option<(ImageKey, ImageKey)> {
-        let key = |source, side| ImageKey {
+    fn keys(&self, (width, height): (u32, u32), cx: &App) -> Option<(ImageKey, ImageKey)> {
+        let key = |source, times: u32| ImageKey {
             session: self.session,
             source,
             fit: Fit {
-                width: side,
-                height: side,
+                width: width.saturating_mul(times),
+                height: height.saturating_mul(times),
             },
         };
         match &self.from {
-            From::Server(id) => Some((
-                key(ImageSource::avatar(id, AvatarSize::for_side(side))?, side),
-                key(ImageSource::avatar(id, AvatarSize::Original)?, side),
-            )),
+            From::Server(id) => {
+                // The server's stills are square.
+                let still = if width == height {
+                    AvatarSize::for_side(width)
+                } else {
+                    AvatarSize::Original
+                };
+                Some((
+                    key(ImageSource::avatar(id, still)?, 1),
+                    key(ImageSource::avatar(id, AvatarSize::Original)?, 1),
+                ))
+            }
             From::Site(url) => {
                 if !Pictures::external_allowed(self.session, url, cx) {
                     return None;
                 }
                 // It comes whole and is cut by the circle, so a wide one
                 // needs more than the circle's own size.
-                let key = key(ImageSource::external(url)?, side.saturating_mul(2));
+                let key = key(ImageSource::external(url)?, 2);
                 Some((key.clone(), key))
             }
         }
@@ -116,9 +130,9 @@ impl Face {
 }
 
 impl AvatarImages for Face {
-    fn image(&self, side: u32, view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
-        self.side.set(side);
-        let (still, moving) = self.keys(side, cx)?;
+    fn image(&self, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
+        self.size.set(size);
+        let (still, moving) = self.keys(size, cx)?;
         if !cx.reduce_motion() {
             if let Some(frame) = Moving::frame(self.spot, &moving, view, cx) {
                 return Some(frame);
@@ -139,7 +153,7 @@ impl AvatarImages for Face {
     }
 
     fn hovered(&self, on: bool, cx: &mut App) {
-        let Some((still, moving)) = self.keys(self.side.get(), cx) else {
+        let Some((still, moving)) = self.keys(self.size.get(), cx) else {
             return;
         };
         if !on {

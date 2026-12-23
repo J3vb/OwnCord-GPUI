@@ -167,6 +167,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_services::init_pictures(handle.media_fetch(), cx);
         owncord_services::init_downloads(handle.file_saver(), cx);
         owncord_services::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
+        let uploads = handle.uploads();
+        owncord_services::init_picture_upload(
+            std::rc::Rc::new(move |session, place, picture| {
+                uploads.set_picture(session, place, picture)
+            }),
+            cx,
+        );
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
