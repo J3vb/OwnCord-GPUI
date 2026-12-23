@@ -390,6 +390,9 @@ pub struct Me {
 pub struct FetchTicket {
     /// The window.
     pub window: WindowKey,
+    /// A second read of a window already shown: it says nothing when it
+    /// brings nothing new.
+    pub repeat: bool,
     /// Its generation when the fetch started.
     pub generation: u64,
     /// Read the history around this message instead of the newest page
@@ -1514,6 +1517,7 @@ impl DomainState {
         Some(FetchTicket {
             heard: self.read.last_message(w.0),
             window: w,
+            repeat: false,
             generation: win.fetch_gen,
             anchor: win.anchor,
             threads_from: self.threads.mark(),
@@ -1589,6 +1593,7 @@ impl DomainState {
         if win.fetch_gen != ticket.generation || !win.fetching {
             return Vec::new();
         }
+        let before = (ticket.repeat).then(|| (win.rows.clone(), win.older, win.newer, win.stale));
         win.fetching = false;
         win.needs_fetch = false;
         // A detached window jumps to the present: its rows do not reach the
@@ -1700,6 +1705,9 @@ impl DomainState {
             None => Coverage::Never,
         };
         let edges = win.edges(ticket.window);
+        let unchanged = before.is_some_and(|(rows, older, newer, stale)| {
+            (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
+        });
         // The newest message heard of before the read is not in the newest
         // page: it was deleted.
         if let Some(heard) = ticket.heard
@@ -1710,7 +1718,10 @@ impl DomainState {
         {
             self.read.gone(ticket.window.0, heard);
         }
-        let mut out = vec![self.snapshot(ticket.window, rev), edges];
+        let mut out = Vec::new();
+        if !unchanged {
+            out.extend([self.snapshot(ticket.window, rev), edges]);
+        }
         out.extend(self.read_sync());
         out
     }
@@ -2696,6 +2707,31 @@ mod tests {
         assert!(!stale);
         // A result for an old generation is dropped.
         assert!(s.finish_fetch(ticket, &[], true, true, Rev(6)).is_empty());
+    }
+
+    #[test]
+    fn a_second_read_says_nothing_unless_it_brings_something() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        s.open_window(w, false);
+        let page = |ids: &[i64]| MessagePage {
+            messages: ids
+                .iter()
+                .map(|i| msg(*i, 5, 2, "x", None))
+                .collect::<Vec<_>>()
+                .into(),
+            has_more: false,
+        };
+        let read = |s: &mut DomainState, ids: &[i64], repeat: bool| {
+            let mut ticket = s.begin_fetch(w).unwrap();
+            ticket.repeat = repeat;
+            s.finish_fetch(ticket, &[page(ids)], true, true, Rev(2))
+                .iter()
+                .any(|d| matches!(d, DeltaKind::WindowSnapshot { .. }))
+        };
+        assert!(read(&mut s, &[1], false));
+        assert!(!read(&mut s, &[1], true));
+        assert!(read(&mut s, &[1, 2], true));
     }
 
     #[test]

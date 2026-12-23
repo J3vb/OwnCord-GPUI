@@ -517,3 +517,27 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     .await;
     h.shutdown().await;
 }
+
+/// A message posted as the channel opens, which the client hears of in no
+/// frame, is there after the channel's second read.
+#[tokio::test(start_paused = true)]
+async fn a_message_missed_as_the_channel_opens_is_read_again() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    server.post(1, 9, "first");
+    let (_client, h, sid) = connect(&server).await;
+    let rows = |v: &DeltaView| v.windows.get(&WindowKey(cid(1))).map_or(0, Vec::len);
+    let mut view = DeltaView::default();
+    h.navigate(VisiblePanes {
+        session_id: Some(sid),
+        main_channel: Some(cid(1)),
+        window_focused: true,
+        main_at_bottom: true,
+        ..VisiblePanes::default()
+    });
+    view_until(&h, &mut view, "the channel", |v| rows(v) == 1).await;
+
+    server.post_unheard(1, 9, "missed");
+    view_until(&h, &mut view, "both messages", |v| rows(v) == 2).await;
+    h.shutdown().await;
+}
