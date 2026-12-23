@@ -181,6 +181,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             }),
             cx,
         );
+        owncord_services::init_gifs(std::rc::Rc::new(handle.clone()), cx);
         let consent = handle.consent();
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
@@ -195,6 +196,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let models = build_models(&handle, cx);
         owncord_services::follow_reconnects(&models, cx);
+        owncord_services::gifs::follow_sessions(&models, cx);
         let times = models.read(cx).times.clone();
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
@@ -411,11 +413,13 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    feat_chat::register(
+    let content = crate::forums::content(models, client, chat.clone(), cx);
+    feat_chat::register_with_content(
         &mut registry,
         models.clone(),
         Rc::new(chat.clone()),
         Some(crate::call::parts(models, client, chat, cx)),
+        content,
         cx,
     );
     feat_settings::register(&mut registry, models.clone(), settings, cx);

@@ -29,6 +29,8 @@ actions!(
         FocusSearch,
         /// Focuses the search field for message search (UI-09).
         FocusMessageSearch,
+        /// Opens the GIFs over the message box in use, or closes them.
+        OpenGifs,
     ]
 );
 
@@ -53,5 +55,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-u", AttachFiles, screen),
         KeyBinding::new("ctrl-k", FocusSearch, screen),
         KeyBinding::new("ctrl-f", FocusMessageSearch, screen),
+        KeyBinding::new("ctrl-g", OpenGifs, screen),
     ]);
 }

@@ -292,6 +292,12 @@ async fn the_server_is_told_whose_screens_are_watched() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(watched(&server), [json!([3, 5]), json!([3])]);
+    // The server keeps the list over a lost connection, so one that ended
+    // meanwhile is told after it, too.
+    server.cut_token(A);
+    h.set_voice_watching(users(&[]));
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(watched(&server)[2..], [json!([])]);
     drop(engine);
     let _ = call;
     h.shutdown().await;

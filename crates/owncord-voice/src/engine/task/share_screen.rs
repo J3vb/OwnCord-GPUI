@@ -27,6 +27,11 @@ use crate::video::TrackFrames;
 /// How often black goes out in place of the source before.
 const BLACK_EVERY: Duration = Duration::from_millis(500);
 
+/// A share that nobody watches for so long rests. After a lost connection the
+/// server names only the watchers whose own socket is there, and keeps the
+/// others in the call for 15 s: by now each has said it anew, or left.
+const REST_AFTER: Duration = Duration::from_secs(20);
+
 /// This computer's shared screen, over calls and rooms.
 pub(super) struct LocalScreen {
     screens: Arc<dyn Screens>,
@@ -55,15 +60,21 @@ impl LocalScreen {
         self.changed.notified().await;
     }
 
-    /// Captures what `share` names. How that goes; `None` without a share.
-    fn run(&mut self, share: Option<&ScreenShare>, now: Instant) -> Option<CaptureState> {
+    /// Captures what `share` names, slowly when it `rests`. How that goes;
+    /// `None` without a share.
+    fn run(
+        &mut self,
+        share: Option<&ScreenShare>,
+        rests: bool,
+        now: Instant,
+    ) -> Option<CaptureState> {
         let Some(share) = share else {
             self.stop();
             return None;
         };
-        self.capture.take_if(|c| !c.follow(share));
+        self.capture.take_if(|c| !c.follow(share, rests));
         let capture = self.capture.get_or_insert_with(|| {
-            ScreenCapture::start(&*self.screens, share, self.changed.clone())
+            ScreenCapture::start(&*self.screens, share, rests, self.changed.clone())
         });
         capture.look(now);
         Some(capture.state())
@@ -108,11 +119,18 @@ pub(super) struct CallScreen {
     picking: bool,
     /// The state last told.
     told: ScreenShareState,
+    /// Since when nobody watches; `None` while somebody does.
+    unwatched: Option<Instant>,
 }
 
 impl CallScreen {
     pub(super) fn on(&self) -> bool {
         self.share.is_some()
+    }
+
+    /// When it rests, unless somebody watches before.
+    fn rests_at(&self) -> Option<Instant> {
+        self.unwatched.map(|since| since + REST_AFTER)
     }
 
     /// What to publish `share` with, in at most `budget`.
@@ -151,16 +169,34 @@ impl EngineTask {
     /// Shares `share` in the current call, or nothing.
     pub(super) fn set_screen(&mut self, share: Option<ScreenShare>) {
         if let Some(call) = self.call.as_mut() {
+            if call.screen.share.is_none() && call.screen.unwatched.is_some() {
+                // People need a moment to open one that just began.
+                call.screen.unwatched = Some(Instant::now());
+            }
             call.screen.share = share;
             // The user asks again.
             call.forget_tries(Own::Screen);
         }
     }
 
-    /// When the capture is to be looked at, or covered.
+    /// Somebody watches the current call's shared screen from now on, or
+    /// nobody does.
+    pub(super) fn screen_watched(&mut self, watched: bool) {
+        if let Some(call) = self.call.as_mut() {
+            let since = call.screen.unwatched.unwrap_or_else(Instant::now);
+            call.screen.unwatched = (!watched).then_some(since);
+        }
+    }
+
+    /// When the capture is to be looked at, or covered, or rests.
     pub(super) fn screen_look(&self) -> Option<Instant> {
-        let look = self.screen.capture.as_ref().map(ScreenCapture::deadline);
-        look.into_iter().chain(self.screen.black).min()
+        let look = self.screen.capture.as_ref().map(ScreenCapture::deadline)?;
+        let rests = self.call.as_ref().and_then(|c| c.screen.rests_at());
+        let rests = rests.filter(|at| *at > Instant::now());
+        [Some(look), self.screen.black, rests]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Brings the shared screen in line with what is wanted of it now.
@@ -179,7 +215,17 @@ impl EngineTask {
         let call = self.call.as_ref();
         let share = call.and_then(|c| c.screen.share);
         let allowed = share.filter(|_| call.is_some_and(|c| c.screen_allowed));
-        let mut capture = self.screen.run(allowed.as_ref(), now);
+        let rests = call.is_some_and(|c| c.screen.rests_at().is_some_and(|at| at <= now));
+        // The user's own tile goes on as before while it shows.
+        let unseen = rests
+            && !call.is_some_and(|c| {
+                let (session, me) = (c.owner.session_id, c.video.me);
+                self.video.own_wanted(session, me, Own::Screen)
+            });
+        let mut capture = self.screen.run(allowed.as_ref(), unseen, now);
+        if let Some(capture) = &self.screen.capture {
+            capture.rest(rests);
+        }
         if let Some(call) = self.call.as_mut() {
             let failed = match capture {
                 None if share.is_some() => Some(ScreenShareProblem::NotAllowed),
@@ -192,7 +238,7 @@ impl EngineTask {
                 tracing::info!(target: "owncord_voice", ?why, "the shared screen stopped");
                 call.screen.share = None;
                 call.forget_tries(Own::Screen);
-                capture = self.screen.run(None, now);
+                capture = self.screen.run(None, false, now);
                 out.push(VoiceOutputKind::Error(VoiceError::ScreenShare(why)));
             }
         }

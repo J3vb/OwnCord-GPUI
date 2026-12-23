@@ -1,4 +1,5 @@
-//! The popup of a message box (UI-124): stickers and emoji, a tab each. Each button of the box opens it on its own tab. Rules as the
+//! The popup of a message box (UI-124): GIFs, stickers and emoji, a tab
+//! each. Each button of the box opens it on its own tab. Rules as the
 //! current client's (J3vb/OwnCord
 //! `Client/src/features/messaging/composer/{ExpressionPopup,inputPopups}.ts`).
 
@@ -8,12 +9,14 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::SessionId;
+use owncord_services::GifDesk;
 use owncord_ui::{ComposerEditor, Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
+use super::gif_picker::GifPicker;
 use super::message_box::MessageBox;
 use super::reaction_picker::{OpenPicker, ReactionPicker, Target, picker_frame};
 use super::shell::ServerShell;
@@ -22,6 +25,8 @@ use super::sticker_picker::StickerPicker;
 /// A tab of the popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerTab {
+    /// GIFs of the server's provider.
+    Gifs,
     /// The server's stickers.
     Stickers,
     /// Emoji to type.
@@ -31,6 +36,7 @@ pub enum PickerTab {
 impl PickerTab {
     fn label(self) -> Key {
         match self {
+            Self::Gifs => Key::PickerGifs,
             Self::Stickers => Key::PickerStickers,
             Self::Emoji => Key::PickerEmoji,
         }
@@ -38,9 +44,18 @@ impl PickerTab {
 
     fn id(self) -> &'static str {
         match self {
+            Self::Gifs => "picker-tab-gifs",
             Self::Stickers => "picker-tab-stickers",
             Self::Emoji => "picker-tab-emoji",
         }
+    }
+
+    /// The tabs `session`'s server has something for.
+    fn offered(session: SessionId, cx: &App) -> Vec<Self> {
+        let gifs = GifDesk::offered(session, cx).then_some(Self::Gifs);
+        gifs.into_iter()
+            .chain([Self::Stickers, Self::Emoji])
+            .collect()
     }
 }
 
@@ -62,10 +77,12 @@ pub struct Expressions {
     tabs: Vec<PickerTab>,
     tab: PickerTab,
     emoji: Entity<ReactionPicker>,
+    gifs: Option<Entity<GifPicker>>,
     stickers: Option<Entity<StickerPicker>>,
     focus: FocusHandle,
     /// The tab row, whose arrow keys change the tab.
     row: FocusHandle,
+    _gifs_off: Option<Subscription>,
 }
 
 impl Expressions {
@@ -79,16 +96,21 @@ impl Expressions {
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| {
+            // A server that says it offers no GIFs says so in the tab, which
+            // is gone the next time.
+            let off = GifDesk::get(cx).map(|d| cx.observe(&d.saved, |_, _, cx| cx.notify()));
             let mut popup = Self {
                 shell,
                 models,
-                tabs: vec![PickerTab::Stickers, PickerTab::Emoji],
+                tabs: PickerTab::offered(field.session, cx),
                 field,
                 tab,
                 emoji,
+                gifs: None,
                 stickers: None,
                 focus: cx.focus_handle(),
                 row: cx.focus_handle().tab_stop(true),
+                _gifs_off: off,
             };
             popup.show(tab, window, cx);
             popup
@@ -103,6 +125,11 @@ impl Expressions {
     /// The tabs there are, in order.
     pub fn tabs(&self) -> &[PickerTab] {
         &self.tabs
+    }
+
+    /// The GIFs, once their tab was open (tests).
+    pub fn gifs(&self) -> Option<&Entity<GifPicker>> {
+        self.gifs.as_ref()
     }
 
     /// The stickers, once their tab was open (tests).
@@ -125,6 +152,18 @@ impl Expressions {
         self.tab = tab;
         let session = self.field.session;
         match tab {
+            PickerTab::Gifs if self.gifs.is_none() => {
+                let key = self.models.read(cx).server_key(session, cx).cloned();
+                let (shell, field) = (self.shell.clone(), self.field.clone());
+                self.gifs = key.map(|key| {
+                    let on_pick: super::gif_picker::OnPick = Rc::new(move |gif, window, cx| {
+                        picked(&shell, &field, window, cx, |b, window, cx| {
+                            b.pick_gif(gif, window, cx)
+                        });
+                    });
+                    GifPicker::new(self.shell.clone(), session, key, on_pick, window, cx)
+                });
+            }
             PickerTab::Stickers if self.stickers.is_none() => {
                 let (shell, field) = (self.shell.clone(), self.field.clone());
                 let on_pick: super::sticker_picker::OnPick = Rc::new(move |s, window, cx| {
@@ -143,6 +182,11 @@ impl Expressions {
     fn focus_panel(&self, window: &mut Window, cx: &mut App) {
         match self.tab {
             PickerTab::Emoji => self.emoji.read(cx).search().clone().focus(window, cx),
+            PickerTab::Gifs => {
+                if let Some(p) = &self.gifs {
+                    p.clone().update(cx, |p, cx| p.focus(window, cx));
+                }
+            }
             PickerTab::Stickers => {
                 if let Some(p) = &self.stickers {
                     p.clone().update(cx, |p, cx| p.focus(window, cx));
@@ -156,6 +200,8 @@ impl Expressions {
         if !self.row.is_focused(window) {
             return match self.tab {
                 PickerTab::Emoji => (self.emoji).update(cx, |p, cx| p.key(key, window, cx)),
+                PickerTab::Gifs => (self.gifs.clone())
+                    .is_some_and(|p| p.update(cx, |p, cx| p.key(key, window, cx))),
                 PickerTab::Stickers => (self.stickers.clone())
                     .is_some_and(|p| p.update(cx, |p, cx| p.key(key, window, cx))),
             };
@@ -252,6 +298,7 @@ impl Render for Expressions {
         }
         let panel: Option<AnyView> = match self.tab {
             PickerTab::Emoji => Some(self.emoji.clone().into()),
+            PickerTab::Gifs => self.gifs.clone().map(Into::into),
             PickerTab::Stickers => self.stickers.clone().map(Into::into),
         };
         let body = div()
@@ -274,9 +321,9 @@ impl Render for Expressions {
 }
 
 impl ServerShell {
-    /// Opens the popup of the message box `field` on `tab`. A press on the
-    /// button of the tab on show has closed it already, and does not open
-    /// it again.
+    /// Opens the popup of the message box `field` on `tab`, or on the emoji
+    /// where the server has nothing for that tab. A press on the button of
+    /// the tab on show has closed it already, and does not open it again.
     pub(crate) fn open_expressions(
         &mut self,
         field: Field,
@@ -289,6 +336,11 @@ impl ServerShell {
             field.composer.focus(window, cx);
             return;
         }
+        let tab = if PickerTab::offered(field.session, cx).contains(&tab) {
+            tab
+        } else {
+            PickerTab::Emoji
+        };
         let back = Some(field.composer.focus_handle(cx));
         let (shell, models) = (cx.entity().downgrade(), self.models.clone());
         let emoji = ReactionPicker::open(
@@ -308,6 +360,29 @@ impl ServerShell {
             back,
         });
         cx.notify();
+    }
+
+    /// Ctrl+G: the GIFs over the message box in use, or away with them.
+    pub(super) fn toggle_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(popup) = self.expressions().cloned() {
+            if popup.read(cx).tab() == PickerTab::Gifs {
+                self.close_reaction_picker(window, cx);
+            } else if popup.read(cx).tabs().contains(&PickerTab::Gifs) {
+                popup.update(cx, |p, cx| p.show(PickerTab::Gifs, window, cx));
+            }
+            return;
+        }
+        if self.overlay.read(cx).depth() > 0 {
+            return;
+        }
+        let tray = self.key_tray(window, cx);
+        let Some(field) = tray.read(cx).field() else {
+            return;
+        };
+        if PickerTab::offered(field.session, cx).contains(&PickerTab::Gifs) {
+            self.close_reaction_picker(window, cx);
+            self.open_expressions(field, PickerTab::Gifs, window, cx);
+        }
     }
 
     /// The open popup of a message box.

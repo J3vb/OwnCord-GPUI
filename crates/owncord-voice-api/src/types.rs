@@ -872,6 +872,15 @@ pub enum VoiceDirective {
         /// What to share, and how.
         share: Option<ScreenShare>,
     },
+    /// Whether somebody watches the shared screen (a call starts with
+    /// `true`). With nobody for a while only a few pictures go out, until
+    /// somebody watches again.
+    ScreenWatched {
+        /// The call.
+        owner: VoiceOwner,
+        /// Somebody does.
+        watched: bool,
+    },
     /// The user confirmed or removed one of `user`'s pinned keys: the engine
     /// re-reads the pins, re-checks the peer's announce, sends a new
     /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.

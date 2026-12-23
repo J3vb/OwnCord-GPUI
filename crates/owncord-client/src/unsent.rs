@@ -15,7 +15,7 @@ use owncord_core::outbox::{StoredSend, UnsentSink};
 use owncord_core::{ReplyTo, Unsent};
 use owncord_crypto::FileKey;
 use owncord_persist::{
-    UnsentDraft, UnsentFile, UnsentMention, UnsentReply, UnsentSend, write_atomic,
+    UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend, write_atomic,
 };
 use owncord_platform::keychain::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, UserId};
@@ -23,6 +23,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+use crate::gifs::Gif;
 use crate::warm::{WarmFile, prepare_dir};
 
 /// How long changes gather before a write.
@@ -40,12 +41,14 @@ const MAX_DRAFTS_BYTES: usize = 1024 * 1024;
 /// Text left in a message box, as it is kept across a restart.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SavedDraft {
-    /// The text; nothing but whitespace is no draft.
+    /// The text; nothing but whitespace, and no GIF, is no draft.
     pub text: String,
     /// The mentions picked in it: the text shown and the token sent.
     pub mentions: Vec<(String, String)>,
     /// The message it replies to and its author's name.
     pub reply: Option<(ReplyTo, String)>,
+    /// The GIF that goes with it.
+    pub gif: Option<Gif>,
 }
 
 impl std::fmt::Debug for SavedDraft {
@@ -55,6 +58,7 @@ impl std::fmt::Debug for SavedDraft {
             .field("text_len", &self.text.len())
             .field("mentions", &self.mentions.len())
             .field("reply", &self.reply.is_some())
+            .field("gif", &self.gif.is_some())
             .finish()
     }
 }
@@ -157,7 +161,8 @@ impl UnsentStore {
         let drafts = &mut state.file.drafts;
         let had = drafts.len();
         drafts.retain(|d| d.channel != channel.get());
-        if draft.text.trim().is_empty() || draft.text.len() > MAX_DRAFT_BYTES {
+        let empty = draft.text.trim().is_empty() && draft.gif.is_none();
+        if empty || draft.text.len() > MAX_DRAFT_BYTES {
             if drafts.len() == had {
                 return;
             }
@@ -314,6 +319,11 @@ fn draft_to_file(channel: ChannelId, d: SavedDraft) -> UnsentDraft {
             name,
             ping: to.ping,
         }),
+        gif: d.gif.map(|g| UnsentGif {
+            url: g.url.to_string(),
+            preview: g.preview.to_string(),
+            title: g.title.to_string(),
+        }),
     }
 }
 
@@ -332,6 +342,7 @@ fn draft_from_file(d: &UnsentDraft) -> SavedDraft {
             };
             Some((to, r.name.clone()))
         }),
+        gif: (d.gif.as_ref()).and_then(|g| Gif::new(&g.url, &g.preview, &g.title)),
     }
 }
 
@@ -462,17 +473,29 @@ mod tests {
                 },
                 "ann".into(),
             )),
+            gif: None,
+        };
+        // A GIF alone is a draft.
+        let gif = SavedDraft {
+            gif: Gif::new(
+                "https://klipy.com/a.gif",
+                "https://klipy.com/a-s.gif",
+                "wave",
+            ),
+            ..SavedDraft::default()
         };
         let first = open(&dir, &k).await;
         first.set_draft(ch(1), text("gone"));
         first.set_draft(ch(2), full.clone());
+        first.set_draft(ch(4), gif.clone());
         first.set_draft(ch(3), text(&"x".repeat(MAX_DRAFT_BYTES + 1)));
         first.set_draft(ch(1), text(" "));
         first.for_session().sink.save(vec![send("kept too")]);
         first.finish().await;
 
         let second = open(&dir, &k).await;
-        assert_eq!(second.drafts(), [(ch(2), full.clone())]);
+        assert!(gif.gif.is_some());
+        assert_eq!(second.drafts(), [(ch(2), full.clone()), (ch(4), gif)]);
         assert_eq!(second.for_session().seed.len(), 1);
         for n in 10..(10 + i64::try_from(MAX_DRAFTS).unwrap()) {
             second.set_draft(ch(n), text("x"));

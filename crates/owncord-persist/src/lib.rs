@@ -81,7 +81,7 @@ pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotTimer,
     SnapshotUnread,
 };
-pub use unsent::{UnsentDraft, UnsentFile, UnsentMention, UnsentReply, UnsentSend};
+pub use unsent::{UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend};
 pub use web_storage::{
     MAX_WEB_STORAGE_COPY_BYTES, MAX_WEB_STORAGE_ENTRIES, MAX_WEB_STORAGE_VALUE_BYTES, WebStore,
     current_client_web_stores, read_web_store, web_stores_in,

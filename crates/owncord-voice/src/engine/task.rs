@@ -640,6 +640,11 @@ impl EngineTask {
                     self.set_screen(share);
                 }
             }
+            VoiceDirective::ScreenWatched { owner, watched } => {
+                if self.current(&owner) {
+                    self.screen_watched(watched);
+                }
+            }
             VoiceDirective::ShareSound {
                 owner,
                 sound,
