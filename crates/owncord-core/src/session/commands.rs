@@ -342,6 +342,11 @@ impl Task {
                 action,
                 reply,
             } => self.poll_act(live, request, action, reply),
+            SessionCommand::Forward {
+                request,
+                action,
+                reply,
+            } => self.forward_act(live, request, action, reply),
             SessionCommand::NewMessageId { reply } => {
                 let _ = reply.send(self.new_message_id());
             }
