@@ -792,10 +792,15 @@ pub struct MemberRowView {
     status: UserStatus,
     color: Option<Hsla>,
     line: Option<SharedString>,
-    in_voice: bool,
+    phone: bool,
+    room: Option<SharedString>,
+    on_join: Option<OnJoin>,
     picture: Option<AvatarPicture>,
     on_press: Option<OnPerson>,
 }
+
+/// What the Join on a member's row does.
+pub type OnJoin = Rc<dyn Fn(&mut Window, &mut App)>;
 
 impl MemberRowView {
     /// A row for `name`, offline until [`Self::status`] says otherwise.
@@ -806,7 +811,9 @@ impl MemberRowView {
             status: UserStatus::Offline,
             color: None,
             line: None,
-            in_voice: false,
+            phone: false,
+            room: None,
+            on_join: None,
             picture: None,
             on_press: None,
         }
@@ -840,20 +847,32 @@ impl MemberRowView {
         self
     }
 
-    /// The line under the name (custom status, else the game).
+    /// They are on the phone app.
+    #[must_use]
+    pub fn phone(mut self, phone: bool) -> Self {
+        self.phone = phone;
+        self
+    }
+
+    /// The line under the name (custom status, else the game or song).
     #[must_use]
     pub fn line(mut self, line: Option<SharedString>) -> Self {
         self.line = line;
         self
     }
 
-    /// Shows the speaker icon.
+    /// The voice channel they are in, with what a press on Join does when
+    /// the viewer can enter it. It takes the second line, or a speaker icon
+    /// says it when that line is taken.
     #[must_use]
-    pub fn in_voice(mut self, in_voice: bool) -> Self {
-        self.in_voice = in_voice;
+    pub fn room(mut self, room: Option<UserText>, on_join: Option<OnJoin>) -> Self {
+        self.room = room.map(|r| Text::new(Key::MemberInRoom).arg("room", r.0).resolve());
+        self.on_join = on_join;
         self
     }
 }
+
+const MEMBER_ROW: &str = "member-row";
 
 impl RenderOnce for MemberRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -861,7 +880,13 @@ impl RenderOnce for MemberRowView {
         let c = t.colors;
         let away = matches!(self.status, UserStatus::Offline | UserStatus::Invisible);
         let name_color = self.color.unwrap_or(c.text_muted);
+        let (line, mark) = match self.line {
+            Some(line) => (Some(line), self.room),
+            None => (self.room, None),
+        };
         play_on_hover(div().id(self.id), self.picture.as_ref())
+            .group(MEMBER_ROW)
+            .relative()
             .when_some(self.on_press, opens_person)
             .mx(t.space.s2)
             .px(t.space.s2)
@@ -876,7 +901,8 @@ impl RenderOnce for MemberRowView {
                 div().flex_none().when(away, |d| d.opacity(0.4)).child(
                     Avatar::new(self.name.clone(), px(32.))
                         .picture(self.picture)
-                        .status(self.status, c.bg_secondary),
+                        .status(self.status, c.bg_secondary)
+                        .phone(self.phone),
                 ),
             )
             .child(
@@ -887,7 +913,7 @@ impl RenderOnce for MemberRowView {
                     .flex()
                     .flex_col()
                     .child(div().truncate().text_color(name_color).child(self.name))
-                    .when_some(self.line, |d, line| {
+                    .when_some(line, |d, line| {
                         d.child(
                             div()
                                 .truncate()
@@ -897,14 +923,46 @@ impl RenderOnce for MemberRowView {
                         )
                     }),
             )
-            .when(self.in_voice, |d| {
+            .when_some(mark, |d, room| {
                 d.child(
                     div()
                         .id("in-voice")
                         .flex_none()
                         .text_color(c.text_muted)
                         .child(icon(IconName::Volume2).size(px(14.)))
-                        .tooltip(crate::kit::tooltip(Text::new(Key::MemberInVoice).resolve())),
+                        .tooltip(crate::kit::tooltip(room)),
+                )
+            })
+            .when_some(self.on_join, |d, join| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(t.space.s2)
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .invisible()
+                        .group_hover(MEMBER_ROW, |s| s.visible())
+                        .child(
+                            div()
+                                .id("member-join")
+                                .debug_selector(|| "member-join".into())
+                                .px(t.space.s3)
+                                .py(t.space.s1)
+                                .rounded(t.radius.sm)
+                                .bg(c.bg_tertiary)
+                                .hover(move |s| s.bg(c.bg_active))
+                                .cursor_pointer()
+                                .text_size(t.text.sm)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c.text_normal)
+                                .child(Text::new(Key::MemberJoin).resolve())
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    join(window, cx);
+                                }),
+                        ),
                 )
             })
     }

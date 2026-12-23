@@ -1,8 +1,8 @@
 //! The member list, typing, moderation and room status.
 
 keys! {
-    /// The member list heading.
-    MembersHeading = "MEMBERS";
+    /// The member list's title.
+    MembersHeading = "Members";
     /// A role group's header: "{role} — {count}" (UI-13).
     MembersRoleGroup = "{role} \u{2014} {count}";
     /// "ONLINE — {count}".
@@ -15,8 +15,17 @@ keys! {
     MemberPlaying = "Playing {game}";
     /// "Listening to {song}".
     MemberListening = "Listening to {song}";
-    /// "In a voice channel" (the speaker icon's tooltip).
-    MemberInVoice = "In a voice channel";
+    /// "In {room}": the voice channel a member is in, on their second line or
+    /// as the speaker icon's tooltip.
+    MemberInRoom = "In {room}";
+    /// The button that joins them there.
+    MemberJoin = "Join";
+    /// The button in the list's title bar and the field it opens (UI-86).
+    MembersSearch = "Search members";
+    /// The cross beside the field.
+    MembersSearchClose = "Close search";
+    /// The list when the search finds nobody.
+    MembersSearchEmpty = "No members match your search";
     /// "MODERATION" (a person's menu in voice, UI-64).
     ModeratorHeading = "MODERATION";
     /// "Server mute".

@@ -2,15 +2,14 @@
 //! voice panel slot) and the right member list.
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId};
 use owncord_services::{Person, Spot, member_picture, opens_profile};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
-    section_label,
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
@@ -424,17 +423,19 @@ pub(crate) fn group_label(group: &MemberGroup) -> SharedString {
     text.arg("count", count).resolve()
 }
 
-/// The line under a member's name: the custom status wins over the game.
+/// The line under a member's name: the custom status wins over the game, and
+/// the game over the player they listen on.
 pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
     let p = &m.presence;
     if let Some(custom) = p.custom_status.as_ref().filter(|s| !s.trim().is_empty()) {
         return Some(SharedString::from(custom.to_string()));
     }
-    p.activity.as_ref().map(|game| {
-        Text::new(Key::MemberPlaying)
-            .arg("game", game.name.to_string())
-            .resolve()
-    })
+    let (key, arg, name) = match (&p.activity, &p.listening) {
+        (Some(game), _) => (Key::MemberPlaying, "game", &game.name),
+        (None, Some(song)) => (Key::MemberListening, "song", &song.player),
+        (None, None) => return None,
+    };
+    Some(Text::new(key).arg(arg, name.to_string()).resolve())
 }
 
 /// A participant's mute or deafen icon (UI-56). An ordinary mute says
@@ -455,6 +456,105 @@ fn silence_mark(silence: Silence) -> ParticipantMark {
     }
 }
 
+/// The member list's title bar: "Members" with the search button, or the
+/// search field while it is open (UI-86).
+fn member_title(shell: &ServerShell, anybody: bool, cx: &mut Context<ServerShell>) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let bar = div()
+        .h(t.layout.header_height)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .border_b_1()
+        .border_color(c.border);
+    if !shell.member_rows.search_open() {
+        let open = cx.listener(|shell: &mut ServerShell, _, window, cx| {
+            shell.member_rows.open_search(window, cx);
+            cx.notify();
+        });
+        return bar
+            .pl(t.space.s4)
+            .pr(t.space.s2)
+            .child(
+                div()
+                    .debug_selector(|| "member-title".into())
+                    .flex_1()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c.header_primary)
+                    .child(Text::new(Key::MembersHeading).resolve()),
+            )
+            .when(anybody, |d| {
+                d.child(
+                    title_icon(
+                        "member-search-open",
+                        IconName::Search,
+                        Key::MembersSearch,
+                        cx,
+                    )
+                    .on_click(open),
+                )
+            })
+            .into_any_element();
+    }
+    let escape = cx.listener(|shell: &mut ServerShell, ev: &KeyDownEvent, window, cx| {
+        let plain = ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified();
+        if plain && !shell.member_rows.search().is_composing(cx) {
+            cx.stop_propagation();
+            shell.close_member_search(window, cx);
+        }
+    });
+    let close = cx.listener(|shell: &mut ServerShell, _, window, cx| {
+        shell.close_member_search(window, cx);
+    });
+    let field = shell.member_rows.search();
+    bar.pl(t.space.s3)
+        .pr(t.space.s2)
+        .capture_key_down(escape)
+        .child(
+            div()
+                .debug_selector(|| "member-search".into())
+                .flex_1()
+                .min_w_0()
+                .child(field.render_search("member-search".into(), cx)),
+        )
+        .child(
+            title_icon(
+                "member-search-close",
+                IconName::X,
+                Key::MembersSearchClose,
+                cx,
+            )
+            .on_click(close),
+        )
+        .into_any_element()
+}
+
+/// An icon button in the member list's title bar.
+fn title_icon(id: &'static str, name: IconName, label: Key, cx: &App) -> Stateful<Div> {
+    let t = Theme::of(cx);
+    let (hover, muted) = (t.colors.bg_hover, t.colors.text_muted);
+    owncord_ui::pressable(div().id(id), cx)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .cursor_pointer()
+        .p(t.space.s2)
+        .rounded(t.radius.sm)
+        .hover(move |s| s.bg(hover))
+        .tooltip(owncord_ui::kit::tooltip(Text::new(label).resolve()))
+        .child(icon(name).size(px(16.)).text_color(muted))
+}
+
+impl ServerShell {
+    /// Puts the title back; the keys go to the message box.
+    fn close_member_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.member_rows.close_search(window, cx);
+        self.composer.focus(window, cx);
+        cx.notify();
+    }
+}
+
 /// The right member list card (design UI-13).
 pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     // A group DM in the main pane has its own people (D-133).
@@ -464,8 +564,13 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let in_voice = m.shown_tree().read(cx).voice_users();
-    let rows = shell.member_rows.element(m.shown_members(), in_voice, cx);
+    let rows = shell.member_rows.element(&shell.models, cx);
+    let anybody = !m.shown_members().read(cx).members().is_empty();
+    let nobody = if shell.member_rows.searching(cx) {
+        Key::MembersSearchEmpty
+    } else {
+        Key::MembersEmpty
+    };
     let list = div()
         .id("member-list")
         .debug_selector(|| "member-rows".into())
@@ -473,15 +578,14 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .min_h_0()
         .map(|d| match rows {
             Some(rows) => d.child(rows.size_full().pb(t.space.s2)),
-            None => d
-                .child(section_label(Text::new(Key::MembersHeading).resolve(), cx))
-                .child(
-                    div()
-                        .px(t.space.s4)
-                        .text_size(t.text.md)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::MembersEmpty).resolve()),
-                ),
+            None => d.pt(t.space.s4).child(
+                div()
+                    .debug_selector(|| "member-list-empty".into())
+                    .px(t.space.s4)
+                    .text_size(t.text.md)
+                    .text_color(c.text_muted)
+                    .child(Text::new(nobody).resolve()),
+            ),
         });
     div()
         .debug_selector(|| "member-list".into())
@@ -493,6 +597,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .bg(c.bg_secondary)
         .border_1()
         .border_color(c.border)
+        .child(member_title(shell, anybody, cx))
         .child(list)
         .child(shell.room_info.clone())
         .into_any_element()

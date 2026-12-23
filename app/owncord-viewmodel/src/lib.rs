@@ -40,6 +40,7 @@ pub mod media_layout;
 pub mod media_pages;
 pub mod member_groups;
 pub mod member_list;
+mod member_search;
 pub mod message_window;
 pub mod moderation;
 pub mod navigator;

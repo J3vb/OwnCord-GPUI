@@ -166,7 +166,8 @@ impl ProfileCard {
                     .child(
                         Avatar::new(member.name.to_string(), PICTURE)
                             .picture(picture)
-                            .status(member.status(), c.bg_secondary),
+                            .status(member.status(), c.bg_secondary)
+                            .phone(member.presence.mobile),
                     ),
             )
     }
