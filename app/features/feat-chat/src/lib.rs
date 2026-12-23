@@ -213,6 +213,19 @@ pub trait ChatActions: 'static {
     ) {
     }
 
+    /// Opens the window on `overlay` that deletes the newest messages of
+    /// `channel`, called `name`.
+    fn purge_messages(
+        &self,
+        _overlay: &Entity<owncord_ui::OverlayHost>,
+        _session: SessionId,
+        _channel: ChannelId,
+        _name: gpui::SharedString,
+        _window: &mut gpui::Window,
+        _cx: &mut App,
+    ) {
+    }
+
     /// Reads the pinned messages of `channel`, most recently pinned first
     /// (the pins panel, UI-29). `None` when the read failed.
     fn load_pins(

@@ -20,13 +20,23 @@ pub type BuildContent = Rc<dyn Fn(&Entity<OverlayHost>, &mut Window, &mut App) -
 /// content. Each is built when it first shows and then kept, so it follows
 /// the navigator for what to show.
 #[derive(Clone, Default)]
-pub struct ContentParts(HashMap<MainContent, BuildContent>);
+pub struct ContentParts {
+    main: HashMap<MainContent, BuildContent>,
+    under_members: Option<BuildContent>,
+}
 
 impl ContentParts {
     /// Shows `content` with `view`.
     #[must_use]
     pub fn with(mut self, content: MainContent, view: BuildContent) -> Self {
-        self.0.insert(content, view);
+        self.main.insert(content, view);
+        self
+    }
+
+    /// Shows `view` under the server's member list.
+    #[must_use]
+    pub fn under_members(mut self, view: BuildContent) -> Self {
+        self.under_members = Some(view);
         self
     }
 }
@@ -36,6 +46,14 @@ impl ContentParts {
 pub(crate) struct ContentSlots {
     parts: ContentParts,
     views: HashMap<MainContent, AnyView>,
+    under_members: Option<AnyView>,
+}
+
+impl ContentSlots {
+    /// What stands under the member list.
+    pub(super) fn under_members(&self) -> Option<AnyView> {
+        self.under_members.clone()
+    }
 }
 
 impl ServerShell {
@@ -58,7 +76,9 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let under_members = parts.under_members.clone();
         self.contents = ContentSlots {
+            under_members: under_members.map(|build| build(&self.overlay, window, cx)),
             parts,
             views: HashMap::new(),
         };
@@ -73,7 +93,7 @@ impl ServerShell {
             return None;
         }
         let content = self.models.read(cx).main_content(cx)?;
-        (self.contents.parts.0.contains_key(&content)).then_some(content)
+        (self.contents.parts.main.contains_key(&content)).then_some(content)
     }
 
     /// The view of [`Self::content`].
@@ -86,7 +106,7 @@ impl ServerShell {
         if let Some(view) = self.contents.views.get(&content) {
             return Some(view.clone());
         }
-        let build = self.contents.parts.0.get(&content)?.clone();
+        let build = self.contents.parts.main.get(&content)?.clone();
         let view = build(&self.overlay, window, cx);
         self.contents.views.insert(content, view.clone());
         Some(view)

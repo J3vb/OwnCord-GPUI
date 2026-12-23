@@ -459,4 +459,31 @@ keys! {
     ModDecisionSent = "Note to the member: {note}";
     /// The member got none.
     ModDecisionNoNote = "The member got no note.";
+
+    /// It worked: the ban is lifted.
+    ModUnbanned = "Unbanned {name}.";
+    /// The window that deletes a channel's newest messages: its title.
+    ModPurgeTitle = "Purge messages in {channel}";
+    /// What it does.
+    ModPurgeBody = "Deletes the newest messages of this channel for everyone. This can't be undone.";
+    /// Over the field.
+    ModPurgeCount = "How many messages (1 to {max})";
+    /// No number, or one out of reach.
+    ModPurgeInvalid = "Enter a number from 1 to {max}.";
+    /// Its button.
+    ModPurgeSend = "Purge messages";
+    /// It worked.
+    ModPurged = "Purged {count} messages from {channel}.";
+    /// The same with one.
+    ModPurgedOne = "Purged 1 message from {channel}.";
+    /// There was nothing.
+    ModPurgedNone = "There are no messages to purge in {channel}.";
+    /// The right is gone.
+    ModPurgeRefused = "You can't delete messages in this channel any more.";
+    /// The channel is gone.
+    ModPurgeGone = "This channel no longer exists.";
+    /// The answer got lost.
+    ModPurgeUnconfirmed = "Couldn't confirm this. Look at the channel before you try again: the messages may be gone already.";
+    /// It did not work.
+    ModPurgeFailed = "The messages weren't deleted. Try again.";
 }

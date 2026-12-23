@@ -139,6 +139,18 @@ impl ChatActions for Chat {
         let call = format!("report {message} on {}", session.get());
         self.0.server_calls.borrow_mut().push(call);
     }
+    fn purge_messages(
+        &self,
+        _: &Entity<owncord_ui::OverlayHost>,
+        _: SessionId,
+        channel: ChannelId,
+        name: gpui::SharedString,
+        _: &mut gpui::Window,
+        _: &mut App,
+    ) {
+        let call = format!("purge {channel} {name}");
+        self.0.server_calls.borrow_mut().push(call);
+    }
     fn developer_mode(&self) -> bool {
         DEVELOPER_MODE.get()
     }

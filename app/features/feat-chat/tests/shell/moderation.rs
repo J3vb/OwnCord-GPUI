@@ -3,6 +3,7 @@
 
 use feat_chat::ContentParts;
 use gpui::AnyView;
+use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
 use owncord_viewmodel::{MainContent, Right};
 
 use super::content::Posts;
@@ -46,4 +47,34 @@ fn the_center_opens_from_its_button_and_any_channel_leaves_it(cx: &mut TestAppCo
     click(&mut vcx, "server-buttons");
     shell.update(&mut vcx, |s, cx| s.jump_to(ch(1), row_id(3), cx));
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+}
+
+/// Purge Messages… is offered where the server says others' messages may be
+/// deleted, and nowhere else.
+#[gpui::test]
+fn a_channel_is_purged_from_its_menu_by_right(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu =
+        |vcx: &mut VisualTestContext, n| shell.read_with(vcx, |s, cx| s.channel_menu(ch(n), cx));
+    let offered = |vcx: &mut VisualTestContext, n| has(&menu(vcx, n), "Purge Messages…");
+    assert!(!offered(&mut vcx, 2));
+    let channels = fixtures::channels();
+    let may = channels.iter().map(|c| {
+        let mut c = (**c).clone();
+        c.can_delete_others = Some(c.id == ch(2));
+        Arc::new(c)
+    });
+    let kind = DeltaKind::ChannelTreeChanged {
+        channels: may.collect(),
+    };
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(80), vec![kind]), cx);
+        });
+    });
+    assert!(!offered(&mut vcx, 1));
+    let items = menu(&mut vcx, 2);
+    choose(&mut vcx, &items, &["Purge Messages…"]);
+    assert_eq!(sent.server_calls.borrow().len(), 1);
+    assert!(sent.server_calls.borrow()[0].starts_with("purge 2 "));
 }

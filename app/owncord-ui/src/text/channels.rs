@@ -208,6 +208,8 @@ keys! {
     MenuMute = "Mute Channel";
     /// The channel menu's entry that ends a mute.
     MenuUnmute = "Unmute Channel";
+    /// Opens the window that deletes the channel's newest messages.
+    MenuPurge = "Purge Messages…";
     /// A mute length: `{count}` minutes.
     MenuMuteMinutes = "For {count} Minutes";
     /// A mute length: one hour.
