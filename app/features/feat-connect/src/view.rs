@@ -33,8 +33,8 @@ use owncord_viewmodel::{
 
 use crate::backend::NoteToast;
 use crate::backend::{
-    BackendStep, ConnectBackend, ImportRowState, ImportServer, RecoverForm, RegisterForm,
-    SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+    BackendStep, ConnectBackend, ImportRowState, ImportServer, KeepChoice, RecoverForm,
+    RegisterForm, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::recover::RecoverDialog;
@@ -454,7 +454,7 @@ impl ConnectView {
         };
         self.host.set_value(server.address.clone(), window, cx);
         self.username.set_value(server.username.clone(), window, cx);
-        self.password.set_value("", window, cx);
+        self.password.clear_password(window, cx);
         self.remember = server.remembered.is_some();
         self.auto_login = server.auto_login;
         if server.username.is_empty() {
@@ -906,7 +906,7 @@ impl ConnectView {
         self.close_prompts(cx);
         self.host.set_value(host.clone(), window, cx);
         self.username.set_value(username.clone(), window, cx);
-        self.password.set_value("", window, cx);
+        self.password.clear_password(window, cx);
         // A password saved before may not be the account's any more.
         self.selected = None;
         self.password.focus(window, cx);
@@ -934,6 +934,25 @@ impl ConnectView {
             self.sent = (form.address.clone().into(), form.username.clone().into());
             let task = self.backend.register(form, cx);
             self.run(task, window, cx);
+        }
+    }
+
+    /// What the two boxes on the form say, for a dialog that sends to
+    /// `address`: nothing when the form is about another server.
+    pub(crate) fn keep_choice_for(&self, address: &str, cx: &App) -> KeepChoice {
+        let form = server_key_of(&self.host.value(cx));
+        if form.is_some() && form == server_key_of(address) {
+            self.keep_choice()
+        } else {
+            KeepChoice::default()
+        }
+    }
+
+    /// What the two boxes on the form say.
+    fn keep_choice(&self) -> KeepChoice {
+        KeepChoice {
+            remember: self.remember,
+            auto_login: self.remember && self.auto_login,
         }
     }
 
@@ -977,13 +996,14 @@ impl ConnectView {
         let username = self.username.value(cx);
         if let Some(words) = self.open_as_another(key.as_ref().map(|k| k.as_str()), &username, cx) {
             self.flow.show_words(words);
-            self.password.set_value("", window, cx);
+            self.password.clear_password(window, cx);
             cx.notify();
             return;
         }
         if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
             return;
         }
+        let keep = self.keep_choice();
         let password = self.password.value(cx);
         let use_saved = self.uses_saved_password(cx);
         // The saved password counts as filled in for the form's check.
@@ -997,8 +1017,8 @@ impl ConnectView {
             username: username.trim().to_owned(),
             password: SecretString::from(password.to_string()),
             use_saved,
-            remember: self.remember,
-            auto_login: self.remember && self.auto_login,
+            remember: keep.remember,
+            auto_login: keep.auto_login,
         };
         let task = self.backend.sign_in(request, cx);
         self.auto = auto;
@@ -1259,20 +1279,14 @@ impl ConnectView {
         self.auto = false;
         self.dialog = None;
         self.close_prompts(cx);
-        self.password.set_value("", window, cx);
+        self.password.clear_password(window, cx);
         self.servers = self.backend.saved_servers();
         self.selected = Some(info.server.to_string());
         self.code.set_value("", window, cx);
         apply_signed_in(info, &self.models, &self.servers, cx);
     }
 
-    fn field(
-        &self,
-        label: Key,
-        field: &TextField,
-        id: &'static str,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
+    fn field<F: IntoElement>(&self, label: Key, field: F, cx: &App) -> impl IntoElement + use<F> {
         let t = Theme::of(cx);
         div()
             .mb(t.space.s4)
@@ -1284,7 +1298,7 @@ impl ConnectView {
                     .text_color(t.colors.text_muted)
                     .child(Text::new(label).resolve().to_uppercase()),
             )
-            .child(field.render(id.into()))
+            .child(field)
     }
 
     fn code_field(&self, cx: &App) -> impl IntoElement + use<> {
@@ -1722,9 +1736,17 @@ impl ConnectView {
             .children(self.notice_banners(cx))
             .children(self.deleted_banner(cx))
             .children(self.error_banner(cx))
-            .child(self.field(Key::HostLabel, &self.host, "host", cx))
-            .child(self.field(Key::UsernameLabel, &self.username, "username", cx))
-            .child(self.field(Key::PasswordLabel, &self.password, "password", cx))
+            .child(self.field(Key::HostLabel, self.host.render("host".into()), cx))
+            .child(self.field(
+                Key::UsernameLabel,
+                self.username.render("username".into()),
+                cx,
+            ))
+            .child(self.field(
+                Key::PasswordLabel,
+                self.password.render_password("password".into()),
+                cx,
+            ))
             .child(self.login_choices_row(busy, cx))
             .child(
                 Button::new("sign-in", ButtonKind::Primary, Text::new(label))
@@ -1741,6 +1763,31 @@ impl ConnectView {
             )
             .child(self.account_links(cx))
             .into_any_element()
+    }
+
+    /// The app's settings, before any sign-in too (UI-154).
+    fn settings_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let space = Theme::of(cx).space.s3;
+        let navigator = self.models.read(cx).navigator.clone();
+        div()
+            .debug_selector(|| "connect-settings".into())
+            .absolute()
+            .top(space)
+            .right(space)
+            .child(
+                Button::icon(
+                    "connect-settings",
+                    IconName::Settings,
+                    Text::new(Key::Settings),
+                )
+                .on_click(move |_, cx| {
+                    navigator.update(cx, |n, cx| {
+                        if n.reopen_settings() {
+                            cx.notify();
+                        }
+                    });
+                }),
+            )
     }
 
     /// The ways in without a password: register and recover. While a sign-in
@@ -2035,15 +2082,22 @@ impl Render for ConnectView {
                     .child(self.server_panel(cx))
                     .child(
                         div()
-                            .id("connect-panel")
+                            .relative()
                             .flex_1()
+                            .min_w_0()
                             .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .p(px(40.))
-                            .overflow_y_scroll()
-                            .child(div().w_full().max_w(form_w).child(content)),
+                            .child(
+                                div()
+                                    .id("connect-panel")
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .p(px(40.))
+                                    .overflow_y_scroll()
+                                    .child(div().w_full().max_w(form_w).child(content)),
+                            )
+                            .child(self.settings_button(cx)),
                     ),
             )
             .when(self.overlay.read(cx).depth() > 0, |d| {

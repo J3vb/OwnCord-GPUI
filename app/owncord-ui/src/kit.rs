@@ -335,6 +335,20 @@ impl TextField {
             .update(cx, |s, cx| s.set_value(value, window, cx));
     }
 
+    /// Empties a password field; its eye is closed again.
+    pub fn clear_password(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.set_masked(true, window, cx);
+        });
+    }
+
+    /// Whether the text is hidden (tests).
+    #[cfg(feature = "test-support")]
+    pub fn is_masked(&self, cx: &App) -> bool {
+        self.state.read(cx).presentation().is_masked()
+    }
+
     /// Replaces the placeholder.
     pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |s, cx| {
@@ -1714,5 +1728,28 @@ mod tests {
             assert_eq!(k.tokens.button_hover, c.bg_active.into());
             assert_eq!(k.button_foreground, c.text_normal);
         });
+    }
+
+    /// A password shown with the eye is hidden again once the field empties.
+    #[gpui::test]
+    fn an_emptied_password_field_hides_what_comes_next(cx: &mut gpui::TestAppContext) {
+        struct Empty;
+        impl Render for Empty {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(init);
+        let window = cx.add_window(|_, _| Empty);
+        window
+            .update(cx, |_, window, cx| {
+                let field = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
+                field.set_value("secret", window, cx);
+                (field.state).update(cx, |s, cx| s.set_masked(false, window, cx));
+                assert!(!field.is_masked(cx));
+                field.clear_password(window, cx);
+                assert!(field.is_masked(cx) && field.value(cx).is_empty());
+            })
+            .unwrap();
     }
 }
