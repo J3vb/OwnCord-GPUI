@@ -473,6 +473,12 @@ impl TextField {
         )
     }
 
+    /// Makes the field read-only, or lets the user type again. Its text
+    /// stays and can be selected and copied.
+    pub fn set_locked(&self, locked: bool, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.set_readonly(locked, cx));
+    }
+
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
@@ -1175,7 +1181,7 @@ impl IntoElement for Button {
 }
 
 /// A menu entry's handler.
-type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One entry of a menu.
 #[derive(Clone)]
@@ -1275,6 +1281,26 @@ impl MenuItem {
     /// A line between groups of entries.
     pub fn separator() -> Self {
         Self::labelled(SharedString::default(), EntryKind::Separator)
+    }
+
+    /// Runs `first` before the entry's own action, and before those of the
+    /// entries it opens.
+    #[must_use]
+    pub fn after(mut self, first: &MenuHandler) -> Self {
+        self.kind = match self.kind {
+            EntryKind::Action(run) => {
+                let first = Rc::clone(first);
+                EntryKind::Action(Rc::new(move |window, cx| {
+                    first(window, cx);
+                    run(window, cx);
+                }))
+            }
+            EntryKind::Submenu(items) => {
+                EntryKind::Submenu(items.into_iter().map(|i| i.after(first)).collect())
+            }
+            kind => kind,
+        };
+        self
     }
 
     /// Draws the entry in the danger colour (remove, delete).

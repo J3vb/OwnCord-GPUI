@@ -1,15 +1,17 @@
-//! What a moderator does to a member from their menu. Who may do what is the
-//! caller's to check: the server decides again.
+//! What a moderator does to a member from their profile or menu, each with
+//! its own window (UI-118). Who may do what is the caller's to check: the
+//! server decides again.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity, SharedString, Task, Window};
 use owncord_client::member_actions::MemberApi;
-use owncord_client::moderation::{Answer, ModerationError};
+use owncord_client::moderation::{Act, ActionKind, Answer, ModerationError, VoiceHalf};
 use owncord_client::types::{RoleId, SessionId, UserId};
 use owncord_ui::{ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Toast, ToastKind};
 
+use crate::act_dialog::ActDialog;
 use crate::{StandingActions, ask};
 
 /// What acting on a member asks of the app.
@@ -71,6 +73,73 @@ fn tell(
         });
     })
     .detach();
+}
+
+/// Opens the window that warns `member`.
+pub fn ask_warn(
+    host: &Entity<OverlayHost>,
+    actions: Rc<dyn MemberActions>,
+    member: Member,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    ask_act(host, actions, member, ActionKind::Warning, window, cx);
+}
+
+/// Opens the window that times `member` out.
+pub fn ask_time_out(
+    host: &Entity<OverlayHost>,
+    actions: Rc<dyn MemberActions>,
+    member: Member,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    ask_act(host, actions, member, ActionKind::Timeout, window, cx);
+}
+
+fn ask_act(
+    host: &Entity<OverlayHost>,
+    actions: Rc<dyn MemberActions>,
+    member: Member,
+    kind: ActionKind,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Member {
+        session,
+        user,
+        name,
+    } = member;
+    let send = Rc::new(move |act, reason, _: &mut Window, cx: &mut App| {
+        let answer = call(
+            &actions,
+            session,
+            move |api| match act {
+                Act::TimeOut(seconds) => {
+                    let sent = api.time_out(user, seconds, reason);
+                    Box::pin(async move { sent.await.map(Some) })
+                }
+                _ => {
+                    let sent = api.warn(user, reason);
+                    Box::pin(async move { sent.await.map(|()| None) })
+                }
+            },
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            let done = match answer.await {
+                Ok(None) => Key::ModDoneWarn,
+                Ok(Some(VoiceHalf::Muted)) => Key::ModDoneTimeoutVoice,
+                Ok(Some(VoiceHalf::NotMuted)) => Key::ModDoneTimeout,
+                Err(e) => return Err(Text::new(refused(e))),
+            };
+            cx.update(|cx| {
+                Toast::new(ToastKind::Success, Text::new(done)).show(cx);
+            });
+            Ok(())
+        })
+    });
+    ActDialog::open(host, kind, name, send, window, cx);
 }
 
 /// Ends the timeout of `member`.

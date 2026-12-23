@@ -204,7 +204,7 @@ impl Profiles {
             None => window.focused(cx),
         };
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let layer = cx.entity().downgrade();
+        let layer = (cx.entity().downgrade(), self.overlay.clone());
         let shape = Shape::Beside(beside);
         let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
         self.share_note(&card, window, cx);
@@ -234,7 +234,8 @@ impl Profiles {
         }
         member(self.models.read(cx), person, cx)?;
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let (layer, shape) = (cx.entity().downgrade(), Shape::Panel(hide));
+        let layer = (cx.entity().downgrade(), self.overlay.clone());
+        let shape = Shape::Panel(hide);
         let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
         self.share_note(&card, window, cx);
         let view = card.clone().into();

@@ -1,4 +1,4 @@
-//! What a moderator finds in a member's menu.
+//! What a moderator finds in a member's menu and on their profile (UI-118).
 //! Only what the server would allow is there; it checks again.
 
 use std::rc::Rc;
@@ -9,8 +9,10 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Key, MenuItem, OverlayHost, Text, UserText};
 use owncord_viewmodel::{Right, ViewModels, now_unix};
 
-use crate::member::{Member, MemberActions, ask_sign_out, end_timeout, set_role};
-use crate::{NicknameDialog, ReportDialog};
+use crate::member::{
+    Member, MemberActions, ask_sign_out, ask_time_out, ask_warn, end_timeout, set_role,
+};
+use crate::{BanDialog, NicknameDialog, ReportDialog};
 
 type Ask = fn(&Entity<OverlayHost>, Rc<dyn MemberActions>, Member, &mut Window, &mut App);
 
@@ -73,6 +75,7 @@ pub fn member_items(
         items.push(nickname.icon(IconName::Pencil));
     }
     if rights.has(Right::MODERATE_MEMBERS) {
+        items.push(opens(Key::ModWarn, IconName::TriangleAlert, ask_warn));
         let now = now_unix().saturating_mul(1000);
         let timeouts = m.members_of(session, cx).map_or(&[][..], |l| l.timeouts());
         if timeouts.iter().any(|t| t.user == user && t.active_at(now)) {
@@ -81,10 +84,22 @@ pub fn member_items(
                 end_timeout(&actions, &member, cx);
             });
             items.push(end.icon(IconName::Clock));
+        } else {
+            items.push(opens(Key::ModTimeOut, IconName::Clock, ask_time_out));
         }
     }
     if rights.has(Right::KICK_MEMBERS) {
         items.push(opens(Key::ModKick, IconName::LogOut, ask_sign_out).danger());
+    }
+    if rights.has(Right::BAN_MEMBERS) {
+        let ban: Ask = if rights.has(Right::MANAGE_MESSAGES) {
+            |overlay, actions, member, w, cx| BanDialog::open(overlay, actions, member, true, w, cx)
+        } else {
+            |overlay, actions, member, w, cx| {
+                BanDialog::open(overlay, actions, member, false, w, cx);
+            }
+        };
+        items.push(opens(Key::ModBan, IconName::Ban, ban).danger());
     }
     items
 }
