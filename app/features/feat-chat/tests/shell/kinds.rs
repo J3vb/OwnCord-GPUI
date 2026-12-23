@@ -68,7 +68,7 @@ fn a_new_member_is_waved_at_once(cx: &mut TestAppContext) {
         ping: true,
     };
     assert_eq!(
-        sent.9.borrow().as_slice(),
+        sent.replies.borrow().as_slice(),
         [(ch(fixtures::GENERAL), "\u{1F44B}".to_owned(), to)]
     );
 

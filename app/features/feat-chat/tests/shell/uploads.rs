@@ -540,7 +540,7 @@ fn enter_sends_text_and_files(cx: &mut TestAppContext) {
     r.vcx.simulate_keystrokes("enter");
     r.vcx.run_until_parked();
     assert_eq!(r.up.sent(), [(ch(1), "look".to_owned(), 2)]);
-    assert!(r.sent.0.borrow().is_empty(), "one message, not two");
+    assert!(r.sent.sends.borrow().is_empty(), "one message, not two");
     assert_eq!(r.text(), "");
     assert!(!r.drawn("upload-tray"));
 
@@ -559,7 +559,7 @@ fn enter_sends_text_and_files(cx: &mut TestAppContext) {
     // Without files it is an ordinary message.
     click(&mut r.vcx, "upload-remove-0");
     r.vcx.simulate_keystrokes("enter");
-    assert_eq!(r.sent.0.borrow().last().unwrap().2, "again");
+    assert_eq!(r.sent.sends.borrow().last().unwrap().2, "again");
 }
 
 /// Edge case (a): files that arrive after the user left the channel land in
@@ -601,7 +601,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     assert_eq!(r.error().as_deref(), Some(forbidden));
     assert!(!r.drawn("upload-error-dismiss"), "it stands");
     r.vcx.simulate_keystrokes("enter");
-    assert!(r.up.sent().is_empty() && r.sent.0.borrow().is_empty());
+    assert!(r.up.sent().is_empty() && r.sent.sends.borrow().is_empty());
     assert_eq!(r.text(), "hi");
     click(&mut r.vcx, "attach");
     assert!(!r.vcx.did_prompt_for_paths(), "the button is off");

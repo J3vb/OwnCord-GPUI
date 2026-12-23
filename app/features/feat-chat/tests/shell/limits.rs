@@ -86,13 +86,13 @@ fn slow_mode_counts_down_and_keeps_the_text(cx: &mut TestAppContext) {
     assert!(r.shows("composer-ring"));
     r.vcx.simulate_input("again");
     r.enter();
-    assert!(r.sent.0.borrow().is_empty());
+    assert!(r.sent.sends.borrow().is_empty());
     assert_eq!(composer_text(&r.shell, &mut r.vcx), "again");
 
     r.posted(Duration::from_secs(601));
     assert_eq!(r.ring(), None);
     r.enter();
-    assert_eq!(r.sent.0.borrow().len(), 1);
+    assert_eq!(r.sent.sends.borrow().len(), 1);
 }
 
 /// Slow mode that ends, or does not hold the viewer back, or of which the
@@ -109,7 +109,7 @@ fn slow_mode_only_holds_back_who_it_applies_to(cx: &mut TestAppContext) {
         assert_eq!(r.ring(), None);
         r.vcx.simulate_input("hi");
         r.enter();
-        assert_eq!(r.sent.0.borrow().len(), n + 1);
+        assert_eq!(r.sent.sends.borrow().len(), n + 1);
     }
 }
 
@@ -127,7 +127,7 @@ fn the_length_limit_shows_in_time(cx: &mut TestAppContext) {
     assert!(!r.shows("composer-too-long"), "not before Enter");
     r.enter();
     assert!(r.shows("composer-too-long"));
-    assert!(r.sent.0.borrow().is_empty());
+    assert!(r.sent.sends.borrow().is_empty());
     let (ring, box_) = (
         bounds(&mut r.vcx, "composer-ring"),
         bounds(&mut r.vcx, "composer"),
@@ -139,7 +139,7 @@ fn the_length_limit_shows_in_time(cx: &mut TestAppContext) {
     assert_eq!(r.ring().as_deref(), Some("0"));
     assert!(!r.shows("composer-too-long"));
     r.enter();
-    assert_eq!(r.sent.0.borrow().len(), 1);
+    assert_eq!(r.sent.sends.borrow().len(), 1);
     assert_eq!(r.ring(), None);
 }
 
@@ -148,7 +148,7 @@ fn the_length_limit_shows_in_time(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_message_the_client_refuses_says_why(cx: &mut TestAppContext) {
     let mut r = rig(cx);
-    r.sent.1.set(Some(SendRejected::Busy));
+    r.sent.reject.set(Some(SendRejected::Busy));
     r.vcx.simulate_input("hi");
     r.enter();
     assert!(r.shows("composer-refused"));
@@ -157,16 +157,16 @@ fn a_message_the_client_refuses_says_why(cx: &mut TestAppContext) {
     r.vcx.run_until_parked();
     assert!(!r.shows("composer-refused"), "an edit answers it");
 
-    r.sent.1.set(Some(SendRejected::NoSession));
+    r.sent.reject.set(Some(SendRejected::NoSession));
     r.enter();
     assert!(r.shows("composer-refused"));
     click(&mut r.vcx, "composer-refusal-close");
     assert!(!r.shows("composer-refused"));
 
-    r.sent.1.set(None);
+    r.sent.reject.set(None);
     r.vcx
         .update(|window, cx| r.shell.read(cx).composer().clone().focus(window, cx));
     r.enter();
-    assert_eq!(r.sent.0.borrow().last().unwrap().2, "hi!");
+    assert_eq!(r.sent.sends.borrow().last().unwrap().2, "hi!");
     assert!(!r.shows("composer-refused"));
 }
