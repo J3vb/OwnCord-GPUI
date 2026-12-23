@@ -486,7 +486,7 @@ async fn the_call_state_says_do_not_disturb() {
         h.handle
             .command(SessionCommand::SetPresence(PresenceChange {
                 status: Some(status),
-                custom_status: None,
+                ..PresenceChange::default()
             }))
             .unwrap();
         h.until("told", |h| h.calls().dnd == dnd).await;

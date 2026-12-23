@@ -32,6 +32,7 @@ impl Task {
         let last = self.last_main.filter(|c| !self.domain.age_gated(*c));
         let mut now = self.domain.warm_start(last);
         now.idle_chosen = self.presence.idle_chosen();
+        now.status_timer = self.presence.timer();
         let failed = self.warm_failed.swap(false, Ordering::AcqRel);
         if !failed && self.warm_saved.as_ref() == Some(&now) {
             return None;

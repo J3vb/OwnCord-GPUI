@@ -953,6 +953,11 @@ pub struct PresenceRow {
     pub activity: Option<GameActivity>,
     /// Song, `None` when none.
     pub listening: Option<ListeningActivity>,
+    /// The viewer's own row only: when their status goes back to Online,
+    /// Unix ms.
+    pub until_ms: Option<i64>,
+    /// The viewer's own row only: when the custom status clears, Unix ms.
+    pub custom_until_ms: Option<i64>,
 }
 
 impl PresenceRow {

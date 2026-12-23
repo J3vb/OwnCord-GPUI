@@ -22,9 +22,10 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, Use
 use owncord_viewmodel::{ConnectionBadge, Popout};
 
 use super::dm_bar::probe;
+use super::own_status::status_menu;
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
-use super::status_menu::{status_menu, status_name};
+use super::status_menu::status_name;
 use super::tabs::{Fitted, TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -501,6 +502,7 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
 pub fn bottom_bar(
     shell: &ServerShell,
     fold: Fold,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
@@ -603,7 +605,17 @@ pub fn bottom_bar(
                                 ),
                         ),
                 )
-                .when(shell.status_menu, |d| d.child(status_menu(shell, cx)))
+                // The bar centres its children, a floating one too: the menu
+                // hangs from a corner of its own.
+                .when(shell.status_menu, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .child(status_menu(shell, window, cx)),
+                    )
+                })
                 // Mic and deafen work in and out of a call (UI-14, D-59);
                 // deafened shows the mic muted too, as the current client.
                 .child(

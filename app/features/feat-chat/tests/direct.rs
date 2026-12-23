@@ -18,7 +18,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
+    ChannelId, DmRequestId, MessageAction, MessageId, PresenceChange, ReplyTo, SessionId, UserId,
     WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
@@ -94,7 +94,7 @@ impl ChatActions for Chat {
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
-    fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
+    fn set_presence(&self, _: SessionId, _: PresenceChange, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.12.borrow_mut().push(channel);
