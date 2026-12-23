@@ -1,6 +1,6 @@
-//! `feat-moderation` (L5): the moderation of a server. For now the window that
-//! reports a message, a file or a person to the server's moderators, and what
-//! a moderator finds in a person's menu.
+//! `feat-moderation` (L5): the moderation of a server: the window that reports
+//! a message or a file to the server's moderators, and the bar with the
+//! warnings the user got and the join alarm (`docs/design/UI-119.md`).
 //!
 //! Never: imports another feature; decides who may do what (the server does,
 //! and the screen only leaves out what it would refuse).
@@ -8,6 +8,7 @@
 pub mod member;
 mod member_menu;
 mod nickname_dialog;
+mod notices;
 mod parts;
 mod report_dialog;
 
@@ -23,6 +24,7 @@ use owncord_client::types::SessionId;
 pub use member::{Member, MemberActions};
 pub use member_menu::{member_items, role_items};
 pub use nickname_dialog::NicknameDialog;
+pub use notices::{NoticeActions, Notices};
 pub use report_dialog::ReportDialog;
 
 /// What the user's own side of moderation asks of the app.

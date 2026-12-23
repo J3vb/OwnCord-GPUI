@@ -28,16 +28,16 @@ pub fn request_client_decorations(window: &mut Window) {
     window.request_decorations(WindowDecorations::Client);
 }
 
-/// What is drawn right under the [`TopBar`] of every screen, over its whole
-/// width.
-struct UnderTopBar(AnyView);
+/// What stands under every [`TopBar`].
+#[derive(Default)]
+struct UnderTopBar(Vec<AnyView>);
 
 impl Global for UnderTopBar {}
 
-/// Draws `view` right under the [`TopBar`] of every screen; what is below
-/// moves down by its height.
-pub fn set_under_top_bar(view: AnyView, cx: &mut App) {
-    cx.set_global(UnderTopBar(view));
+/// Shows `view` under the [`TopBar`] of every screen from now on: it pushes
+/// the screen down, and the window buttons stay in their corner.
+pub fn under_top_bar(view: impl Into<AnyView>, cx: &mut App) {
+    cx.default_global::<UnderTopBar>().0.push(view.into());
 }
 
 /// What is drawn under the form of the sign-in screen.
@@ -97,7 +97,7 @@ impl RenderOnce for TopBar {
             .flex()
             .flex_col()
             .child(self.inner)
-            .children(under)
+            .children(under.unwrap_or_default())
     }
 }
 
@@ -119,4 +119,49 @@ impl<E: InteractiveElement> TopBarControl for E {}
 /// client-decorated window.
 pub fn window_frame() -> WindowBorder {
     WindowBorder::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Render, TestAppContext, prelude::*, px, size};
+
+    use super::*;
+
+    struct Notice;
+
+    impl Render for Notice {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().debug_selector(|| "notice".into()).h(px(30.))
+        }
+    }
+
+    struct Screen;
+
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = div().debug_selector(|| "in-bar".into()).h_full();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(TopBar::new().h(px(40.)).child(bar))
+                .child(div().debug_selector(|| "screen".into()).flex_1())
+        }
+    }
+
+    #[gpui::test]
+    fn a_notice_stands_between_the_top_bar_and_the_screen(cx: &mut TestAppContext) {
+        crate::testing::init(cx);
+        cx.update(|cx| {
+            let notice = cx.new(|_| Notice);
+            under_top_bar(notice, cx);
+        });
+        let (_, _, mut vcx) =
+            crate::testing::open_window(cx, size(px(400.), px(300.)), |_, cx| cx.new(|_| Screen));
+        vcx.run_until_parked();
+        let notice = vcx.debug_bounds("notice").unwrap();
+        assert!(vcx.debug_bounds("in-bar").unwrap().bottom() <= notice.top());
+        assert_eq!(notice.size.width, px(400.));
+        assert_eq!(vcx.debug_bounds("screen").unwrap().top(), notice.bottom());
+    }
 }

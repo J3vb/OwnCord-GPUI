@@ -118,6 +118,42 @@ keys! {
     StandReportErased = "Closed: the reported account was deleted";
     /// A report's state this build does not know.
     StandReportClosed = "Closed";
+    /// The bar with a warning.
+    NoticeTitle = "Warning from the moderators";
+    /// The same with several servers signed in.
+    NoticeTitleOn = "Warning from the moderators of {server}";
+    /// When it was given.
+    NoticeIssued = "Issued {time}";
+    /// The user has read it.
+    NoticeAcknowledge = "Acknowledge";
+    /// On its way.
+    NoticeAcknowledging = "Acknowledging…";
+    /// It did not arrive.
+    NoticeRefused = "Your acknowledgement wasn't recorded. Try again.";
+    /// Opens the user's own standing.
+    NoticeView = "View in settings";
+    /// Many new accounts joined in a short time.
+    AlarmTitle = "Join alarm: {count} new members joined in {window}";
+    /// The same with several servers signed in.
+    AlarmTitleOn = "Join alarm on {server}: {count} new members joined in {window}";
+    /// The time they joined in.
+    AlarmMinute = "1 minute";
+    /// The time they joined in.
+    AlarmMinutes = "{count} minutes";
+    /// New accounts are refused.
+    AlarmLocked = "Lockdown is on: sign-ups and invite codes are paused.";
+    /// Refuses new accounts for a while.
+    AlarmLock = "Lock down for 1 hour";
+    /// On its way.
+    AlarmLocking = "Locking down…";
+    /// It did not work.
+    AlarmLockFailed = "Lockdown wasn't turned on. Try again.";
+    /// The answer never came.
+    AlarmLockUnconfirmed = "Couldn't confirm the lockdown. It may be on already.";
+    /// Opens the server's page with its members.
+    AlarmReview = "Review new members";
+    /// Takes the alarm away.
+    AlarmDismiss = "Dismiss";
     /// The window that reports a message.
     ReportMessageTitle = "Report message";
     /// The window that reports a member.

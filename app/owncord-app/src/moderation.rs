@@ -1,27 +1,43 @@
-//! What moderation asks of the client: reporting, and what a moderator does
-//! from a person's menu.
+//! What moderation asks of the client: the bar with the user's own warnings
+//! and the join alarm (UI-119), and reporting.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_moderation::{MemberActions, ReportDialog, StandingActions};
+use feat_moderation::{MemberActions, NoticeActions, Notices, ReportDialog, StandingActions};
 use gpui::{App, Entity, Task, WeakEntity, Window};
 use owncord_bridge::spawn_tokio;
-use owncord_client::ClientHandle;
 use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::MemberApi;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{MessageRow, SessionId};
+use owncord_client::{AdminSection, ClientHandle, admin_panel_url};
 use owncord_services::Person;
+use owncord_ui::chrome::under_top_bar;
 use owncord_ui::{MenuItem, OverlayHost};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{Right, Rights, ViewModels};
 
 /// The client behind the moderation screens.
-struct ClientModeration(ClientHandle);
+struct ClientModeration {
+    client: ClientHandle,
+    models: WeakEntity<ViewModels>,
+}
+
+impl ClientModeration {
+    fn over(client: &ClientHandle, models: WeakEntity<ViewModels>) -> Rc<Self> {
+        let client = client.clone();
+        Rc::new(Self { client, models })
+    }
+
+    fn rights_on(&self, session: SessionId, cx: &App) -> Rights {
+        let models = self.models.upgrade();
+        models.map_or(Rights::default(), |m| m.read(cx).rights(session, cx))
+    }
+}
 
 impl StandingActions for ClientModeration {
     fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        Some(Arc::new(self.0.moderation(session)?))
+        Some(Arc::new(self.client.moderation(session)?))
     }
 
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
@@ -35,13 +51,38 @@ impl StandingActions for ClientModeration {
 
 impl MemberActions for ClientModeration {
     fn members(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
-        Some(Arc::new(self.0.moderation(session)?))
+        Some(Arc::new(self.client.moderation(session)?))
     }
+}
+
+impl NoticeActions for ClientModeration {
+    fn may_lock_down(&self, session: SessionId, cx: &App) -> bool {
+        self.rights_on(session, cx).has(Right::MANAGE_SERVER)
+    }
+
+    fn review_members(&self, session: SessionId, cx: &mut App) {
+        let Some(models) = self.models.upgrade() else {
+            return;
+        };
+        let key = models.read(cx).server_key(session, cx).cloned();
+        if let Some(url) = key.and_then(|key| admin_panel_url(&key, Some(AdminSection::Members))) {
+            cx.open_url(&url);
+        }
+    }
+}
+
+/// Puts the bar with the warnings the user has not acknowledged yet, and the
+/// join alarm, under the top bar.
+pub(crate) fn start_notices(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
+    let actions = ClientModeration::over(client, models.downgrade());
+    let notices = Notices::start(models.clone(), actions, cx);
+    under_top_bar(notices, cx);
 }
 
 /// Opens the window on `overlay` that reports `row` or one of its files.
 pub(crate) fn report_message(
     client: &ClientHandle,
+    models: WeakEntity<ViewModels>,
     overlay: &Entity<OverlayHost>,
     session: SessionId,
     row: &MessageRow,
@@ -51,7 +92,7 @@ pub(crate) fn report_message(
     let Some(message) = row.server_id() else {
         return;
     };
-    let actions = Rc::new(ClientModeration(client.clone()));
+    let actions = ClientModeration::over(client, models);
     let files = row.attachments.iter();
     let files = files.map(|a| (a.id.to_string(), a.filename.to_string()));
     ReportDialog::message(
@@ -76,7 +117,7 @@ pub(crate) fn member_items(
     let Some(m) = models.upgrade() else {
         return Vec::new();
     };
-    let actions: Rc<dyn MemberActions> = Rc::new(ClientModeration(client.clone()));
+    let actions: Rc<dyn MemberActions> = ClientModeration::over(client, models.clone());
     let who = (person.session, person.user);
     feat_moderation::member_items(m.read(cx), &actions, overlay, who, cx)
 }
@@ -91,6 +132,6 @@ pub(crate) fn role_items(
     let Some(m) = models.upgrade() else {
         return Vec::new();
     };
-    let actions: Rc<dyn MemberActions> = Rc::new(ClientModeration(client.clone()));
+    let actions: Rc<dyn MemberActions> = ClientModeration::over(client, models.clone());
     feat_moderation::role_items(m.read(cx), &actions, (person.session, person.user), cx)
 }
