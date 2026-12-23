@@ -31,7 +31,7 @@ use owncord_proto::payloads::{
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceModDeafen, VoiceModKick,
     VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute, VoiceRoomWarning, VoiceRosterFrame,
     VoiceScreenshare, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame,
-    VoiceTokenRefresh, VoiceWatch,
+    VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -176,6 +176,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "voice_moved" => d::<VoiceMoved>,
         "voice_disconnected" => d::<VoiceDisconnected>,
         "voice_speaking" => d::<VoiceSpeaking>,
+        "voice_watching" => d::<VoiceWatching>,
         "voice_config" => d::<VoiceConfig>,
         "voice_e2ee_announce" => d::<VoiceE2eeAnnounceIn>,
         "voice_e2ee_offer" => d::<VoiceE2eeOfferIn>,
@@ -1434,6 +1435,11 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         "voice_speaking",
         "",
         &[("user_id", true), ("speaking", false)],
+    ),
+    (
+        "voice_watching",
+        "",
+        &[("user_id", true), ("user_ids", false), ("music_id", false)],
     ),
     (
         "voice_state",

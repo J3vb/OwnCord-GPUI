@@ -299,6 +299,15 @@ impl Video {
         self.painter.remove(own.name());
     }
 
+    /// Whether a view shows this client's `own` in a call in `session`.
+    pub(super) fn own_wanted(&self, session: SessionId, me: UserId, own: Own) -> bool {
+        let wanted = self.stage.wanted(session);
+        let kind = own.kind();
+        wanted
+            .get(&VideoSource { user: me, kind })
+            .is_some_and(Option::is_some)
+    }
+
     /// Whether the screen shows a preview of the camera.
     pub(super) fn preview_wanted(&self) -> bool {
         self.stage.preview_wanted()

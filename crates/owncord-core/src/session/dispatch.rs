@@ -12,7 +12,7 @@ use owncord_proto::payloads::{
     ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged,
     ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
     UserUpdate, VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft,
-    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
+    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
@@ -276,6 +276,15 @@ impl Task {
         self.flush_outbox(live);
     }
 
+    /// Tells the orchestrator when somebody watches or hears something else.
+    pub(super) fn signal_watching(&mut self) {
+        let watching = self.domain.voice_watching();
+        if watching != self.watching {
+            self.watching = Arc::clone(&watching);
+            self.voice(VoiceSignal::Watching(watching));
+        }
+    }
+
     /// Tells the orchestrator when the server's video limit changed.
     pub(super) fn signal_video_cap(&mut self) {
         let cap = self.domain.server().policies().max_video_bitrate;
@@ -288,6 +297,8 @@ impl Task {
     pub(super) fn signal_resumed(&mut self) {
         if let Some(me) = self.domain.me().map(|m| m.id) {
             let after_restart = std::mem::take(&mut self.restart_recovery);
+            self.domain.forget_voice_watching();
+            self.signal_watching();
             self.voice(VoiceSignal::Resumed { me, after_restart });
         }
     }
@@ -642,8 +653,8 @@ impl Task {
                 }
             }),
             ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys (protocol.md `voice_roster`); watch sets
-                // have no consumer yet.
+                // States, then keys, then watch sets (protocol.md
+                // `voice_roster`).
                 let mut changed = false;
                 for s in r.states {
                     self.voice_left_behind(&s);
@@ -657,6 +668,14 @@ impl Task {
                 for a in r.keys {
                     self.voice_announce(a);
                 }
+                for w in r.watching {
+                    self.domain.apply_voice_watching(w);
+                }
+                self.signal_watching();
+            }),
+            ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
+                self.domain.apply_voice_watching(w);
+                self.signal_watching();
             }),
             ServerMsgType::VoiceMoved => decode(env).map(|m: VoiceMoved| {
                 self.voice(VoiceSignal::Moved {

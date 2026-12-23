@@ -101,6 +101,13 @@ impl FakeScreens {
         };
         captures.iter().map(one).collect()
     }
+
+    /// Pictures a second asked of the capture started last.
+    fn fps(&self) -> u32 {
+        let captures = self.captures.lock().unwrap();
+        let life = captures.last().unwrap().life.upgrade().unwrap();
+        life.shape.lock().unwrap().fps
+    }
 }
 
 const SHARE: ScreenShare = ScreenShare {
@@ -510,5 +517,78 @@ async fn only_a_capture_that_stays_silent_is_given_up() {
     assert_eq!(after(&mut h, 0, 6).await, [""; 0]);
     let out = after(&mut h, 5, 5).await;
     assert_eq!(out, ["error:ScreenShare(Failed)", "ScreenShare(Off)"]);
+    h.engine.close().await;
+}
+
+/// With nobody watching for a while, two pictures a second go out in the same
+/// publication, and all of them again once somebody watches. The capture goes
+/// on at full speed only for the user's own tile.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_nobody_watches_rests() {
+    async fn sent_in_a_second(h: &Harness) -> usize {
+        sent(&h.script, 1);
+        for _ in 0..25 {
+            h.screens.picture(1920, 1080);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        sent(&h.script, 1)
+    }
+    let (mut h, a) = on_air().await;
+    let watched = |h: &Harness, watched| {
+        h.submit(VoiceDirective::ScreenWatched { owner: a, watched });
+    };
+    watched(&h, false);
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    // Said again, as after a lost connection: the time goes on.
+    watched(&h, false);
+    h.settle().await;
+    assert_eq!((h.screens.fps(), sent_in_a_second(&h).await), (30, 25));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(h.screens.fps(), 2);
+    let few = sent_in_a_second(&h).await;
+    assert!((2..=3).contains(&few), "{few}");
+
+    let tile = h.engine.video().open(
+        a.session_id,
+        VideoSource {
+            user: uid(ME),
+            kind: VideoKind::Screen,
+        },
+    );
+    tile.show(Some(FULL_HD));
+    h.settle().await;
+    assert_eq!(h.screens.fps(), 30);
+    let few = sent_in_a_second(&h).await;
+    assert!((2..=3).contains(&few), "{few}");
+    drop(tile);
+    h.settle().await;
+    assert_eq!(h.screens.fps(), 2);
+
+    watched(&h, true);
+    h.settle().await;
+    assert_eq!((h.screens.fps(), sent_in_a_second(&h).await), (30, 25));
+    // Gone and back within the time: nothing changes.
+    watched(&h, false);
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    watched(&h, true);
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!((h.screens.fps(), sent_in_a_second(&h).await), (30, 25));
+    assert_eq!(asked(&h.script), [publish(1, SPEC)], "one publication");
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+
+    // The next share has the whole time again.
+    watched(&h, false);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(h.screens.fps(), 2);
+    share(&h, a, None);
+    h.settle().await;
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    h.settle().await;
+    assert_eq!(h.screens.fps(), 30);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    h.settle().await;
+    assert_eq!(h.screens.fps(), 2);
     h.engine.close().await;
 }

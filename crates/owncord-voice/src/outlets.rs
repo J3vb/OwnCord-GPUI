@@ -2,8 +2,10 @@
 //! tile.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+use tokio::time::Instant;
 
 use crate::video::{Frame, TrackFrames};
 
@@ -13,9 +15,17 @@ pub(crate) trait PictureSink: Send + Sync + 'static {
     fn picture(&self, frame: &VideoFrame<I420Buffer>);
 }
 
+/// The least time between two pictures to a call that rests: a little less
+/// than half a second, so that a source that gives two a second keeps both.
+const REST_EVERY: Duration = Duration::from_millis(450);
+
 #[derive(Default)]
 struct Now {
     call: Option<Arc<dyn PictureSink>>,
+    /// The call gets only a few pictures.
+    rests: bool,
+    /// When the call got the last one, while it rests.
+    sent: Option<Instant>,
     screen: Vec<TrackFrames>,
 }
 
@@ -34,6 +44,14 @@ impl Outlets {
         self.now().call = sink;
     }
 
+    /// The call gets only a few pictures from now on, or all of them.
+    pub(crate) fn rest(&self, rests: bool) {
+        let mut now = self.now();
+        if now.rests != rests {
+            (now.rests, now.sent) = (rests, None);
+        }
+    }
+
     /// Shows the pictures on these tracks from now on.
     pub(crate) fn show_on(&self, tracks: Vec<TrackFrames>) {
         self.now().screen = tracks;
@@ -49,9 +67,14 @@ impl Outlets {
         let frame = VideoFrame::new(VideoRotation::VideoRotation0, picture);
         // Held to the end: whoever changes the takers knows that the old ones
         // get nothing any more. None of them blocks.
-        let now = self.now();
-        if let Some(call) = &now.call {
+        let mut now = self.now();
+        let at = now.rests.then(Instant::now);
+        let too_soon = |(at, sent): (Instant, Instant)| at.duration_since(sent) < REST_EVERY;
+        if let Some(call) = &now.call
+            && !at.zip(now.sent).is_some_and(too_soon)
+        {
             call.picture(&frame);
+            now.sent = at;
         }
         if !now.screen.is_empty() {
             let frame: Arc<Frame> =

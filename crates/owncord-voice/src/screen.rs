@@ -118,6 +118,9 @@ fn largest(quality: ShareQuality) -> Size {
     Size { width, height }
 }
 
+/// Pictures a second of a share that nobody sees.
+const REST_FPS: u32 = 2;
+
 /// Pictures a second: at 30, the quality's own rate.
 pub(crate) fn rate(share: &ScreenShare) -> u32 {
     match share.fps.clamp(1, MOST_FPS) {
@@ -153,15 +156,19 @@ fn shape(share: &ScreenShare) -> Shape {
 }
 
 /// What a share asks of the system; `None` for a source it cannot name.
-fn request(share: &ScreenShare) -> Option<Request> {
+fn request(share: &ScreenShare, rests: bool) -> Option<Request> {
     let source = match share.source {
         ScreenSource::Screen { monitor } => SourceId::Screen { monitor },
         ScreenSource::Window { window, process } => SourceId::Window { window, process },
         _ => return None,
     };
+    let mut shape = shape(share);
+    if rests {
+        shape.fps = shape.fps.min(REST_FPS);
+    }
     Some(Request {
         source,
-        shape: shape(share),
+        shape,
         output: Output::Pictures,
         cursor: share.cursor,
         method: Method::Auto,
@@ -216,12 +223,17 @@ fn set(state: &Mutex<CaptureState>, to: CaptureState) -> bool {
 }
 
 impl ScreenCapture {
-    /// Captures what `share` names; `changed` is notified when
-    /// [`Self::state`] changes.
-    pub(crate) fn start(from: &dyn Screens, share: &ScreenShare, changed: Arc<Notify>) -> Self {
+    /// Captures what `share` names, slowly when it `rests`; `changed` is
+    /// notified when [`Self::state`] changes.
+    pub(crate) fn start(
+        from: &dyn Screens,
+        share: &ScreenShare,
+        rests: bool,
+        changed: Arc<Notify>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(CaptureState::Starting));
         let outlets = Arc::<Outlets>::default();
-        let request = request(share);
+        let request = request(share, rests);
         let started = request.map_or(Err(ScreenProblem::Unsupported), |request| {
             let (state, outlets) = (state.clone(), outlets.clone());
             from.start(
@@ -271,8 +283,8 @@ impl ScreenCapture {
     }
 
     /// Goes on with `share`; `false` when that needs another capture.
-    pub(crate) fn follow(&mut self, share: &ScreenShare) -> bool {
-        let new = request(share);
+    pub(crate) fn follow(&mut self, share: &ScreenShare, rests: bool) -> bool {
+        let new = request(share, rests);
         if new == self.request {
             return true;
         }
@@ -335,6 +347,11 @@ impl ScreenCapture {
             v.fill(128);
             self.outlets.give(black);
         }
+    }
+
+    /// Sends only a few pictures from now on, or all of them.
+    pub(crate) fn rest(&self, rests: bool) {
+        self.outlets.rest(rests);
     }
 
     /// Shows the pictures on these tracks from now on.

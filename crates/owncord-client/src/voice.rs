@@ -94,7 +94,7 @@ use owncord_core::{
 use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::{
     Auth, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceMute,
-    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
@@ -170,6 +170,8 @@ pub struct CallMedia {
     pub music: SoundShareState,
     /// The music and screen sounds the others share, in order.
     pub shared_sounds: Arc<[SoundSource]>,
+    /// Whose screens and music the others watch and hear, by who does.
+    pub watching: Arc<[VoiceWatching]>,
 }
 
 impl CallMedia {
@@ -350,6 +352,10 @@ const MAX_STAYS: usize = 8;
 
 /// Where the process's one call is, for the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one at a time, and the media in it is mostly shared pointers"
+)]
 pub enum CallStatus {
     /// No call, and no join waiting.
     #[default]
@@ -401,7 +407,8 @@ impl OwnRow {
 
 /// What this client last queued to the server about its own mute and deafen
 /// in the held call, per field; `None` where the server's row is
-/// the better guess (no frame since the row was last read as a whole).
+/// the better guess (no frame since the row was last read as a whole). And
+/// whom it watches and hears; `None` when that must be said again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Told {
     muted: Option<bool>,
@@ -571,6 +578,8 @@ struct SessionVoice {
     /// The most the server lets a person send in video, in bit/s (`0`: no
     /// limit).
     video_cap: u64,
+    /// As [`CallMedia::watching`]: told before the call is held here, too.
+    watching: Arc<[VoiceWatching]>,
 }
 
 /// Call signals of the held call the engine refused: a resync from core
@@ -1108,8 +1117,9 @@ impl VoiceOrchestrator {
 
     /// Keeps a directive the engine could not take, to hand over before
     /// anything else. A `Resumed`, token, bit rate, mute, deafen, video
-    /// limit, camera, shared screen or peer volume replaces the kept one of the same call (and peer); the call's
-    /// saved volumes replace every kept volume of it. A `Disconnect` drops
+    /// limit, camera, shared screen, whether that is watched, or peer volume
+    /// replaces the kept one of the same call (and peer); the call's saved
+    /// volumes replace every kept volume of it. A `Disconnect` drops
     /// all of those kept for its call, and with a kept `Connect` of its call
     /// it is dropped too: the engine never joined that call.
     fn keep(&self, st: &mut State, d: VoiceDirective) {
@@ -1131,6 +1141,7 @@ impl VoiceOrchestrator {
                     | VoiceDirective::SetVideoCap { owner: o, .. }
                     | VoiceDirective::SetCamera { owner: o, .. }
                     | VoiceDirective::ShareScreen { owner: o, .. }
+                    | VoiceDirective::ScreenWatched { owner: o, .. }
                     | VoiceDirective::Hear { owner: o, .. }
                     | VoiceDirective::ShareSound { owner: o, .. }
                     | VoiceDirective::SetPeerVolumes { owner: o, .. }
@@ -1186,6 +1197,12 @@ impl VoiceOrchestrator {
                 let owner = *owner;
                 st.pending.retain(
                     |p| !matches!(p, VoiceDirective::ShareScreen { owner: o, .. } if *o == owner),
+                );
+            }
+            VoiceDirective::ScreenWatched { owner, .. } => {
+                let owner = *owner;
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::ScreenWatched { owner: o, .. } if *o == owner),
                 );
             }
             VoiceDirective::Hear { owner, .. } => {
@@ -1475,6 +1492,7 @@ impl VoiceOrchestrator {
                 resumed_at: None,
                 refreshed_at: None,
                 video_cap: 0,
+                watching: Arc::default(),
             },
         );
         st.changed = true;
@@ -1658,10 +1676,8 @@ impl VoiceOrchestrator {
         if let Some(at) = self.sync_videos(st, owner, now) {
             due = Some(due.map_or(at, |d| d.min(at)));
         }
-        // The server starts every join with nobody watched, and keeps the
-        // list over a resume.
         let watching = (st.watching.clone(), st.sounds.listening());
-        if st.told.watching.clone().unwrap_or_default() != watching {
+        if st.told.watching.as_ref() != Some(&watching) {
             match st.watch_budget.check(now) {
                 Ok(()) => {
                     let watch = VoiceWatch {
@@ -1701,7 +1717,8 @@ impl VoiceOrchestrator {
             || (before.server_deafened && !now.server_deafened);
         self.push_audio(st, owner);
         if lifted {
-            st.told = Told::default();
+            st.told.muted = None;
+            st.told.deafened = None;
             st.videos.trust_row();
             self.sync_self(st, owner);
         }
@@ -2215,16 +2232,33 @@ impl VoiceOrchestrator {
         Self::media_of(st, output.owner).note(&output.kind, me);
     }
 
+    /// Remembers what the others watch, for a call held here now or soon.
+    fn set_others_watching(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        held_here: Option<VoiceOwner>,
+        watching: Arc<[VoiceWatching]>,
+    ) {
+        match st.sessions.get_mut(&session) {
+            Some(s) if s.watching != watching => s.watching = Arc::clone(&watching),
+            _ => return,
+        }
+        if let Some(owner) = held_here {
+            Self::media_of(st, owner).watching = watching;
+            self.tell_watched(st, owner);
+        }
+    }
+
     /// What is known about the media of `owner`'s call; nothing of a call
     /// before it.
     fn media_of(st: &mut State, owner: VoiceOwner) -> &mut CallMedia {
         if st.media_owner != Some(owner) {
             st.media_owner = Some(owner);
+            let session = st.sessions.get(&owner.session_id);
             st.media = CallMedia {
-                own_safety: st
-                    .sessions
-                    .get(&owner.session_id)
-                    .and_then(|s| s.own_safety.clone()),
+                own_safety: session.and_then(|s| s.own_safety.clone()),
+                watching: session.map(|s| s.watching.clone()).unwrap_or_default(),
                 ..CallMedia::default()
             };
         }
@@ -2392,8 +2426,10 @@ impl VoiceOrchestrator {
             VoiceSignal::Resync {
                 roster,
                 announces,
+                watching,
                 lost,
             } => {
+                self.set_others_watching(st, session, held_here, watching);
                 let held_here = if lost {
                     self.after_lost_signals(st, session, &roster, held_here)
                 } else {
@@ -2494,6 +2530,9 @@ impl VoiceOrchestrator {
                     Self::media_of(st, owner).sound = Some((bitrate, quality));
                     self.submit(st, VoiceDirective::SetMicBitrate { owner, bitrate });
                 }
+            }
+            VoiceSignal::Watching(watching) => {
+                self.set_others_watching(st, session, held_here, watching);
             }
             VoiceSignal::VideoCap(bps) => {
                 if let Some(s) = st.sessions.get_mut(&session) {
@@ -2905,7 +2944,12 @@ impl VoiceOrchestrator {
             awaited: false,
         });
         st.own_row = None;
-        st.told = Told::default();
+        // The server starts every join with nobody watched or heard, and
+        // keeps the list over a resume: then it is not known.
+        st.told = Told {
+            watching: Some(Default::default()),
+            ..Told::default()
+        };
         st.videos.another_call();
         st.watching.clear();
         self.submit(

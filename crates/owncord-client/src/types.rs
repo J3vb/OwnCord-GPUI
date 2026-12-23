@@ -39,7 +39,7 @@ pub use owncord_proto::payloads::{
     MAX_VOICE_STATUS_CHARS, MessageKind, MessageSticker, NotificationLevel, ReactionAction,
     ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
     ThreadInfo, ThreadPage, Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning,
-    VoiceStateRow, WebhookAuthor, message_too_long,
+    VoiceStateRow, VoiceWatching, WebhookAuthor, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
