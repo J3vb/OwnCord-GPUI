@@ -1,19 +1,60 @@
 #!/usr/bin/env bash
-# Linux build prerequisites for livekit =0.13.0 (webrtc-sys 0.4.0, G-026,
-# G-059): clang >= 21 and the prebuilt libwebrtc webrtc-a6e4448, verified by
-# SHA-256 (G-024). Writes CC, CXX and LK_CUSTOM_WEBRTC to $GITHUB_ENV, or
-# prints exports to eval. Where apt.llvm.org is unreachable, set CC and CXX
-# to a clang 21 first (G-209).
+# Build prerequisites for livekit =0.13.0 (webrtc-sys 0.4.0, G-026, G-059):
+# the prebuilt libwebrtc webrtc-a6e4448, verified by SHA-256 (G-024), and on
+# Linux clang >= 21. Writes LK_CUSTOM_WEBRTC (on Linux also CC and CXX) to
+# $GITHUB_ENV, or prints exports to eval. Where apt.llvm.org is unreachable,
+# set CC and CXX to a clang 21 first (G-209). On Windows run it from Git Bash.
 # The apt.llvm.org steps follow Client/scripts/linux-webrtc-toolchain.sh in
 # J3vb/OwnCord (AGPL-3.0).
 set -euo pipefail
 exec 3>&1 1>&2
 
 WEBRTC_TAG="webrtc-a6e4448"   # webrtc-sys-build 0.3.22 WEBRTC_TAG
-WEBRTC_SHA256="f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa"
+WEBRTC_SHA256_LINUX="f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa"
+WEBRTC_SHA256_WINDOWS="464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c"
 LLVM_KEY_FPR="6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"  # gitleaks:allow public LLVM signing-key fingerprint (G-052)
 CACHE="${OWNCORD_WEBRTC_CACHE:-$HOME/.cache/owncord-linux-webrtc}"
 mkdir -p "$CACHE"
+
+# The archive is kept and checked against the pinned digest on every run; the
+# tree the build uses is unpacked from it afresh each time. Sets DIR.
+fetch_webrtc() {
+  local platform="$1" digest="$2"
+  local zip="$CACHE/webrtc-$WEBRTC_TAG-$platform.zip" out="$CACHE/unpacked"
+  if ! echo "$digest  $zip" | sha256sum -c --status - 2>/dev/null; then
+    rm -f "$zip"
+    curl -sSfL --retry 3 -o "$zip" "https://github.com/livekit/rust-sdks/releases/download/$WEBRTC_TAG/webrtc-$platform-release.zip"
+    echo "$digest  $zip" | sha256sum -c -
+  fi
+  rm -rf "$out"; mkdir -p "$out"
+  # Git Bash on the Windows runners has 7-Zip and no unzip.
+  if command -v unzip >/dev/null; then
+    unzip -q "$zip" -d "$out"
+  else
+    7z x -y -bso0 -bsp0 "-o$(cygpath -w "$out")" "$(cygpath -w "$zip")"
+  fi
+  DIR="$out/$platform-release"
+}
+
+# Prints NAME=value lines to $GITHUB_ENV, or exports on the script's stdout.
+emit() {
+  local line
+  for line in "$@"; do
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      printf '%s\n' "$line" >> "$GITHUB_ENV"
+    else
+      printf 'export %s\n' "$line" >&3
+    fi
+  done
+}
+
+case "$(uname -s)" in
+  MINGW* | MSYS*)
+    fetch_webrtc win-x64 "$WEBRTC_SHA256_WINDOWS"
+    emit "LK_CUSTOM_WEBRTC=$(cygpath -m "$DIR")"
+    exit 0
+    ;;
+esac
 
 major() { local v; v="$("$1" -dumpversion 2>/dev/null)" || return 0; echo "${v%%.*}"; }
 CC_BIN=""; CXX_BIN=""
@@ -61,20 +102,5 @@ if ! pkg-config --exists gstreamer-app-1.0 gstreamer-video-1.0 2>/dev/null; then
 fi
 "$CXX_BIN" --version | head -1
 
-# The archive is kept and checked against the pinned digest on every run;
-# the tree the build uses is unpacked from it afresh each time.
-zip="$CACHE/webrtc-$WEBRTC_TAG.zip"
-if ! echo "$WEBRTC_SHA256  $zip" | sha256sum -c --status - 2>/dev/null; then
-  rm -f "$zip"
-  curl -sSfL --retry 3 -o "$zip" "https://github.com/livekit/rust-sdks/releases/download/$WEBRTC_TAG/webrtc-linux-x64-release.zip"
-  echo "$WEBRTC_SHA256  $zip" | sha256sum -c -
-fi
-OUT="$CACHE/unpacked"
-rm -rf "$OUT"; mkdir -p "$OUT"; unzip -q "$zip" -d "$OUT"
-DIR="$OUT/linux-x64-release"
-
-if [ -n "${GITHUB_ENV:-}" ]; then
-  printf 'CC=%s\nCXX=%s\nLK_CUSTOM_WEBRTC=%s\n' "$CC_BIN" "$CXX_BIN" "$DIR" >> "$GITHUB_ENV"
-else
-  printf 'export CC=%s\nexport CXX=%s\nexport LK_CUSTOM_WEBRTC=%s\n' "$CC_BIN" "$CXX_BIN" "$DIR" >&3
-fi
+fetch_webrtc linux-x64 "$WEBRTC_SHA256_LINUX"
+emit "CC=$CC_BIN" "CXX=$CXX_BIN" "LK_CUSTOM_WEBRTC=$DIR"

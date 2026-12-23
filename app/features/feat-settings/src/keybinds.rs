@@ -1,12 +1,15 @@
-//! The Keybinds page (D-148): the keyboard shortcuts this client has, in
-//! the current client's groups and wording (J3vb/OwnCord
-//! `Client/src/lib/prefs/keybindCatalog.ts`). A row names the actions it
-//! stands for and reads their keys from the GPUI keymap, so the page shows
-//! the key that is bound now and leaves out a row whose action has no key
+//! The table of keyboard shortcuts (D-148), in the current client's groups
+//! and wording (J3vb/OwnCord `Client/src/lib/prefs/keybindCatalog.ts`). The
+//! Keybinds page and the list Ctrl+/ opens both show it. A row names the
+//! actions it stands for and reads their keys from the GPUI keymap, so it
+//! shows the key that is bound now and is left out while its action has none
 //! (no dead UI). Keys that a view handles itself, without a keymap action,
 //! are listed as fixed keys.
+//!
+//! A feature that adds a shortcut adds one row to [`GROUPS`], beside the ones
+//! it goes with, and binds its keys in `owncord-app/tests/keybinds.rs`.
 
-use gpui::{App, Modifiers};
+use gpui::{App, Keystroke, Modifiers};
 use owncord_ui::Key;
 
 /// Where a row's keys come from.
@@ -17,7 +20,7 @@ pub enum Keys {
     /// The first key of each of these actions, where the others are only
     /// that key on another keyboard.
     First(&'static [&'static str]),
-    /// Keys a view reads itself: GPUI keystroke strings such as `up`.
+    /// Keys a view reads itself: GPUI keystroke strings such as `ctrl-enter`.
     Fixed(&'static [&'static str]),
 }
 
@@ -41,8 +44,7 @@ pub struct ShortcutGroup {
     pub rows: &'static [Shortcut],
 }
 
-/// Every shortcut, in the current client's order. A feature that adds a
-/// key adds its row here.
+/// Every shortcut, in the current client's order.
 pub const GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: Key::KeybindsNavigation,
@@ -51,6 +53,21 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 label: Key::KeybindsQuickSwitcher,
                 note: None,
                 keys: Keys::Bound(&["chat::FocusSearch"]),
+            },
+            Shortcut {
+                label: Key::KeybindsSearchMessages,
+                note: None,
+                keys: Keys::Bound(&["chat::FocusMessageSearch"]),
+            },
+            Shortcut {
+                label: Key::KeybindsOpenSettings,
+                note: None,
+                keys: Keys::Bound(&["settings::OpenSettings"]),
+            },
+            Shortcut {
+                label: Key::KeybindsShowShortcuts,
+                note: None,
+                keys: Keys::Bound(&["settings::ShowShortcuts"]),
             },
             Shortcut {
                 label: Key::KeybindsNextChannel,
@@ -63,6 +80,11 @@ pub const GROUPS: &[ShortcutGroup] = &[
                 keys: Keys::Bound(&["overlay::DismissOverlay", "settings::CloseSettings"]),
             },
             Shortcut {
+                label: Key::KeybindsScrollChat,
+                note: None,
+                keys: Keys::Fixed(&["pageup", "pagedown"]),
+            },
+            Shortcut {
                 label: Key::KeybindsZoom,
                 note: None,
                 keys: Keys::First(&["zoom::ZoomIn", "zoom::ZoomOut", "zoom::ResetZoom"]),
@@ -72,6 +94,16 @@ pub const GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: Key::KeybindsCommunication,
         rows: &[
+            Shortcut {
+                label: Key::KeybindsAcceptCall,
+                note: Some(Key::KeybindsCallNote),
+                keys: Keys::Fixed(&["ctrl-enter"]),
+            },
+            Shortcut {
+                label: Key::KeybindsDeclineCall,
+                note: Some(Key::KeybindsCallNote),
+                keys: Keys::Fixed(&["escape"]),
+            },
             Shortcut {
                 label: Key::KeybindsToggleCamera,
                 note: Some(Key::KeybindsInCallNote),
@@ -123,8 +155,8 @@ pub fn chips(keys: Keys, cx: &App) -> Vec<String> {
             }
         }
         Keys::Fixed(strokes) => {
-            for s in strokes {
-                push(combo_text(&Modifiers::none(), s));
+            for stroke in strokes.iter().filter_map(|s| Keystroke::parse(s).ok()) {
+                push(combo_text(&stroke.modifiers, &stroke.key));
             }
         }
     }
@@ -209,6 +241,10 @@ mod tests {
     fn a_row_shows_the_bound_key_once_and_hides_without_one(cx: &mut gpui::TestAppContext) {
         cx.update(crate::actions::bind_keys);
         cx.update(|cx| {
+            assert_eq!(
+                chips(Keys::Fixed(&["ctrl-enter", "pageup"]), cx),
+                vec!["Ctrl + Enter".to_string(), "Page Up".to_string()]
+            );
             let close = Keys::Bound(&["settings::CloseSettings", "settings::CloseSettings"]);
             assert_eq!(chips(close, cx), vec!["Esc".to_string()]);
             assert!(chips(Keys::Bound(&["chat::NoSuchAction"]), cx).is_empty());

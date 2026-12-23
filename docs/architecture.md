@@ -1548,7 +1548,7 @@ Decided layout (D-27). Regions:
 | --- | --- |
 | Top bar (one bar, about 40 px) | Server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
 | Left sidebar | Server header (icon, name, how many are online; UI-79), channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
-| Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
+| Main pane | The `main` route: channel header, message list, typing line, composer; or another feature's content in place of the chat, such as a forum (D-330) |
 | Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |
 | Overlay host | Every modal, popover, context menu, tooltip, toast and quick switcher |
@@ -1559,8 +1559,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 
 - `Navigator` and `VisiblePanes` (section 4.7) live in `owncord-viewmodel`.
   `Route` is a typed enum (`Connect`, `Channel { server, channel }`,
-  `Forum`, `Search`, `Settings { tab }`, ...); the panels and DM popups are
-  separate fields, not routes.
+  `Search`, `Settings { tab }`, ...); the panels and DM popups are
+  separate fields, not routes. A forum is a channel route whose content is not
+  a chat (D-330).
 - Features register destinations in a `DestinationRegistry` at start; the shell
   renders what the registry returns and never names features.
 - Deep links and notification clicks parse to a navigation change (strict
@@ -1754,8 +1755,8 @@ speaker and camera choices stay behind.
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
-checks, generated-code drift, workflow lint), secret scan, and voice when its
-paths changed. Expected PR wall clock: about 9 min with warm caches, about 16
+checks, generated-code drift, workflow lint), secret scan, and the performance
+gate and voice interop when their paths changed (D-460). Expected PR wall clock: about 9 min with warm caches, about 16
 without (D-400). Coverage floors, the duplication baseline, the quarantine list
 and the mutants score ratchet in one direction. Until the go/stop decision the
 spike runs the trimmed set in O-14; everything here is restored at phase 2
@@ -2170,9 +2171,9 @@ at the top. Command-layer glue is not copied.
   the GPUI packages (xkbcommon, wayland, vulkan loader, xcb, fontconfig,
   freetype, dbus, glib) and `libsecret`/a running Secret Service for keychain
   tests.
-- **Voice builds:** `scripts/webrtc-toolchain.sh` installs clang 21 and the
-  pinned prebuilt libwebrtc, verifying its SHA-256, and prints the environment
-  (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
+- **Voice builds:** `scripts/webrtc-toolchain.sh` fetches the pinned prebuilt
+  libwebrtc, verifying its SHA-256, installs clang 21 on Linux, and prints the
+  environment (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
   `+crt-static` rustflags in `.cargo/config.toml`. Only `owncord-voice` and
   `owncord-app` need it.
 - **Local server:** `cargo xtask dev-server up` starts the OwnCord server at the

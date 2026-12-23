@@ -286,6 +286,12 @@ pub enum DeltaKind {
         /// The channel or DM.
         channel: ChannelId,
     },
+    /// A report or appeal changed, or a change may have been missed: an open
+    /// Moderation Center reads again. Last write wins.
+    ModerationQueuesChanged {
+        /// The counters.
+        changes: crate::moderation::QueueChanges,
+    },
     /// The viewer's sidebar pins, oldest first. Last write wins.
     SidebarPinsChanged {
         /// Pinned channels and DMs.
@@ -380,6 +386,7 @@ impl DeltaKind {
                 | Self::DmRequestsChanged { .. }
                 | Self::BlocksChanged { .. }
                 | Self::DmInboxChanged { .. }
+                | Self::ModerationQueuesChanged { .. }
         )
     }
 

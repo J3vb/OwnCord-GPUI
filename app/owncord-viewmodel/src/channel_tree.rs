@@ -282,10 +282,10 @@ impl ChannelTree {
         self.text_channels().first().copied()
     }
 
-    /// The text channel `step` places after (or before, when negative)
-    /// `from` in the order of [`Self::sidebar`], wrapping around and passing
-    /// over the groups `folded` names and the channels `left_out` names. A
-    /// `from` that is passed over steps from the edge.
+    /// The text channel or forum `step` places after (or before, when
+    /// negative) `from` in the order of [`Self::sidebar`], wrapping around and
+    /// passing over the groups `folded` names and the channels `left_out`
+    /// names. A `from` that is passed over steps from the edge.
     pub fn step_text_channel(
         &self,
         from: Option<ChannelId>,
@@ -295,8 +295,12 @@ impl ChannelTree {
         left_out: impl Fn(ChannelId) -> bool,
     ) -> Option<ChannelId> {
         let groups = self.sidebar(pins);
-        let mut list = text_ids(groups.iter().filter(|g| !folded(&g.key)));
-        list.retain(|c| !left_out(*c));
+        let list: Vec<ChannelId> = (groups.iter().filter(|g| !folded(&g.key)))
+            .flat_map(|g| g.channels.iter())
+            .filter(|c| is_text_like(c.kind) || c.kind == ChannelKind::Forum)
+            .map(|c| c.id)
+            .filter(|c| !left_out(*c))
+            .collect();
         let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
         let here = from
             .and_then(|f| list.iter().position(|c| *c == f))

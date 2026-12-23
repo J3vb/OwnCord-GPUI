@@ -47,7 +47,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
-    let open = shell.open_channel();
+    let open = shell.shown_channel(cx);
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())
@@ -81,7 +81,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 occupied: !tree.voice_participants(id).is_empty()
                     || (call.is_some() && call == session.map(|s| (s, id))),
             };
-            let left_out = is_text && session.is_some_and(|s| m.left_out(s, id, shown.open, cx));
+            let left_out = session.is_some_and(|s| m.left_out(s, id, shown.open, cx));
             if left_out || (folded && !shown.shows()) {
                 continue;
             }

@@ -21,8 +21,7 @@ actions!(
     ]
 );
 
-/// The key context of the server shell.
-pub const SHELL_CONTEXT: &str = "ServerShell";
+pub use owncord_ui::chrome::SHELL_CONTEXT;
 
 /// Registers the shell's key bindings.
 pub fn bind_keys(cx: &mut App) {

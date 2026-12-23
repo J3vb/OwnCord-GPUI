@@ -29,6 +29,7 @@ pub mod images;
 pub mod import;
 pub mod layout;
 pub mod logs;
+pub mod moderation;
 pub mod my_uploads;
 pub mod notify;
 pub mod notify_choices;
