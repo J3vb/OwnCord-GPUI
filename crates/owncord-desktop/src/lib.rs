@@ -14,6 +14,7 @@ pub mod badge;
 pub mod event;
 pub mod games;
 pub mod idle;
+pub mod last_run;
 pub mod notify;
 pub mod tray;
 

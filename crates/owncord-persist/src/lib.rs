@@ -74,7 +74,7 @@ pub use notify_choices::{
 };
 pub use part_file::PartFile;
 pub use paths::{
-    AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,
+    AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, home_dir, server_key_hash,
 };
 pub use peer_volumes::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,

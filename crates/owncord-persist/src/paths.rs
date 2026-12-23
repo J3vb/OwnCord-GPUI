@@ -27,6 +27,12 @@ pub fn current_client_data_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|base| base.data_dir().join(CURRENT_CLIENT_ID))
 }
 
+/// The user's home folder; `None` when the OS reports none.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|base| base.home_dir().to_path_buf())
+}
+
 /// Where a save dialog opens: the user's Downloads folder, else the home
 /// folder, else the current folder.
 #[must_use]

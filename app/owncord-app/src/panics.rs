@@ -3,9 +3,21 @@
 
 use std::io::{IsTerminal as _, stderr};
 use std::panic::{set_hook, take_hook};
+use std::sync::OnceLock;
 use std::thread;
 
+use owncord_client::last_run::RunWatch;
+
 use crate::logging::FLUSH;
+
+/// The run in progress, once there is one.
+static RUN: OnceLock<RunWatch> = OnceLock::new();
+
+/// A panic that ends the app goes into the file of `run` too.
+pub fn watch(run: RunWatch) {
+    // Set once, by `main`.
+    let _ = RUN.set(run);
+}
 
 /// Installs the hook. First in `main`: a panic before the log is set up goes
 /// to the error output, as without the hook.
@@ -22,6 +34,9 @@ pub fn install() {
         }
         // The app may end here; the log has its own writer thread.
         if name == "main" {
+            if let Some(run) = RUN.get() {
+                run.panicked(&format!("{why} at {at}"));
+            }
             thread::park_timeout(FLUSH);
         }
     }));

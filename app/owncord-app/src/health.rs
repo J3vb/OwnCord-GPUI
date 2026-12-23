@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Global, Task, Window};
 use owncord_client::event_log::{Event, EventLog};
+use owncord_client::last_run::{RunWatch, SIGN_EVERY};
 use owncord_client::platform::{ErrorFile, memory_mib};
 
 /// How often the UI thread says that it runs. Each wakes an idle app, also
@@ -98,7 +99,12 @@ impl Global for Events {}
 
 /// Starts the beat and its watcher; both end when the returned task is
 /// dropped.
-pub fn start(events: Arc<EventLog>, errors: Option<ErrorFile>, cx: &mut App) -> Task<()> {
+pub fn start(
+    events: Arc<EventLog>,
+    errors: Option<ErrorFile>,
+    run: Option<RunWatch>,
+    cx: &mut App,
+) -> Task<()> {
     cx.set_global(Events(Arc::clone(&events)));
     let start = Instant::now();
     let beat = Arc::new(AtomicU64::new(0));
@@ -111,11 +117,18 @@ pub fn start(events: Arc<EventLog>, errors: Option<ErrorFile>, cx: &mut App) -> 
             let mut pulse = Pulse::default();
             let mut memory_at = Duration::ZERO;
             let mut errors_at = Duration::ZERO;
+            let mut sign_at = SIGN_EVERY;
             while gone.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
                 let now = start.elapsed();
                 let beat = Duration::from_millis(seen.load(Ordering::Relaxed));
                 if let Some(found) = pulse.look(now, beat, time_of_day()) {
                     note(found, &events);
+                    // A freeze may be the last thing that is seen of this run.
+                    sign_at = now;
+                }
+                if let Some(run) = run.as_ref().filter(|_| now >= sign_at) {
+                    sign_at = now + SIGN_EVERY;
+                    run.sign_of_life(pulse.frozen_since.is_some());
                 }
                 if let Some(errors) = errors.as_ref().filter(|_| now >= errors_at) {
                     errors_at = now + ERRORS_EVERY;

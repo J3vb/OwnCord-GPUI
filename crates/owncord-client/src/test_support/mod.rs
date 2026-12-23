@@ -7,10 +7,14 @@
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
 
 mod account;
+#[cfg(test)]
+mod scratch;
 mod signin;
 
 pub use account::SlowAccount;
 pub use owncord_voice_api::{FakePictures, video_channel};
+#[cfg(test)]
+pub(crate) use scratch::Scratch;
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
 
 /// The failure of a step whose server could not be reached.

@@ -10,14 +10,19 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use common::{Fake, bounds, click, open, open_tab, session};
 use feat_settings::diagnostics::LOOK;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::connection_test::{StageDetail, StageResult, StageStatus, TestStage};
+use owncord_client::last_run::{Ending, LastRun};
 use owncord_client::logs::{LogLevel, LogLine};
 use owncord_client::settings::registry;
+use owncord_client::support::ReportParts;
+use owncord_services::{SupportDesk, init_support};
+use owncord_ui::testing::open_window;
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
 fn page(cx: &mut TestAppContext) -> (Rc<Fake>, VisualTestContext, Entity<ViewModels>) {
@@ -175,4 +180,53 @@ fn the_folder_the_voice_state_and_the_switches(cx: &mut TestAppContext) {
         fake.store.get(registry::LOG_MIN_LEVEL).unwrap().as_text(),
         Some("debug")
     );
+}
+
+fn last_run(ending: Ending) -> LastRun {
+    LastRun {
+        version: "1.0.0".into(),
+        started_ms: 1_797_942_000_000,
+        seen_ms: 1_797_942_131_204,
+        memory_mib: Some(90),
+        ending,
+        found: vec!["native crash: code=SIGSEGV".into()],
+    }
+}
+
+/// A desk whose reports count the tests they were given, and how the last
+/// run ended.
+fn desk(vcx: &mut VisualTestContext, last: LastRun) -> Rc<Cell<usize>> {
+    let asked = Rc::new(Cell::new(usize::MAX));
+    let seen = Rc::clone(&asked);
+    vcx.update(|_, cx| {
+        let collect = move |tests: &[StageResult]| {
+            seen.set(tests.len());
+            ReportParts::default()
+        };
+        init_support(Rc::new(collect), None, cx);
+        let desk = SupportDesk::get(cx).unwrap();
+        desk.update(cx, |d, cx| d.found(last, cx));
+    });
+    asked
+}
+
+#[gpui::test]
+fn the_page_tells_how_the_last_run_ended_and_saves_a_report(cx: &mut TestAppContext) {
+    let (fake, mut vcx, _) = page(cx);
+    assert!(!shows(&mut vcx, "help-last-run"));
+    let asked = desk(&mut vcx, last_run(Ending::Crashed));
+    *fake.steps.borrow_mut() = all_steps();
+    click(&mut vcx, "diag-start");
+    assert!(shows(&mut vcx, "help-last-run"));
+    click(&mut vcx, "help-save");
+    assert_eq!(asked.get(), TestStage::ALL.len(), "the test goes into it");
+    assert!(vcx.did_prompt_for_new_path());
+    // Edge case: a second click while the first still asks where.
+    asked.set(0);
+    click(&mut vcx, "help-save");
+    assert_eq!(asked.get(), 0);
+    // The user changes their mind: it can be asked again.
+    vcx.simulate_new_path_selection(|_| None);
+    click(&mut vcx, "help-save");
+    assert_eq!(asked.get(), TestStage::ALL.len());
 }
