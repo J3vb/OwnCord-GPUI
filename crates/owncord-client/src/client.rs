@@ -59,9 +59,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
 use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
+use crate::consent::Consent;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
 use crate::flow::Live;
+use crate::flow::server_of;
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -416,6 +418,8 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The DM calls being started, that have not rung yet.
     calling: Mutex<std::collections::HashSet<(SessionId, ChannelId)>>,
+    /// What may be fetched from other sites.
+    consent: Arc<Consent>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The diagnostic event log; in memory and off until the app sets one.
@@ -551,6 +555,7 @@ impl Client {
             teardown_done: Notify::new(),
             calling: Mutex::default(),
             peer_pins: Mutex::new(None),
+            consent: Arc::default(),
             peer_volumes: Mutex::default(),
             events: Arc::clone(&events),
             servers,
@@ -1235,6 +1240,12 @@ impl ClientHandle {
         Some(IdentityLoad { source, key })
     }
 
+    /// What may be fetched from other sites; the views ask and record the
+    /// user's answers here, and the media fetches check it (EXT-1).
+    pub fn consent(&self) -> Arc<Consent> {
+        Arc::clone(&self.inner.consent)
+    }
+
     /// The peer pin store every session's calls use (the app opens it at
     /// start). Sessions connected before it is set get no call security.
     pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
@@ -1709,6 +1720,24 @@ struct SessionMedia {
     inner: std::sync::Weak<Inner>,
 }
 
+impl SessionMedia {
+    /// The broker for a fetch of `url`, only while the user's consent
+    /// (EXT-1) for `session`'s server covers it.
+    fn broker_for(&self, session: SessionId, url: &str) -> Result<Arc<Broker>, Failure> {
+        let inner = self.inner.upgrade().ok_or(Failure::Unavailable)?;
+        let server = lock(&inner.registry)
+            .sessions
+            .get(&session)
+            .map(|e| server_of(&e.profile).to_owned());
+        // A session that is gone is refused by the broker itself.
+        if server.is_some_and(|key| !inner.consent.allowed(&key, url)) {
+            tracing::warn!("a fetch from another site without consent was refused");
+            return Err(Failure::Unavailable);
+        }
+        Ok(Arc::clone(&inner.broker))
+    }
+}
+
 impl crate::images::MediaFetch for SessionMedia {
     fn fetch(
         &self,
@@ -1740,9 +1769,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             broker.image(&partition(session), ImageRef::Url(&url)).await
         })
     }
@@ -1752,9 +1781,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<crate::images::SitePreview, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             let p = broker.preview(&partition(session), &url).await?;
             let image_size = p
                 .image_width
@@ -1789,9 +1818,9 @@ impl crate::images::MediaFetch for SessionMedia {
         session: SessionId,
         url: Arc<str>,
     ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
-        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        let broker = self.broker_for(session, &url);
         Box::pin(async move {
-            let broker = broker.ok_or(Failure::Unavailable)?;
+            let broker = broker?;
             let part = partition(session);
             let handle = broker
                 .preview(&part, &url)
@@ -2010,6 +2039,7 @@ mod tests {
         let h = client.handle();
         let fetch = h.media_fetch();
         let url: Arc<str> = Arc::from("https://127.0.0.1/cat.png");
+        h.consent().admit("fake/device-a", &url);
         let unknown = SessionId::new(99).unwrap();
         assert_eq!(
             fetch.external(unknown, Arc::clone(&url)).await,
@@ -2048,6 +2078,20 @@ mod tests {
             fetch.preview(sid, Arc::clone(&url)).await,
             Err(Failure::BlockedDestination),
             "previews go through the same partition"
+        );
+        let other: Arc<str> = Arc::from("https://127.0.0.1/dog.png");
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&other)).await,
+            Err(Failure::Unavailable),
+            "not let through: refused before the broker sees it"
+        );
+        assert_eq!(
+            fetch.preview(sid, Arc::clone(&other)).await,
+            Err(Failure::Unavailable)
+        );
+        assert_eq!(
+            fetch.preview_image(sid, other).await,
+            Err(Failure::Unavailable)
         );
         fetch.forget_external();
         assert_eq!(
