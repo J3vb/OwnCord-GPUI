@@ -37,10 +37,14 @@ upstream code.
 - CI runs the unit tests we added (`cargo test -p gpui_platform_linux --lib`).
   The published `gpui-base` test suite does not build (its test helpers are
   not in the package), so its change is checked by the app's tests and the
-  IME runs.
+  IME runs. The zoom change in `gpui` is covered by
+  `the_keys_zoom_the_window_and_clicks_still_land`, its hover redraw by the
+  shell tests (G-784). The card choice in `gpui_renderer_d3d11` needs a real
+  graphics card and is checked by hand.
 - cargo-deny matches advisories against crates.io packages, so it does not
-  see these path crates. When RustSec lists an advisory for one of them,
-  apply the fix here too.
+  see these path crates. The nightly advisory job puts the published versions
+  back in the runner and checks those; apply the fix of a listed advisory
+  here too.
 
 ## Changing a patched crate
 
