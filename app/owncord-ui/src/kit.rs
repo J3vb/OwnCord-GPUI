@@ -350,6 +350,13 @@ impl TextField {
         self.state.read(cx).presentation().is_masked()
     }
 
+    /// Puts `value` at the caret, over the selection.
+    pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx);
+        });
+    }
+
     /// Replaces the placeholder.
     pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
         self.state.update(cx, |s, cx| {

@@ -232,6 +232,10 @@ pub struct PresenceUpdate {
     /// The custom status line, at most 128 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_status: Option<String>,
+    /// Seconds after which the server clears a non-empty custom status, 60
+    /// to 604,800; left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_status_expires_in: Option<i64>,
 }
 
 impl ClientPayload for PresenceUpdate {
@@ -259,12 +263,14 @@ mod tests {
         let plain = PresenceUpdate {
             status: UserStatus::Dnd,
             custom_status: None,
+            custom_status_expires_in: None,
         };
         let json = serde_json::to_value(&plain).unwrap();
         assert_eq!(json, serde_json::json!({"status": "dnd"}));
         let clear = PresenceUpdate {
             status: UserStatus::Online,
             custom_status: Some(String::new()),
+            custom_status_expires_in: None,
         };
         let json = serde_json::to_value(&clear).unwrap();
         assert_eq!(

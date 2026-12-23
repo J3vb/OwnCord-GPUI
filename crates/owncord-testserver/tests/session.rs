@@ -2433,6 +2433,7 @@ fn presence(status: UserStatus, custom: Option<&str>) -> SessionCommand {
     SessionCommand::SetPresence(PresenceChange {
         status: Some(status),
         custom_status: custom.map(str::to_owned),
+        ..PresenceChange::default()
     })
 }
 
@@ -2526,14 +2527,82 @@ async fn a_reconnect_keeps_the_status_another_device_chose() {
     assert_eq!(sent(&h), 1, "nothing was put back");
     h.handle
         .command(SessionCommand::SetPresence(PresenceChange {
-            status: None,
             custom_status: Some("brb".to_owned()),
+            ..PresenceChange::default()
         }))
         .unwrap();
     h.until("text", Duration::from_secs(5), |h| sent(h) == 2)
         .await;
     let last = &h.server.client_frames("presence_update")[1]["payload"];
     assert_eq!(last["status"], "invisible");
+    h.finish().await;
+}
+
+/// UI-84: a status for an hour shows when it ends and goes back to Online by
+/// itself. One another device chose meanwhile stays.
+#[tokio::test(start_paused = true)]
+async fn a_status_for_an_hour_ends_unless_another_device_chose_one() {
+    use owncord_core::WallClock as _;
+
+    const HOUR: i64 = 3_600_000;
+    let fake = server();
+    fake.script(|s| {
+        s.ready_patches.push_back(json!({"members": [{
+            "id": ME, "username": "me", "role": "member", "status": "online",
+        }]}));
+    });
+    let mut h = Harness::mem(fake);
+    h.connected().await;
+    let me = owncord_proto::UserId::new(ME).unwrap();
+    let sent = |h: &Harness| -> Vec<String> {
+        (h.server.client_frames("presence_update").iter())
+            .map(|f| f["payload"]["status"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let for_an_hour = |h: &Harness| {
+        let until = i64::try_from(h.clock.now_ms()).unwrap() + HOUR;
+        h.handle
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status: Some(UserStatus::Dnd),
+                until_ms: Some(until),
+                ..PresenceChange::default()
+            }))
+            .unwrap();
+        until
+    };
+    let until = for_an_hour(&h);
+    h.until("sent", Duration::from_secs(5), |h| sent(h) == ["dnd"])
+        .await;
+    h.until("the end shows", Duration::from_secs(5), |h| {
+        h.pump();
+        (h.view.presence.get(&me)).is_some_and(|p| p.until_ms == Some(until))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3_500)).await;
+    assert_eq!(sent(&h), ["dnd"], "the hour is not over");
+    h.until("the end", Duration::from_secs(120), |h| {
+        sent(h) == ["dnd", "online"]
+    })
+    .await;
+    h.pump();
+    assert_eq!(h.view.presence[&me].status, UserStatus::Online);
+    assert_eq!(h.view.presence[&me].until_ms, None);
+
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    for_an_hour(&h);
+    h.until("sent again", Duration::from_secs(5), |h| sent(h).len() == 3)
+        .await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    h.server.inject(
+        &json!({"type": "presence", "payload": {"user_id": ME, "status": "invisible"}}).to_string(),
+    );
+    h.until("the other device", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.presence[&me].status == UserStatus::Invisible
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(7_200)).await;
+    assert_eq!(sent(&h).len(), 3, "nothing put Online over it");
     h.finish().await;
 }
 
