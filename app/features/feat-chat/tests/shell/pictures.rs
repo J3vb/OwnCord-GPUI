@@ -133,7 +133,7 @@ fn a_sticker_message_shows_its_image_or_that_it_was_deleted(cx: &mut TestAppCont
     show_sticker(&models, &mut vcx, &row, 3, Some(3));
     let b = bounds(&mut vcx, "sticker-12");
     assert_eq!((b.size.width, b.size.height), (px(160.), px(160.)));
-    assert_eq!(pics.fetched(), 1);
+    assert!(fetched_soon(&mut vcx, &pics, 1));
 
     show_sticker(&models, &mut vcx, &row, 4, None);
     assert!(vcx.debug_bounds("sticker-12").is_none());
@@ -160,24 +160,15 @@ fn a_sticker_gone_from_the_server_keeps_the_rows_height(cx: &mut TestAppContext)
 /// file itself in the viewer; edge case: a server that makes no previews is
 /// asked for the file in both.
 #[gpui::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the pictures load on real runtime threads, outside the test clock"
-)]
 fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaKind, ServerPolicies};
     let (_, mut vcx, models, pics, _) = with_pictures(cx, "trip", &["p0"], 0);
     let paths = |pics: &Pics| pics.paths.lock().unwrap().clone();
-    for _ in 0..300 {
-        vcx.run_until_parked();
-        if !paths(&pics).is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    assert!(fetched_soon(&mut vcx, &pics, 1));
     assert_eq!(paths(&pics), ["/api/v1/files/p0/thumb"]);
     click(&mut vcx, "picture-12-0");
     assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    assert!(fetched_soon(&mut vcx, &pics, 2));
     assert_eq!(paths(&pics)[1..], ["/api/v1/files/p0"]);
     vcx.simulate_keystrokes("escape");
 
@@ -192,14 +183,7 @@ fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppConte
         },
     );
     vcx.update(|w, _| w.refresh());
-    // The fetch runs on the real runtime, outside the test clock.
-    for _ in 0..300 {
-        vcx.run_until_parked();
-        if paths(&pics).len() > 2 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    assert!(fetched_soon(&mut vcx, &pics, 3));
     assert_eq!(paths(&pics)[2..], ["/api/v1/files/p0"]);
 }
 

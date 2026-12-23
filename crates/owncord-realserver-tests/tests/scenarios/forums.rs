@@ -1,8 +1,9 @@
 //! A forum on the real server: a post with a tag and a file, the pages of
-//! the list, and a post whose tags change.
+//! the list, a post whose tags change, and the forum's settings.
 
 use std::sync::Arc;
 
+use owncord_client::forums::{ForumSettings, ForumSettingsError, ForumTagWrite};
 use owncord_client::types::{
     ForumSort, NewPost, PostOutcome, TagId, ThreadAction, ThreadPage, ThreadQuery, WsErrorCode,
 };
@@ -176,7 +177,36 @@ async fn forum_posts() {
     })
     .await;
 
-    for device in [alice, bob] {
+    // The owner renames a tag, adds one and drops the rule; who may not
+    // manage channels is refused.
+    let (owner, _) = world.device("owner").await;
+    let write = |id: Option<TagId>, name: &str| ForumTagWrite {
+        id,
+        name: name.into(),
+        emoji: String::new(),
+    };
+    let settings = ForumSettings {
+        tags: vec![write(Some(bug), "Crash"), write(None, "Done")],
+        require_tag: false,
+        auto_archive_minutes: 4320,
+    };
+    let saved = alice.h().save_forum_settings(sid, forum, settings.clone());
+    assert_eq!(saved.await, Err(ForumSettingsError::Forbidden));
+    let saved = (owner.h()).save_forum_settings(owner.sid(), forum, settings);
+    assert_eq!(saved.await, Ok(()));
+    seen(&mut alice, "the new tags and rules", |d| {
+        let row = d.view.channels.iter().find(|c| c.id == forum);
+        row.and_then(|c| c.forum.as_ref()).is_some_and(|board| {
+            let names: Vec<&str> = board.tags.iter().map(|t| &*t.name).collect();
+            names == ["Crash", "Done"]
+                && board.tags[0].id == bug
+                && !board.require_tag
+                && board.auto_archive_minutes == 4320
+        })
+    })
+    .await;
+
+    for device in [alice, bob, owner] {
         device.assert_protocol_clean();
         device.shutdown().await;
     }

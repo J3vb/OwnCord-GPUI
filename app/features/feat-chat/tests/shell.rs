@@ -750,6 +750,22 @@ fn drawn_soon(vcx: &mut VisualTestContext, name: &'static str) -> bool {
     false
 }
 
+/// Waits for the server to have been asked for `n` pictures.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn fetched_soon(vcx: &mut VisualTestContext, pics: &Pics, n: usize) -> bool {
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if pics.fetched() == n {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
 fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
     vcx.read_entity(shell, |s, cx| s.message_box().read(cx).autocomplete_rows())
 }
@@ -1053,10 +1069,10 @@ impl owncord_client::images::MediaFetch for Pics {
         Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
     > {
         use std::sync::atomic::Ordering;
+        self.paths.lock().unwrap().push(path.clone());
         let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
-        self.paths.lock().unwrap().push(path.clone());
         let bytes = if self.big.load(Ordering::SeqCst) {
             owncord_client::images::encode_png(2500, 1800, &vec![128; 2500 * 1800 * 4]).unwrap()
         } else if self.gif.load(Ordering::SeqCst) {
