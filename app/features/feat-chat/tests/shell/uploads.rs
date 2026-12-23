@@ -1,4 +1,4 @@
-//! Files on a message (UI-23): the attach button, the tray, refusals,
+//! Files on a message (UI-23): the "+", the tray, refusals,
 //! dragged and pasted files, drafts per conversation, and the row of a
 //! message that waits for its files.
 
@@ -373,7 +373,7 @@ fn external(paths: &[&str]) -> ExternalPaths {
 fn picked_files_become_tiles(cx: &mut TestAppContext) {
     let mut r = start(cx);
     assert!(!r.drawn("upload-tray"));
-    click(&mut r.vcx, "attach");
+    click(&mut r.vcx, "plus");
     assert!(r.vcx.did_prompt_for_paths());
     r.vcx.simulate_path_prompt_response(|o| {
         assert!(o.files && o.multiple && !o.directories);
@@ -386,8 +386,8 @@ fn picked_files_become_tiles(cx: &mut TestAppContext) {
     assert!(!r.drawn("upload-progress-0"), "it is uploaded");
     assert!(!r.drawn("upload-spoiler-1"), "only pictures");
     let tray = bounds(&mut r.vcx, "upload-tray");
-    let attach = bounds(&mut r.vcx, "attach");
-    assert!(tray.bottom() <= attach.top(), "the tray is above the box");
+    let plus = bounds(&mut r.vcx, "plus");
+    assert!(tray.bottom() <= plus.top(), "the tray is above the box");
 
     click(&mut r.vcx, "upload-spoiler-0");
     assert_eq!(r.up.names(1)[0], "SPOILER_desk.jpg");
@@ -567,7 +567,7 @@ fn enter_sends_text_and_files(cx: &mut TestAppContext) {
 #[gpui::test]
 fn files_picked_before_a_switch_land_in_their_channel(cx: &mut TestAppContext) {
     let mut r = start(cx);
-    click(&mut r.vcx, "attach");
+    click(&mut r.vcx, "plus");
     r.vcx.simulate_keystrokes("alt-down");
     assert_eq!(open_channel(&r.shell, &mut r.vcx), Some(ch(2)));
     r.vcx
@@ -603,7 +603,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     r.vcx.simulate_keystrokes("enter");
     assert!(r.up.sent().is_empty() && r.sent.sends.borrow().is_empty());
     assert_eq!(r.text(), "hi");
-    click(&mut r.vcx, "attach");
+    click(&mut r.vcx, "plus");
     assert!(!r.vcx.did_prompt_for_paths(), "the button is off");
     let chat = bounds(&mut r.vcx, "main-pane").center();
     r.drag_over(chat, &["/tmp/b.png"]);

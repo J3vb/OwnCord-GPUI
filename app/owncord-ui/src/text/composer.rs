@@ -137,8 +137,10 @@ keys! {
     ComposerNotSent = "The message could not be sent. Your text is still here.";
     /// "Message {channel}": a voice channel's chat.
     ComposerPlaceholderVoice = "Message {channel}";
-    /// "Attach file".
-    AttachFile = "Attach file";
+    /// The "+" of a message box.
+    PlusLabel = "Add to your message";
+    /// The "+" menu: files.
+    PlusUpload = "Upload a file";
     /// "File uploads not available".
     AttachUnavailable = "File uploads not available";
     /// "Uploads are disabled on this server".
