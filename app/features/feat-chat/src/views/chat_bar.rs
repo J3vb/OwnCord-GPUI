@@ -1,5 +1,5 @@
-//! The buttons at a message box's end (UI-125): emoji and Send, and the
-//! switches of Text & images that hide what adds emoji and stickers. The
+//! The buttons at a message box's end (UI-125): GIFs, emoji and Send, and the
+//! switches of Text & images that hide what adds GIFs, emoji and stickers. The
 //! stickers are a row of the "+" ([`super::plus_menu`]).
 
 use std::cell::Cell;
@@ -7,10 +7,12 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Bounds, Context, Global, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, Context, FontWeight, Global, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     canvas, div, point, px,
 };
+use owncord_client::types::SessionId;
+use owncord_services::GifDesk;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme};
 
@@ -27,6 +29,10 @@ pub struct ChatBar {
     pub emoji: bool,
     /// Shows the sticker row of the "+".
     pub stickers: bool,
+    /// Shows the GIF button.
+    pub gifs: bool,
+    /// A picked GIF goes out at once instead of waiting in the box.
+    pub send_gifs_at_once: bool,
 }
 
 impl Global for ChatBar {}
@@ -36,6 +42,8 @@ impl Default for ChatBar {
         Self {
             emoji: true,
             stickers: true,
+            gifs: true,
+            send_gifs_at_once: false,
         }
     }
 }
@@ -54,8 +62,9 @@ impl ChatBar {
     }
 
     /// The tabs with a button of their own, in order.
-    fn tabs(self) -> Vec<PickerTab> {
-        [(self.emoji, PickerTab::Emoji)]
+    fn tabs(self, cx: &App) -> Vec<PickerTab> {
+        let gifs = self.gifs && GifDesk::get(cx).is_some();
+        [(gifs, PickerTab::Gifs), (self.emoji, PickerTab::Emoji)]
             .into_iter()
             .filter_map(|(on, tab)| on.then_some(tab))
             .collect()
@@ -79,12 +88,16 @@ impl UploadTray {
     }
 
     /// The buttons after the ring, in order.
-    pub(super) fn bar_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn bar_buttons(
+        &self,
+        session: SessionId,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         if self.composer.is_locked() {
             return Vec::new();
         }
-        let mut buttons: Vec<_> = (ChatBar::get(cx).tabs().into_iter())
-            .map(|tab| self.tab_button(tab, cx))
+        let mut buttons: Vec<_> = (ChatBar::get(cx).tabs(cx).into_iter())
+            .map(|tab| self.tab_button(session, tab, cx))
             .collect();
         buttons.push(self.send_button(cx));
         buttons
@@ -110,9 +123,16 @@ impl UploadTray {
         }
     }
 
-    /// The button that opens the popup on `tab`.
-    fn tab_button(&self, tab: PickerTab, cx: &mut Context<Self>) -> AnyElement {
+    /// The button that opens the popup on `tab`; the GIFs' is off, and says
+    /// why, on a server that offers none.
+    fn tab_button(&self, session: SessionId, tab: PickerTab, cx: &mut Context<Self>) -> AnyElement {
         let (name, glyph, label) = match tab {
+            PickerTab::Gifs => {
+                let name = self.name("gif-button");
+                let id = SharedString::from(name.clone());
+                let offered = GifDesk::offered(session, cx);
+                return gif_button(id, name, offered, Self::open_tab(tab, cx), cx);
+            }
             PickerTab::Stickers => ("sticker-button", IconName::Sticker, Key::ComposerStickers),
             PickerTab::Emoji => (
                 "emoji-button",
@@ -163,7 +183,8 @@ impl UploadTray {
 
     /// Whether there is anything to send.
     pub(super) fn ready(&self, cx: &App) -> bool {
-        !self.composer.value(cx).trim().is_empty() || self.has_files(cx)
+        let gif = (self.message_box).read_with(cx, |b, _| b.gif().is_some());
+        gif.unwrap_or(false) || !self.composer.value(cx).trim().is_empty() || self.has_files(cx)
     }
 
     /// Draws the box again when what Send says about it changed.
@@ -181,4 +202,48 @@ pub(super) fn note_place(place: &Place) -> impl IntoElement + use<> {
     canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
         .absolute()
         .size_full()
+}
+
+/// The GIF button, a word in a frame as in the current client.
+fn gif_button(
+    id: SharedString,
+    selector: String,
+    offered: bool,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let (color, tip) = if offered {
+        (c.interactive_normal, Key::ComposerGif)
+    } else {
+        (c.interactive_muted, Key::GifDisabled)
+    };
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius.sm)
+        .tooltip(tooltip(Text::new(tip).resolve()))
+        .when(offered, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(c.bg_hover))
+                .on_click(move |_, window, cx| open(window, cx))
+        })
+        .child(
+            div()
+                .px(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(color)
+                .text_size(px(9.))
+                .line_height(px(13.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color)
+                .child(Text::new(Key::ComposerGif).resolve()),
+        )
+        .into_any_element()
 }

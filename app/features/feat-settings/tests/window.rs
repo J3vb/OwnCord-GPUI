@@ -291,11 +291,15 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-animate_gifs-off", registry::ANIMATE_GIFS),
         ("settings-emoji_button-off", registry::EMOJI_BUTTON),
         ("settings-sticker_button-off", registry::STICKER_BUTTON),
+        ("settings-gif_button-off", registry::GIF_BUTTON),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(false)));
     }
+    click(&mut vcx, "settings-send_gifs_at_once-on");
+    let at_once = fake.store.get(registry::SEND_GIFS_AT_ONCE);
+    assert_eq!(at_once, Some(SettingValue::Bool(true)));
     assert_eq!(fake.resets.get(), 0, "the app resets on its own there");
     click(&mut vcx, "settings-reset-consent");
     assert_eq!(fake.resets.get(), 1);

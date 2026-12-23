@@ -13,7 +13,7 @@ use super::shell::ServerShell;
 use super::upload_tray::UploadTray;
 use crate::actions::{
     AttachFiles, FocusMessageSearch, FocusSearch, MarkServerRead, NextChannel, NextUnread,
-    OpenEmoji, PreviousChannel, PreviousUnread,
+    OpenEmoji, OpenGifs, PreviousChannel, PreviousUnread,
 };
 
 /// Puts the shell's shortcuts on its element.
@@ -34,6 +34,7 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
         .on_action(cx.listener(|this, _: &OpenEmoji, window, cx| {
             this.toggle_emoji_key(window, cx);
         }))
+        .on_action(cx.listener(|this, _: &OpenGifs, window, cx| this.toggle_gifs(window, cx)))
         .on_action(cx.listener(|this, _: &AttachFiles, window, cx| {
             let tray = this.key_tray(window, cx);
             tray.update(cx, |t, cx| t.pick_with_key(cx));
@@ -100,7 +101,7 @@ impl ServerShell {
     }
 
     /// The message box the keyboard is in, else the main one.
-    fn key_tray(&self, window: &Window, cx: &gpui::App) -> Entity<UploadTray> {
+    pub(super) fn key_tray(&self, window: &Window, cx: &gpui::App) -> Entity<UploadTray> {
         let thread = self.thread_panel.read(cx).tray();
         let dm = self.dock.read(cx).tray();
         [thread, dm]

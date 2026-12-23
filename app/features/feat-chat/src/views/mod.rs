@@ -36,6 +36,8 @@ pub(crate) mod failed_send;
 pub(crate) mod files;
 mod followed_threads;
 pub(crate) mod gif;
+pub mod gif_picker;
+pub(crate) mod gif_thumb;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod identity;

@@ -70,6 +70,18 @@ pub struct UnsentReply {
     pub ping: bool,
 }
 
+/// The GIF picked for a draft.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsentGif {
+    /// The address that is sent.
+    pub url: String,
+    /// The small form's address.
+    pub preview: String,
+    /// Its title.
+    #[serde(default)]
+    pub title: String,
+}
+
 /// Text left in a message box.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsentDraft {
@@ -83,6 +95,9 @@ pub struct UnsentDraft {
     /// The message it replies to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<UnsentReply>,
+    /// The GIF that goes with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gif: Option<UnsentGif>,
 }
 
 impl std::fmt::Debug for UnsentDraft {
@@ -217,6 +232,10 @@ mod tests {
                     message: 9,
                     name: "ann".into(),
                     ping: false,
+                }),
+                gif: Some(UnsentGif {
+                    url: "https://klipy.com/private.gif".into(),
+                    ..UnsentGif::default()
                 }),
             }],
         };

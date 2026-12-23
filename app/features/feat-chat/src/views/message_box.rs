@@ -1,6 +1,6 @@
 //! What every message box shares (the main pane's, the thread panel's and
-//! the DM popup's): the autocomplete list (UI-30), the reply bar (UI-26)
-//! and how its text becomes a message.
+//! the DM popup's): the autocomplete list (UI-30), the reply bar (UI-26),
+//! the GIF that waits to go (UI-125) and how its text becomes a message.
 //! The composer itself is drawn by the pane's [`UploadTray`], under this
 //! view.
 
@@ -11,19 +11,23 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px,
 };
+use owncord_client::gifs::Gif;
 use owncord_client::types::{
     Byline, ChannelId, MessageRow, MessageSticker, ReplyTo, SessionId, StickerRow, WindowKey,
 };
-use owncord_ui::kit::{IconName, tooltip};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
 use super::autocomplete::{Autocomplete, autocomplete_list};
+use super::chat_bar::ChatBar;
 use super::composer_ring::ComposerRing;
+use super::gif_thumb::thumb;
 use super::message_actions::Replying;
 use super::messages::Names;
 use super::upload_tray::{FileSend, UploadTray};
+use crate::actions::OpenGifs;
 use crate::{ChatActions, SendAnswer, SendRejected};
 
 /// The list, the reply and the sending of one message box.
@@ -36,6 +40,8 @@ pub struct MessageBox {
     at: Option<(SessionId, ChannelId)>,
     pub(super) autocomplete: Autocomplete,
     replying: Option<Replying>,
+    /// The GIF that goes with the message.
+    gif: Option<Gif>,
     /// The ring at the box's end (UI-52), and why a text did not go.
     ring: Entity<ComposerRing>,
     /// The most height the list's rows take.
@@ -94,6 +100,7 @@ impl MessageBox {
             at: None,
             autocomplete: Autocomplete::default(),
             replying: None,
+            gif: None,
             list_rows,
             _composer: typed,
             _keys: keys,
@@ -109,11 +116,17 @@ impl MessageBox {
     }
 
     /// The composer's text as it goes out: typed shortcodes as their emoji,
-    /// picked mentions as id tokens.
+    /// picked mentions as id tokens, and the GIF's address on a line of its
+    /// own.
     fn outgoing(&self, session: SessionId, cx: &App) -> String {
         let typed = self.composer.value(cx);
         let typed = self.models.read(cx).with_emoji(session, &typed, cx);
-        apply_picked_mentions(&typed, &self.autocomplete.picks)
+        let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
+        match &self.gif {
+            None => text,
+            Some(gif) if text.trim().is_empty() => gif.url.to_string(),
+            Some(gif) => format!("{}\n{}", text.trim_end(), gif.url),
+        }
     }
 
     /// Tells the ring what the box holds.
@@ -176,6 +189,7 @@ impl MessageBox {
                 },
                 name: r.name.to_string(),
             }),
+            gif: self.gif.clone(),
         }
     }
 
@@ -194,7 +208,7 @@ impl MessageBox {
             return;
         };
         let draft = self.draft(cx);
-        if !draft.text.trim().is_empty() {
+        if !draft.is_empty() {
             let drafts = self.models.read(cx).drafts.clone();
             drafts.update(cx, |d, _| d.set(DraftKey { session, channel }, draft));
         }
@@ -218,6 +232,7 @@ impl MessageBox {
         self.autocomplete.picks.clear();
         self.autocomplete_reset();
         self.replying = None;
+        self.gif = None;
         self._window = None;
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, draft));
@@ -261,6 +276,7 @@ impl MessageBox {
             self.composer.insert(&draft.text, window, cx);
         }
         self.autocomplete.picks = draft.picks;
+        self.gif = draft.gif;
         self.replying = draft.reply.and_then(|r| {
             let w = entity.read(cx);
             let row = w.row_by_id(r.to.id);
@@ -389,6 +405,7 @@ impl MessageBox {
         self.autocomplete.picks.clear();
         self.autocomplete_reset();
         self.replying = None;
+        self.gif = None;
         self.keep_draft(cx);
         cx.notify();
         true
@@ -421,6 +438,33 @@ impl MessageBox {
         .detach();
     }
 
+    /// The GIF that waits to go.
+    pub fn gif(&self) -> Option<&Gif> {
+        self.gif.as_ref()
+    }
+
+    /// A GIF was picked: it waits here for the next message, or goes out at
+    /// once when the user set that. Returns whether it went out.
+    pub(crate) fn pick_gif(
+        &mut self,
+        gif: Gif,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !ChatBar::get(cx).send_gifs_at_once {
+            self.set_gif(Some(gif), cx);
+            return false;
+        }
+        let url = gif.url.to_string();
+        self.send_alone(&url, Some(gif), window, cx, |chat, at, reply, cx| {
+            let text = url.clone();
+            match reply {
+                Some(to) => chat.send_reply(at.session, at.channel, text, to, cx),
+                None => chat.send_message(at.session, at.channel, text, cx),
+            }
+        })
+    }
+
     /// Sends `sticker` at once, as the reply being written if there is one.
     /// What is typed stays. Returns whether it went out.
     pub(crate) fn send_sticker(
@@ -430,7 +474,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) -> bool {
         let id = sticker.id;
-        let sent = self.send_alone(window, cx, |chat, at, reply, cx| {
+        let sent = self.send_alone("", None, window, cx, |chat, at, reply, cx| {
             let sticker = MessageSticker {
                 id: Some(id),
                 name: sticker.name.to_string(),
@@ -450,9 +494,11 @@ impl MessageBox {
     }
 
     /// Sends a message of its own past the text in the box, which stays;
-    /// only the reply goes with it.
+    /// only the reply goes with it. `text` is what the limits count.
     fn send_alone(
         &mut self,
+        text: &str,
+        gif: Option<Gif>,
         window: &mut Window,
         cx: &mut Context<Self>,
         send: impl FnOnce(
@@ -465,7 +511,7 @@ impl MessageBox {
         let Some((session, channel)) = self.at.filter(|_| !self.composer.is_locked()) else {
             return false;
         };
-        let may = self.ring.update(cx, |r, cx| r.may_send("", cx));
+        let may = self.ring.update(cx, |r, cx| r.may_send(text, cx));
         // The ring counts what is typed again.
         self.measure(cx);
         if !may {
@@ -477,6 +523,7 @@ impl MessageBox {
             Ok(answer) => {
                 let sent = Draft {
                     reply,
+                    gif,
                     ..Draft::default()
                 };
                 self.await_answer(answer, at, sent, window, cx);
@@ -485,6 +532,13 @@ impl MessageBox {
             }
             Err(why) => self.refused(why, cx),
         }
+    }
+
+    fn set_gif(&mut self, gif: Option<Gif>, cx: &mut Context<Self>) {
+        self.gif = gif;
+        self.measure(cx);
+        self.keep_draft(cx);
+        cx.notify();
     }
 
     /// Whether `text` is what the box itself put back: not typing.
@@ -513,6 +567,14 @@ impl MessageBox {
         } else {
             drafts.update(cx, |d, _| d.take(at))
         };
+        // One GIF to a message: the address of the other joins the text.
+        if let (Some(gif), true) = (&draft.gif, since.gif.is_some()) {
+            if !draft.text.is_empty() {
+                draft.text.push('\n');
+            }
+            draft.text.push_str(&gif.url);
+        }
+        draft.gif = since.gif.or(draft.gif);
         // Refused after an earlier one that is still at the front: it goes
         // behind that one, in the order they were sent.
         let earlier = self
@@ -567,6 +629,7 @@ impl Render for MessageBox {
             .flex_none()
             .relative()
             .children(reply_bar(self, cx))
+            .children(gif_chip(self, window, cx))
             .children(self.ring.read(cx).bar(&self.ring, cx))
             .children(autocomplete_list(
                 self,
@@ -575,6 +638,91 @@ impl Render for MessageBox {
                 cx,
             ))
     }
+}
+
+/// The picked GIF above the composer: a click opens the picker to change
+/// it, the cross takes it out.
+fn gif_chip(
+    of: &MessageBox,
+    window: &mut Window,
+    cx: &mut Context<MessageBox>,
+) -> Option<AnyElement> {
+    let gif = of.gif.as_ref()?;
+    let (session, _) = of.at?;
+    let key = of.models.read(cx).server_key(session, cx).cloned()?;
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let (w, h) = (120., 90.);
+    let picture = thumb(session, &key, &gif.preview, (w, h), "gif-chip", window, cx);
+    let change = of.composer.clone();
+    let tag = div()
+        .absolute()
+        .left(px(6.))
+        .bottom(px(6.))
+        .px(px(5.))
+        .rounded(t.radius.sm)
+        .bg(c.bg_overlay)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(c.text_normal)
+        .child(Text::new(Key::ComposerGif).resolve());
+    let remove = div()
+        .id("gif-chip-remove")
+        .debug_selector(|| "gif-chip-remove".into())
+        .absolute()
+        .top(px(-8.))
+        .right(px(-8.))
+        .size(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(c.danger_fill)
+        .hover(move |s| s.bg(c.danger_fill_hover))
+        .text_color(c.on_fill)
+        .cursor_pointer()
+        .tooltip(tooltip(Text::new(Key::ComposerGifRemove).resolve()))
+        .on_click(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.set_gif(None, cx);
+            this.composer.focus(window, cx);
+        }))
+        .child(icon(IconName::X).size(px(12.)));
+    let chip = div()
+        .id("gif-chip")
+        .debug_selector(|| "gif-chip".into())
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .cursor_pointer()
+        .tooltip(tooltip(Text::new(Key::ComposerGifChange).resolve()))
+        .on_click(move |_, window, cx| {
+            change.focus(window, cx);
+            window.dispatch_action(Box::new(OpenGifs), cx);
+        })
+        .child(
+            div()
+                .size_full()
+                .rounded(t.radius.md)
+                .overflow_hidden()
+                .child(picture),
+        )
+        .child(tag)
+        .child(remove);
+    Some(
+        div()
+            .px(t.space.s3)
+            .pt(t.space.s3)
+            .pb(t.space.s2)
+            .rounded_t(t.radius.md)
+            .border_1()
+            .border_b_0()
+            .border_color(c.border)
+            .bg(c.bg_tertiary)
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(chip)
+            .into_any_element(),
+    )
 }
 
 /// The bar above the composer while a reply is written (UI-26): "Replying
