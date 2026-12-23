@@ -1754,8 +1754,8 @@ speaker and camera choices stay behind.
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
-checks, generated-code drift, workflow lint), secret scan, and voice when its
-paths changed. Expected PR wall clock: about 9 min with warm caches, about 16
+checks, generated-code drift, workflow lint), secret scan, and the performance
+gate and voice interop when their paths changed (D-460). Expected PR wall clock: about 9 min with warm caches, about 16
 without (D-400). Coverage floors, the duplication baseline, the quarantine list
 and the mutants score ratchet in one direction. Until the go/stop decision the
 spike runs the trimmed set in O-14; everything here is restored at phase 2
@@ -2170,9 +2170,9 @@ at the top. Command-layer glue is not copied.
   the GPUI packages (xkbcommon, wayland, vulkan loader, xcb, fontconfig,
   freetype, dbus, glib) and `libsecret`/a running Secret Service for keychain
   tests.
-- **Voice builds:** `scripts/webrtc-toolchain.sh` installs clang 21 and the
-  pinned prebuilt libwebrtc, verifying its SHA-256, and prints the environment
-  (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
+- **Voice builds:** `scripts/webrtc-toolchain.sh` fetches the pinned prebuilt
+  libwebrtc, verifying its SHA-256, installs clang 21 on Linux, and prints the
+  environment (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
   `+crt-static` rustflags in `.cargo/config.toml`. Only `owncord-voice` and
   `owncord-app` need it.
 - **Local server:** `cargo xtask dev-server up` starts the OwnCord server at the

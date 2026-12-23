@@ -14,12 +14,14 @@ on:
       - ".github/workflows/link-probe.yml"
       - "rust-toolchain.toml"
       - "deny.toml"
+      - "scripts/webrtc-toolchain.sh"
   pull_request:
     paths:
       - "probes/link/**"
       - ".github/workflows/link-probe.yml"
       - "rust-toolchain.toml"
       - "deny.toml"
+      - "scripts/webrtc-toolchain.sh"
   workflow_dispatch:
 
 permissions: {}
@@ -56,6 +58,10 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' ../../rust-toolchain.toml)" --profile minimal
 
+      - name: Pinned libwebrtc (Windows)
+        if: runner.os == 'Windows'
+        working-directory: .
+        run: bash scripts/webrtc-toolchain.sh
       - name: Linux packages (GPUI, libwebrtc)
         if: runner.os == 'Linux'
         run: |
@@ -123,8 +129,8 @@ jobs:
       - name: cargo-deny bans on the probe graph
         run: cargo deny --all-features --locked check bans sources
 
-      # webrtc-sys downloads the prebuilt libwebrtc here (G-024: to be pinned
-      # by SHA-256 before the workspace depends on it).
+      # On Linux webrtc-sys downloads the prebuilt libwebrtc here; on Windows
+      # it uses the pinned one from above (G-024).
       - name: Build
         run: cargo build --locked --release
       # --webrtc creates a peer connection factory (libwebrtc media and DTLS

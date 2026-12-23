@@ -1,0 +1,41 @@
+name: Scheduled failures
+
+# A red scheduled run has no PR to show it on: open one issue for it, or add to
+# the one that is open (D-460).
+
+on:
+  workflow_run:
+    workflows: [Nightly, Perf, Voice interop]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: scheduled-failures
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Open or update the issue
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NAME: ${{ github.event.workflow_run.name }}
+          URL: ${{ github.event.workflow_run.html_url }}
+          TITLE: A scheduled run failed
+        run: |
+          number="$(gh issue list --repo "$REPO" --state open --limit 500 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$REPO" --body "$NAME: $URL"
+          else
+            gh issue create --repo "$REPO" --title "$TITLE" --body "$NAME: $URL"
+          fi

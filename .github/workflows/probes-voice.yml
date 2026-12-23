@@ -46,6 +46,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           components: rustfmt, clippy
+      - name: Pinned libwebrtc (Windows)
+        if: runner.os == 'Windows'
+        working-directory: .
+        run: bash scripts/webrtc-toolchain.sh
       - name: Linux toolchain (clang 21, pinned libwebrtc)
         if: runner.os == 'Linux'
         run: scripts/linux-toolchain.sh
