@@ -1651,6 +1651,25 @@ async fn a_newer_fetch_of_a_window_stops_the_older_one() {
     h.finish().await;
 }
 
+/// A focused channel is read once more; one left before then is not.
+#[tokio::test(start_paused = true)]
+async fn only_the_channel_still_on_screen_is_read_again() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    let b = server.post(2, 2, "b");
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    h.window(1, &[a]).await;
+    h.panes.send_modify(|p| p.main_channel = Some(ch(2)));
+    h.window(2, &[b]).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(history.calls.load(Ordering::SeqCst), 3);
+    h.finish().await;
+}
+
 /// A revalidation that fails is tried again after a short wait, without
 /// waiting for the next connection.
 #[tokio::test(start_paused = true)]

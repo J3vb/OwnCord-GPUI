@@ -89,6 +89,10 @@ const CLOCK_SLACK_MS: u64 = 60_000;
 const KILL_GRACE: Duration = Duration::from_millis(250);
 /// The longest wait before a refused `thread_focus` goes out again.
 const MAX_THREAD_FOCUS_WAIT: Duration = Duration::from_secs(10);
+/// A channel or thread just focused is read once more this much later: a
+/// message posted between its read and the server applying the focus comes
+/// by neither.
+const LATE_READ_AFTER: Duration = Duration::from_secs(2);
 /// Room for the `auth` frame around its token and identity key, so it is
 /// serialised into one buffer without reallocating.
 const AUTH_FRAME_ROOM: usize = 4096;
@@ -1559,6 +1563,8 @@ struct Task {
     /// after the server had no budget for it.
     thread_focus_sent: Option<RequestId>,
     thread_focus_at: Option<Instant>,
+    /// Focused windows still to be read once more, and when.
+    late_reads: Vec<(WindowKey, Instant)>,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
     restart: Option<RestartPlan>,
@@ -1725,6 +1731,7 @@ impl Task {
             leave_owed: p.leave_owed,
             thread_focus_sent: None,
             thread_focus_at: None,
+            late_reads: Vec::new(),
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
             restart_recovery: false,
@@ -2301,6 +2308,7 @@ impl Task {
             let calls_at = self.calls_due();
             let presence_at = self.presence.due_at(Instant::now());
             let focus_at = self.thread_focus_at;
+            let late_at = self.late_reads.iter().map(|(_, at)| *at).min();
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
             let outbox_at = (connected && !self.outbox_waits_for_clock())
                 .then(|| self.domain.outbox_due(Instant::now()))
@@ -2400,6 +2408,9 @@ impl Task {
                 () = sleep_until(focus_at.unwrap_or(far)), if connected && focus_at.is_some() => {
                     let thread = self.subs.panes().thread;
                     self.sub_action(SubAction::FocusThread(thread), Some(&live));
+                }
+                () = sleep_until(late_at.unwrap_or(far)), if connected && late_at.is_some() => {
+                    self.read_late();
                 }
                 // The announced drop did not come.
                 () = sleep_until(restart_ends.unwrap_or(far)), if restart_ends.is_some() => {
@@ -4026,6 +4037,7 @@ impl Task {
                             read: false,
                         },
                     );
+                    self.read_again_later(WindowKey(c));
                 }
             }
             SubAction::FocusThread(t) => {
@@ -4034,6 +4046,9 @@ impl Task {
                     let id = new_request_id();
                     self.thread_focus_sent = Some(id);
                     let _ = write(l, Some(id), &ThreadFocus { thread_id: t });
+                    if let Some(t) = t {
+                        self.read_again_later(WindowKey(t));
+                    }
                 }
             }
             SubAction::MarkStale(w) => {
@@ -4214,10 +4229,15 @@ impl Task {
     }
 
     fn start_fetch(&mut self, w: WindowKey) {
+        self.fetch(w, false);
+    }
+
+    fn fetch(&mut self, w: WindowKey, repeat: bool) {
         let edges = self.domain.history_edges(w);
-        let Some(ticket) = self.domain.begin_fetch(w) else {
+        let Some(mut ticket) = self.domain.begin_fetch(w) else {
             return;
         };
+        ticket.repeat = repeat;
         // A page in flight is dropped: its `Loading` edge went back.
         if self.domain.history_edges(w) != edges
             && let Some(d) = self.domain.edges_delta(w)
@@ -4258,6 +4278,36 @@ impl Task {
         }
         if let Some((_, page)) = self.pages.remove(&w) {
             page.abort();
+        }
+    }
+
+    fn read_again_later(&mut self, w: WindowKey) {
+        self.late_reads.retain(|(k, _)| *k != w);
+        self.late_reads.push((w, Instant::now() + LATE_READ_AFTER));
+    }
+
+    /// The second reads that are due, for windows still on screen whose first
+    /// read landed. A read, page or send in flight is left to finish first:
+    /// history could name a send before its answer does.
+    fn read_late(&mut self) {
+        let now = Instant::now();
+        let panes = self.subs.panes();
+        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.late_reads)
+            .into_iter()
+            .partition(|(_, at)| *at <= now);
+        self.late_reads = waiting;
+        for (w, _) in due {
+            if ![panes.main_channel, panes.thread].contains(&Some(w.0)) {
+                continue;
+            }
+            if self.fetches.contains_key(&w)
+                || self.pages.contains_key(&w)
+                || self.domain.outbox().awaiting(w.0)
+            {
+                self.read_again_later(w);
+            } else if !self.domain.needs_fetch(w) && !self.domain.is_detached(w) {
+                self.fetch(w, true);
+            }
         }
     }
 
