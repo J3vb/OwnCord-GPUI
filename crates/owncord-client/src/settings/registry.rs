@@ -351,6 +351,8 @@ pub const STICKER_BUTTON: &str = "text_images.sticker_button";
 pub const GIF_BUTTON: &str = "text_images.gif_button";
 /// `text_images.poll_button`: the "+" of a message box has "Create a poll".
 pub const POLL_BUTTON: &str = "text_images.poll_button";
+/// `text_images.voice_button`: the message box shows its microphone button.
+pub const VOICE_BUTTON: &str = "text_images.voice_button";
 /// `text_images.forum_layout`: how a forum lays out its posts. Set on the
 /// forum itself, as the next one; no page shows them.
 pub const FORUM_LAYOUT: &str = "text_images.forum_layout";
@@ -811,6 +813,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["chat bar", "vote", "hide"],
+            ),
+            def(
+                VOICE_BUTTON,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["chat bar", "microphone", "record", "hide"],
             ),
             def(
                 FORUM_LAYOUT,

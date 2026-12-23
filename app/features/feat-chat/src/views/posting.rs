@@ -53,6 +53,18 @@ pub(super) fn moment(m: &ViewModels, ms: i64, cx: &App) -> String {
     }
 }
 
+/// Why the viewer may not post in `channel` now.
+pub(super) fn lock_reason(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &App,
+) -> Option<Text> {
+    let (m, now_ms) = (models.read(cx), now_unix_ms());
+    let lock = m.posting_lock(session, channel, now_ms, cx)?;
+    Some(lock_text(lock, now_ms, |ms| moment(m, ms, cx)))
+}
+
 /// When the text of `lock` changes on its own: the countdown's next second,
 /// or the end of the timeout.
 fn next_look(lock: PostingLock, now_ms: i64) -> Option<Duration> {

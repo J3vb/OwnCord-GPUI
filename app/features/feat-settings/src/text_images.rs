@@ -42,7 +42,7 @@ const SWITCHES: [Setting; 6] = [
 ];
 
 /// Which buttons a message box shows.
-const BUTTONS: [Setting; 4] = [
+const BUTTONS: [Setting; 5] = [
     Setting::new(registry::EMOJI_BUTTON, Key::ImagesEmojiButton),
     Setting::new(registry::STICKER_BUTTON, Key::ImagesStickerButton),
     Setting::noted(
@@ -51,6 +51,7 @@ const BUTTONS: [Setting; 4] = [
         Key::ImagesGifButtonDesc,
     ),
     Setting::new(registry::POLL_BUTTON, Key::ImagesPollButton),
+    Setting::new(registry::VOICE_BUTTON, Key::ImagesVoiceButton),
 ];
 
 const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);
@@ -68,6 +69,7 @@ pub const SETTINGS: &[Setting] = &[
     BUTTONS[1],
     BUTTONS[2],
     BUTTONS[3],
+    BUTTONS[4],
     crate::trusted_sites::SITES,
 ];
 

@@ -148,7 +148,8 @@ gpui_kit::assets::icon_assets!(
         Settings2,
         SquareCheck,
         ChartBar,
-        Forward
+        Forward,
+        Mic
     ]
 );
 

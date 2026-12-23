@@ -694,6 +694,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.sticker_button", flag("composerShowSticker")),
         ("text_images.gif_button", flag("composerShowGif")),
         ("text_images.poll_button", flag("composerShowPoll")),
+        ("text_images.voice_button", flag("composerShowVoice")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -1548,6 +1549,7 @@ mod tests {
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:composerShowPoll", "false"),
+            ("owncord:settings:composerShowVoice", "false"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
             ("owncord:settings:pttVk", "5"),
             ("owncord:settings:pttReleaseDelayMs", "9000"),
@@ -1573,6 +1575,7 @@ mod tests {
                 ("appearance.large_font", SettingValue::Bool(true)),
                 ("text_images.embeds", SettingValue::Bool(false)),
                 ("text_images.poll_button", SettingValue::Bool(false)),
+                ("text_images.voice_button", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
                 (
                     "voice.input_mode",

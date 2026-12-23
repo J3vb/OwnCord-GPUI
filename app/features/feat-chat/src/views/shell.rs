@@ -1398,7 +1398,7 @@ impl ServerShell {
             self.status_menu = false;
             cx.stop_propagation();
             cx.notify();
-        } else if self.escape_writing(window, cx) {
+        } else if self.escape_writing(window, cx) || self.escape_recording(window, cx) {
             cx.stop_propagation();
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
             // The "+N" menu, the Direct panel, or the DM popup closed.
