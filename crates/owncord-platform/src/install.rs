@@ -58,7 +58,7 @@ fn windows_kind(exe: &Path) -> InstallKind {
 
 /// `image` and `mount` are what the AppImage runtime sets. Programs started
 /// from another AppImage inherit them, so the program must be in that mount.
-#[cfg(any(not(windows), test))]
+#[cfg(not(windows))]
 fn linux_kind(exe: &Path, image: Option<PathBuf>, mount: Option<PathBuf>) -> InstallKind {
     let ours = mount.is_some_and(|m| m.is_absolute() && exe.starts_with(m));
     match image {
@@ -185,6 +185,8 @@ mod tests {
         dir
     }
 
+    // Its paths are absolute on Linux only, and so is the code.
+    #[cfg(unix)]
     #[test]
     fn an_appimage_counts_only_from_its_own_mount() {
         let dir = folder("kind");
