@@ -1754,7 +1754,7 @@ speaker and camera choices stay behind.
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
 | UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | nightly, advisory until stable |
-| Fuzz | frames, payloads, markup, URLs, addresses, images, pin file, file names, deep links, offer headers | PR corpus replay; nightly |
+| Fuzz | markup, server frames, pictures, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
 | Mutation | `cargo-mutants` sharded, score ratchets | nightly; diff-only on PR |
 | Perf and memory | `dhat`, iai-callgrind, criterion, soak; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | PR counters; nightly soak and release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
 

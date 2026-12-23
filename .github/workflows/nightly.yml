@@ -192,35 +192,53 @@ jobs:
       - run: cargo deny --all-features check advisories bans sources
 
   fuzz:
-    # Corpus replay runs on every PR as a normal test; here the target runs
-    # for 10 minutes from the parity corpus seeds. A crash input is uploaded.
-    name: Fuzz markup parser (10 min)
+    # Corpus replay runs on every PR as a normal test; here each target runs
+    # from its seeds. This repository is public, so nothing a target finds is
+    # printed or uploaded: run the targets locally to see it (D-461).
+    name: Fuzz
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: crates/owncord-text/fuzz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pictures' decoder lives in owncord-client, which links GStreamer
+      # through owncord-platform.
+      - name: GStreamer headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       # libFuzzer instrumentation needs a nightly compiler.
       - name: Install nightly
         run: rustup toolchain install nightly --profile minimal
       - name: Install cargo-fuzz
         run: cargo +nightly install cargo-fuzz@0.13.2 --locked
-      - name: Seed from the parity corpus
-        run: ./seed.sh
-      - name: Fuzz
-        run: cargo +nightly fuzz run markup -- -dict=markup.dict -max_total_time=600
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: fuzz-markup-crashes
-          path: crates/owncord-text/fuzz/artifacts/markup
-          retention-days: 30
+      - name: Build the targets
+        run: |
+          (cd crates/owncord-text/fuzz && cargo +nightly fuzz build)
+          (cd fuzz && cargo +nightly fuzz build)
+      - name: Seed
+        run: |
+          crates/owncord-text/fuzz/seed.sh
+          fuzz/seed.sh
+      - name: Fuzz (25 minutes)
+        run: |
+          failed=0
+          run_target() {
+            local dir="$1"
+            shift
+            (cd "$dir" && cargo +nightly fuzz run "$@" > /dev/null 2>&1) || failed=1
+          }
+          run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
+          run_target fuzz frames -- -dict=frames.dict -max_total_time=300
+          run_target fuzz images -- -max_len=4096 -max_total_time=480
+          run_target fuzz deep_link -- -max_total_time=120
+          if [ "$failed" != 0 ]; then
+            echo "A fuzz target failed. Run the targets locally (D-461)."
+            exit 1
+          fi
 
   measure:
     # B1, B1c, B2 and B7 on a release build, 10 minutes each, then B3 from two
