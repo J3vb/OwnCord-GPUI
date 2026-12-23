@@ -220,6 +220,8 @@ async fn a_screen_is_sent_and_shown_to_the_user_until_it_is_stopped() {
             .unwrap();
     }
     assert_eq!(tile.state(), VideoState::Showing);
+    // The tile can show it before the engine looked at the new size (G-659).
+    h.settle().await;
     assert!(sent(&h.script, 1) > 0);
 
     share(&h, a, None);

@@ -27,6 +27,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # As in ci.yml: with all debug info the disk is too small (G-658).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   RUST_BACKTRACE: short
 
 jobs:
