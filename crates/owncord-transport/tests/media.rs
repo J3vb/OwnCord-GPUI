@@ -329,12 +329,12 @@ async fn a_web_page_is_no_media_unless_it_is_the_stored_file() {
         .download_media("/api/v1/files/f1", Some(&token()), 1024)
         .await
         .unwrap_err();
-    assert!(matches!(err, TransportError::WebPage), "{err:?}");
+    assert!(matches!(err, TransportError::WebPage { .. }), "{err:?}");
     let err = t
         .get_media("/api/v1/files/f1", Some(&token()), None, 1024)
         .await
         .unwrap_err();
-    assert!(matches!(err, TransportError::WebPage), "{err:?}");
+    assert!(matches!(err, TransportError::WebPage { .. }), "{err:?}");
     let mut d = t
         .download_media("/api/v1/files/mine", Some(&token()), 1024)
         .await

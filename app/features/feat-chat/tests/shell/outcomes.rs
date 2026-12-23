@@ -22,6 +22,7 @@ fn connection(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, up: bool
         ConnectionState::Reconnecting {
             failures: 1,
             retry_at: std::time::Instant::now() + Duration::from_secs(30),
+            why: None,
             can_retry_now: true,
         }
     };

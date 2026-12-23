@@ -25,7 +25,7 @@ use owncord_proto::payloads::{
 };
 use owncord_transport::{
     AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
-    WsEvent, fingerprint_hex,
+    Unreached, WsEvent, fingerprint_hex,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -392,6 +392,39 @@ async fn oversize_bodies_are_refused() {
     ));
 }
 
+/// A filter's page is told apart from the page of a proxy whose server is
+/// down, on REST calls and on the upgrade.
+#[tokio::test]
+async fn a_filters_page_is_not_a_servers_refusal() {
+    let page = |status: &str| {
+        let raw = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>"
+        );
+        Reply::Http(raw.into_bytes())
+    };
+    for status in ["200 OK", "403 Forbidden", "429 Too Many Requests"] {
+        let (_s, t) = pinned(page(status)).await;
+        let filtered = t.filtered();
+        assert!(!*filtered.borrow());
+        let err = t.get("/api/v1/health", None, None).await.unwrap_err();
+        assert_eq!(err.unreached(), Some(Unreached::Filtered), "{status}");
+        let unsure = err.may_have_been_carried_out();
+        assert_eq!(unsure, status == "200 OK", "{status}");
+        assert!(*filtered.borrow());
+    }
+    let (_s, t) = pinned(page("403 Forbidden")).await;
+    let err = t.connect_ws().await.map(|_| ()).unwrap_err();
+    assert!(matches!(err, TransportError::WebPage { .. }), "{err:?}");
+
+    let (_s, t) = pinned(page("502 Bad Gateway")).await;
+    let err = t.get("/api/v1/health", None, None).await.unwrap_err();
+    assert_eq!(err.unreached(), Some(Unreached::Down));
+    assert!(!*t.filtered().borrow(), "the server is only down");
+    let (_s, t) = pinned(http("403 Forbidden", "", "{}")).await;
+    let err = t.get("/api/v1/health", None, None).await.unwrap_err();
+    assert_eq!(err.unreached(), None, "the server's own refusal");
+}
+
 #[tokio::test]
 async fn a_web_page_is_no_reply() {
     for kind in ["text/html; charset=utf-8", "Application/XHTML+xml"] {
@@ -403,7 +436,10 @@ async fn a_web_page_is_no_reply() {
             .delete("/api/v1/users/7/block", None, None)
             .await
             .unwrap_err();
-        assert!(matches!(err, TransportError::WebPage), "{kind}: {err:?}");
+        assert!(
+            matches!(err, TransportError::WebPage { .. }),
+            "{kind}: {err:?}"
+        );
     }
     let (_s, t) = pinned(http("204 No Content", "", "")).await;
     assert!(t.delete("/api/v1/users/7/block", None, None).await.is_ok());

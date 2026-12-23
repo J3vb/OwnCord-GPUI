@@ -7,6 +7,18 @@ keys! {
     OfflineReconnecting = "Connection lost. Reconnecting…";
     /// "The server is restarting. Retrying in {seconds} s".
     OfflineRestart = "The server is restarting. Retrying in {seconds} s";
+    /// Offline banner after a failed try: no network on this computer.
+    LostOffline = "This computer looks offline.";
+    /// The same when nothing answers at the address. Argument: server.
+    LostDown = "Can't reach {server}.";
+    /// The same when the server took too long. Argument: server.
+    LostSlow = "{server} does not answer.";
+    /// The same when a filter answers instead of the server. Argument: server.
+    LostFiltered = "The security filter of {server} is blocking the app.";
+    /// Behind each of these. Argument: seconds.
+    TryAgainIn = "Trying again in {seconds} s";
+    /// Behind each of these while it is tried.
+    TryingAgain = "Trying again…";
     /// Offline banner, before an announced restart. Argument: seconds.
     RestartIn = "Server restarting in {seconds} seconds…";
     /// Offline banner, at the end of the restart countdown.

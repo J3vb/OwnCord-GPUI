@@ -25,6 +25,7 @@ pub mod diagnostics;
 pub mod downloads;
 pub mod error;
 pub mod event_log;
+mod filter_watch;
 pub mod flow;
 pub mod gifs;
 pub mod graphics;

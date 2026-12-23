@@ -258,7 +258,7 @@ pub(crate) async fn dial(
 ) -> Result<TcpStream, TransportError> {
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|_| TransportError::Dns)?
+        .map_err(|_| TransportError::dns_failed())?
         .take(MAX_CONNECT_ADDRS)
         .collect();
     let count = u32::try_from(addrs.len()).unwrap_or(1).max(1);
@@ -276,7 +276,7 @@ async fn dial_addrs(addrs: &[SocketAddr], per_addr: Duration) -> Result<TcpStrea
                 let _ = stream.set_nodelay(true);
                 return Ok(stream);
             }
-            Ok(Err(_)) => last = TransportError::Connect,
+            Ok(Err(e)) => last = TransportError::connect_failed(Some(e.kind())),
             Err(_) => last = TransportError::Timeout(Phase::Connect),
         }
     }

@@ -24,7 +24,7 @@ use owncord_client::types::{
     CallMedia, CallStatus, CallsView, DmRow, EngineState, IncomingCall, JoinAttempt, RequestId,
     VoiceOwner, VoiceRoom, VoiceStateRow,
 };
-use owncord_viewmodel::{DmCallView, Route, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{ComeBack, DmCallView, Route, TimeZone, ViewModels, start_pump};
 
 fn sid(n: u64) -> SessionId {
     SessionId::new(n).unwrap()
@@ -906,6 +906,68 @@ fn two_servers_with_the_same_channel_ids_stay_apart(cx: &mut TestAppContext) {
     assert_eq!(name(cx).as_deref(), Some("of b"));
     apply(cx, b, vec![DeltaKind::SessionEnded]);
     assert_eq!((main(cx), name(cx)), (Route::Connect, None));
+}
+
+/// Logging out of a server that does not answer takes seconds: its tab goes
+/// at once, news of it in between brings nothing back, and the server opened
+/// again meanwhile keeps its new tab.
+#[gpui::test]
+fn a_server_that_is_left_goes_before_its_session_ended(cx: &mut TestAppContext) {
+    let (a, b, again) = (sid(2), sid(3), sid(4));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, s: SessionId, kinds: Vec<DeltaKind>| {
+        let group = DeltaGroup::new(s, Rev(1), kinds);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        cx.run_until_parked();
+    };
+    let tree = |name: &str| DeltaKind::ChannelTreeChanged {
+        channels: Arc::from(vec![channel(1, name)]),
+    };
+    let tabs = |cx: &mut TestAppContext| -> Vec<SessionId> {
+        cx.update(|cx| {
+            let list = models.read(cx).servers.read(cx);
+            list.entries().iter().filter_map(|e| e.session).collect()
+        })
+    };
+    let main = |cx: &mut TestAppContext| cx.update(|cx| models.read(cx).navigator.read(cx).main());
+    let sign_in = |cx: &mut TestAppContext, key: &str, s: SessionId| {
+        cx.update(|cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |l, _| l.signed_in(key, key, s));
+        });
+    };
+    let leave = |cx: &mut TestAppContext, s: SessionId| {
+        cx.update(|cx| models.update(cx, |m, cx| m.leave_server(s, cx)));
+        cx.run_until_parked();
+    };
+    sign_in(cx, "a:1", a);
+    sign_in(cx, "b:1", b);
+    show(&models, cx, a);
+    apply(cx, a, vec![tree("of a")]);
+    apply(cx, b, vec![tree("of b")]);
+
+    leave(cx, a);
+    assert_eq!(tabs(cx), [b]);
+    assert_eq!(main(cx), Route::Server { session: b });
+    apply(cx, a, vec![unread(1, 4), tree("late")]);
+    assert_eq!(tabs(cx), [b]);
+    sign_in(cx, "a:1", again);
+    show(&models, cx, again);
+    apply(cx, a, vec![DeltaKind::SessionEnded]);
+    assert_eq!(tabs(cx), [b, again]);
+    assert_eq!(main(cx), Route::Server { session: again });
+
+    // The user is to come back from this one: its page stays until then.
+    cx.update(|cx| {
+        let back = ComeBack {
+            server: "a:1".into(),
+            user: None,
+        };
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, _| n.come_back_to(again, back));
+    });
+    leave(cx, again);
+    assert_eq!(tabs(cx), [b, again]);
 }
 
 /// A session ends while the sign-in screen is up (the user signs in again):

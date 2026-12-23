@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::SharedString;
 use owncord_client::RefusalText;
-use owncord_client::types::FailureKind;
+use owncord_client::types::{FailureKind, Unreached};
 use owncord_ui::{CertPrompt, Key, Text};
 
 use crate::backend::{BackendStep, Registrations, SignedInfo, StepFailure};
@@ -186,7 +186,12 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
         FailureKind::InvalidCredentials => Key::ErrorInvalidCredentials,
         FailureKind::RateLimited => Key::ErrorRateLimited,
         FailureKind::Busy => Key::ErrorAuthBusy,
-        FailureKind::Unreachable => Key::ErrorUnreachable,
+        FailureKind::Unreachable(why) => match why {
+            Unreached::Offline => Key::ErrorOffline,
+            Unreached::Down => Key::ErrorUnreachable,
+            Unreached::Slow => Key::ErrorNoAnswer,
+            Unreached::Filtered => Key::FilterBlocks,
+        },
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
         FailureKind::SignInAgain => Key::ErrorSignInAgain,
@@ -599,7 +604,9 @@ mod tests {
         f.finish(Ok(BackendStep::NeedsTotp));
         assert!(f.submit_totp("123456"));
         assert_eq!(
-            f.finish(Ok(BackendStep::NotConnected(FailureKind::Unreachable))),
+            f.finish(Ok(BackendStep::NotConnected(FailureKind::Unreachable(
+                Unreached::Down
+            )))),
             Next::Show
         );
         assert_eq!(
@@ -657,7 +664,7 @@ mod tests {
             previous: Some("BB".into()),
         })));
         assert_eq!(f.trust(), Some("AA".into()));
-        f.finish(Err(FailureKind::Unreachable.into()));
+        f.finish(Err(FailureKind::Unreachable(Unreached::Down).into()));
         assert_eq!(
             (f.stage(), f.error()),
             (&Stage::Form, Some(Key::ErrorUnreachable))

@@ -38,6 +38,13 @@ pub struct ClientChat(
     pub WeakEntity<ViewModels>,
 );
 
+/// The tab of `session`, which ends now, goes at once.
+pub(crate) fn leave(models: &WeakEntity<ViewModels>, session: SessionId, cx: &mut App) {
+    if let Some(models) = models.upgrade() {
+        models.update(cx, |m, cx| m.leave_server(session, cx));
+    }
+}
+
 fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
@@ -863,7 +870,9 @@ impl ChatActions for ClientChat {
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
-        self.1.log_out(session, cx);
+        if self.1.log_out(session, cx) {
+            leave(&self.2, session, cx);
+        }
     }
 
     fn saved_servers(&self) -> Vec<SavedServer> {
@@ -877,11 +886,15 @@ impl ChatActions for ClientChat {
     }
 
     fn close_server(&self, session: SessionId, cx: &mut App) {
-        self.1.close_server(session, cx);
+        if self.1.close_server(session, cx) {
+            leave(&self.2, session, cx);
+        }
     }
 
     fn remove_server(&self, session: SessionId, cx: &mut App) {
-        self.1.remove_server(session, cx);
+        if self.1.remove_server(session, cx) {
+            leave(&self.2, session, cx);
+        }
     }
 
     fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App) {

@@ -10,10 +10,12 @@ use owncord_proto::payloads::{
     RegisterRequest, RestError, RestUser, ServerInfo, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
+use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use rustls::ClientConfig;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
+use tokio::sync::{Notify, watch};
 use url::Url;
 
 use crate::addr::ServerAddr;
@@ -72,6 +74,10 @@ pub struct Transport {
     /// Set once extension media paths proved not to reach the server
     /// (`media.rs`); shared by clones.
     media_suffix_stopped: Arc<AtomicBool>,
+    /// Whether something in front of the server answers instead of it;
+    /// shared by clones.
+    filtered: Arc<watch::Sender<bool>>,
+    media_filtered: Arc<Notify>,
 }
 
 impl std::fmt::Debug for Transport {
@@ -119,6 +125,8 @@ impl Transport {
             pins,
             options,
             media_suffix_stopped: Arc::new(AtomicBool::new(false)),
+            filtered: Arc::new(watch::Sender::new(false)),
+            media_filtered: Arc::default(),
         })
     }
 
@@ -138,6 +146,33 @@ impl Transport {
     #[must_use]
     pub fn options(&self) -> TransportOptions {
         self.options
+    }
+
+    /// Follows whether a web page answers the API's requests instead of the
+    /// server, such as a security filter's. It ends with the next reply of the server itself.
+    #[must_use]
+    pub fn filtered(&self) -> watch::Receiver<bool> {
+        self.filtered.subscribe()
+    }
+
+    /// Waits until a picture or file was answered with a web page. A filter
+    /// may block only those, so [`Transport::filtered`] does not follow from
+    /// it: the next request to the API tells.
+    pub async fn media_filtered(&self) {
+        self.media_filtered.notified().await;
+    }
+
+    /// The error for a page with `status` in place of a picture or file.
+    pub(crate) fn media_page(&self, status: StatusCode) -> TransportError {
+        self.media_filtered.notify_one();
+        TransportError::WebPage {
+            status: status.as_u16(),
+        }
+    }
+
+    fn set_filtered(&self, on: bool) {
+        self.filtered
+            .send_if_modified(|was| std::mem::replace(was, on) != on);
     }
 
     pub(crate) fn http(&self) -> &reqwest::Client {
@@ -492,6 +527,11 @@ impl Transport {
         if status.is_redirection() {
             return Err(TransportError::Redirect.into());
         }
+        if is_filter_page(status.as_u16(), response.headers()) {
+            self.set_filtered(true);
+            let status = status.as_u16();
+            return Err(TransportError::WebPage { status }.into());
+        }
         if !status.is_success() {
             let retry_after = retry_after(response.headers());
             let said = read_capped(&mut response, MAX_ERROR_BODY_BYTES)
@@ -499,6 +539,9 @@ impl Transport {
                 .ok()
                 .and_then(|body| std::str::from_utf8(&body).ok().map(str::to_owned))
                 .and_then(|text| decode_json::<RestError>("rest error", &text).ok());
+            if said.is_some() {
+                self.set_filtered(false);
+            }
             return Err(SignInError {
                 error: TransportError::Http {
                     status: status.as_u16(),
@@ -517,9 +560,7 @@ impl Transport {
                 }),
             });
         }
-        if is_web_page(response.headers()) {
-            return Err(TransportError::WebPage.into());
-        }
+        self.set_filtered(false);
         Ok(read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await?)
     }
 }
@@ -541,6 +582,13 @@ pub(crate) fn is_web_page(headers: &HeaderMap) -> bool {
         .unwrap_or_default()
         .trim();
     kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
+}
+
+/// Whether a reply is a filter's page (a captcha or a block): a web page
+/// with a status such a filter uses. The page of a 502, 503 or 504 is a
+/// proxy's, while the server is down or restarting.
+pub(crate) fn is_filter_page(status: u16, headers: &HeaderMap) -> bool {
+    matches!(status, 200..300 | 403 | 429) && is_web_page(headers)
 }
 
 /// Reads a body with `Content-Length` checked first, then a counting read

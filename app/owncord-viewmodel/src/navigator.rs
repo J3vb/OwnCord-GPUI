@@ -502,6 +502,11 @@ impl Navigator {
         self.wish.take_if(|w| w.after == Some(session));
     }
 
+    /// Whether the user wants back on once `session` ended.
+    pub(crate) fn comes_back_after(&self, session: SessionId) -> bool {
+        self.wish.as_ref().is_some_and(|w| w.after == Some(session))
+    }
+
     /// Whether the sign-in screen has something to do now.
     pub fn is_wanted_on_connect(&self) -> bool {
         self.wish.as_ref().is_some_and(|w| w.after.is_none())

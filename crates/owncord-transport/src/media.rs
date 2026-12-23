@@ -17,7 +17,7 @@ use reqwest::header::{
 use secrecy::SecretString;
 
 use crate::error::{Phase, TransportError};
-use crate::rest::{Transport, bearer_value, is_web_page, read_capped};
+use crate::rest::{Transport, bearer_value, is_filter_page, is_web_page, read_capped};
 
 /// What an automatic media load fetches; it picks the label extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -271,13 +271,16 @@ impl Transport {
             return Err(TransportError::Redirect);
         }
         if !status.is_success() {
+            if is_filter_page(status.as_u16(), response.headers()) {
+                return Err(self.media_page(status));
+            }
             return Err(TransportError::Http {
                 status: status.as_u16(),
                 api_code: None,
             });
         }
         if is_foreign_page(response.headers()) {
-            return Err(TransportError::WebPage);
+            return Err(self.media_page(status));
         }
         if response.content_length().is_some_and(|n| n > cap) {
             return Err(TransportError::BodyTooLarge { cap });
@@ -316,6 +319,9 @@ impl Transport {
             return Err(fail(TransportError::Redirect));
         }
         if !status.is_success() {
+            if is_filter_page(status.as_u16(), response.headers()) {
+                return Err(fail(self.media_page(status)));
+            }
             return Err(Failed {
                 error: TransportError::Http {
                     status: status.as_u16(),
@@ -325,7 +331,7 @@ impl Transport {
             });
         }
         if is_foreign_page(response.headers()) {
-            return Err(fail(TransportError::WebPage));
+            return Err(fail(self.media_page(status)));
         }
         let content_type = response
             .headers()

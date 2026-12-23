@@ -10,7 +10,7 @@ use owncord_proto::payloads::{
     VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
-use owncord_transport::PendingCert;
+use owncord_transport::{PendingCert, Unreached};
 use secrecy::SecretString;
 
 use crate::error::TerminalReason;
@@ -42,6 +42,9 @@ pub enum ConnectionState {
         failures: u32,
         /// When the next dial starts (the "Retrying in 4 s" countdown).
         retry_at: std::time::Instant,
+        /// Why the last dial failed; `None` while none did since the
+        /// connection was lost.
+        why: Option<Unreached>,
         /// Whether [`SessionCommand::NetworkUp`] (Retry now) dials at once:
         /// `false` while waiting out an announced server restart.
         can_retry_now: bool,

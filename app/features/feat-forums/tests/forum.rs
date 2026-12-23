@@ -116,6 +116,7 @@ fn a_lost_page_is_asked_for_again(cx: &mut TestAppContext) {
         failures: 1,
         retry_at: std::time::Instant::now(),
         can_retry_now: true,
+        why: None,
     });
     assert!(f.take_asked().is_empty());
     f.delay.set(Duration::from_secs(1));

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, Entity, Task};
-use owncord_client::types::{FailureKind, SecretString};
+use owncord_client::types::{FailureKind, SecretString, Unreached};
 use owncord_viewmodel::ViewModels;
 
 use crate::backend::{BackendStep, ConnectBackend, SignInRequest, StepFailure, StepTask};
@@ -85,14 +85,17 @@ fn try_again(result: &Result<BackendStep, StepFailure>) -> Option<Duration> {
         Err(failure) => failure.kind,
     };
     match kind {
+        // A filter that blocks is not made better by asking often.
+        FailureKind::Unreachable(Unreached::Filtered) | FailureKind::RateLimited => {
+            Some(Duration::from_secs(60))
+        }
         // The keychain opens with the user's desktop.
-        FailureKind::Unreachable
+        FailureKind::Unreachable(_)
         | FailureKind::Server
         | FailureKind::Busy
         | FailureKind::SignOutPending
         | FailureKind::Session
         | FailureKind::Keychain => Some(Duration::ZERO),
-        FailureKind::RateLimited => Some(Duration::from_secs(60)),
         _ => None,
     }
 }

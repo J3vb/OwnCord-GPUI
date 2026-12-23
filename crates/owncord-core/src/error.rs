@@ -86,14 +86,15 @@ impl ApiError {
             Self::Transport(e) => {
                 matches!(
                     e,
-                    TransportError::Dns
+                    TransportError::Offline
+                        | TransportError::Dns
                         | TransportError::Connect
                         | TransportError::Timeout(_)
                         | TransportError::Tls
                         | TransportError::Proxy
                         | TransportError::Io(_)
                         | TransportError::Closed
-                        | TransportError::WebPage
+                        | TransportError::WebPage { .. }
                 ) || matches!(e, TransportError::Http { status, .. } if *status >= 500)
             }
             Self::BadReply | Self::Unavailable => false,
