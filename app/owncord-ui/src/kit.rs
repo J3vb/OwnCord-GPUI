@@ -331,6 +331,19 @@ impl TextField {
         Self { state }
     }
 
+    /// The field shows dots while streamer mode is on.
+    #[must_use]
+    pub fn sensitive(self, window: &mut Window, cx: &mut App) -> Self {
+        self.state.update(cx, |s, cx| {
+            s.set_masked(crate::streamer::on(cx), window, cx);
+            cx.observe_global_in::<crate::streamer::Streaming>(window, |s, window, cx| {
+                s.set_masked(crate::streamer::on(cx), window, cx);
+            })
+            .detach();
+        });
+        self
+    }
+
     /// The current text.
     pub fn value(&self, cx: &App) -> SharedString {
         self.state.read(cx).value()

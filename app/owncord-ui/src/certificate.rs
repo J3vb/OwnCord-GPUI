@@ -413,7 +413,7 @@ impl Render for CertificateCard {
                                     .flex_1()
                                     .min_w_0()
                                     .text_color(t.colors.text_normal)
-                                    .child(self.prompt.host.clone()),
+                                    .child(crate::streamer::cover(self.prompt.host.clone(), cx)),
                             )
                             .child(
                                 Button::new("cert-copy", ButtonKind::Ghost, Text::new(copy_label))

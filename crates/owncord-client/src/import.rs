@@ -526,13 +526,14 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         Some(SettingValue::Int(i64::from(key.vk())))
     };
     // Its other combinations have no place here.
-    let leave_key = pref("keybinds").and_then(|v| {
-        let combo = v.get("bindings")?.get("disconnect")?;
+    let binding = |action: &str| {
+        let keybinds = pref("keybinds")?;
+        let combo = keybinds.get("bindings")?.get(action)?;
         let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
         let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
         let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
         (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
-    });
+    };
     // A saved key without a saved mode means push-to-talk there.
     let talk_key = pref("pttVk")
         .and_then(|v| i32::try_from(v.as_i64()?).ok())
@@ -659,7 +660,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
-        ("voice.disconnect_key", leave_key),
+        ("voice.disconnect_key", binding("disconnect")),
+        ("voice.streamer_key", binding("toggleStreamerMode")),
         ("voice.self_muted", flag("localMuted")),
         ("voice.self_deafened", flag("localDeafened")),
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
@@ -734,6 +736,9 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("logs.show", name("logs_filter_level").as_deref().map(text)),
         ("logs.events", flag("diagnosticEventLog")),
         ("app.developer_mode", flag("developerMode")),
+        ("app.streamer_mode", flag("streamerMode")),
+        ("app.streamer_on_share", flag("streamerModeAutoShare")),
+        ("app.streamer_on_obs", flag("streamerModeAutoObs")),
     ];
     candidates
         .into_iter()
@@ -1427,6 +1432,7 @@ mod tests {
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
             ("owncord:settings:developerMode", "true"),
+            ("owncord:settings:streamerModeAutoObs", "false"),
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
@@ -1436,7 +1442,7 @@ mod tests {
             ("owncord:settings:globalDeafenVk", "119"),
             (
                 "owncord:settings:keybinds",
-                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false}}}"#,
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false},"toggleStreamerMode":{"vk":72,"ctrl":true,"shift":true}}}"#,
             ),
             ("owncord:settings:streamQuality", "\"high\""),
             ("owncord:settings:videoCodec", "\"h265\""),
@@ -1462,6 +1468,7 @@ mod tests {
                 ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
                 ("voice.disconnect_key", SettingValue::Int(76)),
+                ("voice.streamer_key", SettingValue::Int(72)),
                 (
                     "voice.camera_quality",
                     SettingValue::Text(Arc::from("high"))
@@ -1469,6 +1476,7 @@ mod tests {
                 ("voice.share_mode", SettingValue::Text(Arc::from("motion"))),
                 ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
+                ("app.streamer_on_obs", SettingValue::Bool(false)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);

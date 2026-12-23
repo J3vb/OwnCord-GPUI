@@ -49,6 +49,7 @@ pub mod settings;
 pub mod signin;
 pub mod sounds;
 pub mod standing;
+pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;

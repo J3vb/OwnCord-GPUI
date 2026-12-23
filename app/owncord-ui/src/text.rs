@@ -63,6 +63,7 @@ mod settings;
 mod share;
 mod shell;
 mod standing;
+mod streamer;
 mod updates;
 mod video;
 mod voice;

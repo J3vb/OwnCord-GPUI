@@ -32,6 +32,7 @@ mod share;
 pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod standing;
+pub mod streamer;
 pub mod text_images;
 pub mod update_bar;
 pub mod update_checks;
