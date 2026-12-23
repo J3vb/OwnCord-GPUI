@@ -202,7 +202,18 @@ Section "Install"
     Rename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.old"
   ${EndIf}
   ${IfNot} ${Errors}
-    Rename "$INSTDIR\${EXE}.new" "$INSTDIR\${EXE}"
+    ; A virus scanner may be reading the file that was just written.
+    StrCpy $R9 0
+    ${Do}
+      ClearErrors
+      Rename "$INSTDIR\${EXE}.new" "$INSTDIR\${EXE}"
+      ${IfNot} ${Errors}
+      ${OrIf} $R9 >= 50
+        ${ExitDo}
+      ${EndIf}
+      IntOp $R9 $R9 + 1
+      Sleep 200
+    ${Loop}
     ${If} ${Errors}
       Rename "$INSTDIR\${EXE}.old" "$INSTDIR\${EXE}"
       SetErrors
@@ -211,7 +222,7 @@ Section "Install"
   ${If} ${Errors}
     Delete "$INSTDIR\${EXE}.new"
     MessageBox MB_ICONSTOP "OwnCord could not be replaced. Nothing was changed." /SD IDOK
-    SetErrorLevel 2
+    SetErrorLevel 3
     Quit
   ${EndIf}
   Delete "$INSTDIR\${EXE}.old"
