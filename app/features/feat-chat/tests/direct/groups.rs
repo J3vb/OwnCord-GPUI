@@ -800,6 +800,7 @@ fn the_message_box_names_the_group_and_waits_for_the_connection(cx: &mut TestApp
     let lost = ConnectionState::Reconnecting {
         failures: 1,
         retry_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+        why: None,
         can_retry_now: true,
     };
     set(&mut r, lost);

@@ -470,6 +470,7 @@ fn publish_navigation(
         for s in sessions {
             if watched.borrow_mut().insert(s) {
                 watch_state(&watch_client, s, list.clone(), cx);
+                watch_filter(&watch_client, s, list.clone(), cx);
             }
         }
     });
@@ -557,6 +558,38 @@ fn watch_state(
             if !open {
                 return;
             }
+        }
+    })
+    .detach();
+}
+
+/// Follows whether a filter answers instead of `session`'s server.
+fn watch_filter(
+    client: &ClientHandle,
+    session: SessionId,
+    servers: Entity<owncord_viewmodel::ServerList>,
+    cx: &mut App,
+) {
+    let Some(mut rx) = client.filtered(session) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            let on = *rx.borrow_and_update();
+            servers.update(cx, |s, cx| {
+                if s.set_filtered(session, on) {
+                    cx.notify();
+                }
+            });
+            // Cancel safety: `changed` is not cancelled; the task ends with
+            // the session's transport.
+            let next = cx.update(|cx| {
+                spawn_tokio(cx, async move { rx.changed().await.is_ok().then_some(rx) })
+            });
+            let Ok(Some(back)) = next.await else {
+                return;
+            };
+            rx = back;
         }
     })
     .detach();

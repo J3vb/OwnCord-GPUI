@@ -35,6 +35,7 @@ use crate::history::HistorySource;
 use crate::outbox::Delivery;
 use crate::state::{DomainState, FetchTicket, PageTicket};
 use crate::subscriptions::{Subscriptions, VisiblePanes};
+use owncord_transport::Unreached;
 
 mod age_gate;
 mod attempt;
@@ -347,6 +348,8 @@ struct Task {
     full_state_owed: bool,
     /// The last attempt ended with a sign-in that could not be read.
     unreadable: bool,
+    /// Why the last dial failed; `None` once one works.
+    unreached: Option<Unreached>,
     wake_next_dial: bool,
     leave_owed: bool,
     /// The request of the newest `thread_focus`, and when to send it again
@@ -530,6 +533,7 @@ impl Task {
             attempts: 0,
             full_state_owed: false,
             unreadable: false,
+            unreached: None,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
             thread_focus_sent: None,

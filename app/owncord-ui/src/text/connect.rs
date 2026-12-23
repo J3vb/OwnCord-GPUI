@@ -64,8 +64,15 @@ keys! {
     CertNotAccepted = "The certificate was not accepted, so the server stays disconnected.";
     /// "Incorrect username or password.".
     ErrorInvalidCredentials = "Incorrect username or password.";
-    /// "Server unreachable".
-    ErrorUnreachable = "Server unreachable";
+    /// Nothing answers at the address.
+    ErrorUnreachable = "Can't reach this server. It may be down or blocked on this network.";
+    /// The server took too long.
+    ErrorNoAnswer = "The server did not answer in time. Try again in a moment.";
+    /// This computer has no network.
+    ErrorOffline = "This computer looks offline. Check its network connection.";
+    /// A security filter in front of the server answers instead of it.
+    FilterBlocks =
+        "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
     /// "Server error".
     ErrorServer = "Server error";
     /// "Could not start your session. Try signing in again.".

@@ -61,13 +61,14 @@ use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::alert_queue::AlertQueue;
 use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
 use crate::consent::Consent;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
+use crate::filter_watch;
 use crate::flow::Live;
 use crate::flow::server_of;
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
@@ -359,6 +360,8 @@ struct Entry {
     blobs: Option<Arc<BlobCache>>,
     unsent: Option<UnsentStore>,
     identity: Option<Arc<IdentitySource>>,
+    /// Ends the watch over a filter in front of the server.
+    _filter_watch: Option<DropGuard>,
 }
 
 #[derive(Default)]
@@ -1013,6 +1016,14 @@ impl ClientHandle {
         Ok(self.session_handle(session)?.state())
     }
 
+    /// Whether something in front of `session`'s server answers its requests
+    /// with a web page, such as a security filter. `None` for a session that
+    /// ended or has no transport.
+    pub fn filtered(&self, session: SessionId) -> Option<watch::Receiver<bool>> {
+        let reg = lock(&self.inner.registry);
+        Some(reg.sessions.get(&session)?.media.as_ref()?.filtered())
+    }
+
     /// The session's command handle (diagnostics, counters).
     ///
     /// # Errors
@@ -1119,6 +1130,13 @@ impl ClientHandle {
             inner
                 .uploads
                 .open_session(session.handle(), params.uploads, params.clock);
+            let filter_watch = params.media.as_ref().map(|transport| {
+                let stop = inner.root.child_token();
+                let watch =
+                    filter_watch::run(Arc::clone(transport), &filter_watch::GAPS, stop.clone());
+                tokio::spawn(watch);
+                stop.drop_guard()
+            });
             reg.sessions.insert(
                 id,
                 Entry {
@@ -1132,6 +1150,7 @@ impl ClientHandle {
                     blobs: None,
                     unsent,
                     identity: identity.as_ref().map(|i| Arc::clone(&i.source)),
+                    _filter_watch: filter_watch,
                 },
             );
             if let Some(identity) = identity {

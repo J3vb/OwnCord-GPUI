@@ -4,11 +4,13 @@
 
 use std::error::Error as StdError;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::time::Duration;
 
 use owncord_proto::{DecodeError, RestErrorCode};
 
 use crate::addr::AddrError;
+use crate::rest::is_filter_page;
 use crate::tls::{PendingCert, PinRejected};
 
 /// Most links followed when walking an error chain.
@@ -31,10 +33,28 @@ pub enum Phase {
     WsClose,
 }
 
+/// Why a server gave no answer of its own, as far as this side can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unreached {
+    /// This device has no network.
+    Offline,
+    /// Nothing answered at the address: the server is down, or something on
+    /// the way blocks it.
+    Down,
+    /// A step ran out of time.
+    Slow,
+    /// Something in front of the server answered with a web page, such as a
+    /// security filter that wants a check only a browser can do.
+    Filtered,
+}
+
 /// A transport failure. Never carries tokens, bodies or server text.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TransportError {
+    /// This device has no network, so nothing was sent.
+    #[error("this device is offline")]
+    Offline,
     /// The host name did not resolve.
     #[error("the server name could not be resolved")]
     Dns,
@@ -69,8 +89,11 @@ pub enum TransportError {
     },
     /// A web page came where the server never sends one: something in front
     /// of the server answered instead of it.
-    #[error("a web page answered instead of the server")]
-    WebPage,
+    #[error("a web page answered instead of the server ({status})")]
+    WebPage {
+        /// HTTP status of the page.
+        status: u16,
+    },
     /// A body or frame exceeded its cap (NET-3).
     #[error("reply larger than {cap} bytes")]
     BodyTooLarge {
@@ -168,7 +191,8 @@ impl TransportError {
                 (*status >= 500 || *status == 408)
                     && *api_code != Some(RestErrorCode::RecoveredSignInRequired)
             }
-            Self::Dns
+            Self::Offline
+            | Self::Dns
             | Self::Connect
             | Self::Timeout(Phase::Connect | Phase::Handshake)
             | Self::PinRejected(_)
@@ -178,12 +202,60 @@ impl TransportError {
             | Self::Proxy
             | Self::Busy { .. }
             | Self::Address(_) => false,
+            // A page that refuses came instead of the request's answer.
+            Self::WebPage { status } => *status < 300,
             Self::Timeout(_)
             | Self::BodyTooLarge { .. }
-            | Self::WebPage
             | Self::Io(_)
             | Self::Decode(_)
             | Self::Closed => true,
+        }
+    }
+
+    /// Why the server itself did not answer; `None` when it did, or when the
+    /// connection was refused on this side.
+    #[must_use]
+    pub fn unreached(&self) -> Option<Unreached> {
+        match self {
+            Self::Offline => Some(Unreached::Offline),
+            Self::Timeout(_) => Some(Unreached::Slow),
+            Self::WebPage { .. } => Some(Unreached::Filtered),
+            Self::Dns | Self::Connect | Self::Tls | Self::Proxy | Self::Io(_) | Self::Closed => {
+                Some(Unreached::Down)
+            }
+            // A proxy whose server is not there.
+            Self::Http {
+                status: 502..=504,
+                api_code: None,
+            } => Some(Unreached::Down),
+            Self::PinRejected(_)
+            | Self::Http { .. }
+            | Self::Busy { .. }
+            | Self::BodyTooLarge { .. }
+            | Self::Redirect
+            | Self::ForeignOrigin
+            | Self::Decode(_)
+            | Self::Address(_) => None,
+        }
+    }
+
+    /// The host name did not resolve: without a network no name does.
+    pub(crate) fn dns_failed() -> Self {
+        if no_route() { Self::Offline } else { Self::Dns }
+    }
+
+    /// No TCP connection, for the reason `kind`. A computer that answers
+    /// "refused", or one on the same network that is off, says nothing about
+    /// this device.
+    pub(crate) fn connect_failed(kind: Option<io::ErrorKind>) -> Self {
+        let no_network = matches!(
+            kind,
+            Some(io::ErrorKind::NetworkUnreachable | io::ErrorKind::NetworkDown)
+        );
+        if no_network && no_route() {
+            Self::Offline
+        } else {
+            Self::Connect
         }
     }
 
@@ -203,13 +275,13 @@ impl TransportError {
             return Self::Redirect;
         }
         if err.is_dns() {
-            return Self::Dns;
+            return Self::dns_failed();
         }
         if err.is_connect() {
             return if chain_has_tls_error(err) {
                 Self::Tls
             } else {
-                Self::Connect
+                Self::connect_failed(find_io_kind(err))
             };
         }
         // After the handshake a TLS failure is a broken connection like any
@@ -248,6 +320,8 @@ impl TransportError {
                     .flatten()
                 {
                     Self::Busy { retry_after }
+                } else if is_filter_page(status, resp.headers()) {
+                    Self::WebPage { status }
                 } else {
                     Self::Http {
                         status,
@@ -261,6 +335,18 @@ impl TransportError {
             _ => Self::Io(io::ErrorKind::InvalidData),
         }
     }
+}
+
+/// Whether the system knows no way out of this device. Connecting a UDP
+/// socket only looks up the route; nothing is sent (the addresses are the
+/// documentation ranges of RFC 5737 and RFC 3849).
+fn no_route() -> bool {
+    let routed = |from: IpAddr, to: IpAddr| {
+        UdpSocket::bind((from, 0)).is_ok_and(|socket| socket.connect((to, 9)).is_ok())
+    };
+    let v4 = (Ipv4Addr::UNSPECIFIED, Ipv4Addr::new(192, 0, 2, 1));
+    let v6 = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+    !routed(v4.0.into(), v4.1.into()) && !routed(Ipv6Addr::UNSPECIFIED.into(), v6.into())
 }
 
 /// `Retry-After` in whole seconds (the server never sends a date).
@@ -400,5 +486,24 @@ mod tests {
             TransportError::from_io(&plain),
             TransportError::Io(io::ErrorKind::ConnectionReset)
         ));
+    }
+
+    /// Edge case: only a missing network of this device is "offline"; a
+    /// computer that refuses or does not answer is not, network or none.
+    #[test]
+    fn a_silent_server_is_not_an_offline_device() {
+        for kind in [
+            io::ErrorKind::ConnectionRefused,
+            io::ErrorKind::HostUnreachable,
+        ] {
+            let e = TransportError::connect_failed(Some(kind));
+            assert_eq!(e.unreached(), Some(Unreached::Down), "{kind}");
+        }
+        let slow = TransportError::Timeout(Phase::Handshake);
+        assert_eq!(slow.unreached(), Some(Unreached::Slow));
+        let e = TransportError::connect_failed(Some(io::ErrorKind::NetworkUnreachable));
+        let offline = matches!(e, TransportError::Offline);
+        assert_eq!(offline, no_route(), "{e:?}");
+        assert!(!TransportError::Offline.may_have_been_carried_out());
     }
 }

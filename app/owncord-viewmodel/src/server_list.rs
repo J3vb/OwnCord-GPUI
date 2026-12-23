@@ -5,7 +5,9 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use owncord_client::types::{ConnectionState, PendingCert, SessionId, TerminalReason, UserId};
+use owncord_client::types::{
+    ConnectionState, PendingCert, SessionId, TerminalReason, Unreached, UserId,
+};
 
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -147,6 +149,12 @@ pub struct ServerEntry {
     pub user: Option<UserId>,
     /// The connection was lost and is being won back.
     pub lost: Option<Lost>,
+    /// Why the last try to win the connection back failed; `None` while
+    /// none did.
+    pub missed: Option<Unreached>,
+    /// Something in front of the server answers instead of it, so pictures,
+    /// uploads and older messages fail while the connection is up.
+    pub filtered: bool,
     /// The session ended for good; it is closed once the user leaves its
     /// page.
     pub ended: Option<SessionEnd>,
@@ -172,6 +180,8 @@ impl ServerEntry {
             direct: 0,
             user: None,
             lost: None,
+            missed: None,
+            filtered: false,
             ended: None,
             certificate: None,
             retention_days: None,
@@ -221,6 +231,8 @@ impl ServerList {
             e.session = Some(session);
             e.badge = ConnectionBadge::Connecting;
             e.lost = None;
+            e.missed = None;
+            e.filtered = false;
             e.ended = None;
             e.certificate = None;
             e.connected_once = false;
@@ -346,13 +358,27 @@ impl ServerList {
             ConnectionState::Paused(pending) => Some(pending),
             _ => None,
         };
-        let changed =
-            (e.badge, e.lost, e.ended, e.certificate.as_ref()) != (badge, lost, ended, certificate);
+        let missed = match state {
+            // The try that runs now has not failed yet.
+            ConnectionState::Connecting { .. } => e.missed,
+            ConnectionState::Reconnecting { why, .. } => *why,
+            _ => None,
+        };
+        let changed = (e.badge, e.lost, e.ended, e.certificate.as_ref(), e.missed)
+            != (badge, lost, ended, certificate, missed);
+        e.missed = missed;
         e.badge = badge;
         e.lost = lost;
         e.ended = ended;
         e.certificate = certificate.cloned();
         changed
+    }
+
+    /// Records whether a filter answers instead of `session`'s server.
+    /// Returns whether it changed.
+    pub fn set_filtered(&mut self, session: SessionId, on: bool) -> bool {
+        let entry = self.entries.iter_mut().find(|e| e.session == Some(session));
+        entry.is_some_and(|e| std::mem::replace(&mut e.filtered, on) != on)
     }
 
     /// The user answered `session`'s certificate question: it goes, and
@@ -479,6 +505,7 @@ mod tests {
         let waiting = ConnectionState::Reconnecting {
             failures: 1,
             retry_at: at,
+            why: None,
             can_retry_now: true,
         };
         assert!(l.set_state(s, &waiting));
@@ -511,6 +538,18 @@ mod tests {
             }
         ));
         assert_eq!(l.active().unwrap().lost, Some(Lost::Dialling));
+        assert_eq!(l.active().unwrap().missed, None, "no try failed yet");
+        // Why a try failed stays until the next one worked.
+        let failed = ConnectionState::Reconnecting {
+            failures: 2,
+            retry_at: at,
+            why: Some(Unreached::Offline),
+            can_retry_now: true,
+        };
+        assert!(l.set_state(s, &failed));
+        let attempt = AttemptId(3);
+        assert!(l.set_state(s, &ConnectionState::Connecting { attempt }));
+        assert_eq!(l.active().unwrap().missed, Some(Unreached::Offline));
         assert!(l.set_state(
             s,
             &ConnectionState::Connected {
@@ -519,6 +558,7 @@ mod tests {
             }
         ));
         assert_eq!(l.active().unwrap().lost, None);
+        assert_eq!(l.active().unwrap().missed, None);
         // An announced restart is said while everything still works.
         assert!(l.set_state(
             s,

@@ -25,7 +25,7 @@ use gpui::{
 };
 use owncord_client::types::{
     ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind,
-    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, UnreadRow,
+    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::Key;
@@ -1043,8 +1043,8 @@ fn unseen(cx: &mut TestAppContext, fake: &Rc<Fake>) -> Entity<ViewModels> {
 fn an_app_without_a_window_signs_in_once_the_server_answers(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
     fake.replies.borrow_mut().extend([
-        Err(FailureKind::Unreachable.into()),
-        Err(FailureKind::Unreachable.into()),
+        Err(FailureKind::Unreachable(Unreached::Down).into()),
+        Err(FailureKind::Unreachable(Unreached::Down).into()),
         Ok(connected()),
     ]);
     let models = unseen(cx, &fake);
@@ -1078,7 +1078,7 @@ fn the_unseen_sign_in_leaves_the_rest_to_the_window(cx: &mut TestAppContext) {
     assert_eq!((fake.returned.get(), fake.let_go.get()), (1, 1));
 
     let fake = Rc::new(Fake::default());
-    let unreachable = Err(FailureKind::Unreachable.into());
+    let unreachable = Err(FailureKind::Unreachable(Unreached::Down).into());
     fake.replies.borrow_mut().push_back(unreachable);
     unseen(cx, &fake);
     cx.add_window(|_, _| gpui::Empty);
@@ -2169,7 +2169,7 @@ fn a_launch_sign_in_that_fails_unseen_is_tried_again(cx: &mut TestAppContext) {
     });
     fake.replies
         .borrow_mut()
-        .push_back(Err(FailureKind::Unreachable.into()));
+        .push_back(Err(FailureKind::Unreachable(Unreached::Down).into()));
     let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.run_until_parked();
     assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
@@ -2194,7 +2194,7 @@ fn an_unfinished_auto_connect_is_tried_again(cx: &mut TestAppContext) {
     });
     fake.replies
         .borrow_mut()
-        .push_back(Err(FailureKind::Unreachable.into()));
+        .push_back(Err(FailureKind::Unreachable(Unreached::Down).into()));
     let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.run_until_parked();
     assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");

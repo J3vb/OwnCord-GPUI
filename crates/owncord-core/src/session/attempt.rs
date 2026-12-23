@@ -198,7 +198,10 @@ impl Task {
                 return self.drain(None).await;
             };
             let socket = match dialled {
-                Ok(s) => s,
+                Ok(s) => {
+                    self.unreached = None;
+                    s
+                }
                 Err(TransportError::PinRejected(pending)) => {
                     self.set_state(ConnectionState::Paused(pending));
                     if !self.wait_for_cert().await {
@@ -215,7 +218,8 @@ impl Task {
                     wait = Wait::Busy(d);
                     continue;
                 }
-                Err(_) => {
+                Err(e) => {
+                    self.unreached = e.unreached();
                     let d = self.backoff.fail(&mut self.rng);
                     // The network or the user came back while this dial
                     // ran: the next one does not wait.
@@ -283,6 +287,7 @@ impl Task {
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
                     retry_at: until.into_std(),
+                    why: self.unreached,
                     can_retry_now: true,
                 });
                 (until, true)
@@ -302,6 +307,7 @@ impl Task {
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
                     retry_at: at.into_std(),
+                    why: None,
                     can_retry_now: false,
                 });
                 (at, false)

@@ -35,7 +35,7 @@ use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, Refusal, ServerAddr, ServerKey,
-    Transport, TransportError, TransportOptions, typed_address,
+    Transport, TransportError, TransportOptions, Unreached, typed_address,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -186,8 +186,8 @@ pub enum FailureKind {
     /// The answer to a registration or recovery was lost; it may have
     /// worked. Signing in tells.
     Unconfirmed,
-    /// No connection to the server.
-    Unreachable,
+    /// The server itself did not answer.
+    Unreachable(Unreached),
     /// The server failed the request.
     Server,
     /// A sign-out of the same profile still runs; try again.
@@ -253,15 +253,7 @@ fn transport_kind(e: &TransportError) -> FailureKind {
         TransportError::Http { status, api_code } => http_kind(*status, *api_code),
         TransportError::Address(_) => FailureKind::Address,
         TransportError::PinRejected(_) => FailureKind::Certificate,
-        TransportError::Dns
-        | TransportError::Connect
-        | TransportError::Timeout(_)
-        | TransportError::Tls
-        | TransportError::Proxy
-        | TransportError::Io(_)
-        | TransportError::Closed
-        | TransportError::WebPage => FailureKind::Unreachable,
-        _ => FailureKind::Server,
+        e => (e.unreached()).map_or(FailureKind::Server, FailureKind::Unreachable),
     }
 }
 
@@ -1417,7 +1409,7 @@ mod tests {
         }
         assert_eq!(
             FlowError::from(TransportError::Connect).kind(),
-            FailureKind::Unreachable
+            FailureKind::Unreachable(Unreached::Down)
         );
         assert_eq!(
             FlowError::from(ClientError::BarrierPending).kind(),
@@ -1486,7 +1478,10 @@ mod tests {
             lost(TransportError::Io(std::io::ErrorKind::ConnectionReset)),
             FailureKind::Unconfirmed
         );
-        assert_eq!(lost(TransportError::Connect), FailureKind::Unreachable);
+        assert_eq!(
+            lost(TransportError::Connect),
+            FailureKind::Unreachable(Unreached::Down)
+        );
         assert_eq!(
             lost(TransportError::Http {
                 status: 401,

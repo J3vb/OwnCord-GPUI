@@ -27,6 +27,7 @@ use owncord_core::{
 use owncord_proto::payloads::{UserStatus, VoiceSpeak};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
+use owncord_transport::Unreached;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -1141,6 +1142,7 @@ async fn retry_now_cuts_a_backoff_wait_short() {
             failures: 3..,
             retry_at,
             can_retry_now,
+            why: Some(Unreached::Down),
         } = h.state()
         {
             waiting = Some((retry_at, can_retry_now, h.conn().dials()));

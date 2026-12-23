@@ -561,7 +561,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use owncord_bridge::{RuntimeSlot, Tokio};
     use owncord_client::test_support::FakeSignIn;
-    use owncord_client::types::{ServerRetention, SessionId};
+    use owncord_client::types::{ServerRetention, SessionId, Unreached};
     use owncord_client::{Client, ClientTimings};
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
@@ -2070,7 +2070,7 @@ mod tests {
         let b = s.backend.clone();
         assert_eq!(
             run(cx, |cx| b.sign_in(saved_request(), cx)),
-            Err(FailureKind::Unreachable.into())
+            Err(FailureKind::Unreachable(Unreached::Down).into())
         );
         assert!(nothing_pending(&s.backend));
 

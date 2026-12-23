@@ -431,6 +431,7 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         ConnectionState::Reconnecting {
             failures: 1,
             retry_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            why: None,
             can_retry_now: true,
         },
     );
@@ -447,6 +448,24 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
             restart_at: None,
         },
     );
+    assert!(vcx.debug_bounds("offline-banner").is_none());
+
+    // A filter in front of the server blocks the app while the connection
+    // is up (D-487).
+    let filter = |vcx: &mut VisualTestContext, on| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                assert!(s.set_filtered(session(), on));
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    filter(&mut vcx, true);
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert_eq!(placeholder(&mut vcx), online, "sending still works");
+    filter(&mut vcx, false);
     assert!(vcx.debug_bounds("offline-banner").is_none());
 
     // An announced restart is told, and everything still works.
