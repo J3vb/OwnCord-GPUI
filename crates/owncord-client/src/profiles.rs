@@ -71,6 +71,9 @@ pub struct SavedServer {
     pub own_name: String,
     /// The hash of the server's icon, when it has one.
     pub icon: Option<String>,
+    /// The protocol epoch the server last said it speaks, and since when
+    /// (Unix seconds); `None` until it was heard.
+    pub epoch: Option<(u32, i64)>,
 }
 
 impl SavedServer {
@@ -106,6 +109,7 @@ impl From<ProfileEntry> for SavedServer {
                 .and_then(ExternalChoice::parse),
             own_name: e.own_name,
             icon: e.icon.filter(|h| icon_hash_ok(h)),
+            epoch: e.last_known_epoch.map(|n| (n, e.epoch_since.unwrap_or(0))),
         }
     }
 }
@@ -125,6 +129,8 @@ impl From<&SavedServer> for ProfileEntry {
             external_content: s.external_content.map(|c| c.as_str().to_owned()),
             own_name: s.own_name.clone(),
             icon: s.icon.clone(),
+            last_known_epoch: s.epoch.map(|(n, _)| n),
+            epoch_since: s.epoch.map(|(_, at)| at),
         }
     }
 }
@@ -303,6 +309,7 @@ impl ProfileStore {
                 external_content: None,
                 own_name: String::new(),
                 icon: None,
+                epoch: None,
             });
             Ok(())
         })?;
@@ -368,6 +375,7 @@ impl ProfileStore {
                 external_content: None,
                 own_name: String::new(),
                 icon: None,
+                epoch: None,
             });
             Ok(())
         })?;
@@ -563,6 +571,21 @@ impl ProfileStore {
         .is_ok()
     }
 
+    /// Records that the server `key` speaks protocol `epoch`, heard at `now`
+    /// (Unix seconds). Saves nothing when that is known already, or when the
+    /// server is not in the list.
+    pub fn set_epoch(&self, key: &str, epoch: u32, now: i64) {
+        let new = |e: &SavedServer| e.key == key && e.epoch.map(|(n, _)| n) != Some(epoch);
+        if !self.read().iter().any(new) {
+            return;
+        }
+        let _ = self.update(|list| {
+            let entry = list.iter_mut().find(|e| new(e));
+            entry.ok_or(ProfileError::Invalid)?.epoch = Some((epoch, now));
+            Ok(())
+        });
+    }
+
     /// Takes back every server's choice for content from other sites.
     ///
     /// # Errors
@@ -643,6 +666,7 @@ impl ProfileStore {
                         external_content: None,
                         own_name: String::new(),
                         icon: None,
+                        epoch: None,
                     });
                     out.added += 1;
                     out.added_keys.push(s.key.clone());
@@ -709,7 +733,26 @@ mod tests {
             external_content: Some(ExternalChoice::Auto),
             own_name: String::new(),
             icon: None,
+            epoch: None,
         }
+    }
+
+    /// The epoch is written when it is new, with the day it was heard, and
+    /// comes back from the file.
+    #[test]
+    fn a_servers_epoch_is_kept_from_when_it_changed() {
+        let sink = Arc::new(Recorder::default());
+        let store = ProfileStore::new(Some(sink.clone()));
+        let key = store.add("", "a.example.org").unwrap();
+        for (epoch, now) in [(2, 10), (2, 20), (3, 30), (3, 40)] {
+            store.set_epoch(&key, epoch, now);
+        }
+        store.set_epoch("gone.example:443", 3, 50);
+        assert_eq!(sink.0.lock().unwrap().len(), 3, "added, 2 and 3");
+        let list = store.list();
+        assert_eq!(list[0].epoch, Some((3, 30)));
+        let back = ProfileStore::from_file(ProfileStore::to_file(&list), None);
+        assert_eq!(back.list(), list);
     }
 
     /// The user's own name for a server wins over the server's; what the

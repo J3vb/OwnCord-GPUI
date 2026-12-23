@@ -382,7 +382,7 @@ impl reqwest::dns::Resolve for NoResolver {
 
 /// The Mozilla root list (EXT-4): external sites are checked as a browser
 /// would, never against a server pin.
-fn web_pki_roots() -> Arc<RootCertStore> {
+pub(crate) fn web_pki_roots() -> Arc<RootCertStore> {
     static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     Arc::clone(ROOTS.get_or_init(|| {
         let mut roots = RootCertStore::empty();
@@ -393,7 +393,7 @@ fn web_pki_roots() -> Arc<RootCertStore> {
 
 /// A fresh web-PKI TLS config per client, so session tickets are never
 /// shared between clients (and so between partitions).
-fn web_pki_config(roots: Arc<RootCertStore>) -> Option<ClientConfig> {
+pub(crate) fn web_pki_config(roots: Arc<RootCertStore>) -> Option<ClientConfig> {
     let mut config = ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
         .ok()?

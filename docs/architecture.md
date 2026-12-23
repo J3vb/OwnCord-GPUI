@@ -247,6 +247,7 @@ listed workspace crates may name them):
 | `rusty-leveldb`, `rusqlite` | `owncord-persist` (reading the current client's webview storage for the import, D-183) |
 | `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `webview2-com` (YouTube's player, D-456), `libc`, `nix` | `owncord-platform` |
 | `image` and format decoder crates, `quick_cache` | `owncord-client` |
+| `minisign-verify`, `semver` (D-362) | `owncord-client` |
 | `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
 
 Enforcement:
@@ -1798,7 +1799,7 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   and AppImage on Linux built on the oldest supported distribution; the
   AppImage bundles no Wayland, Mesa, Vulkan or GL libraries. Flatpak, a signed
   apt repository and update mirror hosts are phase 5 work.
-- **Updater (UPD-1..6).** Our own updater on `minisign-verify`:
+- **Updater (UPD-1..6, D-362).** Our own updater on `minisign-verify`:
   - signed `update-manifest.json` per channel with `version`, `sequence`,
     `expires`, `min_supported_version`, `protocol_epoch`, per-target URL, size,
     SHA-256; each artifact signed with version and target bound;

@@ -26,6 +26,7 @@ mod desktop_file;
 pub mod global_keys;
 pub mod graphics;
 pub mod idle;
+pub mod install;
 pub mod instance;
 pub mod keychain;
 #[cfg(windows)]

@@ -5,8 +5,7 @@
 //! (`Transport`): REST client with byte caps and the split WS reader/writer;
 //! the process-global LiveKit signalling clients (section 9.3); the
 //! external-content [`Broker`] (EXT-2..EXT-4, D-159); media fetches and
-//! downloads (D-152, D-155) and uploads (D-213). A later step adds the
-//! update-manifest client.
+//! downloads (D-152, D-155), uploads (D-213) and the update feed (D-362).
 //!
 //! Never: Domain logic, UI, disk writes (pin persistence goes through an
 //! injected [`PinSink`]).
@@ -24,6 +23,7 @@ mod rest;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 mod tls;
+mod updates;
 mod upload;
 mod ws;
 
@@ -40,5 +40,6 @@ pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
 pub use tls::{
     PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };
+pub use updates::{UpdateDownload, UpdateFetchError, UpdateFetcher};
 pub use upload::{UploadBody, UploadError, upload_name};
 pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};

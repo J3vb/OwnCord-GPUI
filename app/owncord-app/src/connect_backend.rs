@@ -2047,6 +2047,7 @@ mod tests {
             external_content: None,
             own_name: String::new(),
             icon: None,
+            epoch: None,
         };
         let offered = [server("a"), server("b"), server("c")];
         let done = import_rows(&offered, &["a".into()], &["b".into()]);
