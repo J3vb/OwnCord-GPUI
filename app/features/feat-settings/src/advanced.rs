@@ -8,12 +8,51 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, Task, Window, div, px,
 };
+use owncord_client::settings::registry;
 use owncord_ui::import_card::{self, ImportCard, ImportServer};
 use owncord_ui::{Button, ButtonKind, Key, Text};
 use owncord_viewmodel::SettingsTab;
 
-use crate::pages::{ADVANCED_SWITCHES, row, section};
+use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
+
+const SWITCHES: [Setting; 2] = [
+    Setting::noted(
+        registry::DEVELOPER_MODE,
+        Key::DeveloperMode,
+        Key::DeveloperModeDesc,
+    ),
+    Setting::noted(
+        registry::CLOSE_TO_TRAY,
+        Key::CloseToTray,
+        Key::CloseToTrayDesc,
+    ),
+];
+
+const CLEARS: [(Clear, Setting); 3] = [
+    (
+        Clear::Images,
+        Setting::noted("", Key::ClearImages, Key::ClearImagesDesc),
+    ),
+    (
+        Clear::Logs,
+        Setting::noted("", Key::ClearLogs, Key::ClearLogsDesc),
+    ),
+    (
+        Clear::All,
+        Setting::noted("", Key::ClearAll, Key::ClearAllDesc),
+    ),
+];
+
+/// The page's rows, for the search.
+pub const SETTINGS: &[Setting] = &[
+    SWITCHES[0],
+    SWITCHES[1],
+    Setting::new("", Key::StorageHeading),
+    CLEARS[0].1,
+    CLEARS[1].1,
+    CLEARS[2].1,
+];
 
 /// How long the clear button shows its result.
 pub const RESULT_SHOWN: Duration = Duration::from_secs(2);
@@ -182,12 +221,9 @@ impl SettingsWindow {
     }
 
     pub(crate) fn advanced_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let rows: Vec<AnyElement> = ADVANCED_SWITCHES
+        let rows: Vec<AnyElement> = SWITCHES
             .iter()
-            .map(|&(key, label, desc)| {
-                let control = self.switch(key, window, cx);
-                row(label, Some(Text::new(desc).resolve()), control, cx)
-            })
+            .map(|setting| setting.row(self.switch(setting.key, window, cx), cx))
             .collect();
         std::iter::once(section(Key::AdvancedGeneral, rows, cx))
             .chain(self.import_section(cx))
@@ -244,15 +280,7 @@ impl SettingsWindow {
     }
 
     fn storage_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = [
-            (Clear::Images, Key::ClearImages, Key::ClearImagesDesc),
-            (Clear::Logs, Key::ClearLogs, Key::ClearLogsDesc),
-            (Clear::All, Key::ClearAll, Key::ClearAllDesc),
-        ]
-        .map(|(what, label, desc)| {
-            let button = self.clear_button(what, cx);
-            row(label, Some(Text::new(desc).resolve()), button, cx)
-        });
+        let rows = CLEARS.map(|(what, setting)| setting.row(self.clear_button(what, cx), cx));
         section(Key::StorageHeading, rows, cx)
     }
 

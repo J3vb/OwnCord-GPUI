@@ -395,7 +395,7 @@ impl ViewModels {
         let (servers, recent) = (m.servers.clone(), m.recent_emoji.clone());
         let open = !layout.read(cx).members_hidden();
         navigator.update(cx, |n, cx| {
-            if n.restore_members(open) {
+            if n.show_members(open) {
                 cx.notify();
             }
         });

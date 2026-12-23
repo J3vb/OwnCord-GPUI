@@ -17,8 +17,9 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, context_menu, tooltip};
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
-use owncord_viewmodel::ConnectionBadge;
+use owncord_viewmodel::{ConnectionBadge, Popout};
 
+use super::dm_bar::probe;
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
 use super::status_menu::{status_menu, status_name};
@@ -360,6 +361,8 @@ pub fn top_bar(
     };
     let tabs = server_tabs(shell, window, cx);
     let narrow = ServerShell::fold(window) == Fold::Narrow;
+    let nav = shell.models.read(cx).navigator.read(cx);
+    let popout_open = nav.popout_channel(Popout::Pins).is_some();
     let me = cx.entity().downgrade();
     let menu = cx.entity().downgrade();
     let bar = TopBar::new()
@@ -436,14 +439,20 @@ pub fn top_bar(
                         div()
                             .debug_selector(|| "toggle-pins".into())
                             .top_bar_control()
+                            .relative()
+                            .child(probe(Rc::clone(&shell.popout_buttons)))
                             .child(
                                 Button::icon(
                                     "toggle-pins",
                                     IconName::Pin,
                                     Text::new(Key::PinsToggle),
                                 )
-                                .on_click(move |_, cx| {
-                                    me.update(cx, |s, cx| s.toggle_pins(cx)).ok();
+                                .selected(popout_open)
+                                .on_click(move |window, cx| {
+                                    me.update(cx, |s, cx| {
+                                        s.toggle_popout(Popout::Pins, window, cx)
+                                    })
+                                    .ok();
                                 }),
                             ),
                     )

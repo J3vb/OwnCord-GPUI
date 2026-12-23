@@ -25,7 +25,7 @@ use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
 use crate::notify_lists::Lists;
-use crate::pages::{self, ON_OFF, SetSegment, row, section};
+use crate::pages::{self, ON_OFF, SetSegment, Setting, row, section};
 use crate::search::marked;
 
 /// The silence between two sounds of one preview.
@@ -86,30 +86,30 @@ pub const SEARCH_NOTES: &[Key] = &[
 ];
 
 /// What the settings search finds on this page.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[
-    (registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
-    ("", Key::SettingsMutedChannels),
-    ("", Key::SettingsChannelLevels),
+pub const SEARCH_LABELS: &[Setting] = &[
+    Setting::new(registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
+    Setting::new("", Key::SettingsMutedChannels),
+    Setting::new("", Key::SettingsChannelLevels),
     // Only this system has the row.
     #[cfg(windows)]
-    ("", Key::SettingsPermission),
-    (
+    Setting::new("", Key::SettingsPermission),
+    Setting::new(
         registry::DESKTOP_NOTIFICATIONS,
         Key::SettingsDesktopNotifications,
     ),
-    (registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
-    (registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
-    (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
-    (registry::SOUND_VOLUME, Key::SettingsSoundVolume),
-    (registry::SOUND_STYLE, Key::SettingsSoundStyle),
-    (registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
-    (registry::SOUND_MENTION, Key::SettingsSoundMention),
-    (registry::SOUND_RING, Key::SettingsSoundRing),
-    (registry::SOUND_RINGBACK, Key::SettingsSoundRingback),
-    (registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
-    (registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
-    (registry::SOUND_TALK, Key::VoiceKeyTalk),
-    (registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
+    Setting::new(registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
+    Setting::new(registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
+    Setting::new(registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
+    Setting::new(registry::SOUND_VOLUME, Key::SettingsSoundVolume),
+    Setting::new(registry::SOUND_STYLE, Key::SettingsSoundStyle),
+    Setting::new(registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
+    Setting::new(registry::SOUND_MENTION, Key::SettingsSoundMention),
+    Setting::new(registry::SOUND_RING, Key::SettingsSoundRing),
+    Setting::new(registry::SOUND_RINGBACK, Key::SettingsSoundRingback),
+    Setting::new(registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
+    Setting::new(registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
+    Setting::new(registry::SOUND_TALK, Key::VoiceKeyTalk),
+    Setting::new(registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
 ];
 
 /// A tile's icon and name.
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn every_control_is_found_by_the_search() {
-        let found = |key: &str| SEARCH_LABELS.iter().any(|(k, _)| *k == key);
+        let found = |key: &str| SEARCH_LABELS.iter().any(|s| s.key == key);
         assert!(ALERTS.iter().all(|(k, ..)| found(k)));
         assert!(SoundSwitch::ALL.iter().all(|s| found(s.key())));
         assert!(found(registry::NOTIFICATION_LEVEL));

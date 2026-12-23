@@ -1,20 +1,27 @@
-//! The pins panel, message links and the side panels.
+//! The pins pop-out, message links and the side panels.
 
 use super::*;
 
-/// The pin button opens the channel's pins in place of the member list;
-/// Unpin sends the unpin and the card stays until the server's pin change
-/// arrives (a refused unpin leaves it); Escape closes the panel and the
-/// members come back (UI-29).
+/// The pin button opens the channel's pins in a pop-out over the member
+/// list; Unpin sends the unpin and the card stays until the server's pin
+/// change arrives (a refused unpin leaves it); Escape closes it (UI-29,
+/// UI-80).
 #[gpui::test]
-fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext) {
+fn the_pin_button_opens_the_pins_in_a_popout(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     *sent.pins.borrow_mut() = vec![pinned(3)];
-    assert!(vcx.debug_bounds("member-list").is_some());
+    let (members, chat) = (
+        bounds(&mut vcx, "member-list"),
+        bounds(&mut vcx, "main-pane"),
+    );
     click(&mut vcx, "toggle-pins");
-    assert!(vcx.debug_bounds("pins-panel").is_some());
-    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
-    assert!(vcx.debug_bounds("pin-card-0").is_some());
+    assert_eq!(bounds(&mut vcx, "member-list"), members, "still there");
+    assert_eq!(bounds(&mut vcx, "main-pane"), chat, "nothing moves");
+    let card = bounds(&mut vcx, "pin-card-0");
+    assert!(
+        card.size.height > px(40.),
+        "the list has its height: {card:?}"
+    );
     assert_eq!(sent.pin_reads.get(), 1, "read once");
 
     let (panel, unpin) = (
@@ -45,15 +52,88 @@ fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext
 
     vcx.simulate_keystrokes("escape");
     assert!(vcx.debug_bounds("pins-panel").is_none());
-    assert!(
-        vcx.debug_bounds("member-list").is_some(),
-        "the members are back"
-    );
     assert_eq!(vcx.read_entity(&shell, |s, _| s.pins()), None);
 }
 
+/// The pop-out closes on a press beside it, on its close button and on a
+/// second press of its own button, which does not open it again.
+#[gpui::test]
+fn the_popout_closes_on_a_press_beside_it(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    *sent.pins.borrow_mut() = vec![pinned(3)];
+    let closed = |vcx: &mut VisualTestContext| vcx.debug_bounds("pins-panel").is_none();
+    click(&mut vcx, "toggle-pins");
+    click(&mut vcx, "pin-card-0");
+    assert!(!closed(&mut vcx), "a press on it");
+    click(&mut vcx, "toggle-pins");
+    assert!(closed(&mut vcx), "its button");
+    click(&mut vcx, "toggle-pins");
+    click(&mut vcx, "pins-panel-close");
+    assert!(closed(&mut vcx), "its close button");
+    click(&mut vcx, "toggle-pins");
+    click(&mut vcx, "main-title");
+    assert!(closed(&mut vcx), "a press beside it");
+    // The keys go on working: a letter is for the message box.
+    vcx.simulate_input("gg");
+    assert_eq!(composer_text(&shell, &mut vcx), "gg");
+}
+
+/// Many pins stay inside the window: the list scrolls.
+#[gpui::test]
+fn a_long_list_of_pins_stays_between_the_bars(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(640.), px(480.)));
+    *sent.pins.borrow_mut() = (1..12).map(pinned).collect();
+    click(&mut vcx, "toggle-pins");
+    let (panel, list) = (
+        bounds(&mut vcx, "pins-panel"),
+        bounds(&mut vcx, "pins-panel-list"),
+    );
+    let (top, bottom) = (bounds(&mut vcx, "top-bar"), bounds(&mut vcx, "user-bar"));
+    assert!(
+        panel.left() >= px(0.) && panel.right() <= px(640.),
+        "{panel:?}"
+    );
+    assert!(panel.top() >= top.bottom() && panel.bottom() <= bottom.top());
+    assert!(list.bottom() <= panel.bottom(), "{list:?} in {panel:?}");
+}
+
+/// A thread has a column between the chat and the member list, which stays;
+/// in a medium window it still stands beside the chat, and below that it
+/// lies over it (UI-80).
+#[gpui::test]
+fn a_thread_stands_between_the_chat_and_the_members(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    let columns =
+        |vcx: &mut VisualTestContext| ["main-pane", "thread-panel"].map(|id| bounds(vcx, id));
+    let [chat, thread] = columns(&mut vcx);
+    let members = bounds(&mut vcx, "member-list");
+    assert!(chat.right() <= thread.left() && thread.right() <= members.left());
+    assert!(members.right() <= px(1280.));
+    assert!(chat.size.width >= px(370.), "room to read: {chat:?}");
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("member-list").is_none());
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)), "it stays");
+
+    vcx.simulate_resize(size(px(900.), px(720.)));
+    vcx.run_until_parked();
+    let [chat, thread] = columns(&mut vcx);
+    assert!(chat.right() <= thread.left() && thread.right() <= px(900.));
+    assert!(chat.size.width >= px(300.), "room to read: {chat:?}");
+    assert!(vcx.debug_bounds("thread-overlay").is_none());
+
+    vcx.simulate_resize(size(px(640.), px(480.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "thread-overlay");
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    bounds(&mut vcx, "member-overlay");
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "they take turns");
+}
+
 /// A "pinned a message" row is one line with the pin icon, never the
-/// server's fallback text; its "pinned messages" opens the pins panel.
+/// server's fallback text; its "pinned messages" opens the pins.
 #[gpui::test]
 fn a_pin_row_says_who_pinned_and_opens_the_pins(cx: &mut TestAppContext) {
     use owncord_client::types::{
@@ -133,24 +213,15 @@ fn a_deleted_originals_quote_does_not_jump(cx: &mut TestAppContext) {
     assert!(jumps(&sent).is_empty());
 }
 
-/// Jump on a pin card shows the message; the panel stays beside the chat,
-/// and closes when it covers the chat (a folded window).
+/// Jump on a pin card closes the pop-out and shows the message.
 #[gpui::test]
 fn a_pin_card_jumps_to_its_message(cx: &mut TestAppContext) {
     let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     *sent.pins.borrow_mut() = vec![pinned(3)];
     click(&mut vcx, "toggle-pins");
     click(&mut vcx, "pin-jump-0");
-    let asked = (ch(fixtures::GENERAL), row_id(3));
-    assert_eq!(jumps(&sent), [asked]);
-    assert!(vcx.debug_bounds("pins-panel").is_some());
-
-    vcx.simulate_resize(size(px(640.), px(480.)));
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("pins-overlay").is_some());
-    click(&mut vcx, "pin-jump-0");
-    assert_eq!(jumps(&sent), [asked, asked]);
-    assert!(vcx.debug_bounds("pins-overlay").is_none());
+    assert_eq!(jumps(&sent), [(ch(fixtures::GENERAL), row_id(3))]);
+    assert!(vcx.debug_bounds("pins-panel").is_none());
 }
 
 /// A message link opens its channel and jumps; one to a channel the viewer
@@ -247,7 +318,7 @@ fn folded_pins_and_members_take_turns(cx: &mut TestAppContext) {
     let last = bounds(&mut vcx, "toggle-members").right();
     assert!(last <= px(640.), "the bar fits the window");
     click(&mut vcx, "toggle-pins");
-    assert!(vcx.debug_bounds("pins-overlay").is_some());
+    assert!(vcx.debug_bounds("pins-panel").is_some());
     assert!(
         vcx.debug_bounds("member-overlay").is_none(),
         "the members do not cover the pins"
@@ -256,11 +327,11 @@ fn folded_pins_and_members_take_turns(cx: &mut TestAppContext) {
     vcx.dispatch_action(feat_chat::actions::ToggleMembers);
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("member-overlay").is_some());
-    assert!(vcx.debug_bounds("pins-overlay").is_none());
+    assert!(vcx.debug_bounds("pins-panel").is_none());
 }
 
-/// A pin change in the panel's channel reads the pins again (one in
-/// another channel does not); leaving the channel closes the panel.
+/// A pin change in the pins' channel reads the pins again (one in
+/// another channel does not); leaving the channel closes them.
 #[gpui::test]
 fn a_pin_change_reads_the_pins_again_and_leaving_closes_them(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -283,7 +354,6 @@ fn a_pin_change_reads_the_pins_again_and_leaving_closes_them(cx: &mut TestAppCon
         vcx.debug_bounds("pins-panel").is_none(),
         "its channel was left"
     );
-    assert!(vcx.debug_bounds("member-list").is_some());
 }
 
 /// The open channel is removed: the shell opens the first text channel.

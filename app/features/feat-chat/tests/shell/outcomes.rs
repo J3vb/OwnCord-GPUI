@@ -174,7 +174,10 @@ fn the_thread_panel_is_resized_by_its_edge(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("right");
     vcx.run_until_parked();
     assert_eq!((width(&mut vcx), kept(&mut vcx)), (484., Some(484)));
-    // The chat keeps its room.
+    // The chat keeps its room, and the member list while it shows.
+    drag(&mut vcx, -900.);
+    assert_eq!(width(&mut vcx), 512.);
+    click(&mut vcx, "toggle-members");
     drag(&mut vcx, -900.);
     assert_eq!(width(&mut vcx), 760.);
 

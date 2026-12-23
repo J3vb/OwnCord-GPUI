@@ -26,7 +26,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
 use crate::SettingsActions;
-use crate::pages::{row, section, section_with};
+use crate::pages::{Setting, row, section, section_with};
 use crate::search::marked;
 
 /// How often the log and the voice state are looked at while they show.
@@ -39,14 +39,14 @@ const COPIED: Duration = Duration::from_secs(2);
 const LOG_HEIGHT: f32 = 240.;
 
 /// What the settings search finds on the page.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[
-    ("", Key::DiagTitle),
-    ("", Key::HelpCopy),
-    ("", Key::HelpFolder),
-    (registry::EVENT_LOG, Key::EventLogLabel),
-    (registry::LOG_SHOW, Key::LogsClient),
-    (registry::LOG_MIN_LEVEL, Key::LogsLevel),
-    ("", Key::LogsVoice),
+pub const SEARCH_LABELS: &[Setting] = &[
+    Setting::new("", Key::DiagTitle),
+    Setting::new("", Key::HelpCopy),
+    Setting::new("", Key::HelpFolder),
+    Setting::new(registry::EVENT_LOG, Key::EventLogLabel),
+    Setting::new(registry::LOG_SHOW, Key::LogsClient),
+    Setting::new(registry::LOG_MIN_LEVEL, Key::LogsLevel),
+    Setting::new("", Key::LogsVoice),
 ];
 
 /// Which lines the view lists.

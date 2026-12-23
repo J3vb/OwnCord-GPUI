@@ -68,8 +68,8 @@ fn a_timeout_locks_the_thread_too(cx: &mut TestAppContext) {
     assert_eq!(sent.sends.borrow().len(), 1);
 }
 
-/// The starter's chip opens the thread in place of the members: the
-/// starter and its reply count on top, Follow sends the follow, Enter
+/// The starter's chip opens the thread beside the chat: the starter and its
+/// reply count on top, Follow sends the follow, Enter
 /// sends to the thread and Escape closes it (UI-31).
 #[gpui::test]
 fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestAppContext) {
@@ -80,7 +80,6 @@ fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestApp
     click(&mut vcx, "thread-chip-3");
     assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
     assert!(vcx.debug_bounds("thread-panel").is_some());
-    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
     assert!(vcx.debug_bounds("thread-starter").is_some());
     assert!(vcx.debug_bounds("thread-count").is_some());
 
