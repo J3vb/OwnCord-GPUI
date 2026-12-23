@@ -1228,7 +1228,7 @@ impl ServerShell {
         let Some(session) = nav.session() else {
             return;
         };
-        let shown = [nav.main_channel(), nav.open_dm(), nav.thread_panel()];
+        let shown = [nav.main_channel_shown(), nav.open_dm(), nav.thread_panel()];
         if !shown.contains(&Some(channel)) {
             let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
             let main = parent.unwrap_or(channel);

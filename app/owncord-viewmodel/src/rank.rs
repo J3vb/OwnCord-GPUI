@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui::App;
-use owncord_client::types::{RoleId, RoleRow, SessionId};
+use owncord_client::types::{RoleId, RoleRow, SessionId, UserId};
 
 use crate::{Right, Rights, ViewModels};
 
@@ -68,6 +68,15 @@ impl ViewModels {
         let mut roles: Vec<_> = all.iter().filter(|r| may(r)).cloned().collect();
         roles.sort_by_key(|r| std::cmp::Reverse(r.position));
         roles
+    }
+
+    /// Whether the member `user` of `session`'s server stands as high as the
+    /// signed-in user, or higher. Nobody knows it of somebody who is not in
+    /// its list (banned, or gone): that is `false`.
+    pub fn stands_as_high(&self, session: SessionId, user: UserId, cx: &App) -> bool {
+        let list = self.members_of(session, cx);
+        let row = list.and_then(|l| l.members().iter().find(|m| m.user == user));
+        row.is_some_and(|m| !self.outranks(session, &m.row.role_ids, cx))
     }
 }
 

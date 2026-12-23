@@ -27,8 +27,8 @@ use owncord_ui::{
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
-    Date, DayLabel, Fold, MemberList, MessageWindow, ViewModels, WindowRow, call_channel,
-    local_time, now_unix, parse_rfc3339, plain_line,
+    Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
+    call_channel, local_time, now_unix, parse_rfc3339, plain_line,
 };
 
 use super::blocked_run::blocked_line;
@@ -1257,6 +1257,7 @@ pub fn main_pane(
 ) -> gpui::Div {
     let call = shell.call_view(window, cx);
     let content = shell.content_view(window, cx);
+    let page = shell.content(cx) == Some(MainContent::Moderation);
     let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -1319,7 +1320,7 @@ pub fn main_pane(
         .border_color(c.border)
         .overflow_hidden()
         .child(shell.offline.clone())
-        .child(
+        .children((!page).then(|| {
             div()
                 .h(t.layout.header_height)
                 .flex_none()
@@ -1333,8 +1334,8 @@ pub fn main_pane(
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
                     None => d.children(channel_heading(name, topic, kind, cx)),
                 })
-                .children(call_button),
-        )
+                .children(call_button)
+        }))
         .child(body)
         .children(zone)
 }

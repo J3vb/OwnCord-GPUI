@@ -1,8 +1,10 @@
-//! The words for what the server sends about moderation, shared by every
-//! screen that shows it.
+//! The words for what the server sends about moderation, shared by the
+//! Moderation Center, the settings and the report window.
 
 use gpui::SharedString;
-use owncord_client::moderation::{ActionKind, ModerationError, ReportReason, ReportTarget};
+use owncord_client::moderation::{
+    ActionKind, ModerationError, QueueState, ReportOutcome, ReportReason, ReportTarget,
+};
 
 use crate::text::{Key, Text};
 
@@ -30,6 +32,34 @@ pub fn reason_key(reason: ReportReason) -> Key {
         ReportReason::NsfwUnlabelled => Key::ModReasonAdult,
         ReportReason::Illegal => Key::ModReasonIllegal,
         ReportReason::Other | ReportReason::Unknown => Key::ModReasonOther,
+    }
+}
+
+/// How a report ended.
+#[must_use]
+pub fn outcome_key(outcome: ReportOutcome) -> Key {
+    match outcome {
+        ReportOutcome::Actioned => Key::ModOutcomeActioned,
+        ReportOutcome::NoAction => Key::ModOutcomeNoAction,
+        ReportOutcome::Duplicate => Key::ModOutcomeDuplicate,
+        ReportOutcome::SubjectErased => Key::ModOutcomeErased,
+        ReportOutcome::Unknown => Key::ModStateClosed,
+    }
+}
+
+/// Where an item stands, in a word.
+#[must_use]
+pub fn state_key(state: QueueState) -> Key {
+    match state {
+        QueueState::Open => Key::ModStateOpen,
+        QueueState::Assigned => Key::ModStateAssigned,
+        QueueState::Resolved | QueueState::Dismissed | QueueState::SubjectErased => {
+            Key::ModStateClosed
+        }
+        QueueState::Upheld => Key::ModStateUpheld,
+        QueueState::Overturned => Key::ModStateOverturned,
+        QueueState::Withdrawn => Key::ModStateWithdrawn,
+        QueueState::Unknown => Key::ModStateUnknown,
     }
 }
 

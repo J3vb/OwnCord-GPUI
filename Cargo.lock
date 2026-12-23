@@ -2432,8 +2432,10 @@ dependencies = [
 name = "feat-moderation"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gpui",
  "owncord-client",
+ "owncord-services",
  "owncord-ui",
  "owncord-viewmodel",
  "serde_json",

@@ -1,14 +1,20 @@
-//! What moderation asks of the client: the bar with the user's own warnings
+//! What moderation asks of the client: the Moderation Center (UI-116), the
+//! bar with the user's own warnings
 //! and the join alarm (UI-119), and reporting.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_moderation::{MemberActions, NoticeActions, Notices, ReportDialog, StandingActions};
-use gpui::{App, Entity, Task, WeakEntity, Window};
+use feat_chat::BuildContent;
+use feat_moderation::{
+    ActRights, CenterPage, MemberActions, ModerationActions, NoticeActions, Notices, ReportDialog,
+    StandingActions,
+};
+use gpui::{App, AppContext as _, Entity, Task, WeakEntity, Window};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::MemberApi;
+use owncord_client::moderation::ModerationApi;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{MessageRow, SessionId};
 use owncord_client::{AdminSection, ClientHandle, admin_panel_url};
@@ -69,6 +75,32 @@ impl NoticeActions for ClientModeration {
             cx.open_url(&url);
         }
     }
+}
+
+impl ModerationActions for ClientModeration {
+    fn api(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {
+        Some(Arc::new(self.client.moderation(session)?))
+    }
+
+    fn rights(&self, session: SessionId, cx: &App) -> ActRights {
+        let rights = self.rights_on(session, cx);
+        ActRights {
+            remove: rights.has(Right::MANAGE_MESSAGES),
+            kick: rights.has(Right::KICK_MEMBERS),
+            ban: rights.has(Right::BAN_MEMBERS),
+        }
+    }
+}
+
+/// The Moderation Center, for the main pane of a shell.
+pub(crate) fn center(client: &ClientHandle, models: &Entity<ViewModels>) -> BuildContent {
+    let actions = ClientModeration::over(client, models.downgrade());
+    let models = models.clone();
+    Rc::new(move |overlay, window, cx| {
+        let (models, actions, overlay) = (models.clone(), Rc::clone(&actions), overlay.clone());
+        cx.new(|cx| CenterPage::new(models, actions, overlay, window, cx))
+            .into()
+    })
 }
 
 /// Puts the bar with the warnings the user has not acknowledged yet, and the

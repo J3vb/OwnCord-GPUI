@@ -328,6 +328,14 @@ fn the_dm_on_screen_answers_in_its_panel(cx: &mut TestAppContext) {
         n.open_settings(SettingsTab::Account);
     });
     assert!(r.shown("call-card"), "the settings cover the panel");
+    r.nav(|n| {
+        n.close_settings();
+    });
+    assert!(!r.shown("call-card"));
+    r.nav(|n| {
+        n.toggle_moderation();
+    });
+    assert!(r.shown("call-card"), "so does the Moderation Center");
 }
 
 #[gpui::test]

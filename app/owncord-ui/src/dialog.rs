@@ -135,6 +135,21 @@ pub fn buttons(
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
+    let confirm = (ButtonKind::Primary, confirm);
+    buttons_of(t, id, confirm, enabled, busy, on_cancel, on_confirm)
+}
+
+/// [`buttons`] with the style of the main button, for a change that takes
+/// something away.
+pub fn buttons_of(
+    t: &ThemeTokens,
+    id: &'static str,
+    (kind, confirm): (ButtonKind, Text),
+    enabled: bool,
+    busy: bool,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
     let (cancel_id, confirm_id) = (format!("{id}-cancel"), format!("{id}-confirm"));
     let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
     div()
@@ -154,7 +169,7 @@ pub fn buttons(
         )
         .child(
             div().debug_selector(move || confirm_sel.clone()).child(
-                Button::new(SharedString::from(confirm_id), ButtonKind::Primary, confirm)
+                Button::new(SharedString::from(confirm_id), kind, confirm)
                     .disabled(!enabled || busy)
                     .loading(busy)
                     .on_click(on_confirm),
