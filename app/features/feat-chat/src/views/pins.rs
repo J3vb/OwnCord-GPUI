@@ -14,7 +14,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
-use owncord_ui::components::{AuthorTag, Avatar};
+use owncord_services::Spot;
+use owncord_ui::Avatar;
+use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
@@ -134,7 +136,7 @@ impl ServerShell {
     }
 
     fn sync_slot(&mut self, slot: Slot, channel: Option<ChannelId>, cx: &mut Context<Self>) {
-        let session = self.open.as_ref().map(|o| o.session);
+        let session = self.session(cx);
         let (Some(channel), Some(session)) = (channel, session) else {
             *self.slot(slot) = None;
             return;
@@ -411,7 +413,9 @@ fn card(
                 .items_center()
                 .gap(t.space.s2)
                 .min_w_0()
-                .child(Avatar::new(row.author_name.to_string(), px(24.)))
+                .child(Avatar::new(row.author_name.to_string(), px(24.)).picture(
+                    index.author_picture(row, Spot("pin", i64::try_from(ix).unwrap_or(0))),
+                ))
                 .child(
                     div()
                         .flex_1()

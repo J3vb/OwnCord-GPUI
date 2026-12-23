@@ -25,6 +25,7 @@ mod privacy_page;
 pub mod profile;
 mod profile_page;
 pub mod search;
+pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod text_images;
 pub mod voice_keys;
@@ -52,6 +53,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use kept_secret::KeptSecret;
 pub use microphone::MicMeter;
+pub use shortcut_list::Shortcuts;
 pub use sign_in_notice::SignInNotice;
 pub use voice_keys::{KeysNow, VoiceKeysApi};
 pub use window::SettingsWindow;
@@ -144,6 +146,13 @@ pub trait SettingsActions: 'static {
     /// Cuts the sound `id` of [`Self::play_sound`]; one that ended is left
     /// alone.
     fn stop_sound(&self, id: u64, cx: &mut App);
+
+    /// Whether the app starts when the user signs in to the computer, asked
+    /// off the UI thread; `None` when the system does not say.
+    fn launch_at_login(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Turns that on or off; `false` when the system refused.
+    fn set_launch_at_login(&self, on: bool, cx: &mut App) -> Task<bool>;
 
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.

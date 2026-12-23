@@ -15,7 +15,7 @@ pub use owncord_transport::Failure as ExternalFailure;
 pub use owncord_transport::{MediaReply, TransportError};
 pub use previews::{PreviewState, SitePreview, SitePreviews};
 pub use store::{
-    Animation, BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore,
+    Animation, AvatarSize, BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore,
     ImageStoreConfig, MAX_EXTERNAL_URL_BYTES, MediaFetch,
 };
 

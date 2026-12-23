@@ -7,6 +7,7 @@ use gpui::{
     px,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
+use owncord_services::{Spot, member_picture};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
     section_label,
@@ -46,7 +47,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
-    let open = shell.open_channel();
+    let open = shell.shown_channel(cx);
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())
@@ -135,7 +136,11 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     UserText::new(name.clone()),
                     p.speaking,
                 )
-                .video(p.camera, p.live);
+                .video(p.camera, p.live)
+                .picture(session.and_then(|s| {
+                    let spot = Spot("participant", p.user.get());
+                    member_picture(shell.models.read(cx), s, p.user, spot, cx)
+                }));
                 if p.camera || p.live {
                     let (me, user) = (shell_weak.clone(), p.user);
                     row = row.on_click(move |_, cx| {

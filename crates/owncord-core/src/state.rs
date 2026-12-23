@@ -2171,6 +2171,7 @@ impl DomainState {
             rich,
             reply,
             files,
+            sticker,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -2198,6 +2199,7 @@ impl DomainState {
             author: me.id,
             author_name: me.name,
             byline: Byline::Member,
+            author_avatar: None,
             kind: None,
             content,
             rich,
@@ -2217,7 +2219,7 @@ impl DomainState {
             thread: None,
             group_event: None,
             call: None,
-            sticker: None,
+            sticker,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

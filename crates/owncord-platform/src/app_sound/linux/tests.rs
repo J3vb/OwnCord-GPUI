@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
-use pulseaudio::protocol::{self, ClientInfo, SinkInfo};
+use pulseaudio::protocol::{self, ClientInfo, PulseError, SinkInfo};
 
 use super::super::{AppId, BLOCK, Block, RATE};
 use super::select::tests::{client, stream};
@@ -88,8 +88,7 @@ fn answer(
             protocol::write_reply_message(socket, number, &reply, v)
         }
         Command::GetServerInfo if scene.secret => {
-            let refused = PulseError::AccessDenied;
-            protocol::write_error(socket, number, &refused)
+            protocol::write_error(socket, number, &PulseError::AccessDenied)
         }
         Command::GetServerInfo => {
             let reply = ServerInfo {

@@ -9,6 +9,7 @@ use gpui::{
     div, list,
 };
 use owncord_client::types::SessionId;
+use owncord_services::{Spot, avatar_picture};
 use owncord_ui::components::{MemberRowView, section_label};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Theme, UserText};
@@ -97,6 +98,7 @@ impl MemberRows {
                 let entry = group.entries.get(e)?;
                 let member = members.read(cx).members().get(entry.index)?;
                 Some(member_row(
+                    members.read(cx).session(),
                     member,
                     entry.color.as_deref(),
                     in_voice.contains(&member.user),
@@ -113,6 +115,7 @@ impl MemberRows {
 }
 
 fn member_row(
+    session: Option<SessionId>,
     member: &owncord_viewmodel::Member,
     color: Option<&str>,
     in_voice: bool,
@@ -126,5 +129,10 @@ fn member_row(
     .color(Theme::name_color(color.and_then(parse_hex), cx))
     .line(member_line(member))
     .in_voice(in_voice)
+    .picture(
+        session
+            .zip(member.row.avatar.as_deref())
+            .and_then(|(s, avatar)| avatar_picture(s, avatar, Spot("member", member.user.get()))),
+    )
     .into_any_element()
 }

@@ -8,7 +8,9 @@ use gpui::{
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{UserId, VideoKind, VideoSource, VideoState};
-use owncord_ui::components::{Avatar, live_badge};
+use owncord_services::{Spot, avatar_picture};
+use owncord_ui::Avatar;
+use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText};
 use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
@@ -170,16 +172,24 @@ impl CallView {
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
     }
 
-    /// The person's initials in the middle of a tile without a picture.
-    fn face(&self, person: Option<&CallPerson>, size: f32, _cx: &App) -> impl IntoElement + use<> {
+    fn avatar(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> Avatar {
+        let picture = person.and_then(|p| {
+            let (session, _) = self.grid(cx).place()?;
+            avatar_picture(session, p.avatar.as_ref()?, Spot("tile", p.user.get()))
+        });
         let name = person.map(|p| p.name.to_string()).unwrap_or_default();
+        Avatar::new(name, px(size)).picture(picture)
+    }
+
+    /// The person in the middle of a tile without video.
+    fn face(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> impl IntoElement + use<> {
         div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(Avatar::new(name, px(size)))
+            .child(self.avatar(person, size, cx))
     }
 
     /// A video that waits for a click.
@@ -191,7 +201,7 @@ impl CallView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
-        let name = person.map(|p| p.name.to_string()).unwrap_or_default();
+        let avatar = (!low).then(|| self.avatar(person, 40., cx));
         let (label, glyph) = match source.kind {
             VideoKind::Screen => (Key::CallWatch, IconName::Monitor),
             _ => (Key::CallShowCamera, IconName::Video),
@@ -206,7 +216,7 @@ impl CallView {
             .items_center()
             .justify_center()
             .gap(t.space.s2)
-            .when(!low, |d| d.child(Avatar::new(name, px(40.))))
+            .children(avatar)
             .child(
                 div().debug_selector(move || selector.clone()).child(
                     Button::new(

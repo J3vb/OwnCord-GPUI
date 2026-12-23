@@ -20,10 +20,11 @@ use owncord_client::types::{Byline, UserStatus};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
+use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, ThemeTokens};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -57,75 +58,6 @@ pub fn file_icon(kind: FileKind) -> IconName {
         FileKind::Image => IconName::FileImage,
         FileKind::Code => IconName::FileCode,
         FileKind::Other => IconName::File,
-    }
-}
-
-/// A letter avatar.
-#[derive(IntoElement)]
-pub struct Avatar {
-    name: SharedString,
-    size: gpui::Pixels,
-    ring: Option<gpui::Hsla>,
-    status: Option<(UserStatus, Hsla)>,
-}
-
-impl Avatar {
-    /// The avatar of `name` at `size`.
-    pub fn new(name: impl Into<SharedString>, size: gpui::Pixels) -> Self {
-        Self {
-            name: name.into(),
-            size,
-            ring: None,
-            status: None,
-        }
-    }
-
-    /// Draws the presence dot, cut out of `surface` (the colour behind it).
-    #[must_use]
-    pub fn status(mut self, status: UserStatus, surface: Hsla) -> Self {
-        self.status = Some((status, surface));
-        self
-    }
-
-    /// Draws a ring (speaking).
-    #[must_use]
-    pub fn ring(mut self, color: gpui::Hsla) -> Self {
-        self.ring = Some(color);
-        self
-    }
-}
-
-impl RenderOnce for Avatar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        div()
-            .flex_none()
-            .size(self.size)
-            .rounded_full()
-            .bg(avatar_color(&self.name))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(t.colors.on_fill)
-            .font_weight(FontWeight::BOLD)
-            .text_size(self.size * 0.4)
-            .relative()
-            .when_some(self.ring, |d, c| d.border_2().border_color(c))
-            .child(avatar_initial(&self.name))
-            .when_some(self.status, |d, (status, surface)| {
-                let dot = (self.size * 0.3).max(px(10.));
-                d.child(
-                    div()
-                        .absolute()
-                        .right(px(-2.))
-                        .bottom(px(-2.))
-                        .size(dot)
-                        .rounded_full()
-                        .border_2()
-                        .border_color(surface)
-                        .bg(status_color(status, &t.colors)),
-                )
-            })
     }
 }
 
@@ -513,6 +445,7 @@ pub struct VoiceParticipantRow {
     camera: bool,
     live: bool,
     on_click: Option<ClickHandler>,
+    picture: Option<AvatarPicture>,
 }
 
 /// Opens a menu at a window point.
@@ -531,7 +464,15 @@ impl VoiceParticipantRow {
             camera: false,
             live: false,
             on_click: None,
+            picture: None,
         }
+    }
+
+    /// The person's picture.
+    #[must_use]
+    pub fn picture(mut self, picture: Option<AvatarPicture>) -> Self {
+        self.picture = picture;
+        self
     }
 
     /// Adds an icon after the name.
@@ -588,13 +529,12 @@ pub fn live_badge(cx: &App) -> gpui::Div {
 impl RenderOnce for VoiceParticipantRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
-        let mut avatar = Avatar::new(self.name.clone(), px(24.));
+        let mut avatar = Avatar::new(self.name.clone(), px(24.)).picture(self.picture.clone());
         if self.speaking {
             avatar = avatar.ring(t.colors.green);
         }
         let selector = self.id.to_string();
-        div()
-            .id(self.id)
+        play_on_hover(div().id(self.id), self.picture.as_ref())
             .debug_selector(move || selector)
             .ml(px(36.))
             .mr(t.space.s2)
@@ -809,6 +749,7 @@ pub struct MemberRowView {
     color: Option<Hsla>,
     line: Option<SharedString>,
     in_voice: bool,
+    picture: Option<AvatarPicture>,
 }
 
 impl MemberRowView {
@@ -821,7 +762,15 @@ impl MemberRowView {
             color: None,
             line: None,
             in_voice: false,
+            picture: None,
         }
+    }
+
+    /// The member's picture.
+    #[must_use]
+    pub fn picture(mut self, picture: Option<AvatarPicture>) -> Self {
+        self.picture = picture;
+        self
     }
 
     /// The presence status.
@@ -859,8 +808,7 @@ impl RenderOnce for MemberRowView {
         let c = t.colors;
         let away = matches!(self.status, UserStatus::Offline | UserStatus::Invisible);
         let name_color = self.color.unwrap_or(c.text_muted);
-        div()
-            .id(self.id)
+        play_on_hover(div().id(self.id), self.picture.as_ref())
             .mx(t.space.s2)
             .px(t.space.s2)
             .py(px(6.))
@@ -872,7 +820,9 @@ impl RenderOnce for MemberRowView {
             .hover(move |s| s.bg(c.bg_hover))
             .child(
                 div().flex_none().when(away, |d| d.opacity(0.4)).child(
-                    Avatar::new(self.name.clone(), px(32.)).status(self.status, c.bg_secondary),
+                    Avatar::new(self.name.clone(), px(32.))
+                        .picture(self.picture)
+                        .status(self.status, c.bg_secondary),
                 ),
             )
             .child(

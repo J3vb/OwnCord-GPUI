@@ -668,6 +668,8 @@ Rules:
   per (server, account). Sends with attachments wait in the outbox as
   held entries for their upload ids, then post one ordinary `chat_send`;
   expired upload ids are re-uploaded first (D-213).
+- A sticker is an entry of its own, sent by its id and not kept for the next
+  run (D-350).
 - Forum posts and other idempotent creates use the same mechanism.
 
 ### 4.7 View models, navigation and visible panes
@@ -1548,7 +1550,7 @@ Decided layout (D-27). Regions:
 | --- | --- |
 | Top bar (one bar, about 40 px) | Server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
 | Left sidebar | Server header (icon, name, how many are online; UI-79), channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
-| Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
+| Main pane | The `main` route: channel header, message list, typing line, composer; or another feature's content in place of the chat, such as a forum (D-330) |
 | Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |
 | Overlay host | Every modal, popover, context menu, tooltip, toast and quick switcher |
@@ -1559,8 +1561,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 
 - `Navigator` and `VisiblePanes` (section 4.7) live in `owncord-viewmodel`.
   `Route` is a typed enum (`Connect`, `Channel { server, channel }`,
-  `Forum`, `Search`, `Settings { tab }`, ...); the panels and DM popups are
-  separate fields, not routes.
+  `Search`, `Settings { tab }`, ...); the panels and DM popups are
+  separate fields, not routes. A forum is a channel route whose content is not
+  a chat (D-330).
 - Features register destinations in a `DestinationRegistry` at start; the shell
   renders what the registry returns and never names features.
 - Deep links and notification clicks parse to a navigation change (strict

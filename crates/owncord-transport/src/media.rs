@@ -47,6 +47,9 @@ pub struct MediaReply {
     pub bytes: Vec<u8>,
     /// The `Content-Type` the server sent: a hint only (IMG-2).
     pub content_type: Option<String>,
+    /// The server marked it as the still of an animation (a small preview
+    /// of a profile picture that moves).
+    pub animated: bool,
 }
 
 impl std::fmt::Debug for MediaReply {
@@ -57,6 +60,9 @@ impl std::fmt::Debug for MediaReply {
             .finish()
     }
 }
+
+/// The header on the still preview of an animated picture.
+const ANIMATED: &str = "x-image-animated";
 
 /// The longest a download may take in all; a stalled body fails much
 /// sooner (the request timeout between pieces).
@@ -326,10 +332,15 @@ impl Transport {
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let animated = response
+            .headers()
+            .get(ANIMATED)
+            .is_some_and(|v| v.as_bytes() == b"1");
         let bytes = read_capped(&mut response, cap).await.map_err(fail)?;
         Ok(MediaReply {
             bytes,
             content_type,
+            animated,
         })
     }
 }

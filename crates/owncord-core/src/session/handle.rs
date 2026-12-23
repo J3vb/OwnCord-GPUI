@@ -231,6 +231,29 @@ impl SessionHandle {
         Ok((self.send(channel, content, replying, files)?, delivery))
     }
 
+    /// Sends a custom sticker of the server, which may reply to a message.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn send_sticker(
+        &self,
+        channel: ChannelId,
+        sticker: owncord_proto::payloads::MessageSticker,
+        replying: Option<ReplyTo>,
+    ) -> Result<SendTicket, Busy> {
+        let request = new_request_id();
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::SendSticker {
+            request,
+            channel,
+            sticker,
+            replying,
+            reply,
+        })?;
+        Ok(SendTicket { request, result })
+    }
+
     pub(super) fn send(
         &self,
         channel: ChannelId,

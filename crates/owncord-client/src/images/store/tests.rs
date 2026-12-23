@@ -9,6 +9,8 @@ use tokio::sync::Notify;
 
 use super::*;
 
+mod avatars;
+
 fn png(w: u32, h: u32) -> Vec<u8> {
     let img = RgbaImage::from_pixel(w, h, Rgba([1, 2, 3, 255]));
     let mut out = Vec::new();
@@ -23,6 +25,10 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 struct Fake {
     body: Mutex<Vec<u8>>,
     fail: Mutex<bool>,
+    /// Marks every picture as the still of an animation.
+    animated: Mutex<bool>,
+    /// Refuses the small stills of profile pictures only.
+    no_stills: Mutex<bool>,
     fetches: AtomicUsize,
     in_flight: AtomicUsize,
     most_in_flight: AtomicUsize,
@@ -43,6 +49,8 @@ impl Fake {
         Arc::new(Self {
             body: Mutex::new(body),
             fail: Mutex::new(false),
+            animated: Mutex::new(false),
+            no_stills: Mutex::new(false),
             fetches: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
             most_in_flight: AtomicUsize::new(0),
@@ -90,8 +98,9 @@ impl MediaFetch for Fake {
         cap: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
         Box::pin(async move {
+            let still = path.contains("/thumb?size=");
             self.serve(path).await;
-            if *self.fail.lock().unwrap() {
+            if *self.fail.lock().unwrap() || (still && *self.no_stills.lock().unwrap()) {
                 return Err(TransportError::Http {
                     status: 404,
                     api_code: None,
@@ -103,6 +112,7 @@ impl MediaFetch for Fake {
             Ok(MediaReply {
                 bytes: self.body.lock().unwrap().clone(),
                 content_type: None,
+                animated: *self.animated.lock().unwrap(),
             })
         })
     }

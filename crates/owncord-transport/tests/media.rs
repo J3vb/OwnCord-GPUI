@@ -125,6 +125,26 @@ async fn automatic_loads_ask_for_the_labelled_path_with_the_bearer() {
     );
 }
 
+/// The server marks the still of a moving picture with a header.
+#[tokio::test]
+async fn a_still_says_whether_its_original_moves() {
+    let (t, _) = serve(|p| match p {
+        "/api/v1/files/f1/thumb.webp?size=128" => (
+            "200 OK",
+            "Content-Type: image/png\r\nX-Image-Animated: 1\r\nVary: *\r\n",
+            b"img".to_vec(),
+        ),
+        _ => ("200 OK", SERVER_PNG, b"img".to_vec()),
+    })
+    .await;
+    for (id, moves) in [("f1", true), ("f2", false)] {
+        let path = format!("/api/v1/files/{id}/thumb?size=128");
+        let kind = Some(MediaKind::Image);
+        let r = t.get_media(&path, Some(&token()), kind, 1024).await;
+        assert_eq!(r.unwrap().animated, moves, "{id}");
+    }
+}
+
 /// Edge case 1: a proxy in front of the server answers extension paths with
 /// its own 404; the canonical path is asked once and later loads skip the
 /// extension.

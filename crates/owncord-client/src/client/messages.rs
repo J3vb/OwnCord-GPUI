@@ -1,5 +1,7 @@
 //! Sending, editing and reading messages, threads and pins of a session.
 
+use owncord_proto::payloads::MessageSticker;
+
 use super::*;
 
 impl ClientHandle {
@@ -34,6 +36,23 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_reply(channel, content, Some(to))?)
+    }
+
+    /// Sends a custom sticker of the server, replying to `to` if given.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn send_sticker(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        sticker: MessageSticker,
+        to: Option<ReplyTo>,
+    ) -> Result<SendTicket, ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .send_sticker(channel, sticker, to)?)
     }
 
     /// Keeps `draft` as the text left in the message box of `channel`,
