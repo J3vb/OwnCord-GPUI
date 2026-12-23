@@ -1130,6 +1130,8 @@ mod age_gate;
 mod channel_menu;
 #[path = "shell/composer.rs"]
 mod composer;
+#[path = "shell/content.rs"]
+mod content;
 #[path = "shell/editing.rs"]
 mod editing;
 #[path = "shell/emoji.rs"]

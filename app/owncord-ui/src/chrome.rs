@@ -10,6 +10,10 @@ use gpui::{
 };
 use gpui_kit::component::{TitleBar, WindowBorder};
 
+/// The key context of a signed-in server's screen, for the shortcuts any
+/// feature adds to it.
+pub const SHELL_CONTEXT: &str = "ServerShell";
+
 /// Window options for a window that draws the top bar itself.
 pub fn window_options() -> WindowOptions {
     WindowOptions {

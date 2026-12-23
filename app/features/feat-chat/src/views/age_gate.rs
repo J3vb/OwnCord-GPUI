@@ -48,13 +48,6 @@ impl AgeGate {
 }
 
 impl ServerShell {
-    /// The channel the main pane is about: the open one, or the one the
-    /// question is about.
-    pub(crate) fn main_channel(&self) -> Option<ChannelId> {
-        let asked = self.age_gate.asked.map(|(_, channel)| channel);
-        self.open_channel().or(asked)
-    }
-
     /// Whether the question stands in place of the messages.
     pub(crate) fn asks_age(&self) -> bool {
         self.age_gate.asked.is_some()
@@ -275,11 +268,11 @@ pub(super) fn question(shell: &ServerShell, cx: &Context<ServerShell>) -> Option
     )
 }
 
-/// The line above the messages of a channel the viewer agreed to view.
+/// The line above the content of a channel the viewer agreed to view.
 pub(super) fn bar(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<AnyElement> {
-    let open = shell.open.as_ref()?;
-    let place = (open.session, open.channel);
-    (shell.models.read(cx).channel(place.0, place.1)).filter(|c| c.nsfw)?;
+    let m = shell.models.read(cx);
+    let place = (m.navigator.read(cx).session()).zip(shell.shown_channel(cx))?;
+    (m.channel(place.0, place.1)).filter(|c| c.nsfw && !c.needs_age_consent())?;
     let saving = shell.age_gate.saving.contains(&place);
     let t = *Theme::of(cx);
     let c = t.colors;

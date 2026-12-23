@@ -10,6 +10,7 @@ mod channel_menu;
 pub mod chrome;
 pub(crate) mod composer_ring;
 pub mod connection_card;
+pub mod content;
 mod conversation;
 pub(crate) mod create_thread;
 pub mod direct;

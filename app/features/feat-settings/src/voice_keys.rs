@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, KeystrokeEvent, Modifiers, ParentElement as _, SharedString,
+    IntoElement as _, KeystrokeEvent, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -144,6 +144,57 @@ fn taken(name: &str, cx: &App) -> bool {
     })
 }
 
+/// What the key of `slot` is called: by the desktop where it holds it, else
+/// by `key`, with `between` between the keys of the combination. `None`
+/// without one.
+fn named(
+    slot: Slot,
+    key: Option<KeyCode>,
+    status: &KeysStatus,
+    between: &str,
+) -> Option<SharedString> {
+    if status.backend == Backend::Portal {
+        let theirs = match slot {
+            Slot::Talk => &status.triggers.push_to_talk,
+            Slot::Mute => &status.triggers.mute,
+            Slot::Deafen => &status.triggers.deafen,
+            Slot::Disconnect => &None,
+        };
+        if let Some(name) = theirs {
+            return Some(SharedString::from(name.to_string()));
+        }
+        if status.unnamed && slot != Slot::Disconnect {
+            return Some(Text::new(Key::VoiceKeySetInDesktop).resolve());
+        }
+        if slot == Slot::Talk {
+            return None;
+        }
+    }
+    let key = key?;
+    Some(match slot {
+        Slot::Talk => key.name().into(),
+        _ => ["Ctrl", "Shift", &key.name()].join(between).into(),
+    })
+}
+
+/// The voice keys that have a key now, for the list of shortcuts: what each
+/// does and what it is called.
+pub(crate) fn listed(actions: &dyn SettingsActions, cx: &mut App) -> Vec<(Key, SharedString)> {
+    let status = (actions.voice_keys(cx)).map(|k| k.now().read(cx).status.clone());
+    let Some(status) = status else {
+        return Vec::new();
+    };
+    let store = actions.store();
+    Slot::ALL
+        .into_iter()
+        .filter(|slot| *slot != Slot::Talk || status.backend != Backend::None)
+        .filter_map(|slot| {
+            let key = slot.key(store.int(slot.setting()));
+            Some((slot.label(), named(slot, key, &status, " + ")?))
+        })
+        .collect()
+}
+
 /// A key being picked. Dropping it ends that.
 struct Picking {
     slot: Slot,
@@ -166,9 +217,6 @@ pub const SETTINGS: &[Setting] = &[
 pub const TEXTS: &[Key] = &[
     Key::VoiceKeysHeading,
     Key::VoiceKeyReleaseDesc,
-    Key::KeybindsAcceptCall,
-    Key::KeybindsDeclineCall,
-    Key::KeybindsCallNote,
     Key::VoiceKeyDisconnectDesc,
 ];
 
@@ -438,32 +486,11 @@ impl VoiceKeys {
         cx.notify();
     }
 
-    /// What the key of `slot` is called: by the desktop where it holds it.
-    /// `between` goes between the keys of ours.
+    /// What the key of `slot` is called, for this page; `between` goes
+    /// between the keys of ours.
     fn combo(&self, slot: Slot, between: &str, cx: &App) -> SharedString {
-        let status = &self.now.read(cx).status;
-        if status.backend == Backend::Portal {
-            let theirs = match slot {
-                Slot::Talk => &status.triggers.push_to_talk,
-                Slot::Mute => &status.triggers.mute,
-                Slot::Deafen => &status.triggers.deafen,
-                Slot::Disconnect => &None,
-            };
-            if let Some(name) = theirs {
-                return SharedString::from(name.to_string());
-            }
-            if status.unnamed && slot != Slot::Disconnect {
-                return Text::new(Key::VoiceKeySetInDesktop).resolve();
-            }
-            if slot == Slot::Talk {
-                return Text::new(Key::VoiceKeyNotSet).resolve();
-            }
-        }
-        match (self.key(slot), slot) {
-            (None, _) => Text::new(Key::VoiceKeyNotSet).resolve(),
-            (Some(key), Slot::Talk) => key.name().into(),
-            (Some(key), _) => ["Ctrl", "Shift", &key.name()].join(between).into(),
-        }
+        named(slot, self.key(slot), &self.now.read(cx).status, between)
+            .unwrap_or_else(|| Text::new(Key::VoiceKeyNotSet).resolve())
     }
 
     /// A link under a tile or at the end of a row.
@@ -792,14 +819,7 @@ impl VoiceKeys {
             leave,
             cx,
         );
-        let call = |label, keys: Modifiers, key: &str| {
-            let chip = crate::pages::key_chip(crate::keybinds::combo_text(&keys, key), cx);
-            let note = Text::new(Key::KeybindsCallNote).resolve();
-            row(label, Some(note), chip, cx)
-        };
-        let accept = call(Key::KeybindsAcceptCall, Modifiers::control(), "enter");
-        let decline = call(Key::KeybindsDeclineCall, Modifiers::none(), "escape");
-        let mut call = vec![accept, decline, leave];
+        let mut call = vec![leave];
         let shortcuts = crate::keybinds::GROUPS.iter();
         for group in shortcuts.filter(|g| g.title == Key::KeybindsCommunication) {
             call.extend(crate::window::shortcut_rows(group, cx));

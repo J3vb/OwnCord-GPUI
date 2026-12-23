@@ -25,6 +25,7 @@ mod privacy_page;
 pub mod profile;
 mod profile_page;
 pub mod search;
+pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod text_images;
 pub mod voice_keys;
@@ -52,6 +53,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use kept_secret::KeptSecret;
 pub use microphone::MicMeter;
+pub use shortcut_list::Shortcuts;
 pub use sign_in_notice::SignInNotice;
 pub use voice_keys::{KeysNow, VoiceKeysApi};
 pub use window::SettingsWindow;

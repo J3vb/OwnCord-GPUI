@@ -18,6 +18,7 @@ mod dms;
 mod link_preview;
 mod members;
 mod moderation;
+mod moderation_queue;
 mod my_uploads;
 mod polls;
 mod presence;
@@ -72,6 +73,11 @@ pub use members::{
 pub use moderation::{
     AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
     QueueState,
+};
+pub use moderation_queue::{
+    ActionKind, ActionRow, AppealDetail, AppealRow, EvidenceFile, EvidenceRow, EvidenceWithheld,
+    ReportDetail, ReportEvent, ReportNote, ReportOutcome, ReportReason, ReportRow, ReportStep,
+    ReportTarget,
 };
 pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};

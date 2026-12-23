@@ -1177,10 +1177,11 @@ pub fn main_pane(
     cx: &mut Context<ServerShell>,
 ) -> impl IntoElement + use<> {
     let call = shell.call_view(window, cx);
+    let content = shell.content_view(window, cx);
     let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
-    let channel = shell.main_channel().and_then(|id| {
+    let channel = shell.shown_channel(cx).and_then(|id| {
         shell
             .models
             .read(cx)
@@ -1198,9 +1199,10 @@ pub fn main_pane(
         channel.map_or_else(Default::default, |ch| {
             (
                 ch.name.to_string().into(),
+                // Content in place of the chat shows the topic its own way.
                 ch.topic
                     .as_ref()
-                    .filter(|t| !t.is_empty())
+                    .filter(|t| !t.is_empty() && content.is_none())
                     .map(|t| t.to_string().into()),
             )
         });
@@ -1212,35 +1214,18 @@ pub fn main_pane(
         });
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
-    let messages = div()
-        .flex_1()
-        .min_h_0()
-        .when(offline, |d| d.opacity(0.6))
-        .when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
-    let chat = div().min_h_0().min_w_0().flex().flex_col();
-    let chat = match super::age_gate::question(shell, cx) {
-        Some(question) => chat.child(question),
-        None => chat
-            .children(super::age_gate::bar(shell, cx))
-            .children(call.is_none().then(|| shell.call_panel.clone()))
-            .child(messages)
-            .child(shell.waiting_notice.clone())
-            .child(shell.typing.clone())
-            .child(
-                div()
-                    .debug_selector(|| "composer".into())
-                    .relative()
-                    .flex_none()
-                    .px(t.space.s4)
-                    .pb(t.space.s4)
-                    .child(shell.message_box.clone())
-                    .children(shell.posting.line(&shell.composer, cx))
-                    .child(shell.tray.clone()),
-            ),
-    };
-    let body = match call {
-        Some(view) => super::call::call_pane(shell, view, chat, cx),
-        None => chat.flex_1().into_any_element(),
+    let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
+    let bar = super::age_gate::bar(shell, cx);
+    let (body, zone) = match content {
+        Some(view) => {
+            let main = main.child(view);
+            let pane = div().flex_1().min_h_0().flex().flex_col();
+            (pane.children(bar).child(main).into_any_element(), None)
+        }
+        None => (
+            chat_body(shell, main, bar, call, cx),
+            Some(shell.tray.read(cx).zone()),
+        ),
     };
     div()
         .debug_selector(|| "main-pane".into())
@@ -1272,7 +1257,45 @@ pub fn main_pane(
                 .children(call_button),
         )
         .child(body)
-        .child(shell.tray.read(cx).zone())
+        .children(zone)
+}
+
+/// The messages, what stands above and below them and the message box, with
+/// the call beside them while the pane shows one.
+fn chat_body(
+    shell: &ServerShell,
+    messages: gpui::Div,
+    bar: Option<AnyElement>,
+    call: Option<gpui::AnyView>,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
+    let chat = div().min_h_0().min_w_0().flex().flex_col();
+    let chat = match super::age_gate::question(shell, cx) {
+        Some(question) => chat.child(question),
+        None => chat
+            .children(bar)
+            .children(call.is_none().then(|| shell.call_panel.clone()))
+            .child(messages)
+            .child(shell.waiting_notice.clone())
+            .child(shell.typing.clone())
+            .child(
+                div()
+                    .debug_selector(|| "composer".into())
+                    .relative()
+                    .flex_none()
+                    .px(t.space.s4)
+                    .pb(t.space.s4)
+                    .child(shell.message_box.clone())
+                    .children(shell.posting.line(&shell.composer, cx))
+                    .child(shell.tray.clone()),
+            ),
+    };
+    match call {
+        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        None => chat.flex_1().into_any_element(),
+    }
 }
 
 #[cfg(test)]

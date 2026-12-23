@@ -54,8 +54,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
             dbus-daemon libglib2.0-dev pkg-config
-      - name: libwebrtc toolchain (Linux)
-        if: runner.os == 'Linux'
+      - name: libwebrtc toolchain
+        shell: bash
         run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash
@@ -247,8 +247,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
             libglib2.0-dev pkg-config xvfb mesa-vulkan-drivers
-      - name: libwebrtc toolchain (Linux)
-        if: runner.os == 'Linux'
+      - name: libwebrtc toolchain
+        shell: bash
         run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash

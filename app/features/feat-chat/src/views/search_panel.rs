@@ -645,7 +645,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
     let hits = panel.results.hits();
 
     // Scope: the channel searched, or the one open now.
-    let open = shell.open_channel();
+    let open = shell.shown_channel(cx).filter(|_| !shell.asks_age());
     let scoped = panel.scope;
     let scope_target = scoped.or(open);
     let channel_name = scope_target

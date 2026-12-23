@@ -46,7 +46,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let tree = m.shown_tree().read(cx);
     let activity = m.activity.read(cx);
     let session = tree.session();
-    let open = shell.main_channel();
+    let open = shell.shown_channel(cx);
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
     let online = (members.session() == session && !members.members().is_empty())

@@ -18,10 +18,11 @@ pub use owncord_core::{
     AlertSink, AnsweredCall, AttemptId, Byline, CallEvent, CallsView, ChannelRow, ConnectionState,
     Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert, MemberRow,
-    MemberTimeout, Mentions, MessageKey, MessageRow, OutgoingCall, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RingPhase, RoleRow,
-    RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator,
-    TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey, rich_of,
+    MemberTimeout, Mentions, MessageKey, MessageRow, OutgoingCall, PresenceRow, QueueChanges,
+    Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev,
+    RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
+    SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey,
+    rich_of,
 };
 pub use owncord_core::{
     LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,

@@ -142,21 +142,21 @@ impl Editing {
 impl ServerShell {
     /// What the viewer may do with `row` in its own channel.
     pub fn affordances_for(&self, row: &MessageRow, cx: &App) -> Affordances {
-        let Some(open) = self.open.as_ref() else {
+        let Some(session) = self.session(cx) else {
             return Affordances::default();
         };
         let m = self.models.read(cx);
-        let Some(me) = m.servers.read(cx).user(open.session) else {
+        let Some(me) = m.servers.read(cx).user(session) else {
             return Affordances::default();
         };
         // A thread has no verdicts of its own: its parent's hold in it.
         let threads = m.threads.read(cx);
-        let thread = threads.get(open.session, row.channel);
+        let thread = threads.get(session, row.channel);
         let authority = thread.map_or(row.channel, |t| t.parent);
         let channel = m.shown_tree().read(cx).channel(authority).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
-        gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(open.session, row.channel);
+        gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(session, row.channel);
         // A reply is written in the message box of the row's pane.
         let shown = self.shown(row.channel, cx).is_some();
         gates.reply &= shown;
@@ -169,7 +169,8 @@ impl ServerShell {
             gates.edit = false;
             gates.pin = false;
         }
-        gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
+        gates.create_thread &=
+            Some(row.channel) == self.open_channel() && m.threads_enabled(session);
         gates.copy_id = row.server_id().is_some() && self.chat.developer_mode();
         gates
     }
@@ -194,14 +195,14 @@ impl ServerShell {
 
     /// Whether `channel` is not a thread closed to the viewer.
     fn takes_actions(&self, channel: ChannelId, cx: &App) -> bool {
-        let Some(open) = self.open.as_ref() else {
+        let Some(session) = self.session(cx) else {
             return false;
         };
         let m = self.models.read(cx);
         let threads = m.threads.read(cx);
-        threads.get(open.session, channel).is_none_or(|t| {
+        threads.get(session, channel).is_none_or(|t| {
             let parent = m.shown_tree().read(cx).channel(t.parent).cloned();
-            let me = m.servers.read(cx).user(open.session);
+            let me = m.servers.read(cx).user(session);
             t.may_write(t.rights(parent.as_deref(), me))
         })
     }
@@ -212,7 +213,7 @@ impl ServerShell {
         if super::offline::is_offline(&self.models, cx) {
             return Some(Text::new(Key::Reconnecting).resolve());
         }
-        let session = self.open.as_ref()?.session;
+        let session = self.session(cx)?;
         let m = self.models.read(cx);
         let now_ms = now_unix_ms();
         if let Some(until) = m.timed_out_until(session, now_ms, cx) {
@@ -424,7 +425,7 @@ impl ServerShell {
         let Some(((shown, id), session)) = self
             .shown(row.channel, cx)
             .zip(row.server_id())
-            .zip(self.open.as_ref().map(|o| o.session))
+            .zip(self.session(cx))
         else {
             return;
         };
@@ -511,13 +512,8 @@ impl ServerShell {
         let typed = e.field.value(cx);
         let mut text = apply_picked_mentions(typed.trim(), &e.picks);
         // An untouched text is not an edit, shortcodes in it or not.
-        if text != *e.row.content
-            && let Some(open) = self.open.as_ref()
-        {
-            let typed = self
-                .models
-                .read(cx)
-                .with_emoji(open.session, typed.trim(), cx);
+        if text != *e.row.content {
+            let typed = self.models.read(cx).with_emoji(e.session, typed.trim(), cx);
             text = apply_picked_mentions(&typed, &e.picks);
         }
         if message_too_long(&text) {
@@ -550,15 +546,14 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = self.open.as_ref() else {
+        let Some(session) = self.session(cx) else {
             return;
         };
-        let session = open.session;
         self.edits_sent = self.edits_sent.wrapping_add(1);
         let this_edit = Some((self.edits_sent, row.channel));
         self.sent_edit = this_edit;
         let answer = self.chat.message_action(
-            open.session,
+            session,
             row.channel,
             message,
             MessageAction::Edit {
@@ -575,7 +570,7 @@ impl ServerShell {
             let done = this.update_in(cx, |s, window, cx| {
                 let shown = s
                     .shown(row.channel, cx)
-                    .filter(|_| s.open.as_ref().is_some_and(|o| o.session == session))
+                    .filter(|_| s.session(cx) == Some(session))
                     .filter(|p| {
                         let window = p.list.read(cx).window();
                         window.read(cx).row_by_id(message).is_some()
@@ -592,7 +587,7 @@ impl ServerShell {
                 }
                 let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
                     // The reader moved on: the field stays closed.
-                    if s.open.as_ref().is_some_and(|o| o.session == session) {
+                    if s.session(cx) == Some(session) {
                         let base = row.content.to_string();
                         let drafts = s.models.read(cx).drafts.clone();
                         drafts.update(cx, |d, _| d.keep_edit(session, message, base, content));
@@ -818,10 +813,10 @@ impl ServerShell {
         action: MessageAction,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = self.open.as_ref() else {
+        let Some(session) = self.session(cx) else {
             return;
         };
-        let (session, acted) = (open.session, Acted::of(&action));
+        let acted = Acted::of(&action);
         let answer = self
             .chat
             .message_action(session, channel, message, action, cx);
@@ -831,7 +826,7 @@ impl ServerShell {
             };
             let said = this.update(cx, |s, cx| {
                 // An answer for a server no longer on screen says nothing here.
-                if s.open.as_ref().is_some_and(|o| o.session == session) {
+                if s.session(cx) == Some(session) {
                     Toast::new(kind, Text::new(key)).show(cx);
                 }
             });

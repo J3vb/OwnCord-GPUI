@@ -174,8 +174,8 @@ Neutral, factual wording only: this repository is public.
 ### G-024 webrtc-sys downloads libwebrtc at build time
 - Symptom: builds fail without network; CI caches can hold unverified archives.
 - Cause: `webrtc-sys-build` downloads a prebuilt archive from the SDK's GitHub releases (tag tied to the crate version).
-- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. Linux: `scripts/webrtc-toolchain.sh` (used by CI) keeps the archive, checks its digest on every run and unpacks it afresh.
-- Date: 2026-12-16; Status: open (Linux pinned 2026-12-17; Windows digest open).
+- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. `scripts/webrtc-toolchain.sh` (used by CI on Linux and Windows) keeps the archive, checks its digest on every run and unpacks it afresh. A `webrtc-sys` bump needs both digests renewed.
+- Date: 2026-12-16; Status: fixed (Linux pinned 2026-12-17, Windows 2026-12-23).
 
 ### G-025 The LiveKit Rust SDK has no stereo publish option
 - Symptom: screen-share audio arrives mono.
