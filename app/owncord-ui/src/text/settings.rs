@@ -105,6 +105,11 @@ keys! {
     ImagesAnimateDesc =
         "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
     /// Text & images settings.
+    ImagesAnimateEmoji = "Animate emoji";
+    /// Text & images settings.
+    ImagesAnimateEmojiDesc =
+        "Plays a server's animated emoji. When off, they show their first frame";
+    /// Text & images settings.
     ImagesSendGifs = "Send GIFs right away";
     /// Text & images settings.
     ImagesSendGifsDesc =

@@ -1054,13 +1054,33 @@ pub fn emoji_or_text(
 ) -> AnyElement {
     match picture {
         None => text.into_any_element(),
-        Some(crate::EmojiPicture::Loading) => div().flex_none().size(side).into_any_element(),
-        Some(crate::EmojiPicture::Ready(image)) => gpui::img(image)
+        Some(picture) => EmojiBox { picture, side }.into_any_element(),
+    }
+}
+
+/// A server emoji of its own, outside a text.
+#[derive(IntoElement)]
+struct EmojiBox {
+    picture: crate::EmojiPicture,
+    side: gpui::Pixels,
+}
+
+impl RenderOnce for EmojiBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some((image, moves)) = self.picture.now(window, cx) else {
+            return div().flex_none().size(self.side).into_any_element();
+        };
+        div()
             .debug_selector(|| "emoji-picture".into())
             .flex_none()
-            .size(side)
-            .object_fit(gpui::ObjectFit::Contain)
-            .into_any_element(),
+            .size(self.side)
+            .child(
+                gpui::img(image)
+                    .when(moves, |d| d.debug_selector(|| "emoji-moving".into()))
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain),
+            )
+            .into_any_element()
     }
 }
 

@@ -336,6 +336,8 @@ pub const SELF_DEAFENED: &str = "voice.self_deafened";
 pub const MUTED_BEFORE_DEAFEN: &str = "voice.muted_before_deafen";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
+/// `text_images.animate_emoji`: a server's moving emoji play.
+pub const ANIMATE_EMOJI: &str = "text_images.animate_emoji";
 /// `text_images.send_gifs_at_once`: a picked GIF goes out as a message of
 /// its own instead of waiting in the message box.
 pub const SEND_GIFS_AT_ONCE: &str = "text_images.send_gifs_at_once";
@@ -763,6 +765,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["animation", "stickers", "motion", "autoplay"],
+            ),
+            def(
+                ANIMATE_EMOJI,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["animation", "motion", "autoplay"],
             ),
             def(
                 SEND_GIFS_AT_ONCE,

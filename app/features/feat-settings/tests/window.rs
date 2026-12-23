@@ -287,6 +287,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-embeds-off", registry::EMBEDS),
         ("settings-inline_media-off", registry::INLINE_MEDIA),
         ("settings-animate_gifs-off", registry::ANIMATE_GIFS),
+        ("settings-animate_emoji-off", registry::ANIMATE_EMOJI),
         ("settings-emoji_button-off", registry::EMOJI_BUTTON),
         ("settings-sticker_button-off", registry::STICKER_BUTTON),
         ("settings-gif_button-off", registry::GIF_BUTTON),

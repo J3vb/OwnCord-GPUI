@@ -12,6 +12,7 @@ pub mod attach;
 pub mod avatars;
 pub mod clips;
 pub mod downloads;
+pub mod emoji;
 pub mod external;
 pub mod games;
 pub mod gifs;
@@ -29,6 +30,7 @@ pub use avatars::{
 };
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
+pub use emoji::{emoji_picture, set_animate_emoji};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use games::{GameDesk, GameNow, init_games};
 pub use gifs::{GifDesk, init_gifs};

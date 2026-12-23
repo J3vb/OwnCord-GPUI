@@ -191,7 +191,7 @@ const LOOKS: u32 = 10;
 
 /// The pictures that play now.
 #[derive(Default)]
-struct Moving(HashMap<(Spot, ImageKey), Motion>);
+pub(crate) struct Moving(HashMap<(Spot, ImageKey), Motion>);
 
 impl Global for Moving {}
 
@@ -204,13 +204,26 @@ struct Motion {
 }
 
 impl Moving {
-    fn frame(spot: Spot, key: &ImageKey, view: EntityId, cx: &App) -> Option<Arc<RenderImage>> {
+    /// How many pictures play in the spots of `list`.
+    pub(crate) fn count(list: &str, cx: &App) -> usize {
+        let all = cx.try_global::<Self>();
+        all.map_or(0, |m| m.0.keys().filter(|(s, _)| s.0 == list).count())
+    }
+
+    /// The frame on show, drawn by `view`.
+    pub(crate) fn frame(
+        spot: Spot,
+        key: &ImageKey,
+        view: EntityId,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
         let motion = cx.try_global::<Self>()?.0.get(&(spot, key.clone()))?;
         motion.seen.borrow_mut().insert(view);
         motion.frame.clone()
     }
 
-    fn start(spot: Spot, key: ImageKey, cx: &mut App) {
+    /// Plays the picture `key` until nobody draws it any more.
+    pub(crate) fn start(spot: Spot, key: ImageKey, cx: &mut App) {
         let at = (spot, key);
         if cx.default_global::<Self>().0.contains_key(&at) {
             return;
