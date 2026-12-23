@@ -19,6 +19,7 @@ mod dms;
 mod forums;
 mod messages;
 mod moderation;
+mod polls;
 mod profile;
 mod voice;
 

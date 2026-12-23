@@ -8,11 +8,12 @@ use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned, ChatSendOk, DmChannelClose,
     DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, Presence, PresenceBatch,
-    ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged,
-    ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
-    UserUpdate, VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft,
-    VoiceMoved, VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
+    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, PollCreateOk, PollEndOk,
+    PollUpdate, PollVoteOk, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready,
+    ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
+    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate, VoiceConfig,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
+    VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
@@ -552,6 +553,16 @@ impl Task {
             }),
             ServerMsgType::ReactionUpdate => {
                 decode(env).map(|r: ReactionUpdate| self.on_reaction_update(&r))
+            }
+            ServerMsgType::PollUpdate => decode(env).map(|u: PollUpdate| self.on_poll_update(&u)),
+            ServerMsgType::PollCreateOk => {
+                decode(env).map(|ok: PollCreateOk| self.on_poll_created(&ok, env.id))
+            }
+            ServerMsgType::PollVoteOk => {
+                decode(env).map(|ok: PollVoteOk| self.on_poll_voted(&ok, env.id))
+            }
+            ServerMsgType::PollEndOk => {
+                decode(env).map(|ok: PollEndOk| self.on_poll_ended(ok, env.id))
             }
             ServerMsgType::ThreadChanged => decode(env).map(|t: ThreadChanged| {
                 let d = self.domain.apply_thread_changed(&t.thread);

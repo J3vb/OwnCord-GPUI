@@ -926,7 +926,7 @@ reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 | --- | --- | --- |
 | Connection (`connection`) | `auth_ok`, `auth_error`, `ready`, `pong`, `error`, `server_restart`, `server_settings` | Codes map per 5.6; `SERVER_BUSY` arrives as `error` before `auth_ok` |
 | Messages (`messages`) | `chat_message`, `chat_edited`, `chat_deleted`, `chat_bulk_deleted`, `chat_pinned`, `reaction_update`, `message_link_previews`, `chat_send_ok`, `chat_forward_ok` | Topic-scoped (4.8); DMs always delivered |
-| Polls (`polls`) | `poll_update`, `poll_create_ok`, `poll_vote_ok`, `poll_end_ok` | |
+| Polls (`polls`) | `poll_update`, `poll_create_ok`, `poll_vote_ok`, `poll_end_ok` | The poll sits on its message row. Every update holds the whole count with a rising version, so the newest wins, also over a page read earlier. Votes are not shown before the server's answer. A create keeps its `client_message_id` on a retry, so a lost answer never posts twice |
 | Threads and forums (`threads`) | `thread_changed`, `thread_deleted`, `thread_follow_update`, `thread_create_ok`, `thread_update_ok`, `thread_follow_ok`, `forum_post_create_ok` | Gated on `capabilities.threads`/`thread_follows`/`forums` |
 | Sidebar (`channels`) | `channel_create`, `channel_update`, `channel_delete`, `channel_categories`, `sidebar_pins_update`, `sidebar_pin_ok`, `nsfw_ack` | `sidebar_pins_update` ordered by `rev` |
 | Read state (`read_state`) | `read_state`, `mention_count`, `channel_activity` | `channel_activity` is the hint for unsubscribed channels |

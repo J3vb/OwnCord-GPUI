@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{
     Capabilities, ChannelKind, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest,
-    DmRequestList, DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn,
-    VoiceStateRow, VoiceWatching,
+    DmRequestList, DmSummary, MessageLinkPreviews, MessagePage, PollUpdate, ReadyChannel,
+    VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching,
 };
 use owncord_proto::{
     ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
@@ -35,6 +35,7 @@ use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 mod actions;
+mod polls;
 mod thread_state;
 pub use actions::RecheckTicket;
 
@@ -271,6 +272,7 @@ impl Window {
         {
             row.redact_reply(parent);
         }
+        self.keep_newer_poll(id, &mut row);
         self.with_marks_since(from, row)
     }
 }
@@ -281,6 +283,8 @@ impl Window {
 enum RecentChange {
     Edit(Arc<ChatEdited>),
     Cards(Arc<MessageLinkPreviews>),
+    /// The flag: the viewer is the voter.
+    Poll(Arc<PollUpdate>, bool),
 }
 
 impl RecentChange {
@@ -288,6 +292,7 @@ impl RecentChange {
         match self {
             Self::Edit(e) => e.message_id,
             Self::Cards(c) => c.message_id,
+            Self::Poll(u, _) => u.message_id,
         }
     }
 
@@ -296,6 +301,9 @@ impl RecentChange {
             Self::Edit(e) => edit_row(row, e),
             Self::Cards(c) => {
                 row.link_cards.offer(&c.content_version, &c.link_previews);
+            }
+            Self::Poll(u, mine) => {
+                polls::update_row(row, u, *mine);
             }
         }
     }
@@ -2162,7 +2170,9 @@ impl DomainState {
             }
             return Vec::new();
         };
-        let row = Arc::new(MessageRow::from_wire(m));
+        let mut row = MessageRow::from_wire(m);
+        win.keep_newer_poll(m.id, &mut row);
+        let row = Arc::new(row);
         let known = win.rows.get(&m.id).cloned();
         // The echo is reconciled whether or not history already brought the
         // row in.
@@ -2286,6 +2296,7 @@ impl DomainState {
             group_event: None,
             call: None,
             sticker,
+            poll: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

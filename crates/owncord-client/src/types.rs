@@ -14,6 +14,9 @@ pub use owncord_core::actions::{
 pub use owncord_core::forums::{
     ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow, has_a_tag,
 };
+pub use owncord_core::polls::{
+    PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft,
+};
 pub use owncord_core::presence::PresenceChange;
 pub use owncord_core::threads::{
     ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
@@ -38,11 +41,13 @@ pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
-    LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS,
-    MAX_VOICE_STATUS_CHARS, MessageKind, MessageSticker, NotificationLevel, ReactionAction,
-    ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
-    ThreadInfo, ThreadPage, Timestamp, UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning,
-    VoiceStateRow, VoiceWatching, WebhookAuthor, message_too_long,
+    LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
+    MAX_POLL_QUESTION_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
+    MIN_POLL_ANSWERS, MessageKind, MessagePoll, MessageSticker, NotificationLevel, POLL_HOURS,
+    PollAnswer, PollCount, PollResults, ReactionAction, ReactionUser, RegistrationMode, SearchHit,
+    SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo, ThreadPage, Timestamp,
+    UploadPolicy, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow, VoiceWatching,
+    WebhookAuthor, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,

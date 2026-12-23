@@ -953,6 +953,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         group_event: None,
         call: None,
         sticker: e.sticker.clone(),
+        poll: None,
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),
