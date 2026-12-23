@@ -226,3 +226,19 @@ fn an_answer_takes_an_emoji_and_can_be_removed(cx: &mut TestAppContext) {
         want.map(|(t, e)| (t.to_owned(), e.to_owned()))
     );
 }
+
+/// The settings can take the row out of the "+".
+#[gpui::test]
+fn the_poll_row_can_be_hidden(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    let bar = feat_chat::ChatBar {
+        stickers: false,
+        polls: false,
+        ..feat_chat::ChatBar::default()
+    };
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("plus").is_some());
+    vcx.update(|_, cx| bar.set(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}

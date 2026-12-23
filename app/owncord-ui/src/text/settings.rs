@@ -105,6 +105,11 @@ keys! {
     ImagesAnimateDesc =
         "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
     /// Text & images settings.
+    ImagesAnimateEmoji = "Animate emoji";
+    /// Text & images settings.
+    ImagesAnimateEmojiDesc =
+        "Plays a server's animated emoji. When off, they show their first frame";
+    /// Text & images settings.
     ImagesSendGifs = "Send GIFs right away";
     /// Text & images settings.
     ImagesSendGifsDesc =
@@ -114,11 +119,13 @@ keys! {
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
-    ImagesStickerButton = "Show sticker button";
+    ImagesStickerButton = "Show Sticker in the + menu";
     /// Text & images settings.
     ImagesGifButton = "Show GIF button";
     /// Text & images settings.
     ImagesGifButtonDesc = "Ctrl+G still opens the picker";
+    /// Text & images settings.
+    ImagesPollButton = "Show Poll in the + menu";
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.

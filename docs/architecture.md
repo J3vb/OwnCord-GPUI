@@ -1703,6 +1703,7 @@ golden screenshots document each accepted option.
 | Image and attachment cache | `<cache>/accounts/<server-key-hash>/<userId>/blobs/` | content-addressed files | owner-only, size-capped (256 MB default), wiped on sign-out/forget |
 | Custom theme backgrounds | `<data>/themes/` | files | owner-only |
 | Logs, crash records | `<data>/logs/` | rolling text | owner-only, redacted |
+| The run in progress and its native crash (D-353) | `<data>/logs/run.json`, `<data>/logs/crash.txt` | JSON, one line | owner-only, no names |
 
 Directories come from `directories` (`%APPDATA%\OwnCordNative`,
 `%LOCALAPPDATA%\OwnCordNative`, XDG dirs with `owncord-native`). None are

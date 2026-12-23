@@ -136,11 +136,32 @@ keys! {
     HelpCopy = "Copy diagnostics";
     /// Shows the log files.
     HelpFolder = "Open log folder";
-    /// What the two buttons do.
+    /// What the buttons do.
     HelpNote =
-        "Nothing is sent anywhere. Copy or open the files and share them yourself. Read them first: a log line can name your server.";
+        "Nothing is sent anywhere. Save the report and share it yourself. Read it first: a log line can name your server.";
     /// It could not be shown.
     HelpFolderFailed = "The log folder could not be opened.";
+    /// Saves the report in a file.
+    HelpSave = "Save report";
+    /// The report is being made.
+    HelpSaving = "Saving…";
+    /// The report is on the disk.
+    HelpSaved = "Report saved. Share it only with someone who helps you.";
+    /// It is not.
+    HelpSaveFailed = "The report could not be saved. Try another folder.";
+    /// The last run crashed.
+    LastRunCrashed = "OwnCord closed unexpectedly";
+    /// The last run was ended while its window hung.
+    LastRunFroze = "OwnCord stopped responding";
+    /// The system ended the last run to get memory back.
+    LastRunMemory = "Your computer ran out of memory and closed OwnCord";
+    /// When that was, and what the user can do.
+    LastRunNotice =
+        "{time}. A report can help find out why. It stays on your PC until you share it.";
+    /// Closes the notice.
+    LastRunDismiss = "Dismiss";
+    /// The line in the settings.
+    LastRunLine = "{what} · {time}";
     /// Something was copied.
     HelpCopied = "Copied!";
     /// The event log's switch.

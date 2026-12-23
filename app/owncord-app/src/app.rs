@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_settings::{KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew};
+use feat_settings::{
+    KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew, bad_ending::BadEnding,
+};
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
+use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::settings::registry as setting;
 use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
@@ -49,6 +52,9 @@ pub struct RunConfig {
     pub persist: Option<PersistRoot>,
     /// The installed log; by default none is written (tests, measurements).
     pub logs: Logs,
+    /// The watch over this run, and the last run when it did not come to
+    /// its end (D-353); none in tests and measurements.
+    pub run: Option<(RunWatch, Option<LeftRun>)>,
 }
 
 impl Default for RunConfig {
@@ -60,6 +66,7 @@ impl Default for RunConfig {
             at_login: false,
             persist: None,
             logs: Logs::default(),
+            run: None,
         }
     }
 }
@@ -145,6 +152,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let (client, persistence) = client;
     let handle = client.handle();
     let logs = std::mem::take(&mut config.logs);
+    let (run, left) = config.run.take().unzip();
     let history = Arc::new(EventLog::new(logs.dir.as_deref()));
     handle.set_event_log(Arc::clone(&history));
     let (events_tx, events) = os::platform_events();
@@ -169,7 +177,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
         });
-        let health = crate::health::start(Arc::clone(&history), logs.errors.clone(), cx);
+        let health =
+            crate::health::start(Arc::clone(&history), logs.errors.clone(), run.clone(), cx);
         Tokio::init(cx, slot);
         owncord_services::init_pictures(handle.media_fetch(), cx);
         owncord_services::init_downloads(handle.file_saver(), cx);
@@ -202,6 +211,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         crate::streamer::start(handle.settings(), &models, cx);
+        let about = (handle.clone(), logs.dir.clone());
+        owncord_services::init_support(
+            Rc::new(move |tests| crate::settings::report_parts(&about.0, about.1.clone(), tests)),
+            left.flatten(),
+            cx,
+        );
         owncord_services::init_games(Arc::clone(&persistence.games), &handle, &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
@@ -297,6 +312,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             )
             .into(),
             KeptSecret::install(cx).into(),
+            BadEnding::start(models.clone(), cx).into(),
         ];
         let quitting = connect.clone();
         if hidden {
@@ -311,6 +327,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         );
         Quit::on_start(cx, move || {
+            if let Some(run) = &run {
+                run.ended();
+            }
             history.record(Event::Quit);
             history.flush(crate::logging::FLUSH);
         });

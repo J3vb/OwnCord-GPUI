@@ -34,6 +34,9 @@ jiff.workspace = true
 fastrand.workspace = true
 minisign-verify.workspace = true
 quick_cache.workspace = true
+# The report (support/, D-354).
+regex.workspace = true
+zip.workspace = true
 secrecy.workspace = true
 semver.workspace = true
 serde.workspace = true

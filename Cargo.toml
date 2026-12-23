@@ -165,6 +165,8 @@ quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
 tempfile = "3.23.0"
 directories = "6.0.0"
+# The report a user saves (owncord-client, D-354).
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Reading the current client's webview localStorage for the import (D-183):
 # Chromium LevelDB (WebView2) and SQLite (WebKitGTK).
 rusty-leveldb = "4.0.2"
@@ -176,6 +178,8 @@ libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
 # The 1.x line gpui-component already brings in.
 jiff = { version = "1.1.1", features = ["serde"] }
+# The event log's records of a crash (owncord-desktop, D-353): read-only XML.
+roxmltree = "0.21.3"
 # Dates and times as the user's region writes them (D-238), with ICU's data
 # built in; only owncord-viewmodel. The line GPUI's icu crates are on.
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }

@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, EntityId, Hsla, SharedString, Task};
-use owncord_client::images::ImageState;
 use owncord_client::platform::deep_link::LinkHost;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{Byline, ChannelId, Mentions, MessageRow, RoleId, SessionId, UserId};
@@ -157,11 +156,7 @@ impl NameIndex {
         cx: &App,
     ) -> Option<EmojiPicture> {
         let id = *self.emoji.get(shortcode.to_lowercase().as_str())?;
-        match owncord_services::Pictures::emoji(self.session?, id, side, cx) {
-            ImageState::Loading => Some(EmojiPicture::Loading),
-            ImageState::Ready(image) => Some(EmojiPicture::Ready(image)),
-            ImageState::Failed(_) => None,
-        }
+        owncord_services::emoji_picture(self.session?, id, side, cx)
     }
 
     /// The shortcodes of the server's own emoji, in the server's order.

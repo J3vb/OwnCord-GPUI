@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, Global};
-use owncord_bridge::Tokio;
+use gpui::{App, AppContext as _, Entity, Global, Task};
+use owncord_bridge::{Tokio, spawn_tokio};
 use owncord_client::downloads::{
     FileSaver, SaveError, downloads_dir, fetch_for_opening, image_file_name, offered_to_open,
     open_path, save_bytes, shown_file_name,
@@ -403,4 +403,14 @@ impl Downloads {
         .detach();
         true
     }
+}
+
+/// Writes `bytes` to `dest` on the client's runtime.
+pub(crate) fn write(bytes: Arc<Vec<u8>>, dest: PathBuf, cx: &mut App) -> Task<bool> {
+    if !cx.has_global::<Tokio>() {
+        return Task::ready(false);
+    }
+    let job = save_bytes(bytes, dest, Arc::new(AtomicU64::new(0)));
+    let task = spawn_tokio(cx, job);
+    cx.spawn(async move |_| matches!(task.await, Ok(Ok(_))))
 }

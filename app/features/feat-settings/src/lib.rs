@@ -12,6 +12,7 @@ pub mod actions;
 pub mod advanced;
 mod appeal_dialog;
 pub mod appearance;
+pub mod bad_ending;
 pub mod camera;
 mod controls;
 pub mod diagnostics;

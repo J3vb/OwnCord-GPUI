@@ -34,6 +34,7 @@ pub mod graphics;
 pub mod images;
 pub mod import;
 pub mod invites;
+pub mod last_run;
 pub mod layout;
 pub mod logs;
 pub mod member_actions;
@@ -53,6 +54,7 @@ pub mod signin;
 pub mod sounds;
 pub mod standing;
 pub mod streamer;
+pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod trusted_sites;

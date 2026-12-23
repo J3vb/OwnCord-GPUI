@@ -336,6 +336,8 @@ pub const SELF_DEAFENED: &str = "voice.self_deafened";
 pub const MUTED_BEFORE_DEAFEN: &str = "voice.muted_before_deafen";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
+/// `text_images.animate_emoji`: a server's moving emoji play.
+pub const ANIMATE_EMOJI: &str = "text_images.animate_emoji";
 /// `text_images.send_gifs_at_once`: a picked GIF goes out as a message of
 /// its own instead of waiting in the message box.
 pub const SEND_GIFS_AT_ONCE: &str = "text_images.send_gifs_at_once";
@@ -345,6 +347,8 @@ pub const EMOJI_BUTTON: &str = "text_images.emoji_button";
 pub const STICKER_BUTTON: &str = "text_images.sticker_button";
 /// `text_images.gif_button`: the same for GIFs.
 pub const GIF_BUTTON: &str = "text_images.gif_button";
+/// `text_images.poll_button`: the "+" of a message box has "Create a poll".
+pub const POLL_BUTTON: &str = "text_images.poll_button";
 /// `text_images.forum_layout`: how a forum lays out its posts. Set on the
 /// forum itself, as the next one; no page shows them.
 pub const FORUM_LAYOUT: &str = "text_images.forum_layout";
@@ -765,6 +769,13 @@ pub fn all() -> &'static [SettingDef] {
                 &["animation", "stickers", "motion", "autoplay"],
             ),
             def(
+                ANIMATE_EMOJI,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["animation", "motion", "autoplay"],
+            ),
+            def(
                 SEND_GIFS_AT_ONCE,
                 TextImages,
                 Bool,
@@ -791,6 +802,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["chat bar", "klipy", "hide"],
+            ),
+            def(
+                POLL_BUTTON,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                &["chat bar", "vote", "hide"],
             ),
             def(
                 FORUM_LAYOUT,

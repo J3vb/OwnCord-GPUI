@@ -12,7 +12,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text};
 use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
 
-const SWITCHES: [Setting; 5] = [
+const SWITCHES: [Setting; 6] = [
     Setting::noted(
         registry::LINK_PREVIEWS,
         Key::ImagesLinkPreview,
@@ -30,6 +30,11 @@ const SWITCHES: [Setting; 5] = [
         Key::ImagesAnimateDesc,
     ),
     Setting::noted(
+        registry::ANIMATE_EMOJI,
+        Key::ImagesAnimateEmoji,
+        Key::ImagesAnimateEmojiDesc,
+    ),
+    Setting::noted(
         registry::SEND_GIFS_AT_ONCE,
         Key::ImagesSendGifs,
         Key::ImagesSendGifsDesc,
@@ -37,7 +42,7 @@ const SWITCHES: [Setting; 5] = [
 ];
 
 /// Which buttons a message box shows.
-const BUTTONS: [Setting; 3] = [
+const BUTTONS: [Setting; 4] = [
     Setting::new(registry::EMOJI_BUTTON, Key::ImagesEmojiButton),
     Setting::new(registry::STICKER_BUTTON, Key::ImagesStickerButton),
     Setting::noted(
@@ -45,6 +50,7 @@ const BUTTONS: [Setting; 3] = [
         Key::ImagesGifButton,
         Key::ImagesGifButtonDesc,
     ),
+    Setting::new(registry::POLL_BUTTON, Key::ImagesPollButton),
 ];
 
 const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);
@@ -56,10 +62,12 @@ pub const SETTINGS: &[Setting] = &[
     SWITCHES[2],
     SWITCHES[3],
     SWITCHES[4],
+    SWITCHES[5],
     RESET,
     BUTTONS[0],
     BUTTONS[1],
     BUTTONS[2],
+    BUTTONS[3],
     crate::trusted_sites::SITES,
 ];
 
