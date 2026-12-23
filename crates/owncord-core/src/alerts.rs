@@ -121,6 +121,12 @@ pub struct ReplayGate {
 }
 
 impl ReplayGate {
+    /// The server's clock as `ready` gave it (server minus local), so a
+    /// resume is judged right before any live frame has been seen.
+    pub fn server_offset(&mut self, offset_ms: i64) {
+        self.skew_ms = offset_ms.saturating_neg();
+    }
+
     /// An `auth_ok` at `now_ms`; `replayed` when the server replays missed
     /// frames (a buffer or database resume) rather than sending `ready`.
     pub fn auth_ok(&mut self, replayed: bool, now_ms: u64) {
@@ -202,6 +208,15 @@ mod tests {
             call: None,
             sticker: None,
         }
+    }
+
+    #[test]
+    fn the_offset_from_ready_judges_a_replay_before_any_live_frame() {
+        let mut g = ReplayGate::default();
+        g.server_offset(10_000);
+        g.auth_ok(true, T0);
+        assert!(g.is_replay(&at(T0 + 5_000), T0 + 100));
+        assert!(!g.is_replay(&at(T0 + 10_050), T0 + 100));
     }
 
     #[test]

@@ -72,8 +72,9 @@ pub(crate) struct OpenList {
 #[derive(Default)]
 pub(super) struct Autocomplete {
     list: Option<OpenList>,
-    /// The start of the token Escape closed the list over.
-    dismissed: Option<usize>,
+    /// The token the list stays closed over: its start, and what must
+    /// still stand there (nothing after Escape, the text a pick put in).
+    dismissed: Option<(usize, String)>,
     /// The mentions picked in the composer's text.
     pub(super) picks: Vec<PickedMention>,
 }
@@ -111,10 +112,15 @@ impl MessageBox {
     pub(crate) fn refresh_autocomplete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.autocomplete.list.is_some();
         let found = self.find_token(window, cx);
+        let before = self.composer.text_before_caret(window, cx);
         let ac = &mut self.autocomplete;
         match found {
             Some((token, items)) => {
-                if ac.dismissed == Some(token.start) {
+                let shut = ac.dismissed.as_ref().is_some_and(|(start, text)| {
+                    let rest = before.as_deref().and_then(|b| b.get(*start..));
+                    *start == token.start && rest.is_some_and(|r| r.starts_with(text.as_str()))
+                });
+                if shut {
                     ac.list = None;
                 } else {
                     ac.dismissed = None;
@@ -242,7 +248,7 @@ impl MessageBox {
     /// Closes the list until the token changes (Escape).
     pub(crate) fn autocomplete_dismiss(&mut self, cx: &mut Context<Self>) {
         if let Some(list) = self.autocomplete.list.take() {
-            self.autocomplete.dismissed = Some(list.token.start);
+            self.autocomplete.dismissed = Some((list.token.start, String::new()));
             cx.notify();
         }
     }
@@ -282,8 +288,12 @@ impl MessageBox {
         {
             self.autocomplete.picks.push(pick);
         }
+        // The text put in can still name members ("@al " is how "Al Miller"
+        // begins): the pick is made, so the list stays shut over it.
+        let insert = item.insert();
         self.composer
-            .replace_before_caret(list.token.start, &item.insert(), window, cx);
+            .replace_before_caret(list.token.start, &insert, window, cx);
+        self.autocomplete.dismissed = Some((list.token.start, insert.to_string()));
         self.composer.focus(window, cx);
         cx.notify();
     }

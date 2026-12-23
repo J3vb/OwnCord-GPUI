@@ -68,6 +68,8 @@ pub struct ThreadPanel {
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
     _subs: Vec<Subscription>,
+    /// The panel has the focus after a press on it: typing is for its box.
+    focus: FocusHandle,
 }
 
 /// The starter message read on its own, while the parent's rows do not hold
@@ -177,6 +179,7 @@ impl ThreadPanel {
             names,
             drag: None,
             resize_focus: cx.focus_handle(),
+            focus: cx.focus_handle(),
             starter: Starter::default(),
             _subs: subs,
         }
@@ -195,6 +198,17 @@ impl ThreadPanel {
     /// The message box (list, reply).
     pub fn message_box(&self) -> &Entity<MessageBox> {
         &self.message_box
+    }
+
+    /// The box a letter typed with the panel focused goes to.
+    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<ComposerEditor> {
+        let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
+        (self.focus.is_focused(window) && writes).then(|| self.composer.clone())
+    }
+
+    /// Whether the panel itself has the focus.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// The message box and list, while `channel` is the thread shown.
@@ -869,6 +883,7 @@ impl Render for ThreadPanel {
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
+            .track_focus(&self.focus)
             .relative()
             .w(px(self.width(window, cx)))
             .h_full()
