@@ -7,9 +7,11 @@ use std::sync::Arc;
 use feat_chat::{ChatActions as _, ContentParts};
 use feat_forums::ForumActions;
 use gpui::{App, Entity, Task};
-use owncord_client::types::{ChannelId, SessionId, ThreadPage, ThreadQuery};
+use owncord_client::types::{ChannelId, NewPost, PostOutcome, SessionId, ThreadPage, ThreadQuery};
+use owncord_client::uploads::PostFiles;
 use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{MainContent, ViewModels};
+use tokio::sync::mpsc;
 
 use crate::chat::ClientChat;
 
@@ -28,6 +30,24 @@ impl ForumActions for ClientForums {
         cx: &mut App,
     ) -> Task<Option<ThreadPage>> {
         self.1.load_threads(session, forum, query, cx)
+    }
+
+    fn create_post(
+        &self,
+        session: SessionId,
+        post: NewPost,
+    ) -> Option<mpsc::Receiver<PostOutcome>> {
+        (self.0.create_post(session, post))
+            .inspect_err(|e| tracing::warn!(error = %e, "post not sent"))
+            .ok()
+    }
+
+    fn post_files(&self, session: SessionId, forum: ChannelId, again: bool) -> PostFiles {
+        self.0.uploads().post_files(session, forum, again)
+    }
+
+    fn end_post(&self, session: SessionId, forum: ChannelId, keep: bool, skipped: &[String]) {
+        self.0.uploads().end_post(session, forum, keep, skipped);
     }
 }
 

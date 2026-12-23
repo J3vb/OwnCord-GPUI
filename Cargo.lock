@@ -2419,11 +2419,13 @@ name = "feat-forums"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
  "owncord-viewmodel",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

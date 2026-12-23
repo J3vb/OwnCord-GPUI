@@ -111,7 +111,7 @@ pub(crate) fn keys(posts: &ForumPosts, shape: Shape, foot: ForumFoot) -> Vec<Row
 }
 
 /// A forum that shows no post.
-pub(crate) fn empty(filtered: bool, cx: &App) -> AnyElement {
+pub(crate) fn empty(filtered: bool, may_post: bool, cx: &App) -> AnyElement {
     let title = if filtered {
         Key::ForumEmptyTags
     } else {
@@ -137,6 +137,12 @@ pub(crate) fn empty(filtered: bool, cx: &App) -> AnyElement {
                 .text_color(t.colors.header_primary)
                 .child(Text::new(title).resolve()),
         )
+        .children((may_post && !filtered).then(|| {
+            div()
+                .debug_selector(|| "forum-empty-hint".into())
+                .text_color(t.colors.text_muted)
+                .child(Text::new(Key::ForumEmptyHint).resolve())
+        }))
         .into_any_element()
 }
 

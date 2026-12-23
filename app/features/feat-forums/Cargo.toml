@@ -8,10 +8,12 @@ repository.workspace = true
 
 [dependencies]
 owncord-client.workspace = true
+owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
 owncord-services.workspace = true
 gpui.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

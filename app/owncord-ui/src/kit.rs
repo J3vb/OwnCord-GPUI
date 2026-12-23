@@ -818,6 +818,18 @@ impl ComposerEditor {
             .w_full()
             .child(self.field().appearance(false))
     }
+
+    /// As [`Self::render_area`]; `on_paste` as for [`Self::render_with`].
+    pub fn render_area_with(
+        &self,
+        id: ElementId,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        gpui::div()
+            .id(id)
+            .w_full()
+            .child(self.field().on_paste(on_paste))
+    }
 }
 
 /// A horizontal slider over whole numbers; arrow keys move it one step.
