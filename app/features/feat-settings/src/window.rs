@@ -405,6 +405,7 @@ impl SettingsWindow {
             this.was_open = true;
             this.opened(window, cx);
             this.sync_pages(window, cx);
+            this.load_privacy_if_shown(cx);
             this.follow_microphone(cx);
         }
         this

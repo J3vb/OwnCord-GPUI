@@ -235,6 +235,36 @@ fn the_camera_shortcut_shows_the_preview_first(cx: &mut TestAppContext) {
     assert!(!c.shown("camera-preview"));
 }
 
+/// Outside a call the camera keys paste plain text.
+#[gpui::test]
+fn the_camera_shortcut_pastes_outside_a_call(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    let pasted = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&pasted);
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        cx.on_action(move |_: &owncord_ui::kit::Paste, _| count.set(count.get() + 1));
+        c.models.update(cx, |m, cx| {
+            m.set_call_status(CallStatus::Idle, std::time::Instant::now(), cx);
+        });
+    });
+    c.vcx.run_until_parked();
+    c.vcx.simulate_keystrokes("ctrl-shift-v");
+    assert_eq!(pasted.get(), 1);
+}
+
+/// Its keys work before anything in the call's window was clicked.
+#[gpui::test]
+fn f_works_in_the_calls_own_window_at_once(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.click("tile-camera-2");
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    out.run_until_parked();
+    out.simulate_keystrokes("f");
+    assert!(out.update(|w, _| w.is_fullscreen()));
+}
+
 #[gpui::test]
 fn a_voice_shortcut_works_in_the_calls_own_window(cx: &mut TestAppContext) {
     let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));

@@ -1716,6 +1716,89 @@ fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
     assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
 }
 
+/// UI-02: typing replaces a refused code, so the next one is sent.
+#[gpui::test]
+fn the_next_code_replaces_a_refused_one(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::NeedsTotp),
+        Err(FailureKind::InvalidCredentials.into()),
+        Ok(connected()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    for code in ["111111", "222222"] {
+        assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+        vcx.simulate_input(code);
+        vcx.executor().advance_clock(Duration::from_millis(500));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("totp 222222")
+    );
+}
+
+/// Edge case: a code is asked for after the user went to another server. The
+/// keyboard stays there, and the code is asked for on the way back.
+#[gpui::test]
+fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies
+        .borrow_mut()
+        .push_back(Ok(BackendStep::NeedsTotp));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    navigator.update(&mut vcx, |n, cx| {
+        n.open_server(SessionId::new(9).unwrap());
+        cx.notify();
+    });
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+    vcx.simulate_input("111111");
+    vcx.executor().advance_clock(Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 0, "the keyboard was left alone");
+
+    navigator.update(&mut vcx, |n, cx| {
+        n.show_connect();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("222222");
+    vcx.executor().advance_clock(Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 1);
+}
+
+/// A sign-in that finishes after the user went back to another server leaves
+/// that server on screen.
+#[gpui::test]
+fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        sign_in_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    let other = SessionId::new(9).unwrap();
+    navigator.update(&mut vcx, |n, cx| {
+        n.open_server(other);
+        cx.notify();
+    });
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    let shown = vcx.read_entity(&navigator, |n, _| n.session());
+    assert_eq!(shown, Some(other));
+}
+
 /// Edge case: the window closes to the tray while a sign-in is under way. It
 /// goes on, and the session gets its tab.
 #[gpui::test]

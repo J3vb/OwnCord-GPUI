@@ -71,6 +71,7 @@ fn signing_out(cx: &mut TestAppContext) -> Running {
         install_quit(
             handle.clone(),
             Box::pin(std::future::ready(())),
+            Box::pin(std::future::ready(())),
             Box::new(move || h.store(true, Ordering::SeqCst)),
             cx,
         );

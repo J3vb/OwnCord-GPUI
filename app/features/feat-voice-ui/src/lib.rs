@@ -145,7 +145,8 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             let m = models.read(cx);
             if !m.voice.read(cx).held() {
                 // Outside a call the keys paste, which here is plain text.
-                cx.dispatch_action(&Paste);
+                // Later: the window is busy with this key press.
+                cx.defer(|cx| cx.dispatch_action(&Paste));
                 return;
             }
             let place = if m.call_grid.read(cx).out() {

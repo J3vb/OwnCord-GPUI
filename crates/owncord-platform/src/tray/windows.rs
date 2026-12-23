@@ -2,6 +2,8 @@
 //! hidden window needs a thread that pumps messages, which GPUI's does, and
 //! it adds the icon again when Explorer restarts (`TaskbarCreated`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon as OsIcon, TrayIconBuilder, TrayIconEvent,
@@ -55,8 +57,9 @@ impl WindowsTray {
             .map_err(|_| TrayError::BadIcon)?;
         let icon_copy = icon.clone();
         let on_click = handler.clone();
+        let doubled = AtomicBool::new(false);
         TrayIconEvent::set_event_handler(Some(move |event| {
-            if let Some(action) = click_action(&event) {
+            if let Some(action) = click_action(&event, &doubled) {
                 on_click(TrayEvent::Action(action));
             }
         }));
@@ -131,20 +134,30 @@ fn menu_action(id: &MenuId) -> Option<TrayAction> {
 }
 
 /// A left click (on release) on the icon opens; the right click shows the
-/// menu.
-fn click_action(event: &TrayIconEvent) -> Option<TrayAction> {
+/// menu. The second release of a double click is not another click: it
+/// would hide the window again.
+fn click_action(event: &TrayIconEvent, doubled: &AtomicBool) -> Option<TrayAction> {
     match event {
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => {
+            doubled.store(true, Ordering::Relaxed);
+            None
+        }
         TrayIconEvent::Click {
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
             ..
-        } => Some(TrayAction::Open),
+        } => (!doubled.swap(false, Ordering::Relaxed)).then_some(TrayAction::Open),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tray_icon::TrayIconId;
+
     use super::*;
 
     #[test]
@@ -153,5 +166,28 @@ mod tests {
         assert_eq!(menu_action(&MenuId::new(QUIT_ID)), Some(TrayAction::Quit));
         assert_eq!(menu_action(&MenuId::new("other")), None);
         assert_eq!(accelerator_safe("Show & Hide"), "Show && Hide");
+    }
+
+    /// Windows sends release, double click, release: one toggle, not two.
+    #[test]
+    fn a_double_click_toggles_once() {
+        let doubled = AtomicBool::new(false);
+        let release = TrayIconEvent::Click {
+            id: TrayIconId::new("t"),
+            position: Default::default(),
+            rect: Default::default(),
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+        };
+        let double = TrayIconEvent::DoubleClick {
+            id: TrayIconId::new("t"),
+            position: Default::default(),
+            rect: Default::default(),
+            button: MouseButton::Left,
+        };
+        let opened: Vec<_> = [&release, &double, &release, &release]
+            .map(|e| click_action(e, &doubled).is_some())
+            .into();
+        assert_eq!(opened, [true, false, false, true]);
     }
 }

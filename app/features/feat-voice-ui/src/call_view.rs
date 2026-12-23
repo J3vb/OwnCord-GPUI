@@ -64,6 +64,8 @@ pub struct CallView {
     /// The tile whose "..." menu is open: its buttons stay.
     menu: Option<TileKey>,
     full: Option<Full>,
+    /// The video the last single click was on.
+    clicked: Option<VideoSource>,
     idle: Option<Task<()>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -111,6 +113,7 @@ impl CallView {
             pointer: None,
             menu: None,
             full: None,
+            clicked: None,
             idle: None,
             focus,
             _subscriptions: subs,
@@ -261,6 +264,11 @@ impl CallView {
         cx.notify();
     }
 
+    /// Where the view takes its keys.
+    pub(crate) fn keys(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// A click on the tile of `source`: it goes on the stage; a video that
     /// waits starts, a second click shows it over the whole screen.
     pub(crate) fn click_tile(
@@ -271,6 +279,14 @@ impl CallView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // The first click of a double click moves the tiles, so the second
+        // one may land on another.
+        let source = if clicks >= 2 {
+            self.clicked.take().unwrap_or(source)
+        } else {
+            self.clicked = Some(source);
+            source
+        };
         if self.grid(cx).popped(source) {
             return;
         }

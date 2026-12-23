@@ -147,13 +147,16 @@ impl ConnectView {
             }),
         ];
         let navigator = models.read(cx).navigator.clone();
-        subs.push(cx.observe(&navigator, |this, navigator, cx| {
-            let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
-            if shown && !this.shown {
-                this.shown_again(cx);
-            }
-            this.shown = shown;
-        }));
+        subs.push(
+            cx.observe_in(&navigator, window, |this, navigator, window, cx| {
+                let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
+                let again = shown && !this.shown;
+                this.shown = shown;
+                if again {
+                    this.shown_again(window, cx);
+                }
+            }),
+        );
         let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
         host.focus(window, cx);
         subs.push(cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -340,7 +343,7 @@ impl ConnectView {
 
     /// The screen is kept while a server is open, and the saved servers
     /// may have changed meanwhile (an import in Settings, Log out).
-    fn shown_again(&mut self, cx: &mut Context<Self>) {
+    fn shown_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.servers = self.backend.saved_servers();
         if self.import_card == ImportCard::Offer && self.backend.import_answered() {
             self.import_card = ImportCard::Hidden;
@@ -350,6 +353,10 @@ impl ConnectView {
         self._import_read = Self::read_import_offer(cx);
         // The checks stopped while the screen was not shown.
         self._health_checks = Self::check_health_now_and_then(cx);
+        // A question that came while another server was shown.
+        if self.cert.is_none() {
+            self.show_stage(window, cx);
+        }
         cx.notify();
     }
 
@@ -1116,8 +1123,13 @@ impl ConnectView {
     }
 
     fn show_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Behind a server's chat a question must not take the keyboard.
+        if !self.shown {
+            return;
+        }
         match self.flow.stage().clone() {
-            Stage::Totp => self.code.focus(window, cx),
+            // Typing replaces a refused code.
+            Stage::Totp => self.code.focus_all(window, cx),
             Stage::Certificate(prompt) => {
                 let me = cx.entity().downgrade();
                 let (yes, no) = (me.clone(), me.clone());
@@ -1832,13 +1844,10 @@ fn apply_signed_in(
         }
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
-    for note in info.notes {
-        note.toast(name).show(cx);
-    }
     navigator.update(cx, |n, cx| {
-        // The user asked for something else here meanwhile: the new
-        // server waits in its tab.
-        if n.main() == Route::Connect && n.is_wanted_on_connect() {
+        // The user went elsewhere, or asked for something else here
+        // meanwhile: the new server waits in its tab.
+        if n.main() != Route::Connect || n.is_wanted_on_connect() {
             return;
         }
         let opened = match last_channel {
@@ -1847,6 +1856,13 @@ fn apply_signed_in(
         };
         if opened {
             cx.notify();
+        }
+    });
+    // After the switch: leaving a server clears the messages about it.
+    let (notes, name) = (info.notes, name.to_owned());
+    cx.defer(move |cx| {
+        for note in notes {
+            note.toast(&name).show(cx);
         }
     });
 }

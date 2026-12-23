@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    Actions, Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press, reveal, session,
+    Actions, Fake, SOUND_LENGTH, bounds, click, open, open_now, open_on, open_tab, press, reveal,
+    session,
 };
 use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
@@ -742,6 +743,18 @@ fn a_blocked_user_shows_the_username_behind_a_nickname(cx: &mut TestAppContext) 
     own_row_changes(&mut vcx, &models, member(2, "red_fox"));
     let names = vcx.update(|_, cx| view.read(cx).blocked_names(cx));
     assert_eq!(names[0], ("red_fox".into(), None));
+}
+
+/// The settings view is made after the navigator said it was open.
+#[gpui::test]
+fn opening_on_the_privacy_page_loads_it(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, _) = open_on(cx, Some(SettingsTab::PrivacySafety));
+    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    assert!(
+        matches!(state.dm, feat_settings::privacy::Load::Ready(_)),
+        "{:?}",
+        state.dm
+    );
 }
 
 #[gpui::test]

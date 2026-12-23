@@ -520,6 +520,60 @@ impl SignInFlow {
         }
     }
 
+    /// Files the token of the sign-in of `user` that just connected: it is
+    /// held for this run unless the keychain has it, which is what comes
+    /// back. A sign-in held for this run that it replaces is ended.
+    async fn file_token<F: Future<Output = ()>>(
+        &self,
+        key: &str,
+        user: UserId,
+        token: SecretString,
+        token_saved: bool,
+        kept_as_remembered: bool,
+        logout: impl FnOnce(SecretString) -> F,
+    ) -> bool {
+        let id = (key.to_owned(), user);
+        let held = self.session_tokens().remove(&id);
+        // A token that was held was never in the keychain.
+        let in_keychain = token_saved || (kept_as_remembered && held.is_none());
+        let replaced = held.filter(|old| old.expose_secret() != token.expose_secret());
+        if !in_keychain {
+            self.forget_token(key, user).await;
+            self.session_tokens().insert(id, token);
+        }
+        if let Some(old) = replaced {
+            let _ = tokio::time::timeout(FORGET_LOGOUT, logout(old)).await;
+        }
+        in_keychain
+    }
+
+    /// Ends on their servers the sign-ins kept for this run only; called at
+    /// quit. A remembered one is not among them. A server that does not
+    /// answer is given up on.
+    pub async fn end_run_sessions(&self) {
+        self.end_run_sessions_with(|key, token| {
+            let target = self.target(&key);
+            async move {
+                if let Ok(target) = target {
+                    let _ = target.transport.logout(&token).await;
+                }
+            }
+        })
+        .await;
+    }
+
+    async fn end_run_sessions_with<F>(&self, logout: impl Fn(String, SecretString) -> F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let held: Vec<_> = self.session_tokens().drain().collect();
+        let mut ends = tokio::task::JoinSet::new();
+        for ((key, _), token) in held {
+            ends.spawn(tokio::time::timeout(FORGET_LOGOUT, logout(key, token)));
+        }
+        while ends.join_next().await.is_some() {}
+    }
+
     /// Ends the session of a sign-in that is not going to connect, if the
     /// server answers in time.
     pub async fn end_session(&self, target: &Target, signed: SignedIn) {
@@ -961,20 +1015,23 @@ impl SignInFlow {
         match connect_then_remember(client, keychain.as_ref(), params, account, token.clone()).await
         {
             Ok((session, token_saved)) => {
-                if let Some(user) = user {
-                    if remembered {
-                        self.session_tokens().remove(&(key.clone(), user));
-                    } else {
-                        self.forget_token(&key, user).await;
-                        self.session_tokens().insert((key.clone(), user), token);
+                let in_keychain = match user {
+                    Some(user) => {
+                        let logout = async |old| {
+                            let _ = target.transport.logout(&old).await;
+                        };
+                        let kept_as_remembered = kept && remembered;
+                        self.file_token(&key, user, token, token_saved, kept_as_remembered, logout)
+                            .await
                     }
-                }
+                    None => token_saved,
+                };
                 Ok(Connected {
                     session,
                     server: key,
                     user,
                     user_name,
-                    token_saved: token_saved || (kept && remembered),
+                    token_saved: in_keychain,
                     has_keychain: keychain.is_some(),
                     last_channel,
                     drafts: client.drafts(session),
@@ -1173,6 +1230,60 @@ mod tests {
         assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
         let (found, stays) = check(other, Some(FAKE_TOKEN)).await;
         assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
+    }
+
+    /// Signing in again as an account whose sign-in is held for this run
+    /// ends the one it replaces; coming back with the held one ends nothing.
+    #[tokio::test]
+    async fn a_replaced_sign_in_is_ended() {
+        let flow = SignInFlow::in_memory();
+        let user = UserId::new(1).unwrap();
+        let ended = Mutex::new(Vec::new());
+        let file = async |token: &str, saved: bool, kept: bool| {
+            let logout = async |old: SecretString| {
+                ended.lock().unwrap().push(old.expose_secret().to_owned());
+            };
+            flow.file_token("s:443", user, token.into(), saved, kept, logout)
+                .await
+        };
+        assert!(!file("first", false, false).await);
+        assert!(!file("second", false, false).await);
+        assert!(!file("second", false, true).await, "held, not saved");
+        assert!(file("third", true, false).await);
+        assert_eq!(*ended.lock().unwrap(), ["first", "second"]);
+        assert!(flow.session_tokens().is_empty());
+    }
+
+    /// Quitting ends the sign-ins that were not to be remembered, once
+    /// each, and leaves a remembered one. A server that does not answer
+    /// holds it up no longer than a log out.
+    #[tokio::test(start_paused = true)]
+    async fn quitting_ends_only_the_sign_ins_of_this_run() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = SignInFlow::new(
+            Arc::new(PinStore::new(None)),
+            Some(keychain.clone()),
+            AddrPolicy::default(),
+        );
+        let (kept, once) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let entry = |u| KeychainAccount::new(AccountKind::Token, u, "s:443").unwrap();
+        for (u, token) in [(kept, "token-kept"), (once, "token-once")] {
+            keychain.set(&entry(u), token.into()).await.unwrap();
+        }
+        flow.keep_for_run("s:443", once).await;
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        for _ in 0..2 {
+            let ended = Arc::clone(&ended);
+            flow.end_run_sessions_with(move |key, token| {
+                let token = token.expose_secret().to_owned();
+                ended.lock().unwrap().push((key, token));
+                std::future::pending::<()>()
+            })
+            .await;
+        }
+        let once = ("s:443".to_owned(), "token-once".to_owned());
+        assert_eq!(*ended.lock().unwrap(), [once]);
+        assert!(keychain.get(&entry(kept)).await.unwrap().is_some());
     }
 
     /// A server removed after a restart: its stored sign-ins end there too,
