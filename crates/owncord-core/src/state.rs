@@ -408,6 +408,8 @@ pub struct FetchTicket {
     /// The newest row held when the fetch started: one the fetched pages
     /// end below was deleted.
     pub held_to: Option<MessageId>,
+    /// The newest message the unread counter had heard of at the start.
+    pub heard: Option<MessageId>,
 }
 
 /// The per-session domain state.
@@ -571,11 +573,14 @@ impl DomainState {
         let reading: Vec<ChannelId> = self.read.reading().collect();
         let mut out = Vec::new();
         for c in reading {
-            let shown = self
+            let Some(win) = self
                 .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .and_then(|w| w.rows.keys().next_back().copied());
+            else {
+                continue;
+            };
+            let shown = win.rows.keys().next_back().copied();
             out.extend(self.read.sync(c, shown));
         }
         out
@@ -1507,6 +1512,7 @@ impl DomainState {
         // A detached window without a jump is replaced by the newest page.
         let replaced = win.detached() && win.anchor.is_none();
         Some(FetchTicket {
+            heard: self.read.last_message(w.0),
             window: w,
             generation: win.fetch_gen,
             anchor: win.anchor,
@@ -1540,6 +1546,11 @@ impl DomainState {
     /// Whether `w` is a DM window.
     pub fn is_dm(&self, w: WindowKey) -> bool {
         self.windows.get(&w).is_some_and(|win| win.dm)
+    }
+
+    /// Whether `w` waits for a read to vouch for its rows again.
+    pub fn is_stale(&self, w: WindowKey) -> bool {
+        self.windows.get(&w).is_some_and(Window::is_stale)
     }
 
     /// Whether no revalidation of `w` has completed since it opened.
@@ -1689,6 +1700,16 @@ impl DomainState {
             None => Coverage::Never,
         };
         let edges = win.edges(ticket.window);
+        // The newest message heard of before the read is not in the newest
+        // page: it was deleted.
+        if let Some(heard) = ticket.heard
+            && live
+            && win.newer == HistoryEdge::End
+            && !pages.is_empty()
+            && newest_fetched.is_none_or(|n| heard > n)
+        {
+            self.read.gone(ticket.window.0, heard);
+        }
         let mut out = vec![self.snapshot(ticket.window, rev), edges];
         out.extend(self.read_sync());
         out
@@ -2004,6 +2025,30 @@ impl DomainState {
     /// its window. A message the window already holds (a replay) is older
     /// than any typing shown now, so it leaves typing alone.
     pub fn apply_chat_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
+        self.chat_message(m, rev, false)
+    }
+
+    /// [`Self::apply_chat_message`] for a resume's replayed frame, whose
+    /// `mention_count` is not replayed: its mention counts here.
+    pub fn apply_replayed_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
+        let mention = self.mentions_viewer(m);
+        self.chat_message(m, rev, mention)
+    }
+
+    /// Whether `m` names the viewer, a role of theirs or everyone. `@here`
+    /// is left out: it only reaches who was online when it was sent.
+    fn mentions_viewer(&self, m: &ChatMessage) -> bool {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else {
+            return false;
+        };
+        let roles = self.members.get(me).map(|row| &*row.role_ids);
+        !self.is_blocked(m.user.id)
+            && (m.mentions.contains(&me)
+                || (m.mention_roles.iter()).any(|r| roles.is_some_and(|mine| mine.contains(r)))
+                || (m.mentions_everyone && !m.mentions_here))
+    }
+
+    fn chat_message(&mut self, m: &ChatMessage, rev: Rev, mention: bool) -> Vec<DeltaKind> {
         let replay = self
             .windows
             .get(&WindowKey(m.channel_id))
@@ -2015,7 +2060,7 @@ impl DomainState {
         };
         out.extend(self.chat_message_rows(m, rev));
         let me = self.me.as_ref().map(|me| me.id);
-        out.extend(self.read.message(m, me));
+        out.extend(self.read.message(m, me, mention));
         out.extend(self.read_sync());
         if self.dms.message(m) {
             out.push(DeltaKind::DmsChanged {
@@ -2263,6 +2308,8 @@ impl DomainState {
     pub fn apply_chat_deleted(&mut self, d: &ChatDeleted) -> Vec<DeltaKind> {
         let w = WindowKey(d.channel_id);
         let mut out = Vec::new();
+        self.read.gone(d.channel_id, d.message_id);
+        out.extend(self.read.mention_deleted(d.channel_id, d.message_id));
         if self.dms.deleted(d.channel_id, d.message_id) {
             self.dm_list_stale = true;
             out.push(DeltaKind::DmsChanged {
@@ -2291,6 +2338,7 @@ impl DomainState {
                 channel: d.channel_id,
             });
         }
+        out.extend(self.read_sync());
         out
     }
 

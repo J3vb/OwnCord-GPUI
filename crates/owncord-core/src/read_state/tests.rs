@@ -118,7 +118,7 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
     assert_eq!(t.take_marks(t0), vec![(c(1), MessageId::new(13).unwrap())]);
     assert_eq!(t.next_mark_at(), None);
     // A message while reading counts nothing; the next sync reads it.
-    t.message(&message(14, 1, 2, json!({})), Some(me()));
+    t.message(&message(14, 1, 2, json!({})), Some(me()), false);
     assert_eq!(row(&t, 1).unread, 0);
     sync(&mut t, mid(14));
     t.set_panes(panes(Some(2), true));
@@ -126,7 +126,7 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
     assert!(t.take_marks(t0 + Duration::from_millis(500)).is_empty());
     assert_eq!(t.next_mark_at(), Some(t0 + MARK_INTERVAL));
     // A message in channel 1 after leaving it is not covered by its mark.
-    t.message(&message(15, 1, 2, json!({})), Some(me()));
+    t.message(&message(15, 1, 2, json!({})), Some(me()), false);
     assert_eq!(
         t.take_marks(t0 + MARK_INTERVAL),
         vec![
@@ -209,15 +209,16 @@ fn live_messages_count_unread_only_and_own_messages_read() {
             json!({"mentions": [1], "mentions_everyone": true}),
         ),
         Some(me()),
+        false,
     );
     assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (1, 1));
     // A replay of a known message counts nothing.
     assert!(
-        t.message(&message(11, 1, 2, json!({})), Some(me()))
+        t.message(&message(11, 1, 2, json!({})), Some(me()), false)
             .is_none()
     );
     // Own message: read up to it.
-    t.message(&message(13, 1, 1, json!({})), Some(me()));
+    t.message(&message(13, 1, 1, json!({})), Some(me()), false);
     assert_eq!(
         row(&t, 1),
         UnreadRow {
@@ -283,13 +284,13 @@ fn a_channel_marked_unread_is_held_until_the_reader_comes_back() {
         "looking at it reads nothing"
     );
     // Never away: a new message counts too.
-    t.message(&message(14, 1, 2, json!({})), Some(me()));
+    t.message(&message(14, 1, 2, json!({})), Some(me()), false);
     assert_eq!(row(&t, 1).unread, 3);
     // Away and back is not enough, a message that then arrives is.
     t.set_panes(panes(Some(1), false));
     t.set_panes(panes(Some(1), true));
     assert!(sync(&mut t, mid(14)).is_none());
-    t.message(&message(15, 1, 2, json!({})), Some(me()));
+    t.message(&message(15, 1, 2, json!({})), Some(me()), false);
     sync(&mut t, mid(15));
     assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (0, mid(15)));
 
@@ -300,7 +301,7 @@ fn a_channel_marked_unread_is_held_until_the_reader_comes_back() {
     assert!(t.is_reading(c(1)));
     // So does sending, and a mark that did not happen.
     t.hold(c(1));
-    t.message(&message(16, 1, 1, json!({})), Some(me()));
+    t.message(&message(16, 1, 1, json!({})), Some(me()), false);
     assert!(t.is_reading(c(1)));
     t.hold(c(1));
     t.release(c(1));
@@ -380,13 +381,13 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     t.sync(c(1), mid(12));
     t.sync(c(2), mid(7));
     assert_eq!((row(&t, 1).unread, row(&t, 2).unread), (0, 0));
-    t.message(&message(8, 2, 3, json!({})), Some(me()));
+    t.message(&message(8, 2, 3, json!({})), Some(me()), false);
     assert_eq!(row(&t, 2).unread, 0);
     t.set_panes(ReadPanes {
         reading: [Some(c(1)), None, None],
         live: [Some(c(1)), None, Some(c(2))],
     });
-    t.message(&message(9, 2, 3, json!({})), Some(me()));
+    t.message(&message(9, 2, 3, json!({})), Some(me()), false);
     assert_eq!(row(&t, 2).unread, 1);
     assert!(t.sync(c(2), mid(9)).is_none());
 }

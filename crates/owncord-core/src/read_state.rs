@@ -24,9 +24,10 @@
 //! The threads the viewer **follows** have counters too: `ready.threads`
 //! seeds them, the same frames move them, and unfollowing drops them.
 //!
-//! Mentions are never counted locally: `mention_count` carries the server's
-//! total, which also knows whether an `@here` reached this reader. It is
-//! ignored only for the channel being read, whose marks reset it.
+//! `mention_count` carries the server's total, which also knows whether an
+//! `@here` reached this reader. It is ignored for the channel being read,
+//! whose marks reset it. A resume does not replay it, so a replayed message
+//! that mentions the viewer is counted here; the next total replaces that.
 //!
 //! A reader who scrolls through unread messages without reaching the end
 //! reads as far as the newest one seen ([`ReadTracker::seen`]).
@@ -92,6 +93,14 @@ pub struct ReadTracker {
     /// Channels marked unread and not read since; whether the reader has
     /// been away from them meanwhile.
     held: BTreeMap<ChannelId, bool>,
+    /// The newest message a channel's counter heard of, once it is known to
+    /// be deleted: no row shown can reach it.
+    gone: BTreeMap<ChannelId, MessageId>,
+    /// Mentions counted here, until the server next says the total.
+    counted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
+    /// Mentions the server's total counted for a channel not live, before
+    /// the message itself was heard of.
+    ahead: BTreeMap<ChannelId, u32>,
     last_mark: Option<Instant>,
 }
 
@@ -152,21 +161,60 @@ impl ReadTracker {
         if !self.is_reading(channel) {
             return None;
         }
-        let shown = shown?;
         let row = self.rows.get(&channel).copied()?;
-        if row.last_read < Some(shown) {
+        let gone = self
+            .gone
+            .get(&channel)
+            .is_some_and(|id| row.last_message == Some(*id));
+        if shown.is_none() && !gone {
+            return None;
+        }
+        if let Some(shown) = shown
+            && row.last_read < Some(shown)
+        {
             self.queue(channel, shown);
         }
         let mut next = UnreadRow {
-            last_read: newer(row.last_read, Some(shown)),
-            last_message: newer(row.last_message, Some(shown)),
+            last_read: newer(row.last_read, shown),
+            last_message: newer(row.last_message, shown),
             ..row
         };
+        // Deleted: read as far as it, with no mark (it cannot be named).
+        if gone {
+            next.last_read = next.last_message;
+        }
         if next.last_read >= next.last_message {
             next.unread = 0;
             next.mentions = 0;
         }
         self.set(channel, next)
+    }
+
+    /// `id` no longer exists. Kept when it is the newest message the
+    /// counter of `channel` heard of.
+    pub fn gone(&mut self, channel: ChannelId, id: MessageId) {
+        if self.last_message(channel) == Some(id) {
+            self.gone.insert(channel, id);
+        }
+    }
+
+    /// Takes back the mention of `id`, if it was counted here and is still
+    /// unread: the server's lower total is not replayed either.
+    pub fn mention_deleted(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        if !self.counted.get_mut(&channel)?.remove(&id) {
+            return None;
+        }
+        let row = self.rows.get(&channel).copied()?;
+        if row.last_read >= Some(id) {
+            return None;
+        }
+        let mentions = row.mentions.saturating_sub(1);
+        self.set(channel, UnreadRow { mentions, ..row })
+    }
+
+    /// The newest message the counter of `channel` heard of.
+    pub fn last_message(&self, channel: ChannelId) -> Option<MessageId> {
+        self.rows.get(&channel).and_then(|r| r.last_message)
     }
 
     /// The reader saw `channel` up to `id` without reaching its end: reads
@@ -260,6 +308,8 @@ impl ReadTracker {
             .filter_map(|c| Some((c.id, c.last_read_message_id?)))
             .collect();
         self.held.retain(|c, _| keep.contains(c));
+        self.counted.clear();
+        self.ahead.clear();
         out
     }
 
@@ -348,7 +398,13 @@ impl ReadTracker {
     /// A live `chat_message` (the window may or may not be on screen). A
     /// message at or below the newest one known was counted already. The
     /// channel being read counts nothing: [`Self::sync`] reads it.
-    pub fn message(&mut self, m: &ChatMessage, me: Option<UserId>) -> Option<DeltaKind> {
+    /// `mention` counts it as a mention too (a replay, see the module).
+    pub fn message(
+        &mut self,
+        m: &ChatMessage,
+        me: Option<UserId>,
+        mention: bool,
+    ) -> Option<DeltaKind> {
         let c = m.channel_id;
         let row = self.rows.get(&c).copied()?;
         if row.last_message >= Some(m.id) {
@@ -368,8 +424,16 @@ impl ReadTracker {
             next.last_read = Some(m.id);
             next.unread = 0;
             next.mentions = 0;
+            self.ahead.remove(&c);
         } else if !self.is_reading(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
+            if mention {
+                match self.ahead.get_mut(&c) {
+                    Some(n) if *n > 0 => *n -= 1,
+                    _ => next.mentions = next.mentions.saturating_add(1),
+                }
+                self.counted.entry(c).or_default().insert(m.id);
+            }
         }
         self.set(c, next)
     }
@@ -381,6 +445,8 @@ impl ReadTracker {
         let Some(row) = self.rows.get(&c).copied() else {
             return Vec::new();
         };
+        self.counted.remove(&c);
+        self.ahead.remove(&c);
         let last_read = r.last_read();
         // A pointer moved back was marked unread on another device: an
         // unconfirmed mark from before must not be sent again over it.
@@ -420,6 +486,13 @@ impl ReadTracker {
         if self.is_reading(channel) {
             return Vec::new();
         }
+        self.counted.remove(&channel);
+        let rise = count.saturating_sub(row.mentions);
+        if rise > 0 && !self.panes.is_live(channel) {
+            *self.ahead.entry(channel).or_default() += rise;
+        } else if count < row.mentions {
+            self.ahead.remove(&channel);
+        }
         self.set(
             channel,
             UnreadRow {
@@ -446,6 +519,7 @@ impl ReadTracker {
             if row.last_message >= Some(e.message_id) {
                 continue;
             }
+            self.ahead.remove(&c);
             let next = UnreadRow {
                 unread: row.unread.saturating_add(1).min(UNREAD_CAP),
                 last_message: Some(e.message_id),
@@ -459,6 +533,9 @@ impl ReadTracker {
     /// The channel was removed; its `ChannelRemoved` tells the views.
     pub fn channel_gone(&mut self, channel: ChannelId) {
         self.rows.remove(&channel);
+        self.gone.remove(&channel);
+        self.counted.remove(&channel);
+        self.ahead.remove(&channel);
         self.queued.remove(&channel);
         self.sent.remove(&channel);
         self.held.remove(&channel);

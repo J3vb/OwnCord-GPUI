@@ -337,7 +337,9 @@ impl DirectDock {
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()
-                .on_mouse_down_out(cx.listener(|this, ev, _, cx| this.press_outside_popup(ev, cx)))
+                .on_mouse_down_out(cx.listener(|this, ev, window, cx| {
+                    this.press_outside_popup(ev, window, cx);
+                }))
                 .child(
                     div()
                         .debug_selector(|| "dm-popup-header".into())
