@@ -1694,6 +1694,7 @@ golden screenshots document each accepted option.
 | Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
 | The user's own themes, and which one is on | `<config>/themes.json` | versioned JSON | owner-only; colours only (D-352) |
 | The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
+| Background pictures of those themes | `<data>/themes/<id>.jpg` | JPEG, made by the app | owner-only; what no theme names is deleted |
 | Call volume per person, per server | `<config>/peer_volumes.json` | versioned JSON | owner-only |
 | TLS pins and renewal records | `<data>/pins.json` | versioned JSON | owner-only; TLS-12 |
 | Secrets without a keychain, once chosen (D-486) | `<data>/sign-ins/` | one sealed file each, and their key | owner-only; KEY-4 |

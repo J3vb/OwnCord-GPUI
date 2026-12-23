@@ -8,6 +8,7 @@
 //! set of colours, not CSS that is run (D-352).
 
 mod css;
+mod pictures;
 
 use std::fmt;
 use std::path::Path;
@@ -15,8 +16,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
+pub use pictures::{MAX_PICTURE_MB, PictureError, ThemePictures};
+
 pub use owncord_persist::{
-    MAX_THEME_NAME_CHARS, MAX_THEMES, SavedTheme, ThemePicture, ThemeTrial, ThemesFile,
+    MAX_THEME_NAME_CHARS, MAX_THEMES, SavedTheme, ThemePicture, ThemePictureDir, ThemeTrial,
+    ThemesFile,
 };
 
 /// Longest theme file read, in characters.
@@ -104,6 +108,7 @@ pub struct ThemeStore {
     file: Mutex<ThemesFile>,
     changed: watch::Sender<()>,
     sink: Option<Arc<dyn ThemesSink>>,
+    pictures: Option<ThemePictures>,
 }
 
 impl fmt::Debug for ThemeStore {
@@ -130,6 +135,7 @@ impl ThemeStore {
             file: Mutex::new(file),
             changed: watch::Sender::new(()),
             sink,
+            pictures: None,
         };
         this.go_back();
         this
@@ -156,6 +162,19 @@ impl ThemeStore {
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
+    }
+
+    /// The store with its background pictures in `pictures`.
+    #[must_use]
+    pub fn with_pictures(mut self, pictures: ThemePictures) -> Self {
+        self.pictures = Some(pictures);
+        self
+    }
+
+    /// The background pictures; `None` when nothing is saved this run.
+    #[must_use]
+    pub fn pictures(&self) -> Option<&ThemePictures> {
+        self.pictures.as_ref()
     }
 
     /// The themes, oldest first.

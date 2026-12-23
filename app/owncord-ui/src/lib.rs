@@ -10,6 +10,7 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
 pub mod avatar;
+pub mod backdrop;
 pub mod certificate;
 pub mod chrome;
 pub mod color_field;

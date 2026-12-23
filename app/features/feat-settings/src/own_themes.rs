@@ -4,9 +4,9 @@
 //! `Client/src/features/custom-themes/customThemeSection.ts`).
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::themes::{MAX_THEMES, SavedTheme};
 use owncord_services::ThemeDesk;
@@ -17,24 +17,85 @@ use owncord_ui::{
 
 use crate::pages::section_with;
 use crate::search::marked;
+use crate::theme_editor::{EditorClosed, ThemeEditor};
+use crate::theme_picture::PicturePart;
 use crate::your_games::named;
 
 /// The list, for the Appearance page.
 pub struct OwnThemes {
     desk: Option<Entity<ThemeDesk>>,
     overlay: Entity<OverlayHost>,
+    /// The theme being made or changed; it takes the page's place.
+    editor: Option<(Entity<ThemeEditor>, [Subscription; 2])>,
+    scroll: ScrollHandle,
+    /// Where the page was before the editor opened.
+    place: Point<Pixels>,
     _changes: Option<Subscription>,
 }
 
 impl OwnThemes {
-    /// The list of the app's themes; dialogs show on `overlay`.
-    pub fn new(overlay: Entity<OverlayHost>, cx: &mut Context<Self>) -> Self {
+    /// The list of the app's themes; dialogs show on `overlay`, and
+    /// `scroll` is the page's.
+    pub(crate) fn new(
+        overlay: Entity<OverlayHost>,
+        scroll: ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let desk = ThemeDesk::get(cx);
         let changes = desk.as_ref().map(|d| cx.observe(d, |_, _, cx| cx.notify()));
         Self {
             desk,
             overlay,
+            editor: None,
+            scroll,
+            place: Point::default(),
             _changes: changes,
+        }
+    }
+
+    /// The open editor.
+    pub(crate) fn editor(&self) -> Option<&Entity<ThemeEditor>> {
+        self.editor.as_ref().map(|(editor, _)| editor)
+    }
+
+    /// Whether leaving the page would lose something.
+    pub(crate) fn dirty(&self, cx: &App) -> bool {
+        self.editor().is_some_and(|e| e.read(cx).dirty(cx))
+    }
+
+    /// Opens the editor on `theme`, or on a new one.
+    pub(crate) fn edit(
+        &mut self,
+        theme: Option<SavedTheme>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(desk) = self.desk.clone() else {
+            return;
+        };
+        let editor = cx.new(|cx| ThemeEditor::new(desk, theme, window, cx));
+        let subs = [
+            cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe(&editor, |this, _, _: &EditorClosed, cx| {
+                this.close_editor(cx)
+            }),
+        ];
+        self.editor = Some((editor, subs));
+        self.place = self.scroll.offset();
+        self.scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
+    /// Back to the page; what was not saved is gone.
+    pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some((editor, _)) = self.editor.take() {
+            let picture = editor.read(cx).picture_part();
+            picture.update(cx, PicturePart::close);
+            if let Some(desk) = &self.desk {
+                desk.read(cx).tidy_pictures(cx);
+            }
+            self.scroll.set_offset(self.place);
+            cx.notify();
         }
     }
 
@@ -68,9 +129,22 @@ impl OwnThemes {
         .small()
         .disabled(full)
         .on_click(|_, cx| ThemeDesk::import(cx));
+        let me = cx.entity().downgrade();
+        let new = Button::new(
+            "own-theme-new",
+            ButtonKind::Secondary,
+            Text::new(Key::ThemeNew),
+        )
+        .small()
+        .disabled(full)
+        .on_click(move |window, cx| {
+            me.update(cx, |me, cx| me.edit(None, window, cx)).ok();
+        });
         let aside = div()
+            .font_weight(gpui::FontWeight::NORMAL)
             .flex()
             .gap(px(8.))
+            .child(named("own-theme-new", new))
             .child(named("own-theme-import", import))
             .into_any_element();
         Some(section_with(Key::OwnThemes, Some(aside), rows, cx))
@@ -101,6 +175,11 @@ impl OwnThemes {
                 }
             },
         );
+        let (of, me) = (std::rc::Rc::clone(&theme), cx.entity().downgrade());
+        let edit = button("edit", Key::ThemeEdit).on_click(move |window, cx| {
+            let theme = Some((*of).clone());
+            me.update(cx, |me, cx| me.edit(theme, window, cx)).ok();
+        });
         let of = std::rc::Rc::clone(&theme);
         let copy = button("copy", Key::ThemeCopy).on_click(move |_, cx: &mut App| {
             cx.write_to_clipboard(ClipboardItem::new_string(css(&of)));
@@ -155,6 +234,7 @@ impl OwnThemes {
                     .flex_none()
                     .gap(px(6.))
                     .child(named(id("use"), use_it))
+                    .child(named(id("edit"), edit))
                     .child(named(id("copy"), copy))
                     .child(named(id("export"), export))
                     .child(named(id("delete"), delete)),

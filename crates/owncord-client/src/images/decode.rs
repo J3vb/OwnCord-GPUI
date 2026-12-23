@@ -150,6 +150,37 @@ impl DecodedImage {
         self.pixels
     }
 
+    /// The picture with every pixel spread over about `radius` px; 0 leaves
+    /// it sharp.
+    #[must_use]
+    pub fn blurred(mut self, radius: u8) -> Self {
+        if radius > 0 {
+            self.pixels = image::imageops::fast_blur(&self.pixels, f32::from(radius));
+        }
+        self
+    }
+
+    /// The picture as a JPEG; what is see-through is over black. `None` when
+    /// encoding fails.
+    pub fn to_jpeg(&self) -> Option<Vec<u8>> {
+        let rgb: Vec<u8> = (self.pixels.pixels())
+            .flat_map(|px| {
+                let [b, g, r, a] = px.0;
+                [r, g, b].map(|v| (u16::from(v) * u16::from(a) / 255) as u8)
+            })
+            .collect();
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+            .encode(
+                &rgb,
+                self.width(),
+                self.height(),
+                image::ExtendedColorType::Rgb8,
+            )
+            .ok()?;
+        Some(out)
+    }
+
     /// The frame GPUI's `RenderImage` takes (BGRA, as it expects).
     pub fn into_frame(self) -> image::Frame {
         image::Frame::new(self.pixels)

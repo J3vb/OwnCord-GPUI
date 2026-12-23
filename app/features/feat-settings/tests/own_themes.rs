@@ -115,3 +115,78 @@ fn a_copied_theme_imports_as_it_looks(cx: &mut TestAppContext) {
         assert_eq!(hex(&a), hex(&b), "{name}");
     }
 }
+
+/// The text a field of the editor shows.
+fn typed(vcx: &mut VisualTestContext, field: &'static str, text: &str) {
+    click(vcx, field);
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input(text);
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_new_theme_is_made_from_a_few_colours(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    click(&mut vcx, "own-theme-new");
+    bounds(&mut vcx, "own-theme-preview");
+    // The page itself makes room.
+    assert!(vcx.debug_bounds("own-theme-row-a").is_none());
+    click(&mut vcx, "own-theme-save");
+    bounds(&mut vcx, "own-theme-error");
+    typed(&mut vcx, "own-theme-name", "Forest");
+    typed(&mut vcx, "own-theme-chat", "#10201a");
+    click(&mut vcx, "own-theme-save");
+    let made = store.list().remove(1);
+    assert_eq!(made.name, "Forest");
+    let set: Vec<(&str, &str)> = made
+        .colors
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(set, [("bg-primary", "#10201a")], "only what was picked");
+    // Back on the page, and not in use yet.
+    bounds(&mut vcx, "own-theme-row-a");
+    assert!(store.active().is_none());
+}
+
+/// Edge case: a theme from a file names every colour. Picking one replaces
+/// what followed from the old one, and the rest stays as the file has it.
+#[gpui::test]
+fn picking_a_colour_takes_what_follows_along(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    let file = css(&store.list().remove(0));
+    store.import("Full.css", &file, "dark", "").unwrap();
+    let before = store.list().remove(1);
+    let id = before.id.clone();
+    let edit: &'static str = Box::leak(format!("own-theme-edit-{id}").into_boxed_str());
+    vcx.run_until_parked();
+    click(&mut vcx, edit);
+    typed(&mut vcx, "own-theme-accent", "#112233");
+    click(&mut vcx, "own-theme-save");
+    let after = store.list().remove(1);
+    assert_eq!(after.id, id);
+    assert_eq!(after.colors.get("accent").unwrap(), "#112233");
+    assert!(!after.colors.contains_key("accent-hover"));
+    assert_eq!(after.colors.get("border"), before.colors.get("border"));
+}
+
+/// Edge case: leaving with changes, by a tab and by closing the window.
+#[gpui::test]
+fn leaving_the_editor_with_changes_asks_first(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    click(&mut vcx, "own-theme-edit-a");
+    // Without changes it just goes.
+    click(&mut vcx, "settings-tab-accessibility");
+    assert!(vcx.debug_bounds("own-theme-editor").is_none());
+    click(&mut vcx, "settings-tab-appearance");
+    bounds(&mut vcx, "own-theme-row-a");
+    click(&mut vcx, "own-theme-edit-a");
+    typed(&mut vcx, "own-theme-name", "Plum");
+    click(&mut vcx, "settings-tab-accessibility");
+    click(&mut vcx, "settings-unsaved-cancel");
+    bounds(&mut vcx, "own-theme-editor");
+    click(&mut vcx, "settings-tab-accessibility");
+    click(&mut vcx, "settings-unsaved-confirm");
+    assert!(vcx.debug_bounds("own-theme-editor").is_none());
+    assert_eq!(store.list()[0].name, "Evening plum");
+}
