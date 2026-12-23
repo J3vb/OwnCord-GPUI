@@ -1546,8 +1546,8 @@ Decided layout (D-27). Regions:
 
 | Region | Content |
 | --- | --- |
-| Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
-| Left sidebar | Server header, channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
+| Top bar (one bar, about 40 px) | Server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
+| Left sidebar | Server header (icon, name, how many are online; UI-79), channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
 | Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
 | Right side | The open thread, then the member list, each with a column of its own; search results take their place. Pins and the thread list float over them in a pop-out (UI-80, D-450) |
 | Bottom bar | User bar under the sidebar (avatar, name and status, mic, deafen, settings); open DM tabs and the labelled **Direct** button at the far right. A DM tab or Direct opens a conversation popup above the bar beside the main channel |

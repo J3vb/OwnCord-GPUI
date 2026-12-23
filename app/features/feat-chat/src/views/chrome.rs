@@ -331,8 +331,8 @@ fn server_tabs(
         .child(add)
 }
 
-/// The merged top bar: server mark and name, server tabs, search, state,
-/// member toggle; the window buttons come from the kit's title bar.
+/// The merged top bar: server tabs, search, state, member toggle; the window
+/// buttons come from the kit's title bar.
 pub fn top_bar(
     shell: &ServerShell,
     window: &mut Window,
@@ -342,14 +342,6 @@ pub fn top_bar(
     let c = t.colors;
     let servers = shell.models.read(cx).servers.read(cx).clone();
     let active = servers.active().cloned();
-    let name: SharedString = active
-        .as_ref()
-        .map(|e| SharedString::from(e.name.to_string()))
-        .unwrap_or_default();
-    let key = active
-        .as_ref()
-        .map(|e| e.key.to_string())
-        .unwrap_or_default();
     let ended = active.as_ref().is_some_and(|e| e.ended.is_some());
     let badge = active
         .as_ref()
@@ -396,17 +388,6 @@ pub fn top_bar(
                             ),
                     )
                 })
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.header_primary)
-                        .child(ServerIcon::new(key, name.clone(), px(22.)))
-                        .child(div().truncate().max_w(px(180.)).child(name)),
-                )
                 .child(tabs),
         )
         .child(super::search::search_field(shell, window, cx))
