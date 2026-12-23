@@ -15,7 +15,28 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
 use owncord_viewmodel::SettingsTab;
 
 use crate::SettingsWindow;
-use crate::pages::{row, section};
+use crate::pages::{Setting, row, section};
+
+pub(crate) const DEVICE: Setting = Setting::new(registry::CAMERA_DEVICE, Key::CameraDevice);
+pub(crate) const MIRROR: Setting = Setting::noted(
+    registry::MIRROR_CAMERA,
+    Key::CameraMirror,
+    Key::CameraMirrorDesc,
+);
+/// Its note says what the chosen quality is.
+pub(crate) const QUALITY: Setting = Setting::new(registry::CAMERA_QUALITY, Key::CameraQuality);
+pub(crate) const AUTO_PLAY: Setting = Setting::noted(
+    registry::AUTO_PLAY_CAMERAS,
+    Key::CameraAutoPlay,
+    Key::CameraAutoPlayDesc,
+);
+pub(crate) const FORMAT: Setting = Setting::noted(
+    registry::VIDEO_FORMAT,
+    Key::VideoFormat,
+    Key::VideoFormatDesc,
+);
+/// Its note says what became of the pick.
+pub(crate) const CARD: Setting = Setting::new(registry::GRAPHICS_CARD, Key::GraphicsCard);
 
 /// The camera qualities and what each is.
 const QUALITIES: &[(&str, Key, Key)] = &[
@@ -99,7 +120,7 @@ impl SettingsWindow {
         )
         .with_menu(std::iter::once(auto).chain(cards).collect());
         Some(row(
-            Key::GraphicsCard,
+            CARD.label,
             Some(Text::new(self.card_note()).resolve()),
             div()
                 .debug_selector(|| "settings-graphics-card".into())
@@ -176,7 +197,6 @@ impl SettingsWindow {
 
     /// The Camera section.
     pub(crate) fn camera_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let note = |key| Some(Text::new(key).resolve());
         let options: Vec<(&'static str, Key)> =
             QUALITIES.iter().map(|(v, name, _)| (*v, *name)).collect();
         let chosen = self.text_setting(registry::CAMERA_QUALITY);
@@ -193,12 +213,12 @@ impl SettingsWindow {
         section(
             Key::CameraHeading,
             [
-                row(Key::CameraDevice, None, device, cx),
+                DEVICE.row(device, cx),
                 preview,
-                row(Key::CameraMirror, note(Key::CameraMirrorDesc), mirror, cx),
-                row(Key::CameraQuality, note(about), quality, cx),
-                row(Key::CameraAutoPlay, note(Key::CameraAutoPlayDesc), play, cx),
-                row(Key::VideoFormat, note(Key::VideoFormatDesc), format, cx),
+                MIRROR.row(mirror, cx),
+                row(QUALITY.label, Some(Text::new(about).resolve()), quality, cx),
+                AUTO_PLAY.row(play, cx),
+                FORMAT.row(format, cx),
             ]
             .into_iter()
             .chain(self.card_row(cx)),

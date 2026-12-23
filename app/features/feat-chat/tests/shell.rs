@@ -985,7 +985,7 @@ fn with_pictures(
     cx.executor().allow_parking();
     cx.update(|cx| {
         Tokio::init(cx, RuntimeSlot::build().unwrap());
-        feat_chat::init_pictures(fetch, cx);
+        owncord_services::init_pictures(fetch, cx);
     });
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let profiles = Arc::new(owncord_client::ProfileStore::new(None));
@@ -999,7 +999,7 @@ fn with_pictures(
         )
         .unwrap();
     vcx.update(|_, cx| {
-        feat_chat::init_external_content(owncord_client::Consent::over(profiles), cx)
+        owncord_services::init_external_content(owncord_client::Consent::over(profiles), cx)
     });
     let mut texts = vec!["hello"; 12];
     texts.push(text);

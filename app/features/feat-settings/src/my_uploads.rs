@@ -25,7 +25,7 @@ use owncord_ui::{
 use owncord_viewmodel::{ViewModels, files, media_layout, server_date};
 
 use crate::SettingsActions;
-use crate::pages::section;
+use crate::pages::{Setting, section};
 use crate::search::marked;
 
 /// Quiet time after the last typed letter before the names are searched.
@@ -38,7 +38,10 @@ const WARN_PERCENT: u64 = 90;
 const THUMB: f32 = 40.;
 
 /// What the settings search finds on the page.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[("", Key::UploadsHeading), ("", Key::UploadsIntro)];
+pub const SEARCH_LABELS: &[Setting] = &[
+    Setting::new("", Key::UploadsHeading),
+    Setting::new("", Key::UploadsIntro),
+];
 
 /// The page's state, for one session at a time.
 pub struct UploadsPage {

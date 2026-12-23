@@ -7,11 +7,6 @@
 //! `owncord-core` and `owncord-client`).
 
 pub mod actions;
-pub mod clips;
-pub mod downloads;
-pub mod external;
-pub mod pictures;
-pub mod uploads;
 pub mod views;
 
 use std::rc::Rc;
@@ -26,11 +21,6 @@ use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
-pub use clips::{Clips, init_clips};
-pub use downloads::{Downloads, init_downloads};
-pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
-pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
-pub use uploads::{UploadActions, init_uploads};
 pub use views::call::CallParts;
 pub use views::call_card::CallCard;
 pub use views::gif::set_animate_gifs;

@@ -63,22 +63,82 @@ pub const SLIDERS: &[&str] = &[
     registry::OUTPUT_VOLUME,
 ];
 
-/// The Advanced page's switches: key, label and description.
-pub const ADVANCED_SWITCHES: [(&str, Key, Key); 2] = [
-    (
-        registry::DEVELOPER_MODE,
-        Key::DeveloperMode,
-        Key::DeveloperModeDesc,
-    ),
-    (
-        registry::CLOSE_TO_TRAY,
-        Key::CloseToTray,
-        Key::CloseToTrayDesc,
-    ),
-];
+/// One row of a settings page, written once: the page draws it from this
+/// and the search finds it by it.
+#[derive(Debug, Clone, Copy)]
+pub struct Setting {
+    /// Its registry key; empty for a line that is not one setting.
+    pub key: &'static str,
+    /// Its label.
+    pub label: Key,
+    /// The line under the label, where it is always the same one.
+    pub note: Option<Key>,
+}
+
+impl Setting {
+    /// A row without a fixed note.
+    #[must_use]
+    pub const fn new(key: &'static str, label: Key) -> Self {
+        Self {
+            key,
+            label,
+            note: None,
+        }
+    }
+
+    /// A row with `note` under its label.
+    #[must_use]
+    pub const fn noted(key: &'static str, label: Key, note: Key) -> Self {
+        Self {
+            key,
+            label,
+            note: Some(note),
+        }
+    }
+
+    /// The row with `control` at the right.
+    pub(crate) fn row(&self, control: impl IntoElement, cx: &App) -> AnyElement {
+        let note = self.note.map(|key| Text::new(key).resolve());
+        row(self.label, note, control, cx)
+    }
+}
+
+/// The Voice & video page's rows.
+const VOICE_VIDEO: &[Setting] = {
+    use crate::camera;
+    use crate::microphone as mic;
+    &[
+        INPUT_DEVICE,
+        OUTPUT_DEVICE,
+        INPUT_VOLUME,
+        OUTPUT_VOLUME,
+        mic::INPUT_MODE,
+        mic::AUTOMATIC,
+        mic::SENSITIVITY,
+        mic::NOISE,
+        Setting::new(registry::ENHANCED_SUPPRESSION, Key::MicNoise),
+        mic::ECHO,
+        mic::GAIN,
+        camera::DEVICE,
+        camera::MIRROR,
+        camera::QUALITY,
+        camera::AUTO_PLAY,
+        camera::FORMAT,
+        camera::CARD,
+    ]
+};
+
+pub(crate) const INPUT_DEVICE: Setting =
+    Setting::new(registry::INPUT_DEVICE, Key::SettingsInputDevice);
+pub(crate) const OUTPUT_DEVICE: Setting =
+    Setting::new(registry::OUTPUT_DEVICE, Key::SettingsOutputDevice);
+pub(crate) const INPUT_VOLUME: Setting =
+    Setting::new(registry::INPUT_VOLUME, Key::SettingsInputVolume);
+pub(crate) const OUTPUT_VOLUME: Setting =
+    Setting::new(registry::OUTPUT_VOLUME, Key::SettingsOutputVolume);
 
 /// The settings a page shows, with their labels: the search matches them.
-pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
+pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
     match tab {
         SettingsTab::Appearance => crate::appearance::SETTINGS,
         SettingsTab::Account => crate::account::SEARCH_LABELS,
@@ -86,41 +146,19 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
         SettingsTab::Accessibility => crate::accessibility::SETTINGS,
         SettingsTab::TextImages => crate::text_images::SETTINGS,
         SettingsTab::Notifications => crate::notifications::SEARCH_LABELS,
-        SettingsTab::PrivacySafety => &[
-            ("", Key::PrivacyDmHeading),
-            ("", Key::PrivacyAllowDms),
-            ("", Key::PrivacyRequests),
-            ("", Key::PrivacyBlockedHeading),
-        ],
-        SettingsTab::VoiceVideo => &[
-            (registry::INPUT_DEVICE, Key::SettingsInputDevice),
-            (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
-            (registry::INPUT_VOLUME, Key::SettingsInputVolume),
-            (registry::OUTPUT_VOLUME, Key::SettingsOutputVolume),
-            (registry::INPUT_MODE, Key::MicInputMode),
-            (registry::AUTO_SENSITIVITY, Key::MicSensitivity),
-            (registry::SENSITIVITY, Key::MicSensitivity),
-            (registry::NOISE_SUPPRESSION, Key::MicNoise),
-            (registry::ENHANCED_SUPPRESSION, Key::MicNoise),
-            (registry::ECHO_CANCELLATION, Key::MicEcho),
-            (registry::AUTO_GAIN, Key::MicAutoGain),
-            (registry::CAMERA_DEVICE, Key::CameraDevice),
-            (registry::MIRROR_CAMERA, Key::CameraMirror),
-            (registry::CAMERA_QUALITY, Key::CameraQuality),
-            (registry::AUTO_PLAY_CAMERAS, Key::CameraAutoPlay),
-            (registry::VIDEO_FORMAT, Key::VideoFormat),
-            (registry::GRAPHICS_CARD, Key::GraphicsCard),
-        ],
+        SettingsTab::PrivacySafety => {
+            const ROWS: &[Setting] = &[
+                Setting::new("", Key::PrivacyDmHeading),
+                Setting::new("", Key::PrivacyAllowDms),
+                Setting::new("", Key::PrivacyRequests),
+                Setting::new("", Key::PrivacyBlockedHeading),
+            ];
+            ROWS
+        }
+        SettingsTab::VoiceVideo => VOICE_VIDEO,
         SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
-        SettingsTab::Advanced => &[
-            (registry::DEVELOPER_MODE, Key::DeveloperMode),
-            (registry::CLOSE_TO_TRAY, Key::CloseToTray),
-            ("", Key::StorageHeading),
-            ("", Key::ClearImages),
-            ("", Key::ClearLogs),
-            ("", Key::ClearAll),
-        ],
+        SettingsTab::Advanced => crate::advanced::SETTINGS,
         _ => &[],
     }
 }
@@ -147,50 +185,23 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         SettingsTab::Appearance => &[
             Key::AppearancePreview,
-            Key::AppearanceAccentDesc,
             Key::AppearanceTextSize,
-            Key::AppearanceZoomDesc,
-            Key::AppearanceDensityDesc,
             Key::AppearanceTime,
-            Key::AppearanceClockDesc,
-            Key::AppearanceDateDesc,
         ],
         SettingsTab::Accessibility => &[
             Key::AccessMotion,
-            Key::AccessReduceMotionDesc,
             Key::AccessReadability,
-            Key::AccessHighContrastDesc,
-            Key::AccessLargeFontDesc,
             Key::AccessTextSize,
-            Key::AccessTextSizeDesc,
-            Key::AccessUnderlineDesc,
             Key::AccessColours,
-            Key::AccessSaturationDesc,
             Key::AccessChat,
-            Key::AccessRoleColoursDesc,
         ],
         SettingsTab::VoiceVideo => &[
             Key::SettingsDevices,
-            Key::MicInputModeDesc,
             Key::MicSensitivityHeading,
-            Key::MicSensitivityDesc,
             Key::MicProcessingHeading,
-            Key::MicNoiseDesc,
-            Key::MicEchoDesc,
-            Key::MicAutoGainDesc,
             Key::CameraHeading,
-            Key::CameraMirrorDesc,
-            Key::CameraAutoPlayDesc,
-            Key::VideoFormatDesc,
         ],
-        SettingsTab::TextImages => &[
-            Key::ImagesMedia,
-            Key::ImagesLinkPreviewDesc,
-            Key::ImagesEmbedsDesc,
-            Key::ImagesInlineDesc,
-            Key::ImagesAnimateDesc,
-            Key::ImagesResetDesc,
-        ],
+        SettingsTab::TextImages => &[Key::ImagesMedia],
         SettingsTab::Keybinds => {
             return crate::keybinds::GROUPS
                 .iter()
@@ -201,14 +212,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 .chain(crate::voice_keys::TEXTS.iter().copied())
                 .collect();
         }
-        SettingsTab::Advanced => &[
-            Key::AdvancedGeneral,
-            Key::DeveloperModeDesc,
-            Key::CloseToTrayDesc,
-            Key::ClearImagesDesc,
-            Key::ClearLogsDesc,
-            Key::ClearAllDesc,
-        ],
+        SettingsTab::Advanced => &[Key::AdvancedGeneral],
         SettingsTab::Logs => &[
             Key::DiagIntro,
             Key::DiagLimits,
@@ -224,7 +228,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         _ => &[],
     };
-    texts.to_vec()
+    let notes = page_settings(tab).iter().filter_map(|s| s.note);
+    texts.iter().copied().chain(notes).collect()
 }
 
 /// Whether `tab` matches the search `query`: its name, a text on its page,
@@ -236,9 +241,9 @@ pub fn matches(tab: SettingsTab, query: &str) -> bool {
     }
     let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
     hit(tab_label(tab))
-        || page_settings(tab).iter().any(|(key, label)| {
-            hit(*label)
-                || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
+        || page_settings(tab).iter().any(|s| {
+            hit(s.label)
+                || registry::find(s.key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
         })
         || page_texts(tab).into_iter().any(hit)
 }
@@ -488,6 +493,39 @@ mod tests {
         assert!(matches(SettingsTab::MyUploads, "your files"));
         assert!(matches(SettingsTab::Keybinds, "message box"), "a note");
         assert!(matches(SettingsTab::About, "licence"));
+    }
+
+    /// What the app keeps that has no row of its own: set where it is used.
+    const NO_ROW: &[&str] = &[
+        // The call view's own toggles and the width of its chat.
+        registry::CALL_PEOPLE,
+        registry::CALL_SELF_CAMERA,
+        registry::CALL_STRIP,
+        registry::CALL_CHAT,
+        registry::CALL_CHAT_WIDTH,
+        // The user bar's mute and deafen, and what the keys need to know.
+        registry::KEYS_BOUND,
+        registry::SELF_MUTED,
+        registry::SELF_DEAFENED,
+        registry::MUTED_BEFORE_DEAFEN,
+        // Set in the file only, for development servers.
+        registry::ALLOW_PLAIN_LOOPBACK,
+    ];
+
+    /// A new setting needs a row on a page, or a place in `NO_ROW`.
+    #[test]
+    fn every_setting_has_a_row_or_is_kept_state() {
+        let rows: Vec<&str> = BUILT
+            .iter()
+            .flat_map(|t| page_settings(*t))
+            .map(|s| s.key)
+            .collect();
+        let wrong: Vec<&str> = registry::all()
+            .iter()
+            .map(|d| d.key)
+            .filter(|key| rows.contains(key) == NO_ROW.contains(key))
+            .collect();
+        assert_eq!(wrong, [""; 0]);
     }
 
     #[test]

@@ -13,19 +13,42 @@ use owncord_ui::message_row::{MessageRowView, RowLook};
 use owncord_ui::{Key, RichTextView, Text, Theme, ThemeTokens, UserText, parse_hex, time_text};
 use owncord_viewmodel::{ViewModels, today};
 
-use crate::pages::{row, section};
+use crate::pages::{Setting, section};
 use crate::search::marked;
 use crate::window::SettingsWindow;
 
-/// The page's settings, for the search.
-pub const SETTINGS: &[(&str, Key)] = &[
-    (registry::THEME, Key::SettingsTheme),
-    (registry::ACCENT, Key::AppearanceAccent),
-    (registry::FONT_SIZE, Key::AppearanceFontSize),
-    (registry::ZOOM, Key::AppearanceZoom),
-    (registry::DENSITY, Key::AppearanceDensity),
-    (registry::TIME_FORMAT, Key::AppearanceClock),
-    (registry::DATE_ORDER, Key::AppearanceDate),
+const ACCENT: Setting = Setting::noted(
+    registry::ACCENT,
+    Key::AppearanceAccent,
+    Key::AppearanceAccentDesc,
+);
+const FONT_SIZE: Setting = Setting::new(registry::FONT_SIZE, Key::AppearanceFontSize);
+const ZOOM: Setting = Setting::noted(registry::ZOOM, Key::AppearanceZoom, Key::AppearanceZoomDesc);
+const DENSITY: Setting = Setting::noted(
+    registry::DENSITY,
+    Key::AppearanceDensity,
+    Key::AppearanceDensityDesc,
+);
+const CLOCK: Setting = Setting::noted(
+    registry::TIME_FORMAT,
+    Key::AppearanceClock,
+    Key::AppearanceClockDesc,
+);
+const DATE: Setting = Setting::noted(
+    registry::DATE_ORDER,
+    Key::AppearanceDate,
+    Key::AppearanceDateDesc,
+);
+
+/// The page's rows, for the search.
+pub const SETTINGS: &[Setting] = &[
+    Setting::new(registry::THEME, Key::SettingsTheme),
+    ACCENT,
+    FONT_SIZE,
+    ZOOM,
+    DENSITY,
+    CLOCK,
+    DATE,
 ];
 
 /// The accent presets, in the current client's order.
@@ -107,42 +130,17 @@ pub(crate) fn page(
 ) -> Vec<AnyElement> {
     let tiles = view.theme_tiles(window, cx).into_any_element();
     let accent = accent_row(view, window, cx);
-    let size = row(
-        Key::AppearanceFontSize,
-        None,
-        // What is drawn: Large font can raise it over the slider.
-        view.slider(
-            registry::FONT_SIZE,
-            Key::SettingPixels,
-            Some(Theme::of(cx).adjust.text_px),
-            cx,
-        ),
-        cx,
-    );
-    let zoom = row(
-        Key::AppearanceZoom,
-        Some(Text::new(Key::AppearanceZoomDesc).resolve()),
-        view.zoom_control(cx),
-        cx,
-    );
-    let density = row(
-        Key::AppearanceDensity,
-        Some(Text::new(Key::AppearanceDensityDesc).resolve()),
-        view.choice(registry::DENSITY, DENSITIES, window, cx),
-        cx,
-    );
-    let clock = row(
-        Key::AppearanceClock,
-        Some(Text::new(Key::AppearanceClockDesc).resolve()),
-        view.choice(registry::TIME_FORMAT, CLOCKS, window, cx),
-        cx,
-    );
-    let date = row(
-        Key::AppearanceDate,
-        Some(Text::new(Key::AppearanceDateDesc).resolve()),
-        view.choice(registry::DATE_ORDER, DATES, window, cx),
-        cx,
-    );
+    // What is drawn: Large font can raise it over the slider.
+    let drawn = Some(Theme::of(cx).adjust.text_px);
+    let size = view.slider(FONT_SIZE.key, Key::SettingPixels, drawn, cx);
+    let size = FONT_SIZE.row(size, cx);
+    let zoom = ZOOM.row(view.zoom_control(cx), cx);
+    let density = view.choice(DENSITY.key, DENSITIES, window, cx);
+    let density = DENSITY.row(density, cx);
+    let clock = view.choice(CLOCK.key, CLOCKS, window, cx);
+    let clock = CLOCK.row(clock, cx);
+    let date = view.choice(DATE.key, DATES, window, cx);
+    let date = DATE.row(date, cx);
     vec![
         section(Key::SettingsTheme, [tiles, accent], cx),
         section(Key::AppearanceTextSize, [size, zoom, density], cx),
@@ -224,14 +222,14 @@ fn accent_row(
                 .text_size(t.text.sm)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c.text_normal)
-                .child(marked(Text::new(Key::AppearanceAccent).resolve(), cx)),
+                .child(marked(Text::new(ACCENT.label).resolve(), cx)),
         )
         .child(control)
         .child(
             div()
                 .text_size(t.text.xs)
                 .text_color(c.text_muted)
-                .child(marked(Text::new(Key::AppearanceAccentDesc).resolve(), cx)),
+                .children(ACCENT.note.map(|k| marked(Text::new(k).resolve(), cx))),
         )
         .into_any_element()
 }

@@ -9,43 +9,42 @@ use gpui::{
 use owncord_client::settings::registry;
 use owncord_ui::{Button, ButtonKind, Key, Text};
 
-use crate::pages::{row, section};
+use crate::pages::{Setting, row, section};
 use crate::window::SettingsWindow;
 
-/// The page's settings, for the search.
-pub const SETTINGS: &[(&str, Key)] = &[
-    (registry::LINK_PREVIEWS, Key::ImagesLinkPreview),
-    (registry::EMBEDS, Key::ImagesEmbeds),
-    (registry::INLINE_MEDIA, Key::ImagesInline),
-    (registry::ANIMATE_GIFS, Key::ImagesAnimate),
-    ("", Key::ImagesReset),
+const SWITCHES: [Setting; 4] = [
+    Setting::noted(
+        registry::LINK_PREVIEWS,
+        Key::ImagesLinkPreview,
+        Key::ImagesLinkPreviewDesc,
+    ),
+    Setting::noted(registry::EMBEDS, Key::ImagesEmbeds, Key::ImagesEmbedsDesc),
+    Setting::noted(
+        registry::INLINE_MEDIA,
+        Key::ImagesInline,
+        Key::ImagesInlineDesc,
+    ),
+    Setting::noted(
+        registry::ANIMATE_GIFS,
+        Key::ImagesAnimate,
+        Key::ImagesAnimateDesc,
+    ),
 ];
 
-const NOTES: [Key; 4] = [
-    Key::ImagesLinkPreviewDesc,
-    Key::ImagesEmbedsDesc,
-    Key::ImagesInlineDesc,
-    Key::ImagesAnimateDesc,
-];
+const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);
+
+/// The page's rows, for the search.
+pub const SETTINGS: &[Setting] = &[SWITCHES[0], SWITCHES[1], SWITCHES[2], SWITCHES[3], RESET];
 
 pub(crate) fn page(
     view: &SettingsWindow,
     window: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let mut rows: Vec<AnyElement> = SETTINGS
+    let mut rows: Vec<AnyElement> = SWITCHES
         .iter()
-        .zip(NOTES)
-        .map(|(&(key, label), note)| {
-            let control = view.switch(key, window, cx);
-            row(label, Some(Text::new(note).resolve()), control, cx)
-        })
+        .map(|setting| setting.row(view.switch(setting.key, window, cx), cx))
         .collect();
-    let note = if view.consent_reset {
-        Key::ImagesResetDone
-    } else {
-        Key::ImagesResetDesc
-    };
     let me = cx.entity().downgrade();
     let reset = div()
         .debug_selector(|| "settings-reset-consent".into())
@@ -61,12 +60,12 @@ pub(crate) fn page(
             }),
         )
         .into_any_element();
-    rows.push(row(
-        Key::ImagesReset,
-        Some(Text::new(note).resolve()),
-        reset,
-        cx,
-    ));
+    rows.push(if view.consent_reset {
+        let done = Text::new(Key::ImagesResetDone).resolve();
+        row(RESET.label, Some(done), reset, cx)
+    } else {
+        RESET.row(reset, cx)
+    });
     vec![section(Key::ImagesMedia, rows, cx)]
 }
 

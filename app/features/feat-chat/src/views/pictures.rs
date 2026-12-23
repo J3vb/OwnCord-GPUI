@@ -21,7 +21,7 @@ use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
 use super::gif::{GifPlayer, Place, overlay, player};
 use super::viewer::{Opener, Target};
-use crate::Pictures;
+use owncord_services::Pictures;
 
 /// What a click on a spoiler's cover does: reveals the picture.
 pub(crate) type Reveal = Rc<dyn Fn(&mut Window, &mut App)>;
