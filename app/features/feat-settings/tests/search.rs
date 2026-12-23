@@ -227,7 +227,7 @@ fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
     let banner = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color)
+        vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color)
     };
     let field = bounds(&mut vcx, "settings-banner-hex");
     let text = point(field.right() - px(20.), field.center().y);

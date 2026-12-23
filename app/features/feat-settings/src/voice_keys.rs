@@ -239,9 +239,7 @@ impl VoiceKeys {
     }
 
     fn int(&self, key: &str) -> i64 {
-        (self.actions.store().get(key))
-            .and_then(|v| v.as_int())
-            .unwrap_or(0)
+        self.actions.store().int(key)
     }
 
     fn set(&self, key: &'static str, value: i64) {

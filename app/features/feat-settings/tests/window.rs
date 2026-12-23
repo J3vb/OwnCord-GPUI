@@ -355,7 +355,7 @@ fn owl() -> MemberRow {
 }
 
 fn name_value(vcx: &mut VisualTestContext, view: &Entity<SettingsWindow>) -> String {
-    vcx.update(|_, cx| view.read(cx).profile().current(cx).display_name)
+    vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).display_name)
 }
 
 fn type_name(vcx: &mut VisualTestContext, text: &str) {
@@ -371,7 +371,7 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
     assert_eq!(name_value(&mut vcx, &view), "Owl");
-    let banner = vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color);
+    let banner = vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color);
     assert_eq!(
         banner.as_deref(),
         Some("#c0506f"),
@@ -391,7 +391,7 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
         }]
     );
     bounds(&mut vcx, "settings-profile-status");
-    assert!(!vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+    assert!(!vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx)));
 
     // The server's echo changes nothing; a later change elsewhere shows.
     own_row_changes(
@@ -402,7 +402,7 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
     let mut echoed = owl().with_display_name(Some("Night Owl"));
     echoed.banner_color = None;
     own_row_changes(&mut vcx, &models, echoed);
-    assert!(!vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+    assert!(!vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx)));
     own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
     assert_eq!(name_value(&mut vcx, &view), "Barn Owl");
 }
@@ -416,20 +416,20 @@ fn a_bad_name_or_a_failed_save_keeps_the_edits_and_says_why(cx: &mut TestAppCont
     type_name(&mut vcx, &"x".repeat(33));
     click(&mut vcx, "settings-profile-save");
     assert!(fake.profile_saves.borrow().is_empty(), "no request");
-    let problem = vcx.update(|_, cx| view.read(cx).profile().field_problem(cx));
+    let problem = vcx.update(|_, cx| view.read(cx).profile(cx).field_problem(cx));
     assert_eq!(problem, Some(owncord_ui::Key::ProfileNameTooLong));
 
     type_name(&mut vcx, "Owlet");
     *fake.profile_fails.borrow_mut() = Some(ProfileEditError::RateLimited);
     click(&mut vcx, "settings-profile-save");
     assert_eq!(fake.profile_saves.borrow().len(), 1);
-    let state = vcx.update(|_, cx| view.read(cx).profile().state);
+    let state = vcx.update(|_, cx| view.read(cx).profile(cx).state);
     assert_eq!(
         state,
         feat_settings::profile::SaveState::Failed(owncord_ui::Key::ProfileRateLimited)
     );
     assert_eq!(name_value(&mut vcx, &view), "Owlet");
-    assert!(vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+    assert!(vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx)));
     // A server change while editing does not wipe the edits.
     own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
     assert_eq!(name_value(&mut vcx, &view), "Owlet");
@@ -472,7 +472,8 @@ fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut Tes
     click(&mut vcx, "settings-banner-none");
     bounds(&mut vcx, "settings-banner-123456");
     click(&mut vcx, "settings-banner-123456");
-    let dirty = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).profile().dirty(cx));
+    let dirty =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx));
     assert!(!dirty(&mut vcx), "back to the server's colour");
 
     type_name(&mut vcx, " Owl ");
@@ -484,7 +485,7 @@ fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut Tes
     let mut cleared = owl();
     cleared.banner_color = Some(Arc::from(""));
     own_row_changes(&mut vcx, &models, cleared);
-    let banner = vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color);
+    let banner = vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color);
     assert_eq!(banner, None);
     assert!(vcx.debug_bounds("settings-banner-").is_none());
     assert!(!dirty(&mut vcx));
@@ -500,7 +501,7 @@ fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mu
     let mut elsewhere = owl();
     elsewhere.about = Some(Arc::from("new about"));
     own_row_changes(&mut vcx, &models, elsewhere);
-    let now = vcx.update(|_, cx| view.read(cx).profile().current(cx));
+    let now = vcx.update(|_, cx| view.read(cx).profile(cx).current(cx));
     assert_eq!(now.display_name, "Owlet", "the edit stays");
     assert_eq!(now.about, "new about", "the untouched field follows");
 
@@ -516,7 +517,7 @@ fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mu
         }],
         "one request; the about from elsewhere is not sent back"
     );
-    let state = vcx.update(|_, cx| view.read(cx).profile().state);
+    let state = vcx.update(|_, cx| view.read(cx).profile(cx).state);
     assert_eq!(state, feat_settings::profile::SaveState::Saving);
 }
 
@@ -691,7 +692,7 @@ fn the_dm_switches_save_through_the_server_and_a_refusal_keeps_its_value(cx: &mu
 
     *fake.privacy_fails.borrow_mut() = Some(PrivacyError::RateLimited);
     click(&mut vcx, "settings-allow-member-dms-on");
-    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    let state = vcx.update(|_, cx| view.read(cx).privacy(cx).clone());
     assert_eq!(
         state.dm,
         feat_settings::privacy::Load::Ready(DmPrivacy {
@@ -716,7 +717,7 @@ fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
     *fake.privacy_fails.borrow_mut() = Some(PrivacyError::Failed);
     click(&mut vcx, "settings-unblock-2");
     bounds(&mut vcx, "settings-unblock-2");
-    let problem = vcx.update(|_, cx| view.read(cx).privacy().blocks_problem);
+    let problem = vcx.update(|_, cx| view.read(cx).privacy(cx).blocks_problem);
     assert_eq!(problem, Some(owncord_ui::Key::PrivacySaveFailed));
 
     click(&mut vcx, "settings-unblock-2");
@@ -749,7 +750,7 @@ fn a_blocked_user_shows_the_username_behind_a_nickname(cx: &mut TestAppContext) 
 #[gpui::test]
 fn opening_on_the_privacy_page_loads_it(cx: &mut TestAppContext) {
     let (view, _, mut vcx, _) = open_on(cx, Some(SettingsTab::PrivacySafety));
-    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    let state = vcx.update(|_, cx| view.read(cx).privacy(cx).clone());
     assert!(
         matches!(state.dm, feat_settings::privacy::Load::Ready(_)),
         "{:?}",
@@ -761,11 +762,11 @@ fn opening_on_the_privacy_page_loads_it(cx: &mut TestAppContext) {
 fn a_reply_from_an_earlier_visit_is_dropped(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
-    let first = vcx.update(|_, cx| view.read(cx).privacy().generation);
+    let first = vcx.update(|_, cx| view.read(cx).privacy(cx).generation);
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
-    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    let state = vcx.update(|_, cx| view.read(cx).privacy(cx).clone());
     assert!(state.generation > first, "a reopen is a new load");
     assert!(
         !state.owns(session(), first),
@@ -1374,7 +1375,7 @@ fn unsaved_profile_edits_come_back_after_the_window_closes(cx: &mut TestAppConte
         SettingsWindow::new(models.clone(), Rc::new(actions), window, cx)
     });
     vcx.run_until_parked();
-    let edited = vcx.update(|_, cx| again.read(cx).profile().current(cx));
+    let edited = vcx.update(|_, cx| again.read(cx).profile(cx).current(cx));
     assert_eq!(edited.banner_color.as_deref(), Some("#2f6f8f"));
-    assert!(vcx.update(|_, cx| again.read(cx).profile().dirty(cx)));
+    assert!(vcx.update(|_, cx| again.read(cx).profile(cx).dirty(cx)));
 }
