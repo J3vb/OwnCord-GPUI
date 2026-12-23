@@ -5,7 +5,7 @@ $p = Start-Process $exe -PassThru -RedirectStandardOutput "$out/probe.log" -Redi
 $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $shot = $false
-while (-not $p.HasExited) {
+while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 90) {
   $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
   $ids = [Collections.Generic.HashSet[uint32]]::new(); [void]$ids.Add($p.Id)
   do { $n = $ids.Count; foreach ($x in $all) { if ($ids.Contains($x.ParentProcessId)) { [void]$ids.Add($x.ProcessId) } } } while ($ids.Count -gt $n)
@@ -18,8 +18,11 @@ while (-not $p.HasExited) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
     [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
-    $bmp.Save((Join-Path (Resolve-Path $out) "screen.png")); $shot = $true
+    $small = [Drawing.Bitmap]::new($bmp, [Drawing.Size]::new(960, 720))
+    $small.Save((Join-Path (Resolve-Path $out) "screen.jpg"), [Drawing.Imaging.ImageFormat]::Jpeg); $shot = $true
   }
   Start-Sleep 4
 }
+if (-not $p.HasExited) { $p.Kill($true) }
 Get-Content "$out/probe.log", "$out/probe.err"
+Write-Host "SCREEN $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$out/screen.jpg")))"

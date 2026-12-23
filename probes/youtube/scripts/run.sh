@@ -16,7 +16,8 @@ while kill -0 "$pid" 2>/dev/null; do
     kb=$((kb + ${v:-0})); n=$((n + 1))
   done
   printf '%4ss processes=%s pss=%sMB\n' "$SECONDS" "$n" "$((kb / 1024))" | tee -a dist/memory.txt
-  if [[ -z $shot && $SECONDS -gt 37 ]]; then import -window root dist/screen.png || true; shot=1; fi
+  if [[ -z $shot && $SECONDS -gt 37 ]]; then import -window root -quality 60 dist/screen.jpg || true; shot=1; fi
   sleep 4
 done
 cat dist/probe.log dist/probe.err
+echo "SCREEN $(base64 -w0 dist/screen.jpg)"

@@ -1,6 +1,6 @@
-//! Opens a plain window, adds the web view with the player after 5 s,
-//! removes it 40 s later and stays open for another 15 s, so a sampler
-//! outside the process can read the memory of each stage.
+//! Opens a plain window with the player in a web view, removes the web view
+//! after 45 s and stays open for another 15 s, so a sampler outside the
+//! process can read the memory of each stage.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,6 @@ use tao::{
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
 const PAGE: &str = include_str!("player.html");
-const OPEN: Duration = Duration::from_secs(5);
 const CLOSE: Duration = Duration::from_secs(45);
 const END: Duration = Duration::from_secs(60);
 
@@ -27,8 +26,10 @@ fn main() {
         .build(&events)
         .expect("window");
     say(start, "window");
-    let mut view: Option<WebView> = None;
-    let mut closed = false;
+    // Before the event loop: on Windows, creating it inside an event handler
+    // never returns.
+    let mut view = Some(open(&window, start));
+    say(start, "web view opened");
     events.run(move |event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(200));
         if !matches!(
@@ -41,13 +42,8 @@ fn main() {
         if now >= END {
             say(start, "end");
             *flow = ControlFlow::Exit;
-        } else if now >= CLOSE && !closed {
-            view = None;
-            closed = true;
+        } else if now >= CLOSE && view.take().is_some() {
             say(start, "web view closed");
-        } else if now >= OPEN && !closed && view.is_none() {
-            view = Some(open(&window, start));
-            say(start, "web view opened");
         }
     });
 }
