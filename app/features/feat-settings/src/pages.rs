@@ -200,6 +200,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::AppearancePreview,
             Key::AppearanceTextSize,
             Key::AppearanceTime,
+            Key::OwnThemes,
+            Key::OwnThemesDesc,
         ],
         SettingsTab::Accessibility => &[
             Key::AccessMotion,

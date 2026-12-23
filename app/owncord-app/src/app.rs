@@ -168,6 +168,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         cx.set_global(card);
+        owncord_services::init_themes(Arc::clone(&persistence.themes), cx);
+        crate::theme_keep::init(cx);
         crate::appearance::follow(handle.settings(), cx);
         crate::notifications::follow(handle.settings(), cx);
         crate::platform::follow_settings(handle.settings(), cx);
@@ -313,6 +315,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             .into(),
             KeptSecret::install(cx).into(),
             BadEnding::start(models.clone(), cx).into(),
+            crate::theme_keep::KeepTheme::new(cx).into(),
         ];
         let quitting = connect.clone();
         if hidden {
