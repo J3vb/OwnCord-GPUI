@@ -334,7 +334,7 @@ fn tabs_and_the_member_list_come_back_at_the_next_start(cx: &mut TestAppContext)
                 for id in [40, 41, 42] {
                     n.open_dm_popup(ch(id));
                 }
-                n.toggle_side_panel();
+                n.toggle_members();
                 cx.notify();
             });
             m.recent_emoji.update(cx, |r, cx| {

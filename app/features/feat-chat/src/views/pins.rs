@@ -1,6 +1,6 @@
-//! The pinned messages panel (UI-29): the right panel in place of the
-//! member list, opened by the top bar's pin button for the main pane's
-//! channel. Each card shows the author, the date, Unpin (where the viewer
+//! The pinned messages (UI-29): a pop-out over the member list (UI-80),
+//! opened by the top bar's pin button for the main pane's channel. Each card
+//! shows the author, the date, Unpin (where the viewer
 //! may pin) and the text. The list is read when the panel opens, again on
 //! every pin change in the channel and after a reconnect. A thread's pinned
 //! messages drop down over the thread (UI-76), with the same cards.
@@ -10,20 +10,21 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, div,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
 use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, local_time, now_unix, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
 
 use super::messages::EMOJI_DECODE;
+use super::popout::{Frame, popout};
 use super::rich::{ChatResolve, physical};
-use super::shell::{Fold, ServerShell};
+use super::shell::ServerShell;
 
-/// The pins list the panel shows.
+/// A list of pinned messages being shown.
 pub(crate) struct PinsList {
     session: SessionId,
     channel: ChannelId,
@@ -42,62 +43,29 @@ pub(crate) struct PinsList {
 /// Which list of pinned messages.
 #[derive(Debug, Clone, Copy)]
 enum Slot {
-    /// The right panel's, of the main pane's channel.
+    /// The pop-out's, of the main pane's channel.
     Channel,
     /// The one over the open thread.
     Thread,
 }
 
 impl ServerShell {
-    /// Opens or closes the pins panel (the top bar's pin button).
-    pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
-        // One right-hand panel at a time.
-        self.members_overlay = false;
-        let navigator = self.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            if n.toggle_pins() {
-                cx.notify();
-            }
-        });
-    }
-
-    /// Opens the pins panel, or leaves it open (a pin row's link).
-    pub(crate) fn open_pins(&mut self, cx: &mut Context<Self>) {
-        let navigator = self.models.read(cx).navigator.clone();
-        if navigator.read(cx).pins_channel().is_none() {
-            self.toggle_pins(cx);
+    /// Opens the pins, or leaves them open (a pin row's link).
+    pub(crate) fn open_pins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = self.models.read(cx).navigator.read(cx);
+        if nav.popout_channel(Popout::Pins).is_none() {
+            self.toggle_popout(Popout::Pins, window, cx);
         }
     }
 
-    /// A pin card's Jump: shows the message. In a folded window the panel
-    /// covers the chat, so it closes.
-    fn jump_to_pin(
-        &mut self,
-        channel: ChannelId,
-        message: MessageId,
-        folded: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if folded {
-            self.close_pins(cx);
-        }
+    /// A pin card's Jump: closes the lists and shows the message.
+    fn jump_to_pin(&mut self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
+        self.close_popout(cx);
         self.close_thread_pins(cx);
         self.jump_to(channel, message, cx);
     }
 
-    /// Closes the pins panel. Returns whether it was open.
-    pub(crate) fn close_pins(&mut self, cx: &mut Context<Self>) -> bool {
-        let navigator = self.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            let closed = n.close_pins();
-            if closed {
-                cx.notify();
-            }
-            closed
-        })
-    }
-
-    /// Closes the thread panel; `false` when none was open.
+    /// Closes the thread; `false` when none was open.
     pub(crate) fn close_thread(&mut self, cx: &mut Context<Self>) -> bool {
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
@@ -109,7 +77,7 @@ impl ServerShell {
         })
     }
 
-    /// The pinned messages shown, `None` while the panel is closed or the
+    /// The pinned messages shown, `None` while they are closed or the
     /// first read has not landed (tests).
     pub fn pins(&self) -> Option<Vec<Arc<MessageRow>>> {
         self.pins.as_ref().and_then(|p| p.rows.clone())
@@ -157,7 +125,7 @@ impl ServerShell {
     /// when the session connects again.
     pub(crate) fn sync_pins(&mut self, cx: &mut Context<Self>) {
         let nav = self.models.read(cx).navigator.read(cx);
-        let (channel, thread) = (nav.pins_channel(), nav.thread_panel());
+        let (channel, thread) = (nav.popout_channel(Popout::Pins), nav.thread_panel());
         // Another thread, or none: the list of the last one is closed.
         self.thread_pins_of = self.thread_pins_of.filter(|t| Some(*t) == thread);
         let thread = self.thread_pins_of;
@@ -247,75 +215,23 @@ impl ServerShell {
     }
 }
 
-/// The pins panel, or `None` while it is closed.
-pub(crate) fn pins_panel(
+/// The channel's pinned messages in their pop-out, or `None` while it is
+/// closed.
+pub(crate) fn pins_popout(
     shell: &ServerShell,
-    scale: f32,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.pins.as_ref()?;
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let me = cx.entity().downgrade();
-    let count = list.rows.as_ref().map_or(0, Vec::len);
-    let close = {
-        let me = me.clone();
-        div().debug_selector(|| "pins-close".into()).child(
-            Button::icon("pins-close", IconName::X, Text::new(Key::PinsClose))
-                .small()
-                .on_click(move |_, cx| {
-                    drop(me.update(cx, |s, cx| s.close_pins(cx)));
-                }),
-        )
+    let body = cards(shell, list, window.scale_factor(), cx);
+    let frame = Frame {
+        id: "pins-panel",
+        icon: IconName::Pin,
+        title: Key::PinsTitle,
+        close: Key::PinsClose,
+        count: list.rows.as_ref().map(Vec::len),
     };
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .h(px(48.))
-        .px(t.space.s4)
-        .border_b_1()
-        .border_color(c.border)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.header_primary)
-        .child(owncord_ui::kit::icon(IconName::Pin).text_color(c.text_muted))
-        .child(Text::new(Key::PinsTitle).resolve())
-        .child(
-            div()
-                .debug_selector(|| "pins-count".into())
-                .text_color(c.text_muted)
-                .child(format!("\u{00B7} {count}")),
-        )
-        .child(div().flex_1())
-        .child(close);
-    let body = cards(shell, list, scale, cx);
-    Some(
-        div()
-            .id("pins-panel")
-            .debug_selector(|| "pins-panel".into())
-            .w(t.layout.member_list_width)
-            .flex_none()
-            .flex()
-            .flex_col()
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-            .child(header)
-            .child(
-                div()
-                    .id("pins-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(t.space.s2)
-                    .flex()
-                    .flex_col()
-                    .gap(t.space.s2)
-                    .children(body),
-            )
-            .into_any_element(),
-    )
+    Some(popout(shell, frame, body, window, cx))
 }
 
 /// The cards of `list`, or the line that stands for them.
@@ -455,9 +371,8 @@ fn card(
                     Text::new(Key::PinsJump),
                 )
                 .small()
-                .on_click(move |window, cx| {
-                    let folded = ServerShell::fold(window) != Fold::Wide;
-                    drop(me.update(cx, |s, cx| s.jump_to_pin(channel, message, folded, cx)));
+                .on_click(move |_, cx| {
+                    drop(me.update(cx, |s, cx| s.jump_to_pin(channel, message, cx)));
                 }),
             )
     });
