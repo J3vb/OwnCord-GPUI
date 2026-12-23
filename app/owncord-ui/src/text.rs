@@ -2153,6 +2153,8 @@ pub enum Key {
     NoticeStreamerTitle,
     /// "Image unavailable": a picture that did not load.
     ImageUnavailable,
+    /// A picture over the size the client draws.
+    ImageTooLarge,
     /// "Retry image": loads a failed picture again.
     RetryImage,
     /// "Download" (a file card's button and name, UI-19).
@@ -4604,6 +4606,7 @@ fn english(key: Key) -> &'static str {
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
         Key::ImageUnavailable => "Image unavailable",
+        Key::ImageTooLarge => "Too large to show here",
         Key::RetryImage => "Retry image",
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
