@@ -20,6 +20,7 @@ pub mod people;
 pub mod picture_upload;
 pub mod pictures;
 pub mod support;
+pub mod themes;
 pub mod trusted;
 pub mod updates;
 pub mod uploads;
@@ -41,6 +42,7 @@ pub use people::{
 pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
 pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
 pub use support::{SupportDesk, init_support};
+pub use themes::{ThemeDesk, init_themes};
 pub use trusted::{init_trusted_sites, trusted_sites};
 pub use updates::{Updates, init_updates};
 pub use uploads::{UploadActions, init_uploads};

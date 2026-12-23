@@ -10,9 +10,11 @@
 
 mod adjust;
 mod contrast;
+mod own;
 mod palettes;
 
 pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
+pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
@@ -210,8 +212,10 @@ pub struct Layout {
 /// Every token of one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeTokens {
-    /// Theme name as stored in settings.
+    /// Theme name as stored in settings; [`OWN_THEME`] for the user's own.
     pub name: &'static str,
+    /// The theme's accent, before the user's accent setting.
+    pub own_accent: Hsla,
     /// Colours.
     pub colors: Colors,
     /// Spacing.
@@ -309,6 +313,7 @@ impl ThemeTokens {
     fn with_colors(name: &'static str, colors: Colors) -> Self {
         Self {
             name,
+            own_accent: colors.accent,
             colors,
             space: Spacing {
                 s1: px(4.),

@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use owncord_persist::{
     AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile,
-    PersistWriter, PinFile, ProfileFile, SettingsFile, TrustedSitesFile, WriterHandle,
+    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -40,6 +40,7 @@ use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
+use crate::themes::{ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
 
@@ -113,6 +114,12 @@ impl ImportStateSink for DocSink<ImportStateFile> {
 
 impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
     fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
+    }
+}
+
+impl ThemesSink for DocSink<ThemesFile> {
+    fn themes_changed(&self, file: &ThemesFile) {
         self.changed(file.clone());
     }
 }
@@ -290,6 +297,8 @@ pub struct Persistence {
     pub notify_blocked: bool,
     /// The window layout as loaded, and where its changes are saved.
     pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
+    /// The user's own themes.
+    pub themes: Arc<ThemeStore>,
     /// What the user decided about their games.
     pub games: Arc<GameStore>,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
@@ -335,6 +344,7 @@ impl Persistence {
             notify_choices: Arc::default(),
             notify_blocked: false,
             layout: (LayoutFile::default(), None),
+            themes: Arc::default(),
             games: Arc::default(),
             settings: Map::new(),
             settings_saver: None,
@@ -423,6 +433,7 @@ impl Persistence {
             notify_choices: Arc::new(notify_choices),
             notify_blocked,
             layout: (layout, layout_sink),
+            themes: Arc::new(load_themes(&paths, &outbox)),
             games: Arc::new(load_games(&paths, &outbox)),
             settings,
             settings_saver,
@@ -727,6 +738,27 @@ fn load_trusted_sites(
         .as_ref()
         .map(|s| Arc::clone(s) as Arc<dyn TrustedSitesSink>);
     (TrustedSites::new(file, sink), saver)
+}
+
+/// The user's own themes. A file that does not load is left as it is: the
+/// built-in theme shows, and changes last for this run only.
+fn load_themes(paths: &AppPaths, outbox: &Arc<Outbox>) -> ThemeStore {
+    let doc = match ThemesFile::load(&paths.themes_file()) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "own themes not loaded; the file is left as it is");
+            return ThemeStore::default();
+        }
+    };
+    let file = doc.value.clone();
+    if doc.access() != owncord_persist::Access::ReadWrite {
+        return ThemeStore::new(file, None);
+    }
+    let sink = Arc::new(DocSink {
+        doc: Mutex::new(doc),
+        outbox: Arc::clone(outbox),
+    });
+    ThemeStore::new(file, Some(sink))
 }
 
 /// What the user decided about their games. A file that does not load is left

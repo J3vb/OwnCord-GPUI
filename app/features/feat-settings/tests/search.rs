@@ -115,6 +115,7 @@ impl Playground for NoGames {
 /// The other way: what the search finds a page by is marked on that page.
 #[gpui::test]
 fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+    cx.update(|cx| owncord_services::init_themes(std::sync::Arc::default(), cx));
     let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
     vcx.update(|_, cx| {

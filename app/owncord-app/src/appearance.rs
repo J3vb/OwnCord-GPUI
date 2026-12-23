@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Global, Window, WindowAppearance};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
+use owncord_services::{ThemeDesk, themes};
 use owncord_ui::theme::{Adjust, BASE_TEXT_PX, Density};
 use owncord_ui::{Theme, ThemeTokens};
 
@@ -15,11 +16,15 @@ struct ThemeSetting(Arc<SettingsStore>);
 
 impl Global for ThemeSetting {}
 
-/// Installs the theme the settings ask for now and again on every change.
+/// Installs the theme the settings ask for now and again on every change; a
+/// theme the user made goes before it.
 pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
     let mut rx = store.subscribe(SettingGroup::Appearance);
     crate::zoom::init(&store, cx);
     cx.set_global(ThemeSetting(store));
+    if let Some(desk) = ThemeDesk::get(cx) {
+        cx.observe(&desk, |_, cx| apply(cx)).detach();
+    }
     apply(cx);
     cx.spawn(async move |cx| {
         while rx.changed().await.is_ok() {
@@ -72,7 +77,13 @@ fn apply(cx: &mut App) {
         cx.window_appearance(),
         WindowAppearance::Light | WindowAppearance::VibrantLight
     );
-    let tokens = ThemeTokens::for_setting(&value, os_dark).adjusted(adjust);
+    let own = ThemeDesk::get(cx).and_then(|d| d.read(cx).store().active());
+    let tokens = own
+        .map_or_else(
+            || ThemeTokens::for_setting(&value, os_dark),
+            |theme| themes::tokens(&theme),
+        )
+        .adjusted(adjust);
     if *Theme::of(cx) == tokens {
         return;
     }
@@ -158,6 +169,53 @@ mod tests {
         cx.run_until_parked();
         let name = cx.update(|cx| Theme::of(cx).name);
         assert!(name == "dark" || name == "light", "{name}");
+    }
+
+    /// A theme of the user's own goes before the setting, keeps the
+    /// accessibility settings, and the key turns it off from anywhere.
+    #[gpui::test]
+    async fn an_own_theme_shows_until_the_key(cx: &mut gpui::TestAppContext) {
+        use owncord_client::themes::{SavedTheme, ThemeStore};
+        owncord_ui::testing::init(cx);
+        let themes = Arc::new(ThemeStore::default());
+        let store = Arc::new(SettingsStore::new());
+        cx.update(|cx| {
+            owncord_services::init_themes(Arc::clone(&themes), cx);
+            crate::theme_keep::init(cx);
+            follow(Arc::clone(&store), cx);
+        });
+        let id = themes
+            .save(SavedTheme {
+                name: "Paper".into(),
+                base: "light".into(),
+                colors: [("bg-primary".into(), "#f7f0e3".into())].into(),
+                ..SavedTheme::default()
+            })
+            .unwrap();
+        store
+            .set(registry::LARGE_FONT, SettingValue::Bool(true))
+            .unwrap();
+        let (_, vcx) = cx.add_window_view(|_, cx| crate::theme_keep::KeepTheme::view(cx));
+        vcx.update(|_, cx| {
+            let desk = ThemeDesk::get(cx).unwrap();
+            desk.update(cx, |d, cx| d.start(&id, cx));
+        });
+        vcx.run_until_parked();
+        let shown = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| *Theme::of(cx));
+        let own = shown(vcx);
+        assert_eq!(own.name, owncord_ui::theme::OWN_THEME);
+        assert_eq!(owncord_ui::theme::to_hex(own.colors.bg_primary), "#f7f0e3");
+        assert_eq!(own.adjust.text_px, 18);
+        assert!(vcx.debug_bounds("theme-keep").is_some());
+        // "Keep theme" has the focus.
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("theme-keep").is_none());
+        assert!(themes.active().is_some() && !themes.on_trial());
+        vcx.simulate_keystrokes("ctrl-shift-backspace");
+        vcx.run_until_parked();
+        assert_eq!(shown(vcx).name, "gunmetal");
+        assert!(themes.active().is_none());
     }
 
     /// Two settings changed while the last theme is still being applied

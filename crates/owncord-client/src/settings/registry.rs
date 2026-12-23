@@ -207,6 +207,8 @@ pub const THEMES: &[&str] = &[
 
 /// `appearance.theme`.
 pub const THEME: &str = "appearance.theme";
+/// The theme of who has not picked one.
+pub const DEFAULT_THEME: &str = "gunmetal";
 /// `appearance.accent`: the user's accent colour, empty for the theme's own.
 pub const ACCENT: &str = "appearance.accent";
 /// `appearance.font_size` (px, as the current client's slider).
@@ -459,7 +461,7 @@ pub fn all() -> &'static [SettingDef] {
                 THEME,
                 Appearance,
                 Choice(THEMES),
-                text("gunmetal"),
+                text(DEFAULT_THEME),
                 &["colour", "color", "dark", "light"],
             ),
             def(

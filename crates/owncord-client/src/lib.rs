@@ -57,6 +57,7 @@ pub mod streamer;
 pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod themes;
 pub mod trusted_sites;
 pub mod types;
 mod unsent;
