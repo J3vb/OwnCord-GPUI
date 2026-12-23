@@ -6902,6 +6902,7 @@ dependencies = [
  "owncord-transport",
  "owncord-voice-api",
  "quick_cache",
+ "rtrb",
  "secrecy",
  "semver",
  "serde",

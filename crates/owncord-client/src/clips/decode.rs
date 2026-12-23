@@ -1,9 +1,10 @@
-//! Decoding a clip whole (D-156): symphonia reads the container (Ogg, WebM,
+//! Decoding a clip (D-156): symphonia reads the container (Ogg, WebM,
 //! WAV, MP3) and decodes Vorbis, MP3 and PCM; opus-pure decodes Opus, which
 //! symphonia does not. The result is 16-bit samples at the file's own rate.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -13,15 +14,17 @@ use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
+use symphonia::core::units::TimeBase;
 
-/// The most samples (all channels) a decoded clip may hold: 128 MiB of
-/// 16-bit samples, about 11 minutes of 48 kHz stereo. The buffer grows in
-/// steps up to this and never past it.
-pub const MAX_CLIP_SAMPLES: usize = 64 * 1024 * 1024;
+/// The most samples (all channels) a decoded clip may hold: 32 MiB of
+/// 16-bit samples, almost 3 minutes of 48 kHz stereo. The buffer grows in
+/// steps up to this and never past it. A longer clip is a
+/// [`LongClip`](super::LongClip).
+pub const MAX_CLIP_SAMPLES: usize = 16 * 1024 * 1024;
 
 /// The first step of the sample buffer: 10 s of 48 kHz stereo.
 const FIRST_STEP: usize = 960_000;
@@ -90,6 +93,28 @@ pub enum ClipError {
     Cancelled,
 }
 
+/// A file's bytes, read from several places at once.
+#[derive(Clone)]
+pub(super) struct SharedBytes(Arc<Vec<u8>>);
+
+impl SharedBytes {
+    pub(super) fn new(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(bytes))
+    }
+}
+
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SharedBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SharedBytes").field(&self.0.len()).finish()
+    }
+}
+
 /// Decodes `bytes` whole. `extension` (no dot) helps the container probe.
 /// Runs for a while on a long file: call it off the UI thread. Setting
 /// `cancel` stops it at the next packet. A file that makes a parser panic
@@ -99,62 +124,152 @@ pub fn decode_clip(
     extension: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<Clip, ClipError> {
-    catch_unwind(AssertUnwindSafe(|| decode(bytes, extension, cancel)))
-        .unwrap_or(Err(ClipError::Corrupt))
+    catch_unwind(AssertUnwindSafe(|| {
+        decode(SharedBytes::new(bytes), extension, cancel)
+    }))
+    .unwrap_or(Err(ClipError::Corrupt))
 }
 
-fn decode(bytes: Vec<u8>, extension: Option<&str>, cancel: &AtomicBool) -> Result<Clip, ClipError> {
-    let stream = MediaSourceStream::new(
-        Box::new(Cursor::new(bytes)),
-        MediaSourceStreamOptions::default(),
-    );
-    let mut hint = Hint::new();
-    if let Some(ext) = extension {
-        hint.with_extension(ext);
-    }
-    let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            stream,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(|_| ClipError::Unsupported)?;
-    let (track, params) = format
-        .default_track(TrackType::Audio)
-        .and_then(|t| match &t.codec_params {
-            Some(CodecParameters::Audio(p)) => Some((t.id, p.clone())),
-            _ => None,
-        })
-        .ok_or(ClipError::Unsupported)?;
-    let mut decoder = Decoder::new(&params)?;
+pub(super) fn decode(
+    bytes: SharedBytes,
+    extension: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<Clip, ClipError> {
+    let mut reader = Reader::open(bytes, extension)?;
     let mut out = Pcm::default();
-    loop {
+    while let Some(packet) = reader.packet()? {
         if cancel.load(Ordering::Relaxed) {
             return Err(ClipError::Cancelled);
         }
-        let packet = match format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break,
-            // A file cut short plays up to the cut.
-            Err(SymError::IoError(_)) => break,
-            Err(_) => return Err(ClipError::Corrupt),
-        };
-        if packet.track_id != track {
-            continue;
-        }
-        decoder.decode(&packet, &mut out)?;
+        reader.decode(&packet, &mut out)?;
     }
     out.finish()
+}
+
+/// A packet of the clip's sound.
+pub(super) struct SoundPacket {
+    packet: Packet,
+    /// The first frame of the clip it holds.
+    pub(super) start: u64,
+    frames: u64,
+}
+
+impl SoundPacket {
+    /// The first frame after it.
+    pub(super) fn end(&self) -> u64 {
+        self.start.saturating_add(self.frames)
+    }
+}
+
+/// The sound of a file, packet by packet from its start.
+pub(super) struct Reader {
+    format: Box<dyn FormatReader>,
+    track: u32,
+    time_base: Option<TimeBase>,
+    rate: u32,
+    decoder: Decoder,
+    /// The timestamp of the first packet, and the frame the next one is at.
+    first: Option<i64>,
+    at: u64,
+}
+
+impl Reader {
+    pub(super) fn open(bytes: SharedBytes, extension: Option<&str>) -> Result<Self, ClipError> {
+        let stream = MediaSourceStream::new(
+            Box::new(Cursor::new(bytes)),
+            MediaSourceStreamOptions::default(),
+        );
+        let mut hint = Hint::new();
+        if let Some(ext) = extension {
+            hint.with_extension(ext);
+        }
+        let format = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                stream,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|_| ClipError::Unsupported)?;
+        let (track, time_base, params) = format
+            .default_track(TrackType::Audio)
+            .and_then(|t| match &t.codec_params {
+                Some(CodecParameters::Audio(p)) => Some((t.id, t.time_base, p.clone())),
+                _ => None,
+            })
+            .ok_or(ClipError::Unsupported)?;
+        Ok(Self {
+            decoder: Decoder::new(&params)?,
+            format,
+            track,
+            time_base,
+            rate: match params.codec {
+                CODEC_ID_OPUS => OPUS_RATE,
+                _ => params.sample_rate.unwrap_or(0),
+            },
+            first: None,
+            at: 0,
+        })
+    }
+
+    /// The next packet of the sound; `None` at the end. A file cut short
+    /// ends at the cut.
+    pub(super) fn packet(&mut self) -> Result<Option<SoundPacket>, ClipError> {
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) | Err(SymError::IoError(_)) => return Ok(None),
+                Err(_) => return Err(ClipError::Corrupt),
+            };
+            if packet.track_id != self.track {
+                continue;
+            }
+            let trim = (packet.trim_start.get()).saturating_add(packet.trim_end.get());
+            let frames = if matches!(self.decoder, Decoder::Opus { .. }) {
+                let all = opus_pure::packet::samples_48k(&packet.data).unwrap_or(0) as u64;
+                all.saturating_sub(trim)
+            } else {
+                self.frames(packet.dur.get())
+            };
+            let pts = packet.pts.get();
+            let first = *self.first.get_or_insert(pts);
+            // Some containers leave out how long a packet is.
+            if frames == 0 && trim == 0 {
+                let since = u64::try_from(pts.saturating_sub(first)).unwrap_or(0);
+                self.at = self.at.max(self.frames(since));
+            }
+            let start = self.at;
+            self.at = start.saturating_add(frames);
+            return Ok(Some(SoundPacket {
+                packet,
+                start,
+                frames,
+            }));
+        }
+    }
+
+    /// `ticks` of the track's time base, in frames.
+    fn frames(&self, ticks: u64) -> u64 {
+        let Some(base) = self.time_base else {
+            return ticks;
+        };
+        let scale = u128::from(base.numer.get()) * u128::from(self.rate);
+        let frames = u128::from(ticks).saturating_mul(scale) / u128::from(base.denom.get());
+        u64::try_from(frames).unwrap_or(u64::MAX)
+    }
+
+    pub(super) fn decode(&mut self, packet: &SoundPacket, out: &mut Pcm) -> Result<(), ClipError> {
+        self.decoder.decode(&packet.packet, out)
+    }
 }
 
 /// Samples gathered so far, with the stream's shape once the first packet
 /// names it.
 #[derive(Default)]
-struct Pcm {
-    rate: u32,
-    channels: u16,
-    samples: Vec<i16>,
+pub(super) struct Pcm {
+    pub(super) rate: u32,
+    pub(super) channels: u16,
+    pub(super) samples: Vec<i16>,
 }
 
 impl Pcm {
