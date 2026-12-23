@@ -105,6 +105,7 @@ pub mod upload_tray;
 mod video_full_screen;
 pub(crate) mod viewer;
 pub mod voice;
+mod voice_message;
 pub(crate) mod voice_password;
 pub(crate) mod voice_rooms;
 pub(crate) mod volume_menu;

@@ -201,6 +201,8 @@ mod tests {
             url: None,
             width: None,
             height: None,
+            duration_ms: None,
+            waveform: None,
         }
     }
 

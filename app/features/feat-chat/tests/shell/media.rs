@@ -73,6 +73,8 @@ pub fn page(files: &[(&str, usize)], next: &str) -> ChannelMediaPage {
             url: None,
             width: None,
             height: None,
+            duration_ms: None,
+            waveform: None,
         },
         message_id: row_id(*message),
         user: ChannelMediaUser {

@@ -220,6 +220,8 @@ impl UploadSource for FakeUploads {
                     mime: Some("image/png".into()),
                     width: Some(4),
                     height: Some(3),
+                    duration_ms: None,
+                    waveform: None,
                 }
             };
             server.touched();

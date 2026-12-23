@@ -102,5 +102,6 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 # Signed updates (D-362): owncord-client only.
 "minisign*" = ["owncord-client"]
 "semver" = ["owncord-client"]
+"wsola" = ["owncord-client"]
 # Crypto library (D-05, E2E-1).
 "aws-lc*" = ["owncord-transport", "owncord-crypto"]

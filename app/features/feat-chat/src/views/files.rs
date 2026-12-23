@@ -5,7 +5,8 @@
 //! play button that opens it in the system's player (O-05, D-157) and a name
 //! and size label; there is no decoder for a real frame before phase 4. A
 //! video marked as a spoiler stays under a cover until the reader clicks it;
-//! the card of any other marked file says so (D-492).
+//! the card of any other marked file says so (D-492). A voice message has a
+//! card of its own (`voice_message`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, SharedString,
     StatefulInteractiveElement as _, Styled as _, canvas, div, px, relative,
 };
+use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_client::uploads::is_spoiler_name;
@@ -26,6 +28,7 @@ use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_tex
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
 use super::pictures::{Reveal, spoiler_cover};
+use super::voice_message;
 use owncord_services::clips::{ClipView, Clips};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
@@ -47,7 +50,9 @@ pub(crate) fn cards(
     }
     let mut out = div().flex().flex_col().gap(px(4.)).mt(px(4.));
     for (ix, a) in files.into_iter().enumerate() {
-        out = out.child(if !is_video(a) {
+        out = out.child(if let Some(clip) = voice_clip(a) {
+            voice_message::card(session, a, &clip, (row, ix), cx)
+        } else if !is_video(a) {
             card(session, a, (row, ix), cx)
         } else if let Some(reveal) = cover(ix, a) {
             covered_poster((row, ix), reveal, cx)

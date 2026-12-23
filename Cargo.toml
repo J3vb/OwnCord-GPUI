@@ -95,7 +95,8 @@ thiserror = "2.0.17"
 secrecy = "0.10.3"
 # Key material is wiped on drop (E2E-4); the same line secrecy uses.
 zeroize = "1.9.2"
-# Base64 of E2EE key material on the wire (standard alphabet).
+# Base64 of E2EE key material (standard alphabet) and of the waveform of a
+# voice message (URL alphabet) on the wire.
 base64 = "0.22.1"
 # Signed updates (D-362), only in owncord-client. The Ed25519 line: 0.3 adds a
 # second signature scheme we have no use for.
@@ -140,6 +141,8 @@ rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
 symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "mkv"] }
 opus-pure = "=0.2.6"
+# Voice messages at 1.5x and 2x with the voice's own pitch (D-470).
+wsola = "=0.3.0"
 # Capture at the device's own rate, resampled to 48 kHz off the callback
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }

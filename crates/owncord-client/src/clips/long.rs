@@ -244,6 +244,27 @@ impl LongClip {
         let reader = Reader::open(self.file.clone(), self.extension.as_deref()).ok()?;
         Some(From { reader, frame })
     }
+
+    /// Decodes the whole clip, giving `take` whole frames at a time until it
+    /// says stop. `None` when it stopped or the file cannot be read.
+    pub(super) fn read_all(&self, mut take: impl FnMut(&[i16]) -> bool) -> Option<()> {
+        let work = AssertUnwindSafe(|| {
+            let mut from = self.from(0)?;
+            let mut pcm = Pcm {
+                rate: self.rate,
+                channels: self.channels,
+                ..Pcm::default()
+            };
+            while matches!(from.read(&mut pcm), Ok(true)) {
+                if !take(&pcm.samples) {
+                    return None;
+                }
+                pcm.samples.clear();
+            }
+            Some(())
+        });
+        catch_unwind(work).ok().flatten()
+    }
 }
 
 impl From {

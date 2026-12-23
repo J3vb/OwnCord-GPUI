@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
-use owncord_client::clips::{AudioOut, AudioStream, ClipFetch, Fill};
+use owncord_client::clips::{AudioOut, AudioStream, ClipFetch, Fill, Speed};
 use owncord_client::images::{BoxFuture, MediaReply, TransportError};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::Clips;
@@ -154,6 +154,8 @@ fn clip(id: &str) -> Attachment {
         url: None,
         width: None,
         height: None,
+        duration_ms: None,
+        waveform: None,
     }
 }
 
@@ -384,5 +386,75 @@ fn the_end_of_a_session_stops_its_clip(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(matches!(state(cx, "b"), ClipView::Idle));
     assert_eq!(abandoned(cx, &files, 1), 1, "b's fetch was cancelled");
+    stop(cx);
+}
+
+/// A voice message of a second.
+fn voice(id: &str) -> Attachment {
+    Attachment {
+        duration_ms: Some(1_000),
+        waveform: Some("_wA".into()),
+        ..clip(id)
+    }
+}
+
+/// Edge case: the speed changes while the file loads, and again while it
+/// plays. It goes on from its place at the new speed.
+#[gpui::test]
+fn a_voice_message_changes_speed_while_it_loads_and_plays(cx: &mut TestAppContext) {
+    let (files, out) = start(cx);
+    files.held.lock().unwrap().insert("v".into());
+    cx.update(|cx| {
+        Clips::seek_voice(session(), "v", 0.5, cx);
+        Clips::toggle(session(), &voice("v"), cx);
+        Clips::next_speed(session(), "v", cx);
+    });
+    started(&files, 1);
+    files.release("v");
+    let ClipView::Active { head, length } = settled(cx, "v") else {
+        panic!("v plays");
+    };
+    assert_eq!(length, Duration::from_secs(1), "as it was spoken");
+    let place = head.position().as_secs_f64();
+    assert!(
+        (place - 0.5 / 1.5).abs() < 0.03,
+        "half of the faster sound: {place}"
+    );
+
+    cx.update(|cx| Clips::next_speed(session(), "v", cx));
+    cx.run_until_parked();
+    let ClipView::Active { head: fast, .. } = state(cx, "v") else {
+        panic!("v plays on");
+    };
+    assert!(fast.is_playing());
+    assert!((fast.position().as_secs_f64() - 0.25).abs() < 0.03);
+    assert_eq!(out.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(out.closes.load(Ordering::SeqCst), 1, "one sound at a time");
+    stop(cx);
+}
+
+/// Edge case: another clip plays. The voice message keeps its place and its
+/// speed, and a change of its speed that is still being made starts nothing.
+/// It has no volume control, so it is heard while clips are muted.
+#[gpui::test]
+fn a_voice_message_left_for_another_clip_keeps_its_place(cx: &mut TestAppContext) {
+    let (_files, out) = start(cx);
+    cx.update(Clips::toggle_mute);
+    cx.update(|cx| Clips::toggle(session(), &voice("v"), cx));
+    let ClipView::Active { head, .. } = settled(cx, "v") else {
+        panic!("v plays");
+    };
+    assert_eq!(head.volume(), 1.);
+    cx.update(|cx| {
+        Clips::seek_voice(session(), "v", 0.4, cx);
+        Clips::next_speed(session(), "v", cx);
+        Clips::toggle(session(), &clip("a"), cx);
+    });
+    assert!(matches!(settled(cx, "a"), ClipView::Active { .. }));
+    let left = cx.update(|cx| Clips::voice(session(), "v", cx));
+    assert!(matches!(left.state, ClipView::Idle));
+    assert!((left.at - 0.4).abs() < 0.01);
+    assert_eq!(left.speed, Speed::Faster);
+    assert_eq!(out.starts.load(Ordering::SeqCst), 2, "v once, then a");
     stop(cx);
 }

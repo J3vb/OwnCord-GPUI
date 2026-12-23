@@ -1154,6 +1154,8 @@ fn picture(id: &str) -> owncord_client::types::Attachment {
         url: None,
         width: Some(4032),
         height: Some(3024),
+        duration_ms: None,
+        waveform: None,
     }
 }
 
@@ -1415,6 +1417,8 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/voice_messages.rs"]
+mod voice_messages;
 #[path = "shell/welcome.rs"]
 mod welcome;
 #[path = "shell/youtube.rs"]

@@ -1,15 +1,20 @@
 //! Audio clips in messages (UI-19, D-156): the clip is fetched whole and
 //! played through an [`AudioOut`] the app provides, steered by a
 //! [`Playhead`]. A short one is decoded first ([`decode_clip`]), a long one
-//! while it plays ([`LongClip`], D-494).
+//! while it plays ([`LongClip`], D-494). A voice message ([`VoiceClip`],
+//! UI-102) is a clip that names its length and loudness.
 
 mod decode;
 mod long;
 mod play;
+mod speed;
+mod voice;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
 pub use play::{OUT_RATE, Playhead, fill};
+pub use speed::{Speed, at_speed};
+pub use voice::{BARS, VoiceClip, voice_clip};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

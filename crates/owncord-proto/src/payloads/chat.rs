@@ -177,6 +177,13 @@ pub struct Attachment {
     /// Image height in pixels.
     #[serde(default)]
     pub height: Option<u32>,
+    /// The length of a voice message in milliseconds; only it has one.
+    #[serde(default)]
+    pub duration_ms: Option<u32>,
+    /// How loud a voice message is over its length: 1 to 256 bytes,
+    /// base64url without padding.
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 /// The author block of a [`ReferencedMessage`]; `null` once redacted.
