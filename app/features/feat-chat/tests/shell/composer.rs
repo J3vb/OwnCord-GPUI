@@ -277,3 +277,23 @@ fn typing_after_an_ended_composition_goes_to_the_end(cx: &mut TestAppContext) {
     vcx.simulate_input("x");
     assert_eq!(composer_text(&shell, &mut vcx), "にほんx");
 }
+
+/// The keys that send stand under the message box, unless the window is low
+/// or the viewer may not post.
+#[gpui::test]
+fn the_keys_that_send_stand_under_the_message_box(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (keys, field) = (
+        bounds(&mut vcx, "composer-keys"),
+        bounds(&mut vcx, "composer"),
+    );
+    assert!(keys.bottom() <= field.bottom() && keys.top() > field.center().y);
+    vcx.simulate_resize(size(px(1280.), px(560.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("composer-keys").is_none(), "a low window");
+    vcx.simulate_resize(size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "composer-keys");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert!(vcx.debug_bounds("composer-keys").is_none(), "no posting");
+}

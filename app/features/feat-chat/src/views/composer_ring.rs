@@ -195,8 +195,19 @@ impl ComposerRing {
         })
     }
 
+    /// Whether the line over the box says the text is too long.
+    pub(crate) fn is_too_long(&self) -> bool {
+        self.refused == Some(Refusal::TooLong)
+    }
+
     /// The line over the box after Enter on a text that did not go.
-    pub(crate) fn bar(&self, me: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+    /// `as_file` stands on it when the text is too long.
+    pub(crate) fn bar(
+        &self,
+        me: &Entity<Self>,
+        as_file: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let (name, sign, text) = match self.refused? {
             Refusal::TooLong => (
                 "composer-too-long",
@@ -244,6 +255,7 @@ impl ComposerRing {
                 .text_color(c.text_normal)
                 .child(icon(sign).text_color(c.red))
                 .child(div().flex_1().min_w_0().truncate().child(text.resolve()))
+                .children(as_file.filter(|_| self.is_too_long()))
                 .child(
                     div()
                         .debug_selector(|| "composer-refusal-close".into())

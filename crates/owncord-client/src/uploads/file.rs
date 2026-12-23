@@ -179,6 +179,15 @@ pub(super) fn refused_extension(name: &str, policy: &UploadPolicy) -> Option<Str
     (listed(&policy.blocked_extensions) || !allowed).then(|| ext.to_owned())
 }
 
+/// The name of the file a text becomes that is too long for a message.
+pub const LONG_TEXT_FILE: &str = "message.txt";
+
+/// Whether `policy` lets a text of `bytes` go up as [`LONG_TEXT_FILE`].
+pub fn takes_long_text(bytes: usize, policy: &UploadPolicy) -> bool {
+    u64::try_from(bytes).is_ok_and(|n| n <= policy.max_upload_bytes)
+        && refused_extension(LONG_TEXT_FILE, policy).is_none()
+}
+
 /// How long an unsent upload is trusted: a sixth under what the server says.
 pub(super) fn trusted_for_ms(policy: &UploadPolicy) -> u64 {
     match policy.staged_lifetime_seconds {

@@ -1260,6 +1260,8 @@ mod categories;
 mod channel_menu;
 #[path = "shell/channel_moves.rs"]
 mod channel_moves;
+#[path = "shell/clips.rs"]
+mod clips;
 #[path = "shell/composer.rs"]
 mod composer;
 #[path = "shell/content.rs"]

@@ -713,6 +713,11 @@ impl ComposerEditor {
         });
     }
 
+    /// The bytes of the text that are selected, which typing replaces.
+    pub fn selected(&self, cx: &App) -> std::ops::Range<usize> {
+        self.state.read(cx).selected_range()
+    }
+
     /// Asks to send, as Enter does (the Send button).
     pub fn submit(&self, cx: &mut App) {
         self.state.update(cx, |_, cx| {

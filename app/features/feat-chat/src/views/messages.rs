@@ -576,11 +576,13 @@ fn message(
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
+    let link_cards = ctx.models.read(cx).link_cards(ctx.session);
+    let shown = super::links::text(&r.row, link_cards, &ctx.plans, cx);
     let body = {
         let index = Rc::clone(&ctx.names.borrow());
         let scale = window.scale_factor();
         let large = physical(JUMBO, scale);
-        let jumbo = is_jumbo(&r.row.rich, |code| {
+        let jumbo = is_jumbo(&shown, |code| {
             index.emoji_picture(code, large, cx).is_some()
         });
         let side = if jumbo {
@@ -597,7 +599,7 @@ fn message(
             soonest: Cell::default(),
         };
         let view =
-            RichTextView::new("message-body", &r.row.rich, &r.row.mentions, &resolve).jumbo(jumbo);
+            RichTextView::new("message-body", &shown, &r.row.mentions, &resolve).jumbo(jumbo);
         if let Some(wait) = resolve.soonest.get() {
             ctx.clock.redraw_in(wait, window.current_view(), cx);
         }
@@ -714,7 +716,6 @@ fn message(
         &|n, a| cover(VIDEO_SPOILER, n, a),
         cx,
     );
-    let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))
@@ -1305,7 +1306,7 @@ pub fn main_pane(
             (pane.children(bar).child(main).into_any_element(), None)
         }
         None => (
-            chat_body(shell, main, bar, call, cx),
+            chat_body(shell, main, bar, call, window, cx),
             Some(shell.tray.read(cx).zone()),
         ),
     };
@@ -1349,9 +1350,13 @@ fn chat_body(
     messages: gpui::Div,
     bar: Option<AnyElement>,
     call: Option<gpui::AnyView>,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let t = *Theme::of(cx);
+    let keys = (call.is_none() && !shell.composer.is_locked())
+        .then(|| super::chat_bar::key_hints(window, cx))
+        .flatten();
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
     let chat = div().min_h_0().min_w_0().flex().flex_col();
     let chat = match super::age_gate::question(shell, cx) {
@@ -1368,10 +1373,11 @@ fn chat_body(
                     .relative()
                     .flex_none()
                     .px(t.space.s4)
-                    .pb(t.space.s4)
+                    .pb(keys.as_ref().map_or(t.space.s4, |_| t.space.s5))
                     .child(shell.message_box.clone())
                     .children(shell.posting.line(&shell.composer, cx))
-                    .child(shell.tray.clone()),
+                    .child(shell.tray.clone())
+                    .children(keys),
             ),
     };
     match call {

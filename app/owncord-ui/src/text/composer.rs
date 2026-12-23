@@ -47,12 +47,22 @@ keys! {
     ComposerTooLong = "{count} characters too long.";
     /// The same, by one character.
     ComposerTooLongOne = "1 character too long.";
+    /// Beside it: moves the text into a file called {name}.
+    ComposerTooLongAsFile = "Send as {name}";
     /// The message box ring's tooltip near the length limit.
     ComposerRoom = "{count} characters left";
     /// The message box ring's tooltip while slow mode counts down.
     ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
     /// The Send button.
     ComposerSend = "Send";
+    /// Under the message box, after the Enter key.
+    ComposerKeysSend = "send";
+    /// Under the message box, after the Shift+Enter keys.
+    ComposerKeysNewLine = "new line";
+    /// The key that sends.
+    ComposerKeyEnter = "Enter";
+    /// The keys that start a new line.
+    ComposerKeyShiftEnter = "Shift+Enter";
     /// The GIF button, and the tag on a GIF.
     ComposerGif = "GIF";
     /// The sticker button.

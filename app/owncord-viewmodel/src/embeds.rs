@@ -17,7 +17,8 @@ use owncord_client::images::SitePreview;
 use owncord_client::types::{LinkPreview, LinkPreviewImage};
 pub use owncord_text::embed_link::youtube_id;
 use owncord_text::embed_link::{
-    MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_oembed, youtube_still,
+    MAX_EMBEDS, before_image_link, card_matches, embed_links, is_direct_image_url, youtube_oembed,
+    youtube_still,
 };
 use owncord_text::link::check_link;
 use owncord_text::{LinkForm, PlainTextLimits, RichText, is_blank, sanitize_plain};
@@ -171,6 +172,19 @@ fn external_image(url: &str) -> Option<Embed> {
         url: Arc::from(String::from(check.url)),
         host: Arc::from(check.display_host),
     })
+}
+
+/// The text to draw over `embeds`, the embeds of `rich`, when the last of
+/// them is a picture that stands in for its link: a message that is only a
+/// link to an image, or ends with one on a line of its own, such as a picked
+/// GIF. `None` when all of the text shows.
+pub fn text_over(rich: &RichText, embeds: &[Embed]) -> Option<RichText> {
+    let picture = embeds.last()?;
+    if !matches!(picture, Embed::ExternalImage { .. }) {
+        return None;
+    }
+    let (text, link) = before_image_link(rich)?;
+    (external_image(&link).as_ref() == Some(picture)).then_some(text)
 }
 
 /// The embed for a link with no server card: a YouTube video, or a page
@@ -348,6 +362,30 @@ mod tests {
             site_name: None,
             image,
         }
+    }
+
+    /// The text goes only when a picture is drawn in its place.
+    #[test]
+    fn a_link_shows_as_text_when_no_picture_stands_in_for_it() {
+        let over = |text: &str, kinds| {
+            let rich = owncord_text::parse(text);
+            let list = embeds(&rich, &[], false, kinds);
+            text_over(&rich, &list).map(|t| t.text().to_owned())
+        };
+        let gif = "look\nhttps://i.example.net/cat.gif";
+        assert_eq!(over(gif, ALL).as_deref(), Some("look"));
+        let off = EmbedKinds {
+            images: false,
+            ..ALL
+        };
+        assert_eq!(over(gif, off), None, "linked images are off");
+        let plain = "http://i.example.net/cat.gif";
+        assert_eq!(over(plain, ALL), None, "only https is fetched");
+        let mut many: String = (0..5)
+            .map(|n| format!("https://i.example.net/{n}.png\n"))
+            .collect();
+        many.push_str("https://i.example.net/cat.gif");
+        assert_eq!(over(&many, ALL), None, "past the fifth embed");
     }
 
     #[test]

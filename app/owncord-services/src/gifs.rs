@@ -39,6 +39,8 @@ struct Server {
     saved: Vec<Gif>,
     /// The list was read, or is being read.
     asked: bool,
+    /// The list was asked for at least once, whatever came of it.
+    tried: bool,
     /// The server is too old to save GIFs.
     unsupported: bool,
     /// The server offers no GIFs.
@@ -129,6 +131,7 @@ impl GifDesk {
         };
         let first = desk.saved.update(cx, |s, _| {
             let server = s.servers.entry(session).or_default();
+            server.tried = true;
             !std::mem::replace(&mut server.asked, true)
         });
         let Some(api) = desk.source.gifs(session).filter(|_| first) else {
@@ -141,6 +144,25 @@ impl GifDesk {
             saved.update(cx, |s, cx| s.read(session, answer, cx)).ok();
         })
         .detach();
+    }
+
+    /// As [`Self::read_saved`], for a star on a message: a list that could
+    /// not be read is not asked for again, since a row is drawn many times.
+    pub fn read_saved_once(session: SessionId, cx: &mut App) {
+        let tried = Self::get(cx)
+            .and_then(|d| d.saved.read(cx).servers.get(&session).map(|s| s.tried))
+            .unwrap_or_default();
+        if !tried {
+            Self::read_saved(session, cx);
+        }
+    }
+
+    /// Whether the GIF at `url` is saved; `None` when `session`'s server
+    /// saves no GIFs, or there are none to pick at all.
+    pub fn star(session: SessionId, url: &str, cx: &App) -> Option<bool> {
+        let desk = Self::get(cx)?;
+        let saved = desk.saved.read(cx);
+        saved.supported(session).then(|| saved.has(session, url))
     }
 
     /// Saves `gif`, or takes it out again. It shows at once and goes back
@@ -197,8 +219,16 @@ impl GifDesk {
     }
 }
 
-/// Forgets the GIFs of the sign-ins that ended.
+/// Forgets the GIFs of the sign-ins that ended, and redraws the messages when
+/// a star on them may have changed.
 pub fn follow_sessions(models: &Entity<ViewModels>, cx: &mut App) {
+    if let Some(desk) = GifDesk::get(cx) {
+        let models = models.downgrade();
+        cx.observe(&desk.saved, move |_, cx| {
+            models.update(cx, |m, cx| m.redraw_windows(cx)).ok();
+        })
+        .detach();
+    }
     let servers = models.read(cx).servers.clone();
     cx.observe(&servers, |servers, cx| {
         let Some(desk) = GifDesk::get(cx) else {
