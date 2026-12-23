@@ -555,6 +555,35 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn poll_action(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::PollAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.poll_action(session, action) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "poll action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn new_message_id(
+        &self,
+        session: SessionId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        let Ok(rx) = self.0.new_message_id(session) else {
+            return gpui::Task::ready(None);
+        };
+        cx.background_executor()
+            .spawn(async move { rx.await.ok().flatten() })
+    }
+
     fn set_sidebar_pin(
         &self,
         session: SessionId,

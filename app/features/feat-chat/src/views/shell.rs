@@ -161,6 +161,8 @@ pub struct ServerShell {
     )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
+    /// What the viewer picked in polls (UI-99).
+    pub(crate) polls: super::poll_card::PollCards,
     pub(super) member_rows: super::member_rows::MemberRows,
     /// The channel sidebar and the member list, drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
@@ -606,6 +608,7 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
+            polls: super::poll_card::PollCards::default(),
             member_rows,
             composer,
             own_typing: OwnTyping::default(),
@@ -1619,6 +1622,21 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<crate::SendAnswer, crate::SendRejected> {
             Ok(gpui::Task::ready(Ok(())))
+        }
+        fn poll_action(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::PollAction,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
+        }
+        fn new_message_id(
+            &self,
+            _: SessionId,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+            gpui::Task::ready(None)
         }
         fn thread_action(
             &self,

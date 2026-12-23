@@ -8,6 +8,7 @@ use owncord_client::images::BoxFuture;
 use owncord_client::{ExternalChoice, ProfileStore};
 use owncord_services::gifs::GifSource;
 
+use super::stickers::open_stickers;
 use super::*;
 
 /// A provider of 60 GIFs in pages of 20, and what it was asked.
@@ -316,7 +317,7 @@ fn a_server_without_gifs_says_so(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_buttons_open_their_tabs(cx: &mut TestAppContext) {
     let mut r = rig(cx, Some(ExternalChoice::Auto));
-    click(&mut r.vcx, "plus");
+    open_stickers(&mut r.vcx);
     assert_eq!(r.tab(), Some(PickerTab::Stickers));
     click(&mut r.vcx, "emoji-button");
     assert_eq!(r.tab(), Some(PickerTab::Emoji));
@@ -347,7 +348,9 @@ fn the_buttons_open_their_tabs(cx: &mut TestAppContext) {
     };
     r.vcx.update(|_, cx| bar.set(cx));
     r.vcx.run_until_parked();
-    assert!(r.vcx.debug_bounds("plus").is_none());
+    open_stickers(&mut r.vcx);
+    assert_eq!(r.tab(), None, "the row is gone");
+    r.keys("escape");
     assert!(r.vcx.debug_bounds("gif-button").is_none());
     assert!(r.vcx.debug_bounds("emoji-button").is_some());
     r.keys("ctrl-g");

@@ -140,7 +140,9 @@ gpui_kit::assets::icon_assets!(
         Paperclip,
         Upload,
         SendHorizontal,
-        Sticker
+        Sticker,
+        SquareCheck,
+        ChartBar
     ]
 );
 
@@ -470,6 +472,29 @@ impl TextField {
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
+    }
+
+    /// The field with how many of its `max` characters are used at the end,
+    /// red past them.
+    pub fn render_counted(
+        &self,
+        id: ElementId,
+        used: usize,
+        max: usize,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        let color = if used > max {
+            t.colors.text_danger
+        } else {
+            t.colors.text_muted
+        };
+        Input::new(&self.state).id(id).large().suffix(
+            gpui::div()
+                .text_size(t.text.xs)
+                .text_color(color)
+                .child(format!("{used}/{max}")),
+        )
     }
 
     /// The field of a list's search: a magnifier before the text.

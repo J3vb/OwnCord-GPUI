@@ -1,0 +1,228 @@
+//! The poll card (UI-99) and "Create a poll" (UI-100).
+
+use std::sync::Arc;
+
+use super::*;
+use owncord_client::types::{
+    ActionOutcome, DeltaKind, MessagePoll, MessageRow, PollAction, PollAnswer, PollCount,
+    PollResults, PollRow, Timestamp, WindowKey, WsErrorCode,
+};
+
+/// The poll drawn in row 11, the last: `votes` per answer, `mine` picked.
+fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageRow> {
+    let answer = |(answer_id, text): (i64, &str)| PollAnswer {
+        answer_id,
+        text: text.into(),
+        emoji: (answer_id == 1).then(|| "🍕".into()),
+    };
+    let counts = (1..).zip(votes);
+    let wire = MessagePoll {
+        question: "What do we eat?".into(),
+        answers: (1..).zip(["Pizza", "Sushi", "Tacos"]).map(answer).collect(),
+        allow_multiselect: multi,
+        expires_at: Timestamp("2099-01-01T00:00:00Z".into()),
+        ended,
+        results: PollResults {
+            version: 1,
+            total_voters: votes.iter().sum(),
+            counts: counts
+                .map(|(answer_id, count)| PollCount { answer_id, count })
+                .collect(),
+            me: mine.to_vec(),
+        },
+    };
+    let mut r = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    r.poll = Some(Arc::new(PollRow::from_wire(&wire)));
+    Arc::new(r)
+}
+
+fn show(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, row: Arc<MessageRow>) {
+    let window = WindowKey(ch(fixtures::GENERAL));
+    apply(models, vcx, rev, DeltaKind::MessageReplaced { window, row });
+}
+
+fn vote(answers: &[i64]) -> PollAction {
+    PollAction::Vote {
+        message: row_id(11),
+        answers: answers.to_vec(),
+    }
+}
+
+/// Pick, Vote, then the results; Remove vote takes it back.
+#[gpui::test]
+fn a_poll_is_voted_on_and_shows_its_results(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    show(&models, &mut vcx, 10, poll([1, 0, 0], &[], false, false));
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    assert!(vcx.debug_bounds("poll-result-11-1").is_none());
+    click(&mut vcx, "poll-vote-11");
+    assert!(sent.polls.borrow().is_empty(), "nothing is picked yet");
+    click(&mut vcx, "poll-choice-11-1");
+    click(&mut vcx, "poll-choice-11-2");
+    click(&mut vcx, "poll-vote-11");
+    assert_eq!(*sent.polls.borrow(), [vote(&[2])], "one answer only");
+    // Nothing moves before the server says so.
+    assert!(vcx.debug_bounds("poll-result-11-2").is_none());
+    show(&models, &mut vcx, 11, poll([1, 1, 0], &[2], false, false));
+    assert!(vcx.debug_bounds("poll-mine-11-2").is_some());
+    assert!(vcx.debug_bounds("poll-mine-11-1").is_none());
+    assert!(vcx.debug_bounds("poll-vote-11").is_none());
+    let bar = bounds(&mut vcx, "poll-bar-11-2").size.width;
+    assert_eq!(bounds(&mut vcx, "poll-bar-11-1").size.width, bar, "a half");
+    click(&mut vcx, "poll-remove-11");
+    assert_eq!(sent.polls.borrow()[1..], [vote(&[])]);
+
+    // Several answers, sent in order; the results can be seen before.
+    show(&models, &mut vcx, 12, poll([1, 0, 0], &[], true, false));
+    click(&mut vcx, "poll-show-11");
+    assert!(vcx.debug_bounds("poll-result-11-3").is_some());
+    click(&mut vcx, "poll-back-11");
+    for name in ["poll-choice-11-3", "poll-choice-11-2", "poll-choice-11-1"] {
+        click(&mut vcx, name);
+    }
+    click(&mut vcx, "poll-choice-11-2");
+    click(&mut vcx, "poll-vote-11");
+    assert_eq!(sent.polls.borrow()[2..], [vote(&[1, 3])]);
+}
+
+/// A vote the server refuses says why and keeps what was picked; a poll that
+/// ended takes no more.
+#[gpui::test]
+fn a_refused_vote_keeps_the_pick_and_an_ended_poll_takes_none(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    show(&models, &mut vcx, 10, poll([1, 0, 0], &[], false, false));
+    let limited = ActionOutcome::Refused(Some(WsErrorCode::RateLimited));
+    sent.poll_outcome.set(Some(limited));
+    click(&mut vcx, "poll-choice-11-3");
+    click(&mut vcx, "poll-vote-11");
+    assert!(vcx.debug_bounds("poll-error-11").is_some());
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    click(&mut vcx, "poll-vote-11");
+    assert!(vcx.debug_bounds("poll-error-11").is_none());
+    assert_eq!(*sent.polls.borrow(), [vote(&[3]), vote(&[3])]);
+
+    show(&models, &mut vcx, 11, poll([1, 0, 0], &[], false, true));
+    assert!(vcx.debug_bounds("poll-result-11-1").is_some());
+    for gone in ["poll-vote-11", "poll-end-11", "poll-show-11"] {
+        assert!(vcx.debug_bounds(gone).is_none(), "{gone}");
+    }
+}
+
+/// Ending asks first.
+#[gpui::test]
+fn ending_a_poll_asks_first(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    show(&models, &mut vcx, 10, poll([1, 0, 0], &[1], false, false));
+    click(&mut vcx, "poll-end-11");
+    click(&mut vcx, "end-poll-cancel");
+    assert!(sent.polls.borrow().is_empty());
+    click(&mut vcx, "poll-end-11");
+    click(&mut vcx, "end-poll-confirm");
+    let end = PollAction::End {
+        message: row_id(11),
+    };
+    assert_eq!(*sent.polls.borrow(), [end]);
+    assert!(vcx.debug_bounds("poll-end-11").is_none(), "once");
+}
+
+/// Opens "Create a poll" from the message box's "+", its first row here:
+/// these tests have no uploads.
+fn create(vcx: &mut VisualTestContext) {
+    click(vcx, "plus");
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("create-poll").is_some());
+}
+
+/// Edge case (b): a post that was not confirmed is sent again under the same
+/// id, and another poll gets another one.
+#[gpui::test]
+fn posting_again_keeps_the_id_until_the_poll_changes(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    create(&mut vcx);
+    vcx.simulate_input("Lunch?");
+    click(&mut vcx, "create-poll-confirm");
+    assert!(sent.polls.borrow().is_empty(), "no answers yet");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("Pizza");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("Sushi");
+    // Enter in the last answer adds one, which stays blank.
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("poll-answer-2").is_some());
+    click(&mut vcx, "poll-multi");
+
+    sent.poll_outcome.set(Some(ActionOutcome::Unconfirmed));
+    click(&mut vcx, "create-poll-confirm");
+    assert!(vcx.debug_bounds("create-poll-error").is_some());
+    click(&mut vcx, "create-poll-confirm");
+    vcx.simulate_input("Soup");
+    vcx.run_until_parked();
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    click(&mut vcx, "create-poll-confirm");
+    assert!(vcx.debug_bounds("create-poll").is_none(), "posted");
+
+    let polls = sent.polls.borrow();
+    let sent: Vec<_> = polls
+        .iter()
+        .map(|p| match p {
+            PollAction::Create { channel, id, draft } => {
+                assert_eq!(*channel, ch(fixtures::GENERAL));
+                assert_eq!((draft.question.as_str(), draft.multi), ("Lunch?", true));
+                let texts = draft.answers.iter().map(|(t, _)| t.as_str());
+                (*id, texts.collect::<Vec<_>>())
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(sent[0], sent[1], "the same poll, the same id");
+    assert_eq!(sent[0].1, ["Pizza", "Sushi", ""]);
+    assert_ne!(sent[2].0, sent[0].0);
+    assert_eq!(sent[2].1, ["Pizza", "Sushi", "Soup"]);
+}
+
+/// An answer takes an emoji from the picker, which closes before the dialog
+/// does; an answer can go while two are left.
+#[gpui::test]
+fn an_answer_takes_an_emoji_and_can_be_removed(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    create(&mut vcx);
+    vcx.simulate_input("Lunch?");
+    click(&mut vcx, "poll-emoji-1");
+    let open =
+        |vcx: &mut VisualTestContext| shell.read_with(vcx, |s, _| s.reaction_picker().is_some());
+    assert!(open(&mut vcx));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!open(&mut vcx));
+    assert!(vcx.debug_bounds("create-poll").is_some(), "one at a time");
+    click(&mut vcx, "poll-emoji-1");
+    vcx.simulate_input("pizza");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(!open(&mut vcx));
+
+    click(&mut vcx, "poll-answer-0");
+    vcx.simulate_input("a");
+    click(&mut vcx, "poll-answer-1");
+    vcx.simulate_input("b");
+    click(&mut vcx, "poll-add");
+    vcx.simulate_input("c");
+    click(&mut vcx, "poll-remove-0");
+    click(&mut vcx, "poll-remove-0");
+    click(&mut vcx, "create-poll-confirm");
+    let polls = sent.polls.borrow();
+    let [PollAction::Create { draft, .. }] = polls.as_slice() else {
+        panic!("{polls:?}");
+    };
+    let want = [("b", "🍕"), ("c", "")];
+    assert_eq!(
+        draft.answers,
+        want.map(|(t, e)| (t.to_owned(), e.to_owned()))
+    );
+}
