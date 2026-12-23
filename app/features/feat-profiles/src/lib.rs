@@ -15,17 +15,18 @@ pub mod note;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Pixels, Render, Subscription, Task, WeakEntity, Window, div,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    IntoElement, ParentElement as _, Pixels, Render, Subscription, Task, WeakEntity, Window, div,
 };
 use owncord_client::PrivacyError;
-use owncord_services::{People, Person, init_people};
+use owncord_services::{HidePanel, People, Person, init_people};
 use owncord_ui::{
     ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Text, Toast, ToastKind, UserText,
 };
 use owncord_viewmodel::{ConnectionBadge, Member, SettingsTab, ViewModels};
 
-use card::ProfileCard;
+use card::{ProfileCard, Shape};
+use note::{NoteField, NoteSaved};
 
 /// What a profile and a person's menu ask of the client.
 pub trait ProfileActions: 'static {
@@ -66,6 +67,13 @@ pub trait ProfileActions: 'static {
     fn developer_mode(&self) -> bool;
 }
 
+/// The profile beside a direct message.
+struct Panel {
+    card: Entity<ProfileCard>,
+    person: Person,
+    window: AnyWindowHandle,
+}
+
 struct Open {
     card: Entity<ProfileCard>,
     person: Person,
@@ -79,6 +87,7 @@ pub struct Profiles {
     actions: Rc<dyn ProfileActions>,
     overlay: Entity<OverlayHost>,
     open: Option<Open>,
+    panel: Option<Panel>,
     /// The window it is drawn in: a new main window starts without a card.
     window: Option<AnyWindowHandle>,
     _subscriptions: [Subscription; 2],
@@ -93,6 +102,16 @@ impl People for Opener {
             self.0
                 .update(cx, |p, cx| p.open(person, beside, window, cx)),
         );
+    }
+
+    fn panel(
+        &self,
+        person: Person,
+        hide: HidePanel,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        (self.0.update(cx, |p, cx| p.panel(person, hide, window, cx))).ok()?
     }
 
     fn menu(&self, person: Person, cx: &App) -> Vec<MenuItem> {
@@ -148,6 +167,7 @@ impl Profiles {
             actions,
             overlay: cx.new(OverlayHost::new),
             open: None,
+            panel: None,
             window: None,
             _subscriptions: [
                 cx.observe(&navigator, |this, _, cx| this.follow(cx)),
@@ -185,12 +205,77 @@ impl Profiles {
         };
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         let layer = cx.entity().downgrade();
-        let card =
-            cx.new(|cx| ProfileCard::new(models, actions, layer, person, beside, window, cx));
+        let shape = Shape::Beside(beside);
+        let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
+        self.share_note(&card, window, cx);
         window.focus(&card.read(cx).focus_handle(), cx);
         self.window = Some(window.window_handle());
         self.open = Some(Open { card, person, back });
         cx.notify();
+    }
+
+    /// The profile of `person` as a panel, made once and kept until another
+    /// person or another window asks.
+    fn panel(
+        &mut self,
+        person: Person,
+        hide: HidePanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyView> {
+        let here = window.window_handle();
+        if let Some(p) = &self.panel
+            && (p.person, p.window) == (person, here)
+        {
+            return Some(p.card.clone().into());
+        }
+        if let Some(old) = self.panel.take() {
+            old.card.update(cx, |c, cx| c.closed(cx));
+        }
+        member(self.models.read(cx), person, cx)?;
+        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+        let (layer, shape) = (cx.entity().downgrade(), Shape::Panel(hide));
+        let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
+        self.share_note(&card, window, cx);
+        let view = card.clone().into();
+        self.panel = Some(Panel {
+            card,
+            person,
+            window: here,
+        });
+        Some(view)
+    }
+
+    /// The panel's profile.
+    pub fn docked(&self) -> Option<&Entity<ProfileCard>> {
+        self.panel.as_ref().map(|p| &p.card)
+    }
+
+    /// A note saved on `card` shows on the other profile of that person.
+    fn share_note(&self, card: &Entity<ProfileCard>, window: &Window, cx: &mut Context<Self>) {
+        let Some(note) = card.read(cx).note().cloned() else {
+            return;
+        };
+        let person = card.read(cx).person();
+        cx.subscribe_in(
+            &note,
+            window,
+            move |this, from, ev: &NoteSaved, window, cx| {
+                let open = this.open.as_ref().map(|o| (o.person, &o.card));
+                let docked = this.panel.as_ref().map(|p| (p.person, &p.card));
+                let others: Vec<Entity<NoteField>> = [open, docked]
+                    .into_iter()
+                    .flatten()
+                    .filter(|(whose, _)| *whose == person)
+                    .filter_map(|(_, card)| card.read(cx).note().cloned())
+                    .filter(|other| other != from)
+                    .collect();
+                for other in others {
+                    other.update(cx, |n, cx| n.follow(&ev.0, window, cx));
+                }
+            },
+        )
+        .detach();
     }
 
     /// Closes the card and gives the focus back.

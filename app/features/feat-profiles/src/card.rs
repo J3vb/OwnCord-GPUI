@@ -1,6 +1,6 @@
-//! The profile card (UI-83): banner, picture, names, what they do now,
-//! about me, the viewer's note and the actions. It opens beside what was
-//! pressed, with an arrow to it.
+//! A profile: banner, picture, names, what they do now, about me, the
+//! viewer's note and the actions. It opens beside what was pressed, with an
+//! arrow to it (UI-83), or stands as a panel beside a direct message (UI-87).
 //!
 //! The rows and where the card goes follow J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/profiles/userProfileDeck.ts` and
@@ -15,8 +15,8 @@ use gpui::{
     Subscription, WeakEntity, Window, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px, size,
 };
-use owncord_services::{Person, Spot, banner_picture, moving_picture, people_chat};
-use owncord_ui::components::status_label;
+use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture, people_chat};
+use owncord_ui::components::{status_color, status_label};
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
@@ -28,6 +28,8 @@ use crate::note::NoteField;
 use crate::{ProfileActions, Profiles, is_me, member, talk_off};
 
 const WIDTH: Pixels = px(320.);
+/// The panel beside a direct message.
+pub const PANEL_WIDTH: Pixels = px(340.);
 const BANNER: Pixels = px(104.);
 const PICTURE: Pixels = px(76.);
 /// The picture's edge, in the card's colour.
@@ -39,6 +41,14 @@ const GAP: Pixels = px(10.);
 /// How near the arrow comes to the card's corners.
 const ARROW_INSET: Pixels = px(18.);
 const ARROW: Pixels = px(7.);
+
+/// How a profile is shown.
+pub(crate) enum Shape {
+    /// As a card beside what was pressed.
+    Beside(Bounds<Pixels>),
+    /// As a panel, with what hides it.
+    Panel(HidePanel),
+}
 
 /// Where the card goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,12 +77,12 @@ fn beside(anchor: Bounds<Pixels>, width: Pixels) -> Place {
     }
 }
 
-/// The open card.
+/// An open profile.
 pub struct ProfileCard {
     models: Entity<ViewModels>,
     layer: WeakEntity<Profiles>,
     person: Person,
-    beside: Bounds<Pixels>,
+    shape: Shape,
     /// Nobody writes a note about themselves.
     note: Option<Entity<NoteField>>,
     focus: FocusHandle,
@@ -85,7 +95,7 @@ impl ProfileCard {
         actions: Rc<dyn ProfileActions>,
         layer: WeakEntity<Profiles>,
         person: Person,
-        beside: Bounds<Pixels>,
+        shape: Shape,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -96,11 +106,15 @@ impl ProfileCard {
             models,
             layer,
             person,
-            beside,
+            shape,
             note,
             focus: cx.focus_handle(),
             _subscriptions,
         }
+    }
+
+    pub(crate) fn person(&self) -> Person {
+        self.person
     }
 
     pub(crate) fn focus_handle(&self) -> FocusHandle {
@@ -118,16 +132,27 @@ impl ProfileCard {
         }
     }
 
-    /// Escape closes the card, unless an input method takes it.
+    /// What closes this profile.
+    fn hide(&self) -> HidePanel {
+        match &self.shape {
+            Shape::Panel(hide) => Rc::clone(hide),
+            Shape::Beside(_) => {
+                let layer = self.layer.clone();
+                Rc::new(move |window, cx| drop(layer.update(cx, |l, cx| l.close(window, cx))))
+            }
+        }
+    }
+
+    /// Escape closes the profile, unless an input method takes it.
     fn on_key(&self) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static {
-        let (layer, note) = (self.layer.clone(), self.note.clone());
+        let (hide, note) = (self.hide(), self.note.clone());
         move |ev, window, cx| {
             let composing = (note.as_ref()).is_some_and(|n| n.read(cx).editor().is_composing(cx));
             if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() || composing {
                 return;
             }
             cx.stop_propagation();
-            drop(layer.update(cx, |l, cx| l.close(window, cx)));
+            hide(window, cx);
         }
     }
 
@@ -140,7 +165,7 @@ impl ProfileCard {
         move |window, cx| drop(layer.update(cx, |l, cx| f(l, person, window, cx)))
     }
 
-    fn top(&self, member: &Member, t: &ThemeTokens) -> Div {
+    fn top(&self, member: &Member, width: Pixels, t: &ThemeTokens) -> Div {
         let c = t.colors;
         let (session, row) = (self.person.session, &member.row);
         let spot = Spot("profile", member.user.get());
@@ -151,7 +176,7 @@ impl ProfileCard {
             .unwrap_or(c.accent);
         let status = Text::new(status_label(member.status())).resolve();
         div()
-            .child(Banner::new(size(WIDTH - px(2.), BANNER), color, banner))
+            .child(Banner::new(size(width - px(2.), BANNER), color, banner))
             .child(
                 div()
                     .id("profile-picture")
@@ -263,16 +288,23 @@ impl ProfileCard {
             .on_click(self.on(|l, _, window, cx| l.edit_own(window, cx)));
             return row.child(shown("profile-edit", None, edit));
         }
+        let blocked = (m.blocks.read(cx)).is_blocked(self.person.session, self.person.user);
+        let block = Text::new(if blocked {
+            Key::PersonUnblock
+        } else {
+            Key::PersonBlock
+        });
+        // Beside the direct message itself, writing and calling are there.
+        if matches!(self.shape, Shape::Panel(_)) {
+            let block = Button::new("profile-block-button", ButtonKind::Secondary, block)
+                .leading_icon(IconName::Ban)
+                .on_click(self.on(Profiles::toggle_block));
+            return row.child(shown("profile-block", None, block));
+        }
         let off = talk_off(m, self.person, cx);
         let mention_off = people_chat(cx)
             .is_none_or(|chat| !chat.can_mention(self.person, cx))
             .then_some(Key::PersonMentionOff);
-        let blocked = (m.blocks.read(cx)).is_blocked(self.person.session, self.person.user);
-        let block = if blocked {
-            Key::PersonUnblock
-        } else {
-            Key::PersonBlock
-        };
         row.child(shown(
             "profile-message",
             off,
@@ -309,7 +341,7 @@ impl ProfileCard {
         .child(shown(
             "profile-block",
             None,
-            Button::icon("profile-block-button", IconName::Ban, Text::new(block))
+            Button::icon("profile-block-button", IconName::Ban, block)
                 .on_click(self.on(Profiles::toggle_block)),
         ))
     }
@@ -420,12 +452,11 @@ impl Render for ProfileCard {
         ) else {
             return div().into_any_element();
         };
-        let window_size = window.viewport_size();
-        let place = beside(self.beside, window_size.width);
         let words = |text: &str| UserText::new(text.to_owned()).0;
         let custom = member.presence.custom_status.as_deref();
         let about = member.row.about.as_deref();
         let filled = |s: &&str| !s.trim().is_empty();
+        let docked = matches!(self.shape, Shape::Panel(_));
         let handle = Text::new(Key::ProfileHandle).arg("username", words(&member.row.username));
         let content = div()
             .px(px(16.))
@@ -450,7 +481,8 @@ impl Render for ProfileCard {
                             .truncate()
                             .text_color(c.text_muted)
                             .child(handle.resolve()),
-                    ),
+                    )
+                    .when(docked, |d| d.child(status_line(member, &t))),
             )
             .children(custom.filter(filled).map(|status| {
                 div()
@@ -480,7 +512,26 @@ impl Render for ProfileCard {
                     .child(note)
             }))
             .child(self.actions(cx));
-        let card = popup(&t)
+        match &self.shape {
+            Shape::Beside(beside) => self.card(*beside, member, content, window, &t),
+            Shape::Panel(hide) => self.panel(Rc::clone(hide), member, content, &t),
+        }
+    }
+}
+
+impl ProfileCard {
+    fn card(
+        &self,
+        anchor: Bounds<Pixels>,
+        member: &Member,
+        content: Div,
+        window: &Window,
+        t: &ThemeTokens,
+    ) -> AnyElement {
+        let window_size = window.viewport_size();
+        let place = beside(anchor, window_size.width);
+        let hide = self.hide();
+        let card = popup(t)
             .id("profile-card")
             .debug_selector(|| "profile-card".into())
             .track_focus(&self.focus)
@@ -488,13 +539,10 @@ impl Render for ProfileCard {
             .max_h(window_size.height - EDGE * 2.)
             .overflow_y_scroll()
             .text_size(t.text.sm)
-            .text_color(c.text_normal)
+            .text_color(t.colors.text_normal)
             .capture_key_down(self.on_key())
-            .on_mouse_down_out({
-                let layer = self.layer.clone();
-                move |_, window, cx| drop(layer.update(cx, |l, cx| l.close(window, cx)))
-            })
-            .child(self.top(member, &t))
+            .on_mouse_down_out(move |_, window, cx| hide(window, cx))
+            .child(self.top(member, WIDTH, t))
             .child(content);
         deferred(
             anchored()
@@ -502,16 +550,74 @@ impl Render for ProfileCard {
                 .anchor(place.corner)
                 .position(place.at)
                 .snap_to_window_with_margin(EDGE)
-                .child(
-                    div()
-                        .relative()
-                        .child(card)
-                        .child(arrow(self.beside, place, &t)),
-                ),
+                .child(div().relative().child(card).child(arrow(anchor, place, t))),
         )
         .with_priority(1)
         .into_any_element()
     }
+
+    /// The column beside a direct message, as wide as its place.
+    fn panel(&self, hide: HidePanel, member: &Member, content: Div, t: &ThemeTokens) -> AnyElement {
+        let c = t.colors;
+        let close = Button::icon(
+            "profile-panel-close",
+            IconName::X,
+            Text::new(Key::PersonPanelClose),
+        )
+        .small()
+        .on_click(move |window, cx| hide(window, cx));
+        div()
+            .debug_selector(|| "profile-panel".into())
+            .track_focus(&self.focus)
+            .capture_key_down(self.on_key())
+            .relative()
+            .size_full()
+            .rounded(t.radius.lg)
+            .overflow_hidden()
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .text_size(t.text.sm)
+            .text_color(c.text_normal)
+            .child(
+                div()
+                    .id("profile-panel-rows")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(self.top(member, PANEL_WIDTH, t))
+                    .child(content),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "profile-panel-close".into())
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .rounded(t.radius.sm)
+                    .bg(c.bg_secondary)
+                    .child(close),
+            )
+            .into_any_element()
+    }
+}
+
+/// The status in words, with its dot.
+fn status_line(member: &Member, t: &ThemeTokens) -> Div {
+    let status = member.status();
+    div()
+        .debug_selector(|| "profile-status".into())
+        .pt(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex_none()
+                .size(px(8.))
+                .rounded_full()
+                .bg(status_color(status, &t.colors)),
+        )
+        .child(Text::new(status_label(status)).resolve())
 }
 
 #[cfg(test)]

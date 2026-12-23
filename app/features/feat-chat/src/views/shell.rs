@@ -164,7 +164,7 @@ pub struct ServerShell {
     pub(super) member_rows: super::member_rows::MemberRows,
     /// The channel sidebar and the member list, drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
-    member_pane: Entity<CachedColumn>,
+    pub(super) member_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -1531,10 +1531,7 @@ impl Render for ServerShell {
                     )
                     .children(thread_docked)
                     .when(members_in_layout, |d| {
-                        d.child(CachedColumn::column(
-                            &self.member_pane,
-                            t.layout.member_list_width,
-                        ))
+                        d.child(self.right_column(window, cx))
                     })
                     .when_some(thread_over, |d, p| {
                         d.child(
@@ -1560,10 +1557,7 @@ impl Render for ServerShell {
                             overlay(div())
                                 .debug_selector(|| "member-overlay".into())
                                 .right(t.space.s2)
-                                .child(CachedColumn::column(
-                                    &self.member_pane,
-                                    t.layout.member_list_width,
-                                )),
+                                .child(self.right_column(window, cx)),
                         )
                     })
                     .when(self.sidebar_overlay, |d| {

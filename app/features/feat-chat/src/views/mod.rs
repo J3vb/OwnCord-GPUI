@@ -27,6 +27,7 @@ mod dm_heading;
 pub mod dm_panel;
 pub mod dm_people;
 pub mod dm_popup;
+mod dm_profile;
 pub mod dm_requests;
 pub mod dm_resize;
 pub mod dm_rows;

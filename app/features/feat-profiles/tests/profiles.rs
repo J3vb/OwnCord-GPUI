@@ -15,16 +15,16 @@ use std::time::Duration;
 
 use feat_profiles::{ProfileActions, Profiles};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, ParentElement as _,
-    Pixels, Render, Styled as _, Task, TestAppContext, VisualTestContext, Window, div, point, px,
-    size,
+    AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers,
+    ParentElement as _, Pixels, Render, Styled as _, Task, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use owncord_client::PrivacyError;
 use owncord_client::types::{
     DeltaGroup, DeltaKind, MemberRow, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId,
     UserStatus,
 };
-use owncord_services::{Person, open_profile, person_menu};
+use owncord_services::{HidePanel, Person, open_profile, person_menu, profile_panel};
 use owncord_ui::{Key, MenuItem, OverlayHost, Text};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
@@ -131,17 +131,28 @@ impl ProfileActions for Actions {
     }
 }
 
-/// A window with nothing but the profiles over it.
-struct Page(Entity<Profiles>);
+/// A window with nothing but the profiles over it, and a panel at its left.
+struct Page {
+    profiles: Entity<Profiles>,
+    panel: Option<AnyView>,
+}
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.0.clone())
+        div()
+            .size_full()
+            .children(
+                self.panel
+                    .clone()
+                    .map(|p| div().w(px(340.)).h_full().child(p)),
+            )
+            .child(self.profiles.clone())
     }
 }
 
 struct Bench {
     profiles: Entity<Profiles>,
+    page: Entity<Page>,
     models: Entity<ViewModels>,
     fake: Rc<Fake>,
     vcx: VisualTestContext,
@@ -171,12 +182,16 @@ impl Bench {
             (m, p)
         });
         let p = profiles.clone();
-        let (_, _, vcx) =
+        let (page, _, vcx) =
             owncord_ui::testing::open_window(cx, size(px(1000.), px(800.)), |_, cx| {
-                cx.new(|_| Page(p))
+                cx.new(|_| Page {
+                    profiles: p,
+                    panel: None,
+                })
             });
         Self {
             profiles,
+            page,
             models,
             fake,
             vcx,
@@ -189,6 +204,30 @@ impl Bench {
             open_profile(person(n), row, window, cx);
         });
         self.vcx.run_until_parked();
+    }
+
+    /// Shows the panel of user `n` and counts how often it is hidden.
+    fn dock(&mut self, n: i64) -> Rc<Cell<u32>> {
+        let hidden = Rc::new(Cell::new(0));
+        let count = Rc::clone(&hidden);
+        let hide: HidePanel = Rc::new(move |_, _| count.set(count.get() + 1));
+        let page = self.page.clone();
+        self.vcx.update(|window, cx| {
+            let panel = profile_panel(person(n), hide, window, cx);
+            page.update(cx, |p, cx| {
+                p.panel = panel;
+                cx.notify();
+            });
+        });
+        self.vcx.run_until_parked();
+        hidden
+    }
+
+    fn docked_note(&mut self) -> owncord_ui::ComposerEditor {
+        self.vcx.update(|_, cx| {
+            let panel = self.profiles.read(cx).docked().unwrap().read(cx);
+            panel.note().unwrap().read(cx).editor().clone()
+        })
     }
 
     fn wait(&mut self, time: Duration) {
@@ -389,7 +428,10 @@ fn a_new_window_starts_without_a_question(cx: &mut TestAppContext) {
     let p = b.profiles.clone();
     let (_, _, mut vcx) =
         owncord_ui::testing::open_window(&mut b.vcx, size(px(1000.), px(800.)), |_, cx| {
-            cx.new(|_| Page(p))
+            cx.new(|_| Page {
+                profiles: p,
+                panel: None,
+            })
         });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("block-person-confirm").is_none());
@@ -512,4 +554,68 @@ fn a_moderator_acts_from_the_menu(cx: &mut TestAppContext) {
     b.fake.moderator.set(true);
     assert!(has(&mut b, 2, "Roles") && has(&mut b, 2, "Log out everywhere"));
     assert!(!has(&mut b, 1, "Log out everywhere"), "not oneself");
+}
+
+/// The panel beside a direct message (UI-87): the status in words, no
+/// buttons for what the direct message itself has, one entity while it is
+/// asked for the same person, and its cross or Escape in it hides it.
+#[gpui::test]
+fn the_panel_beside_a_dm(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let hidden = b.dock(2);
+    for part in [
+        "profile-panel",
+        "profile-status",
+        "profile-note",
+        "profile-block",
+    ] {
+        assert!(b.drawn(part), "{part}");
+    }
+    for part in [
+        "profile-card",
+        "profile-message",
+        "profile-call",
+        "profile-mention",
+    ] {
+        assert!(!b.drawn(part), "{part}");
+    }
+    let card = b.vcx.read_entity(&b.profiles, |p, _| p.docked().cloned());
+    b.dock(2);
+    let again = b.vcx.read_entity(&b.profiles, |p, _| p.docked().cloned());
+    assert_eq!(card, again, "what is typed in it stays");
+
+    b.click("profile-panel-close");
+    assert_eq!(hidden.get(), 1);
+    b.click("profile-name");
+    b.vcx.simulate_keystrokes("escape");
+    assert_eq!(hidden.get(), 2);
+    b.dock(99);
+    assert!(!b.drawn("profile-panel"), "not on the server's list");
+}
+
+/// A note saved on the card shows on the panel of the same person, unless
+/// something is being typed there; the panel's own goes out when it turns
+/// to somebody else.
+#[gpui::test]
+fn the_panel_and_the_card_share_the_note(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.dock(2);
+    b.open(2);
+    b.wait(READ_TAKES);
+    b.type_note("likes tea");
+    b.wait(SAVE_PAUSE);
+    let docked = b.docked_note();
+    let text = |b: &mut Bench| b.vcx.update(|_, cx| docked.value(cx).to_string());
+    assert_eq!(text(&mut b), "likes tea");
+    b.wait(SAVE_PAUSE);
+    assert_eq!(b.asked().len(), 1, "it is not saved again");
+
+    b.vcx.update(|w, cx| docked.focus(w, cx));
+    b.vcx.simulate_input("!");
+    b.vcx.run_until_parked();
+    b.dock(3);
+    assert_eq!(
+        b.asked().last(),
+        Some(&Asked::Note(person(2), "!likes tea".into()))
+    );
 }

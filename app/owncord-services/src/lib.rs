@@ -30,8 +30,8 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use gifs::{GifDesk, init_gifs};
 pub use people::{
-    People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat, person_menu,
-    set_people_chat,
+    HidePanel, People, PeopleChat, Person, init_people, open_profile, opens_profile, people_chat,
+    person_menu, profile_panel, set_people_chat,
 };
 pub use picture_upload::{SendPicture, change_picture, init_picture_upload, remove_picture};
 pub use pictures::{Pictures, follow_reconnects, init_pictures, set_pictures_in_view};
