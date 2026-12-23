@@ -27,6 +27,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # As in ci.yml: with full debug info the test binaries fill the disk (G-745).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   RUST_BACKTRACE: short
 
 jobs:
