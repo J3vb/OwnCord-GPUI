@@ -6937,6 +6937,7 @@ dependencies = [
  "libc",
  "owncord-proto",
  "proptest",
+ "pulseaudio",
  "secrecy",
  "thiserror 2.0.21",
  "tokio",

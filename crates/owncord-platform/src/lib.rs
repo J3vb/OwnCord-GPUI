@@ -19,7 +19,10 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod app_sound;
 pub mod camera;
+#[cfg(windows)]
+mod com;
 pub mod global_keys;
 pub mod graphics;
 pub mod idle;
