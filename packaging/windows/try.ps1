@@ -5,7 +5,9 @@
 param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Practice, [Parameter(Mandatory)][string]$Tool)
 $ErrorActionPreference = 'Stop'
 
-$setup = (Get-ChildItem $Folder -Filter '*-setup.exe').FullName
+# The installer for this machine, among those for others.
+$its = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { '*-arm64-setup.exe' } else { '*-x64-setup.exe' }
+$setup = (Get-ChildItem $Folder -Filter $its).FullName
 $version = [regex]::Match($setup, '-(\d+\.\d+\.\d+)-').Groups[1].Value
 $dir = "$env:LOCALAPPDATA\Programs\OwnCordNative"
 $exe = "$dir\owncord-native.exe"
@@ -30,8 +32,15 @@ function Run-It([string]$File, [string[]]$With) {
     (Start-Process $File $With -PassThru -Wait).ExitCode
 }
 
+if ($its -like '*x64*') {
+    $arm = (Get-ChildItem $Folder -Filter '*-arm64-setup.exe').FullName
+    Check 'the ARM installer refuses this PC' ((Run-It $arm @('/S')) -eq 1 -and -not (Test-Path $dir))
+}
 Check 'it installs without a window' ((Run-It $setup @('/S')) -eq 0)
 Check 'the program has the version' ((Get-Item $exe).VersionInfo.ProductVersion -eq $version)
+$pe = [IO.File]::ReadAllBytes($exe)
+$machine = [BitConverter]::ToUInt16($pe, [BitConverter]::ToInt32($pe, 60) + 4)
+Check 'the program is made for this machine' ($machine -eq $(if ($its -like '*x64*') { 0x8664 } else { 0xaa64 }))
 Check 'the licences are there' (Test-Path "$dir\third-party-notices.html")
 Check 'Windows lists it' ((Get-ItemProperty $entry).DisplayVersion -eq $version)
 $menu = (New-Object -ComObject Shell.Application).Namespace("$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
@@ -61,7 +70,7 @@ Start-Sleep 2
 # The same with the updater itself: an old version finds the signed offer,
 # downloads it and hands over. Then the way back.
 function Installed { (Get-ItemProperty $entry).DisplayVersion }
-$old = (Get-ChildItem "$Practice\old" -Filter '*-setup.exe').FullName
+$old = (Get-ChildItem "$Practice\old" -Filter $its).FullName
 Check 'an older installer runs over a newer app' ((Run-It $old @('/S')) -eq 0 -and (Installed) -eq '0.0.1')
 Start-Process $exe
 Check 'the older app opens' (Wait-Until { Has-Window } 60)

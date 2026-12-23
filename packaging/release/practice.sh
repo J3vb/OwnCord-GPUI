@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Prepares an update to practise with (D-366): signs the packages and an offer
 # of them as a release does, with a key that is made here and thrown away, and
-# makes an older installer to start from.
+# makes older installers to start from.
 #
-#   practice.sh <packages> <program folder of the installer> <release tool> <folder for the result>
+#   practice.sh <packages> <folder with a program folder per installer> <release tool> <folder for the result>
 set -euo pipefail
 
 mkdir -p "$4"
-packages=$(realpath "$1") program=$(realpath "$2") tool=$(realpath "$3") out=$(realpath "$4")
+packages=$(realpath "$1") programs=$(realpath "$2") tool=$(realpath "$3") out=$(realpath "$4")
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../Cargo.toml" | head -1)
 work=$(mktemp -d)
@@ -15,7 +15,9 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir "$out/channel"
 cp "$packages"/* "$out/channel/"
-"$here/../windows/package.sh" "$program" "$out/old" 0.0.1
+for program in "$programs"/*/; do
+    "$here/../windows/package.sh" "$program" "$out/old" 0.0.1
+done
 
 export OWNCORD_SIGNING_PASSWORD="only for practice"
 printf '%s\n%s\n' "$OWNCORD_SIGNING_PASSWORD" "$OWNCORD_SIGNING_PASSWORD" |

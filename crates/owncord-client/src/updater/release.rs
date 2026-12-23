@@ -11,13 +11,17 @@ use super::manifest::{Rollout, hex};
 use super::{
     APPIMAGE, Arc, BoxFuture, CHANNEL, Duration, Manifest, PROTOCOL_EPOCH, Package, PublicKey,
     ReadyUpdate, SIGNATURE_END, Setup, Timestamp, UpdateFeed, UpdateFetchError, UpdatePieces,
-    Updater, Verdict, Version, WINDOWS, keys, manifest,
+    Updater, Verdict, Version, WINDOWS, WINDOWS_ARM, keys, manifest,
 };
 
 pub use owncord_platform::install::InstallKind;
 
 /// A package of a release: its target and the end of its file's name.
-const PACKAGES: &[(&str, &str)] = &[(WINDOWS, "-x64-setup.exe"), (APPIMAGE, "-x86_64.AppImage")];
+const PACKAGES: &[(&str, &str)] = &[
+    (WINDOWS, "-x64-setup.exe"),
+    (WINDOWS_ARM, "-arm64-setup.exe"),
+    (APPIMAGE, "-x86_64.AppImage"),
+];
 /// Signed as the others, but the updater leaves it to the system.
 const DEB: (&str, &str) = ("linux-x86_64-deb", "_amd64.deb");
 

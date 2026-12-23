@@ -1,6 +1,6 @@
 name: Packages
 
-# The Windows installer, the .deb and the AppImage (D-364), built from
+# The Windows installers, the .deb and the AppImage (D-364), built from
 # scratch and tried on the systems they are for. The release workflow calls
 # this one. Nothing here is signed and nothing here has a secret.
 
@@ -33,9 +33,17 @@ env:
 
 jobs:
   windows:
-    name: Build (Windows)
+    name: Build (Windows, ${{ matrix.arch }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -65,18 +73,18 @@ jobs:
           fi
       - name: Stage
         run: |
-          mkdir -p out symbols
+          mkdir -p out "symbols/windows-${{ matrix.arch }}"
           cp target/release/owncord-native.exe out/
-          cp target/release/owncord_native.pdb symbols/
+          cp target/release/owncord_native.pdb "symbols/windows-${{ matrix.arch }}/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: program-windows
+          name: program-windows-${{ matrix.arch }}
           path: out
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: symbols-windows
+          name: symbols-windows-${{ matrix.arch }}
           path: symbols
           if-no-files-found: error
           retention-days: 7
@@ -85,7 +93,7 @@ jobs:
         run: cargo build --locked --release -p owncord-client --features release-tool --example release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-tool-windows
+          name: release-tool-windows-${{ matrix.arch }}
           path: target/release/examples/release.exe
           if-no-files-found: error
           retention-days: 7
@@ -175,7 +183,7 @@ jobs:
           retention-days: 7
 
   installer:
-    name: Windows installer
+    name: Windows installers
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -187,19 +195,22 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: program-windows
+          pattern: program-windows-*
           path: program
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notices
-          path: program
+          path: notices
       - name: NSIS
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends nsis
-      - name: Make the installer
+      - name: Make the installers
         run: |
-          packaging/windows/package.sh program out
+          for program in program/*/; do
+            cp notices/third-party-notices.html "$program"
+            packaging/windows/package.sh "$program" out
+          done
           (cd out && sha256sum -- *) | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -227,12 +238,12 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: program-windows
+          pattern: program-windows-*
           path: program
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notices
-          path: program
+          path: notices
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-tool-linux
@@ -244,6 +255,7 @@ jobs:
       - name: Sign and offer it
         run: |
           chmod +x tool/release
+          for program in program/*/; do cp notices/third-party-notices.html "$program"; done
           packaging/release/practice.sh out program tool/release practice
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -253,9 +265,17 @@ jobs:
           retention-days: 3
 
   try-windows:
-    name: Try it (Windows)
+    name: Try it (Windows, ${{ matrix.arch }})
     needs: practice
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -273,7 +293,7 @@ jobs:
           path: practice
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-tool-windows
+          name: release-tool-windows-${{ matrix.arch }}
           path: tool
       - name: Install, start, update, remove
         shell: pwsh
