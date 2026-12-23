@@ -68,11 +68,21 @@ impl PlayerHost for WebView {
                 .ok()?;
             let events = cx.spawn(async move |cx| {
                 while let Some(event) = events.recv().await {
-                    cx.update(|cx| match event {
-                        PlayerEvent::Link(link) => cx.open_url(&link),
-                        PlayerEvent::FullScreen(on) => YouTube::set_full_screen(on, cx),
-                        PlayerEvent::Gone => YouTube::close(cx),
-                    });
+                    // Of a full screen that went on and off again before we
+                    // looked, only the last counts: the window follows late.
+                    let mut full = None;
+                    let mut next = Some(event);
+                    while let Some(event) = next {
+                        match event {
+                            PlayerEvent::Link(link) => cx.update(|cx| cx.open_url(&link)),
+                            PlayerEvent::FullScreen(on) => full = Some(on),
+                            PlayerEvent::Gone => cx.update(YouTube::close),
+                        }
+                        next = events.try_recv().ok();
+                    }
+                    if let Some(on) = full {
+                        cx.update(|cx| YouTube::set_full_screen(on, cx));
+                    }
                 }
             });
             let open = Open {

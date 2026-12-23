@@ -28,6 +28,7 @@ pub const ROOM_MODULE_PREFIXES: &[&str] = &["crates/owncord-voice/src/room"];
 /// Web view paths, each with the only place that may name it.
 const WEB_VIEW_PATHS: &[(&str, &str)] = &[
     ("webview2_com", "crates/owncord-platform/src/player/"),
+    ("webview2_com_sys", "crates/owncord-platform/src/player/"),
     ("player::open", "app/owncord-app/src/youtube.rs"),
 ];
 

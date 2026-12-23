@@ -338,6 +338,8 @@ impl WindowsWindowInner {
 
     fn handle_destroy_msg(&self) -> Option<isize> {
         self.destroyed.set(true);
+        // No frame hides them any more.
+        self.state.native_views.window_shown(false);
         // Windows also destroys owned windows when their owner is destroyed.
         self.unregister();
         let callback = { self.state.callbacks.close.take() };

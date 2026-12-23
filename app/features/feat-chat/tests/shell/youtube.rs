@@ -264,3 +264,23 @@ fn a_video_fills_the_screen_and_comes_back(cx: &mut TestAppContext) {
     );
     assert!(!vcx.update(|window, _| window.is_fullscreen()));
 }
+
+/// Signing out, or the window going away, ends the video at once, and with it
+/// the full screen it asked for.
+#[gpui::test]
+fn a_video_ends_with_the_screen_it_is_on(cx: &mut TestAppContext) {
+    let (host, mut vcx) = with_videos(cx, Some(owncord_client::ExternalChoice::Auto));
+    host.on_screen.set(true);
+    click(&mut vcx, "video-link-play-13-0");
+    pass(&mut vcx, Duration::from_secs(1));
+    vcx.update(|_, cx| YouTube::set_full_screen(true, cx));
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, _| window.is_fullscreen()));
+
+    vcx.update(|window, cx| {
+        window.replace_root(cx, |_, _| gpui::Empty);
+    });
+    vcx.run_until_parked();
+    assert_eq!(host.open.get(), 0);
+    assert!(!vcx.update(|window, _| window.is_fullscreen()));
+}

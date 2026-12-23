@@ -364,6 +364,9 @@ impl ServerShell {
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
         cx.on_release(Self::stash_edit).detach();
+        let handle = window.window_handle();
+        cx.on_release(move |this, cx| this.end_video(handle, cx))
+            .detach();
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);

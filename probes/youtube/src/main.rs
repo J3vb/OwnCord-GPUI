@@ -93,6 +93,11 @@ mod windows {
     }
 
     pub fn run() {
+        tracing_subscriber::fmt()
+            .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .init();
         gpui_platform::application().run(|cx: &mut App| {
             let bounds = Bounds::centered(None, size(px(700.), px(500.)), cx);
             let options = WindowOptions {

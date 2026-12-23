@@ -39,7 +39,16 @@ diff -ruN a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.
          let handled = match msg {
              // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
              // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
-@@ -480,7 +484,7 @@
+@@ -334,6 +338,8 @@
+ 
+     fn handle_destroy_msg(&self) -> Option<isize> {
+         self.destroyed.set(true);
++        // No frame hides them any more.
++        self.state.native_views.window_shown(false);
+         // Windows also destroys owned windows when their owner is destroyed.
+         self.unregister();
+         let callback = { self.state.callbacks.close.take() };
+@@ -480,7 +486,7 @@
          Some(0)
      }
  
@@ -48,7 +57,7 @@ diff -ruN a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.
          &self,
          handle: HWND,
          button: MouseButton,
-@@ -1319,6 +1323,8 @@
+@@ -1319,6 +1325,8 @@
                      return;
                  }
                  this.state.last_visibility.set(Some(visibility));

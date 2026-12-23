@@ -61,10 +61,12 @@ impl ExternalContent {
     }
 
     /// Forgets every server's choice and every item let through, so each
-    /// asks again, and drops what was fetched from other sites. The caller
+    /// asks again, drops what was fetched from other sites, and closes a
+    /// video that plays. The caller
     /// redraws the messages.
     pub fn reset_all(cx: &mut App) {
         cx.default_global::<Self>().consent.reset();
+        crate::YouTube::close(cx);
         crate::Pictures::forget_external(cx);
     }
 

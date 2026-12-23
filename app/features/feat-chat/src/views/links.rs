@@ -125,12 +125,15 @@ pub(crate) fn embeds(
                 let text = (title.as_deref(), description.as_deref());
                 Some(card(session, at, &open, &host, text, &image, scale, cx))
             }
-            Embed::Video { open, title, still } => {
+            Embed::Video {
+                open: url,
+                title,
+                still,
+            } => {
                 let still = still.as_ref().map(Pic::server);
                 let play = VideoPress {
-                    video: opener().video(ix),
+                    video: opener().video(ix, Arc::clone(&url)),
                     server: key.get_or_insert_with(|| server(cx)).clone(),
-                    url: open,
                     shell: shell.clone(),
                 };
                 Some(video(session, at, play, title, still.as_ref(), scale, cx))
@@ -174,9 +177,8 @@ pub(crate) fn embeds(
                         size: Some(YOUTUBE_STILL),
                     };
                     let play = VideoPress {
-                        video: opener().video(ix),
+                        video: opener().video(ix, Arc::clone(&url)),
                         server: Some(k),
-                        url,
                         shell: shell.clone(),
                     };
                     Some(video(session, at, play, title, Some(&still), scale, cx))
@@ -542,7 +544,6 @@ struct VideoPress {
     video: VideoKey,
     /// The key of the saved server, which holds the consent for other sites.
     server: Option<Arc<str>>,
-    url: Arc<str>,
     shell: WeakEntity<ServerShell>,
 }
 
@@ -550,19 +551,20 @@ impl VideoPress {
     /// Plays the video in its card, once its server lets content from other
     /// sites load. What cannot play here opens in the browser.
     fn press(&self, window: &mut Window, cx: &mut App) {
-        let id = youtube_id(&self.url).filter(|_| YouTube::plays_here(cx));
+        let url = &self.video.url;
+        let id = youtube_id(url).filter(|_| YouTube::plays_here(cx));
         let (Some(id), Some(server)) = (id, &self.server) else {
-            cx.open_url(&self.url);
+            cx.open_url(url);
             return;
         };
-        if ExternalContent::concealed(server, &self.url, cx) {
-            let (video, url, id) = (self.video, Arc::clone(&self.url), id);
+        if ExternalContent::concealed(server, url, cx) {
+            let video = self.video.clone();
             let play = Rc::new(move |window: &mut Window, cx: &mut App| {
-                YouTube::play(video, &id, &url, window, cx);
+                YouTube::play(video.clone(), &id, window, cx);
             });
-            external::press(&self.shell, server, &self.url, Some(play), window, cx);
+            external::press(&self.shell, server, url, Some(play), window, cx);
         } else {
-            YouTube::play(self.video, &id, &self.url, window, cx);
+            YouTube::play(self.video.clone(), &id, window, cx);
         }
     }
 }
@@ -677,7 +679,7 @@ fn video(
         None => UserText::new(Text::new(Key::YouTubeFallbackTitle).resolve()),
     };
     let w = MAX_WIDTH - BAR;
-    let url = Arc::clone(&press.url);
+    let url = Arc::clone(&press.video.url);
     let view = YouTube::view(&press.video, cx);
     let screen = match view {
         VideoView::Player(player) => div()

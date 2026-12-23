@@ -19,9 +19,20 @@ const CHECK: Duration = Duration::from_secs(30);
 /// lost when it closes.
 pub const AWAY_CLOSE: Duration = Duration::from_secs(5 * 60);
 
-/// A video in a message: the list the message is drawn in (a thread's first
-/// message is in two), the message, and the place of the embed under it.
-pub type VideoKey = (SessionId, EntityId, MessageKey, usize);
+/// A video in a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoKey {
+    /// The session the message is from.
+    pub session: SessionId,
+    /// The list the message is drawn in: a thread's first message is in two.
+    pub list: EntityId,
+    /// The message.
+    pub message: MessageKey,
+    /// The place of the video among the embeds under it.
+    pub place: usize,
+    /// Its link. An edit can put another video in the same place.
+    pub url: Arc<str>,
+}
 
 /// An open player. Dropping it closes it.
 pub trait OpenPlayer {
@@ -101,18 +112,23 @@ impl YouTube {
         }
     }
 
-    /// Plays `video` in the card `key`, closing any other player. Opens
-    /// `url` in the browser when no player opens.
-    pub fn play(key: VideoKey, video: &str, url: &Arc<str>, window: &mut Window, cx: &mut App) {
+    /// Plays `video` in the card `key`, closing any other player. Opens its
+    /// link in the browser when no player opens.
+    pub fn play(key: VideoKey, video: &str, window: &mut Window, cx: &mut App) {
         let Some(host) = cx.try_global::<Self>().map(|y| Rc::clone(&y.host)) else {
-            cx.open_url(url);
+            cx.open_url(&key.url);
             return;
         };
-        Self::close(cx);
+        // It leaves the screen now, which pauses it, and closes once the next
+        // one is open: the two share their processes, and opening one while
+        // those of the other end can fail.
+        let before = cx.global_mut::<Self>().current.take();
         let opening = host.open(video, window, cx);
-        let url = Arc::clone(url);
+        let url = Arc::clone(&key.url);
         let task = cx.spawn(async move |cx| {
-            let Some(player) = opening.await else {
+            let opened = opening.await;
+            drop(before);
+            let Some(player) = opened else {
                 cx.update(|cx| {
                     Self::close(cx);
                     cx.open_url(&url);

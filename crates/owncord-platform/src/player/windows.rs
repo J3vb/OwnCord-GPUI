@@ -6,12 +6,13 @@ use std::path::Path;
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
+    BasicAuthenticationRequestedEventHandler, ClientCertificateRequestedEventHandler,
     ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
-    take_pwstr,
+    LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND};
 use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -26,11 +27,16 @@ const PAGE: &str = "http://player.localhost/";
 
 /// The page may hold YouTube's player and nothing else.
 const HEADERS: PCWSTR = w!(
-    "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src https://www.youtube.com"
+    "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src https://www.youtube.com\r\nPermissions-Policy: autoplay=(self \"https://www.youtube.com\"), encrypted-media=(self \"https://www.youtube.com\"), fullscreen=(self \"https://www.youtube.com\"), picture-in-picture=(), camera=(), microphone=(), geolocation=(), display-capture=(), midi=(), usb=(), serial=(), hid=(), payment=(), clipboard-read=(), publickey-credentials-get=(), identity-credentials-get=()"
 );
 
 /// The user pressed play in our card, which the web view does not know of.
-const ARGUMENTS: &str = "--autoplay-policy=no-user-gesture-required";
+/// The keyboard's media keys would start a video that nobody sees.
+const ARGUMENTS: &str =
+    "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling";
+
+/// Room for the events of one turn of the app's thread.
+const EVENTS: usize = 64;
 
 impl From<windows::core::Error> for PlayerError {
     fn from(e: windows::core::Error) -> Self {
@@ -123,7 +129,10 @@ pub(super) async fn open(
     let player = controller(&environment, hwnd).await?;
     // SAFETY: a live interface, on the thread that made it.
     let web = unsafe { player.controller.CoreWebView2() }?;
-    let (events, received) = mpsc::channel(4);
+    // The frames that show the player say when it may start.
+    // SAFETY: as above.
+    unsafe { player.controller.SetIsVisible(false) }?;
+    let (events, received) = mpsc::channel(EVENTS);
     restrict(&player, &web)?;
     serve(&environment, &web, page)?;
     listen(&web, events)?;
@@ -137,6 +146,9 @@ async fn environment(data: &Path) -> Result<ICoreWebView2Environment, PlayerErro
     let options = CoreWebView2EnvironmentOptions::default();
     // SAFETY: nothing else has a reference to `options` yet.
     unsafe { options.set_additional_browser_arguments(ARGUMENTS.into()) };
+    // Its crash records stay on this computer.
+    // SAFETY: as above.
+    unsafe { options.set_is_custom_crash_reporting_enabled(true) };
     let options: ICoreWebView2EnvironmentOptions = options.into();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
         move |result, environment| {
@@ -216,6 +228,9 @@ fn restrict(player: &Player, web: &ICoreWebView2) -> Com<()> {
     unsafe { settings.SetIsStatusBarEnabled(false) }?;
     // SAFETY: see above.
     unsafe { settings.SetIsZoomControlEnabled(false) }?;
+    let keys: ICoreWebView2Settings3 = settings.cast()?;
+    // SAFETY: see above.
+    unsafe { keys.SetAreBrowserAcceleratorKeysEnabled(false) }?;
     // The address of every page would go to Microsoft; ours never changes.
     let settings: ICoreWebView2Settings8 = settings.cast()?;
     // SAFETY: see above.
@@ -277,6 +292,8 @@ fn listen(web: &ICoreWebView2, events: mpsc::Sender<PlayerEvent>) -> Com<()> {
         let link = take_pwstr(uri);
         if asked.as_bool() && leads_to_youtube(&link) {
             let _ = links.try_send(PlayerEvent::Link(link));
+        } else {
+            tracing::debug!("a link in the player that does not lead to YouTube");
         }
         Ok(())
     }));
@@ -312,6 +329,35 @@ fn listen(web: &ICoreWebView2, events: mpsc::Sender<PlayerEvent>) -> Com<()> {
     let web4: ICoreWebView2_4 = web.cast()?;
     // SAFETY: see above.
     unsafe { web4.add_DownloadStarting(&download, &raw mut token) }?;
+
+    let app = LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: live arguments.
+        unsafe { args.SetCancel(true) }
+    }));
+    let web18: ICoreWebView2_18 = web.cast()?;
+    // SAFETY: see above.
+    unsafe { web18.add_LaunchingExternalUriScheme(&app, &raw mut token) }?;
+
+    let password = BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: live arguments.
+        unsafe { args.SetCancel(true) }
+    }));
+    let web10: ICoreWebView2_10 = web.cast()?;
+    // SAFETY: see above.
+    unsafe { web10.add_BasicAuthenticationRequested(&password, &raw mut token) }?;
+
+    let certificate = ClientCertificateRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: here and below, live arguments.
+        unsafe { args.SetHandled(true) }?;
+        // SAFETY: see above.
+        unsafe { args.SetCancel(true) }
+    }));
+    let web5: ICoreWebView2_5 = web.cast()?;
+    // SAFETY: see above.
+    unsafe { web5.add_ClientCertificateRequested(&certificate, &raw mut token) }?;
 
     let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };

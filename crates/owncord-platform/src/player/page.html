@@ -6,17 +6,30 @@
 </style>
 <iframe
   id="player"
-  src="https://www.youtube.com/embed/{video}?autoplay=1&enablejsapi=1&playsinline=1"
+  data-src="https://www.youtube.com/embed/{video}?autoplay=1&enablejsapi=1&playsinline=1"
   allow="autoplay; encrypted-media; fullscreen"
   sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
   referrerpolicy="strict-origin-when-cross-origin"
 ></iframe>
 <script>
-  // Hidden means scrolled out of view, where YouTube's player may not play.
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden)
-      document
-        .getElementById("player")
-        .contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":[]}', "https://www.youtube.com");
-  });
+  const player = document.getElementById("player");
+  let again;
+  // Hidden means that nobody sees the player, and then it may not play. It
+  // starts once it shows, and hears "pause" until it shows again: a player
+  // that is still loading does not listen yet.
+  function follow() {
+    clearInterval(again);
+    if (document.hidden) {
+      pause();
+      again = setInterval(pause, 1000);
+    } else if (!player.src) {
+      player.src = player.dataset.src;
+    }
+  }
+  function pause() {
+    if (player.src)
+      player.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":[]}', "https://www.youtube.com");
+  }
+  document.addEventListener("visibilitychange", follow);
+  follow();
 </script>

@@ -13,8 +13,18 @@ use super::shell::ServerShell;
 /// The overlay while a video fills the screen.
 pub(super) struct FullVideo {
     screen: Entity<Screen>,
-    /// The window filled the screen before the video did.
-    was_full: bool,
+    /// The window did not fill the screen before the video did.
+    toggled: bool,
+}
+
+impl FullVideo {
+    /// Undoes what this did to the window, not what the platform says of it:
+    /// that can still be on its way there.
+    fn restore(&self, window: &mut Window) {
+        if self.toggled {
+            window.toggle_fullscreen();
+        }
+    }
 }
 
 struct Screen;
@@ -37,24 +47,34 @@ impl ServerShell {
         let on = YouTube::full_screen(cx).is_some();
         if on && self.full_video.is_none() {
             let screen = cx.new(|_| Screen);
-            let was_full = window.is_fullscreen();
             self.overlay.update(cx, |o, cx| {
                 let leave = Box::new(|_: &mut Window, cx: &mut gpui::App| {
                     YouTube::leave_full_screen(cx);
                 });
                 o.push(screen.clone().into(), Some(leave), window, cx);
             });
-            if !was_full {
+            let toggled = !window.is_fullscreen();
+            if toggled {
                 window.toggle_fullscreen();
             }
-            self.full_video = Some(FullVideo { screen, was_full });
+            self.full_video = Some(FullVideo { screen, toggled });
         } else if !on && let Some(full) = self.full_video.take() {
             self.overlay.update(cx, |o, cx| {
                 o.close(full.screen.entity_id(), window, cx);
             });
-            if !full.was_full && window.is_fullscreen() {
-                window.toggle_fullscreen();
-            }
+            full.restore(window);
+        }
+    }
+
+    /// The server's screen is going away, by signing out or with its window:
+    /// the video goes with it.
+    pub(super) fn end_video(&mut self, window: gpui::AnyWindowHandle, cx: &mut gpui::App) {
+        YouTube::close(cx);
+        if let Some(full) = self.full_video.take() {
+            // After this update, which may be the window's own.
+            cx.defer(move |cx| {
+                drop(window.update(cx, |_, window, _| full.restore(window)));
+            });
         }
     }
 }

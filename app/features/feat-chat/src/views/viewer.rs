@@ -107,9 +107,15 @@ impl Opener {
         format!("{:?}-{:?}", self.source.entity_id(), self.key)
     }
 
-    /// The video of the message's embed `ix`.
-    pub(super) fn video(&self, ix: usize) -> VideoKey {
-        (self.session, self.source.entity_id(), self.key, ix)
+    /// The video `url`, the message's embed `place`.
+    pub(super) fn video(&self, place: usize, url: Arc<str>) -> VideoKey {
+        VideoKey {
+            session: self.session,
+            list: self.source.entity_id(),
+            message: self.key,
+            place,
+            url,
+        }
     }
 
     /// Opens the viewer on `target`; nothing happens while one is open or
