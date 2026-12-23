@@ -414,10 +414,12 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    let content = crate::forums::content(models, client, chat.clone(), cx).with(
-        MainContent::Moderation,
-        crate::moderation::center(client, models),
-    );
+    let content = crate::forums::content(models, client, chat.clone(), cx)
+        .with(
+            MainContent::Moderation,
+            crate::moderation::center(client, models),
+        )
+        .under_members(crate::moderation::banned(client, models));
     feat_chat::register_with_content(
         &mut registry,
         models.clone(),

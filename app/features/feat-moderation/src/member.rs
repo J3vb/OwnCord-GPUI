@@ -118,6 +118,24 @@ pub fn ask_sign_out(
     );
 }
 
+/// Lifts the ban of `member`; the answer says whether that worked.
+pub fn unban(actions: &Rc<dyn MemberActions>, member: &Member, cx: &mut App) -> Task<bool> {
+    let user = member.user;
+    let answer = call(actions, member.session, move |api| api.unban(user), cx);
+    let done = Text::new(Key::ModUnbanned).arg("name", member.name.clone());
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        let (kind, said) = match answer {
+            Ok(()) => (ToastKind::Success, done),
+            Err(e) => (ToastKind::Error, Text::new(refused(e))),
+        };
+        cx.update(|cx| {
+            Toast::new(kind, said).show(cx);
+        });
+        answer.is_ok()
+    })
+}
+
 /// Gives `member` the role `role`, named `name`, or takes it from them.
 pub fn set_role(
     actions: &Rc<dyn MemberActions>,

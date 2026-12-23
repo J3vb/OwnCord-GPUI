@@ -291,6 +291,23 @@ impl ChatActions for ClientChat {
         );
     }
 
+    fn purge_messages(
+        &self,
+        overlay: &gpui::Entity<owncord_ui::OverlayHost>,
+        session: SessionId,
+        channel: ChannelId,
+        name: gpui::SharedString,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) {
+        let of = feat_moderation::Purged {
+            session,
+            channel,
+            name,
+        };
+        crate::moderation::purge(&self.0, self.2.clone(), overlay, of, window, cx);
+    }
+
     fn developer_mode(&self) -> bool {
         self.0
             .settings()

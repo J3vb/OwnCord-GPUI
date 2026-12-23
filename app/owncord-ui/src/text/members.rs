@@ -3,6 +3,10 @@
 keys! {
     /// The member list's title.
     MembersHeading = "Members";
+    /// The heading over the banned members, for who may unban them.
+    MembersBanned = "BANNED";
+    /// Lifts a ban.
+    MemberUnban = "Unban";
     /// A role group's header: "{role} — {count}" (UI-13).
     MembersRoleGroup = "{role} \u{2014} {count}";
     /// "ONLINE — {count}".

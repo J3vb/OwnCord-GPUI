@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use feat_chat::BuildContent;
 use feat_moderation::{
-    ActRights, CenterPage, MemberActions, ModerationActions, NoticeActions, Notices, ReportDialog,
-    StandingActions,
+    ActRights, BannedList, CenterPage, MemberActions, ModerationActions, NoticeActions, Notices,
+    PurgeDialog, Purged, ReportDialog, StandingActions,
 };
 use gpui::{App, AppContext as _, Entity, Task, WeakEntity, Window};
 use owncord_bridge::spawn_tokio;
@@ -103,6 +103,16 @@ pub(crate) fn center(client: &ClientHandle, models: &Entity<ViewModels>) -> Buil
     })
 }
 
+/// The banned members, for under a shell's member list.
+pub(crate) fn banned(client: &ClientHandle, models: &Entity<ViewModels>) -> BuildContent {
+    let actions = ClientModeration::over(client, models.downgrade());
+    let models = models.clone();
+    Rc::new(move |_, _, cx| {
+        let (models, actions) = (models.clone(), Rc::clone(&actions));
+        cx.new(|cx| BannedList::new(models, actions, cx)).into()
+    })
+}
+
 /// Puts the bar with the warnings the user has not acknowledged yet, and the
 /// join alarm, under the top bar.
 pub(crate) fn start_notices(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
@@ -136,6 +146,19 @@ pub(crate) fn report_message(
         window,
         cx,
     );
+}
+
+/// Opens the window on `overlay` that deletes a channel's newest messages.
+pub(crate) fn purge(
+    client: &ClientHandle,
+    models: WeakEntity<ViewModels>,
+    overlay: &Entity<OverlayHost>,
+    of: Purged,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let actions = ClientModeration::over(client, models);
+    PurgeDialog::open(overlay, actions, of, window, cx);
 }
 
 /// What the user may do about `person`; the windows open on `overlay`.
