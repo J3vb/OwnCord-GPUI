@@ -32,8 +32,8 @@ use super::external::{external_image, load_button};
 use super::memo::Memo;
 use super::shell::ServerShell;
 use super::viewer::Opener;
-use crate::ExternalContent;
-use crate::pictures::Pictures;
+use owncord_services::ExternalContent;
+use owncord_services::pictures::Pictures;
 
 /// Side thumbnail, square, in logical pixels.
 const SIDE: f32 = 80.;
@@ -97,7 +97,7 @@ pub(crate) fn embeds(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let kinds = crate::shown_embeds(cx);
+    let kinds = owncord_services::shown_embeds(cx);
     let list = planned(plans, message, server_builds, kinds);
     if list.is_empty() {
         return None;

@@ -33,9 +33,9 @@ impl Global for Pictures {}
 
 /// A picture as the store keeps it.
 #[derive(Clone)]
-pub(crate) struct Picture {
+pub struct Picture {
     /// The picture; an animation's first frame, or one of its frames.
-    pub(crate) image: Arc<RenderImage>,
+    pub image: Arc<RenderImage>,
     animated: bool,
 }
 
@@ -96,7 +96,7 @@ impl Pictures {
     }
 
     /// What the pictures are fetched with.
-    pub(crate) fn fetcher(cx: &App) -> Option<Arc<dyn MediaFetch>> {
+    pub fn fetcher(cx: &App) -> Option<Arc<dyn MediaFetch>> {
         cx.try_global::<Self>().map(|p| Arc::clone(&p.fetch))
     }
 
@@ -246,7 +246,7 @@ impl Pictures {
     }
 
     /// The picture of `source` already decoded for that box; starts nothing.
-    pub(crate) fn cached(
+    pub fn cached(
         session: SessionId,
         source: Option<ImageSource>,
         (width, height): (u32, u32),
@@ -262,7 +262,7 @@ impl Pictures {
 
     /// The key of `source` in `session` decoded for a box of `width` x
     /// `height` physical pixels, when it is there and an animation.
-    pub(crate) fn animation(
+    pub fn animation(
         session: SessionId,
         source: Option<ImageSource>,
         (width, height): (u32, u32),
@@ -278,7 +278,7 @@ impl Pictures {
     }
 
     /// Plays the animation of `key`.
-    pub(crate) fn play(key: &ImageKey, cx: &App) -> Option<Animation<Picture>> {
+    pub fn play(key: &ImageKey, cx: &App) -> Option<Animation<Picture>> {
         cx.try_global::<Self>().map(|p| p.store.play(key))
     }
 
@@ -290,7 +290,7 @@ impl Pictures {
     }
 
     /// How often the consent for other sites was taken back.
-    pub(crate) fn consent_round(cx: &App) -> u64 {
+    pub fn consent_round(cx: &App) -> u64 {
         cx.try_global::<Self>()
             .map_or(0, |p| p.round.load(Ordering::Relaxed))
     }

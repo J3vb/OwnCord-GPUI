@@ -840,19 +840,19 @@ impl ServerShell {
         // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
         let mut media = Vec::new();
-        if let Some(tick) = crate::Pictures::tick(cx) {
+        if let Some(tick) = owncord_services::Pictures::tick(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&tick, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(jobs) = crate::Downloads::jobs(cx) {
+        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
             let redraw = redraw.clone();
             media.push(cx.observe(&jobs, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = crate::Clips::player(cx) {
+        if let Some(player) = owncord_services::Clips::player(cx) {
             media.push(cx.observe(&player, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
@@ -877,7 +877,7 @@ impl ServerShell {
             this.set_main_at_bottom(*on, cx);
         });
         self.set_main_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(crate::uploads::follow_rows(&list, cx));
+        media.extend(owncord_services::uploads::follow_rows(&list, cx));
         self.open = Some(OpenWindow {
             session,
             channel,

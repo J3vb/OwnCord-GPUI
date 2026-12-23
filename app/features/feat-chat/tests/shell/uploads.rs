@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::task::{Poll, Waker};
 
-use feat_chat::UploadActions;
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Point};
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{
@@ -17,6 +16,7 @@ use owncord_client::uploads::{
     AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadFailure, UploadFile, UploadId,
     UploadItem, UploadState,
 };
+use owncord_services::UploadActions;
 use owncord_viewmodel::DraftKey;
 
 use super::*;
@@ -246,7 +246,7 @@ struct Rig {
 fn start(cx: &mut TestAppContext) -> Rig {
     let up = Fake::default();
     let actions = Arc::new(up.clone());
-    cx.update(|cx| feat_chat::init_uploads(actions, cx));
+    cx.update(|cx| owncord_services::init_uploads(actions, cx));
     let (shell, sent, vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     Rig {
         shell,

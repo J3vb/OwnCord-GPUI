@@ -22,6 +22,7 @@ members = [
     "app/owncord-bridge",
     "app/owncord-viewmodel",
     "app/owncord-ui",
+    "app/owncord-services",
     # Feature crates (app/features/feat-*) are listed here as their lanes
     # start; a glob over an empty folder is a Cargo error.
     "app/features/feat-connect",
@@ -57,6 +58,7 @@ owncord-client = { path = "crates/owncord-client" }
 owncord-bridge = { path = "app/owncord-bridge" }
 owncord-viewmodel = { path = "app/owncord-viewmodel" }
 owncord-ui = { path = "app/owncord-ui" }
+owncord-services = { path = "app/owncord-services" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 feat-settings = { path = "app/features/feat-settings" }
