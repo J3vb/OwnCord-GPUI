@@ -102,6 +102,24 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     text.parse::<Timestamp>().ok().map(|t| t.as_second())
 }
 
+/// An RFC 3339 time as Unix milliseconds; `None` when malformed.
+pub(crate) fn parse_ms(text: &str) -> Option<i64> {
+    text.parse::<Timestamp>()
+        .ok()
+        .map(Timestamp::as_millisecond)
+}
+
+/// How long something took or takes, as a clock counts it: `0:42`, `3:15`,
+/// `1:02:03`.
+pub fn clock(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 /// The current Unix time in seconds.
 pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
@@ -142,6 +160,15 @@ mod tests {
         assert_eq!(parse_rfc3339("2026-12-19T10:00:00Z"), Some(1_797_674_400));
         assert_eq!(parse_rfc3339(""), None);
         assert_eq!(parse_rfc3339("yesterday"), None);
+        assert_eq!(parse_ms("1970-01-01T00:00:01.250Z"), Some(1_250));
+    }
+
+    #[test]
+    fn a_clock_shows_hours_from_the_first_on() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(3_599), "59:59");
+        assert_eq!(clock(3_600), "1:00:00");
+        assert_eq!(clock(36_000 + 62), "10:01:02");
     }
 
     #[test]

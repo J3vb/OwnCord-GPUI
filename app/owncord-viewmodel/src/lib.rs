@@ -108,8 +108,8 @@ pub use time::{
 };
 
 pub use call::channel::{
-    ModerationState, VoiceChannelInfo, VoiceModeration, can_drag, session_timer,
-    voice_channel_info, voice_moderation,
+    VoiceChannelInfo, VoiceModeration, can_drag, session_timer, voice_channel_info,
+    voice_moderation,
 };
 
 /// Local date and time of a row, as the view models compute it.

@@ -312,6 +312,7 @@ crate supports gpui 0.3) and is small and heavily tested.
 - `ask(cx, lost, call) -> gpui::Task<Result<T, E>>`: `spawn_tokio` for a call
   that answers with a `Result`; `lost` is the answer when none came because
   the runtime ended.
+- `run(cx, work) -> gpui::Task<()>`: the same for work without an answer.
 - `follow(rx, cx, each) -> gpui::Task<()>`: calls `each` on the foreground with
   the newest value after every change of a `watch` channel.
   `owncord_services::follow_settings` does it for a group of the settings and

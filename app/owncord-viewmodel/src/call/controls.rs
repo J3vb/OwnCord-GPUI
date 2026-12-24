@@ -17,8 +17,8 @@ pub enum VoiceControl {
     Deafen(bool),
 }
 
-/// A moderator's mute or deafen of this user in the held call (the
-/// server's row); the user cannot lift either.
+/// A moderator's mute and deafen of somebody in voice (the server's row),
+/// who cannot lift either.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Moderation {
     /// Muted by a moderator.

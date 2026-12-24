@@ -25,11 +25,11 @@ use owncord_client::types::{
 };
 
 use crate::conversation::blocked_runs::Folds;
+use crate::time::parse_ms;
 
 mod deltas;
 mod grouping;
 
-pub(crate) use grouping::parse_ms;
 use grouping::{groups_with, new_day};
 
 mod changes;
