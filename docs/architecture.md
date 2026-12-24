@@ -157,7 +157,6 @@ crates/                    no crate here depends on GPUI
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
-  owncord-testutil/        dev: fixture loader
   owncord-testserver/      dev: scripted fake server
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: the message mix and the memory and tick counters of measurements

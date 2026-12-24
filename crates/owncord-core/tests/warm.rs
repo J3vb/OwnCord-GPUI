@@ -13,53 +13,22 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::presence::StatusTimer;
-use owncord_core::{
-    ConnectionState, Connector, DeltaView, ServerSession, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, Socket, VisiblePanes, WARM_SAVE_EVERY, Warm, WarmSink,
-    WarmStart,
-};
+use owncord_core::{Connector, Socket, VisiblePanes, WARM_SAVE_EVERY, Warm, WarmStart};
 use owncord_persist::{SnapshotChannel, SnapshotFile, SnapshotUnread};
+use owncord_proto::SessionId;
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, SessionId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::{FakeServer, MemConnector};
 use owncord_transport::TransportError;
-use secrecy::SecretString;
-use tokio::sync::{mpsc, watch};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 
-const TOKEN: &str = "device-a";
-
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
-}
-
-/// Records saves; the first `fail` of them report a failed write.
-#[derive(Default)]
-struct Saves(Mutex<Vec<WarmStart>>, AtomicU32);
-
-impl Saves {
-    fn all(&self) -> Vec<WarmStart> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl WarmSink for Saves {
-    fn save(&self, warm: WarmStart) -> BoxFuture<'static, bool> {
-        self.0.lock().unwrap().push(warm);
-        let ok = self
-            .1
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_err();
-        Box::pin(async move { ok })
-    }
-}
+use common::{Harness, Saves, TOKEN, ch};
 
 /// The seed: `general` under an old name, a channel the server no longer
 /// has, and counters the server no longer has.
@@ -91,16 +60,6 @@ fn seed() -> WarmStart {
     })
 }
 
-struct Harness {
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    acc: Arc<SharedAccumulator>,
-    view: DeltaView,
-    panes: watch::Sender<VisiblePanes>,
-    saves: Arc<Saves>,
-    _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
-}
-
 /// A server that never answers the dial.
 struct Unreachable;
 
@@ -110,7 +69,17 @@ impl Connector for Unreachable {
     }
 }
 
-impl Harness {
+/// A session with a warm start, whose saves are recorded.
+trait WarmHarness {
+    fn new(seed: Option<WarmStart>) -> Self;
+    fn with(seed: Option<WarmStart>, connector: Arc<dyn Connector>) -> Self;
+    fn over(server: FakeServer, seed: Option<WarmStart>, connector: Arc<dyn Connector>) -> Self;
+    fn tree(&mut self) -> Vec<(i64, String)>;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool);
+    async fn connected(&mut self);
+}
+
+impl WarmHarness for Harness {
     fn new(seed: Option<WarmStart>) -> Self {
         let server = FakeServer::new();
         server.add_account(TOKEN, 7, "me");
@@ -124,56 +93,21 @@ impl Harness {
     }
 
     fn over(server: FakeServer, seed: Option<WarmStart>, connector: Arc<dyn Connector>) -> Self {
-        let sid = SessionId::new(1).unwrap();
-        let acc = Arc::new(SharedAccumulator::new(|| {}));
-        let (voice_tx, voice) = mpsc::channel(64);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
-            session_id: Some(sid),
+        let panes = VisiblePanes {
+            session_id: SessionId::new(1),
             main_channel: Some(ch(1)),
             ..VisiblePanes::default()
-        });
+        };
         let saves = Arc::new(Saves::default());
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector,
-            history: server.history(),
-            dms: server.dms(),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: Some(Warm {
+        let mut h = Harness::spawn(server, panes, 64, |p| {
+            p.connector = connector;
+            p.warm = Some(Warm {
                 seed,
                 sink: saves.clone(),
-            }),
-            unsent: None,
-            clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-            sink: acc.clone(),
-            alerts: None,
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: false,
-            leave_owed: false,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
+            });
         });
-        Self {
-            handle: session.handle(),
-            session: Some(session),
-            acc,
-            view: DeltaView::default(),
-            panes,
-            saves,
-            _voice: voice,
-        }
-    }
-
-    fn pump(&mut self) {
-        let groups = self.acc.take_all();
-        self.view.apply_all(groups.iter());
+        h.saves = saves;
+        h
     }
 
     fn tree(&mut self) -> Vec<(i64, String)> {
@@ -185,27 +119,12 @@ impl Harness {
             .collect()
     }
 
-    async fn until(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(60);
-        while !f(self) {
-            assert!(Instant::now() < end, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, Duration::from_secs(60), f).await;
     }
 
     async fn connected(&mut self) {
-        self.until("connected", |h| {
-            matches!(
-                *h.handle.state().borrow(),
-                ConnectionState::Connected { .. }
-            )
-        })
-        .await;
-    }
-
-    async fn finish(&mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
+        self.until("connected", |h| h.is_connected()).await;
     }
 }
 

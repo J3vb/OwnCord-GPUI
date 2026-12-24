@@ -24,6 +24,9 @@ url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+# A cycle cargo allows, for `tests/` only: a unit test in `src/` would see a
+# second copy of this crate's types, and the fake's would not match them.
+owncord-testserver.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "test-util"] }
 

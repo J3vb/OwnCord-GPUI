@@ -12,141 +12,64 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::{Arc, Mutex};
+mod common;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_core::actions::ActionOutcome;
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    AlertSink, CallAction, CallEvent, CallsView, ConnectionState, DeltaView, LiveAlert, RingPhase,
-    ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    VisiblePanes, new_request_id,
+    AlertSink, CallAction, CallsView, DeltaView, RingPhase, SessionCommand, new_request_id,
 };
 use owncord_proto::payloads::{UserStatus, VoiceStateRow};
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
-use secrecy::SecretString;
+use owncord_proto::{UserId, WsErrorCode};
+use owncord_testserver::{FakeServer, MemConnector, VirtualDevice};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::oneshot;
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 
-const TOKEN: &str = "device-a";
-const ME: i64 = 7;
+use common::{Collect, Harness, ME, NOW, TOKEN, ch, panes};
+
 const ALICE: i64 = 2;
 const BOB: i64 = 3;
 const VOICE: i64 = 10;
-const NOW: u64 = 1_800_000_000_000;
-
-#[derive(Default)]
-struct Collect(Mutex<Vec<LiveAlert>>);
-
-impl AlertSink for Collect {
-    fn offer(&self, _session: SessionId, alert: LiveAlert) {
-        self.0.lock().unwrap().push(alert);
-    }
-}
-
-impl Collect {
-    /// The call events so far: `true` for a call that began to ring.
-    fn calls(&self) -> Vec<(bool, i64)> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|a| match a {
-                LiveAlert::Call(CallEvent::Ringing(c)) => Some((true, c.channel.get())),
-                LiveAlert::Call(CallEvent::Missed(c) | CallEvent::Replaced(c)) => {
-                    Some((false, c.channel.get()))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
-}
 
 fn uid(id: i64) -> UserId {
     UserId::new(id).unwrap()
 }
 
-struct Harness {
-    server: FakeServer,
-    conn: MemConnector,
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    acc: Arc<SharedAccumulator>,
-    view: DeltaView,
-    alerts: Arc<Collect>,
-    _panes: watch::Sender<VisiblePanes>,
-    _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
+/// A connected session of one of the two sides of a call.
+trait CallsHarness {
+    async fn connected(server: &FakeServer) -> Self;
+    async fn online(&mut self);
+    fn look(&mut self) -> &DeltaView;
+    fn calls(&mut self) -> Arc<CallsView>;
+    fn phase(&mut self) -> Option<RingPhase>;
+    fn voice_row(&mut self, user: i64) -> Option<VoiceStateRow>;
+    fn act(&self, action: CallAction) -> oneshot::Receiver<ActionOutcome>;
+    async fn sit(&mut self, channel: i64);
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool);
 }
 
-impl Harness {
+impl CallsHarness for Harness {
     async fn connected(server: &FakeServer) -> Self {
         server.add_account(TOKEN, ME, "me");
-        let sid = SessionId::new(1).unwrap();
         let conn = MemConnector::new(server.clone());
-        let acc = Arc::new(SharedAccumulator::new(|| {}));
         let alerts = Arc::new(Collect::default());
-        let (voice_tx, voice) = mpsc::channel(64);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(ch(1)),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
+        let mut h = Harness::spawn(server.clone(), panes(), 64, |p| {
+            p.connector = Arc::new(conn.clone());
+            p.dms = server.dms_for(ME);
+            p.alerts = Some(alerts.clone() as Arc<dyn AlertSink>);
         });
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector: Arc::new(conn.clone()),
-            history: server.history(),
-            dms: server.dms_for(ME),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: None,
-            clock: Arc::new(ManualClock::new(NOW)),
-            sink: acc.clone(),
-            alerts: Some(alerts.clone() as Arc<dyn AlertSink>),
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: false,
-            leave_owed: false,
-            unsent: None,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
-        });
-        let mut h = Self {
-            server: server.clone(),
-            conn,
-            handle: session.handle(),
-            session: Some(session),
-            acc,
-            view: DeltaView::default(),
-            alerts,
-            _panes: panes,
-            _voice: voice,
-        };
+        h.conn = Some(conn);
+        h.alerts = alerts;
         h.online().await;
         h
     }
 
     async fn online(&mut self) {
-        self.until("connected", |h| {
-            matches!(
-                *h.handle.state().borrow(),
-                ConnectionState::Connected { .. }
-            )
-        })
-        .await;
+        self.until("connected", |h| h.is_connected()).await;
     }
 
     fn look(&mut self) -> &DeltaView {
@@ -200,17 +123,8 @@ impl Harness {
         .await;
     }
 
-    async fn until(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(60);
-        while !f(self) {
-            assert!(Instant::now() < end, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
-    async fn finish(mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, Duration::from_secs(60), f).await;
     }
 }
 
@@ -504,7 +418,7 @@ async fn a_ring_ends_by_its_window_while_the_connection_is_down() {
     alice.send("voice_join", json!({"channel_id": dm}));
     alice.send("call_ring", json!({"channel_id": dm}));
     h.until("ringing", |h| h.calls().incoming.is_some()).await;
-    h.conn.fail_next_dials(1_000);
+    h.conn().fail_next_dials(1_000);
     server.cut_token(TOKEN);
     h.until("missed", |h| h.calls().incoming.is_none()).await;
     assert_eq!(h.alerts.calls(), [(true, dm), (false, dm)]);
