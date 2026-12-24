@@ -28,7 +28,7 @@ use owncord_ui::{
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, parse_rfc3339, plain_line,
+    call_channel, local_time, now_unix, one_plain_line, parse_rfc3339, plain_line,
 };
 
 use super::blocked_run::blocked_line;
@@ -99,7 +99,7 @@ pub(crate) struct RowContext {
 }
 
 /// A quoted text as one line, its mentions not yet named.
-pub(crate) type Quotes = Memo<String, Rc<str>>;
+pub(crate) type Quotes = Memo<RichText, Rc<str>>;
 
 /// A link that was right-clicked.
 #[derive(Debug, Clone)]
@@ -162,11 +162,8 @@ fn day_text(label: DayLabel) -> SharedString {
 
 /// `content` (markup) as one line of words, with mentions by name.
 pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
-    named(&one_line(content), names)
-}
-
-fn one_line(content: &str) -> String {
-    plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
+    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
+    named(&plain_line(content, &spoiler), names)
 }
 
 pub(super) fn named(line: &str, names: &NameIndex) -> String {
@@ -188,14 +185,16 @@ fn live_quote(
     author: &str,
     byline: &Byline,
     picture: Option<AvatarPicture>,
-    text: &str,
+    text: &RichText,
     names: &NameIndex,
     quotes: &Quotes,
 ) -> ReplyQuote {
-    let line = super::sticker::quoted(text).map_or_else(
-        || named(&quotes.get(text, |_| true, || one_line(text).into()), names),
-        |s| s.to_string(),
+    let line = quotes.get(
+        text,
+        |_| true,
+        || one_plain_line(text, &Text::new(Key::NoticeSpoiler).resolve()).into(),
     );
+    let line = super::sticker::quoted(&line).map_or_else(|| named(&line, names), |s| s.to_string());
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -244,14 +243,7 @@ fn reply_quote(
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
             let p = &p.row;
             let picture = names.author_picture(p, spot);
-            live_quote(
-                &p.author_name,
-                &p.byline,
-                picture,
-                &p.content,
-                names,
-                quotes,
-            )
+            live_quote(&p.author_name, &p.byline, picture, &p.rich, names, quotes)
         }),
     })
 }
@@ -1566,7 +1558,7 @@ mod tests {
                     author_name: Arc::from("ada"),
                     byline: owncord_client::types::Byline::Member,
                     avatar: None,
-                    text: Arc::from(text),
+                    text: owncord_client::types::rich_of(text),
                     has_attachments: false,
                 }),
             }));
@@ -1580,6 +1572,15 @@ mod tests {
         assert_eq!(
             quote(Some(u(1)), "**hi** <@2>\n||secret|| <@9>"),
             ("Ada L".into(), Some("hi @Bo Spoiler <@9>".into()))
+        );
+        // Words in the form of a sticker's hide their spoiler too.
+        assert_eq!(
+            quote(Some(u(2)), "[Sticker: ||x||]").1.as_deref(),
+            Some("Sticker: Spoiler")
+        );
+        assert_eq!(
+            quote(Some(u(2)), "[Sticker: my_own-one 2]").1.as_deref(),
+            Some("Sticker: my_own-one 2")
         );
         // A webhook's or an import's name is its own; no words, no text.
         assert_eq!(quote(None, " \n "), ("ada".into(), None));

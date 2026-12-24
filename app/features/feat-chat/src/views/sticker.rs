@@ -114,10 +114,10 @@ fn deleted(row: usize, name: &str, cx: &App) -> AnyElement {
 }
 
 /// What a quote of a sticker message says: a snippet carries only the
-/// server's fallback `[Sticker: name]`, so the name is read back from it.
-/// `None` for any other text.
-pub(crate) fn quoted(content: &str) -> Option<SharedString> {
-    let name = content.strip_prefix("[Sticker: ")?.strip_suffix(']')?;
+/// server's fallback `[Sticker: name]`, so the name is read back from the
+/// quoted `line`. `None` for any other text.
+pub(crate) fn quoted(line: &str) -> Option<SharedString> {
+    let name = line.strip_prefix("[Sticker: ")?.strip_suffix(']')?;
     (!name.is_empty() && !name.contains('\n')).then(|| {
         Text::new(Key::StickerQuote)
             .arg("name", name.to_string())

@@ -13,11 +13,11 @@ use owncord_proto::payloads::{
     ForumBlock, ForumPostCreate, MAX_POST_TAGS, PostInfo, WireForumTag, message_too_long,
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, TagId, UserId, WsErrorCode};
-use owncord_text::RichText;
+use owncord_text::{RichText, parse_cut};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::rows::{clean_name, rich_of};
+use crate::rows::clean_name;
 use crate::threads::{ThreadRow, thread_name_is_valid};
 
 /// How long a new post waits for its answer.
@@ -83,6 +83,10 @@ impl ForumBoard {
     }
 }
 
+/// The server cuts the preview of a post's opening message to this many
+/// characters.
+pub const POST_PREVIEW_CHARS: usize = 200;
+
 /// A post's opening message, as the post list shows it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Opening {
@@ -126,7 +130,7 @@ impl PostRow {
             opening: p.first_message.as_ref().map(|m| Opening {
                 message: m.id,
                 author: m.author_id,
-                preview: rich_of(&m.preview),
+                preview: Arc::new(parse_cut(&m.preview, POST_PREVIEW_CHARS)),
                 deleted: m.deleted,
                 has_files: m.has_attachments,
             }),
@@ -385,6 +389,28 @@ impl PendingPosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The preview is the start of the opening message: a spoiler that the
+    /// server's cut opens stays hidden.
+    #[test]
+    fn a_preview_hides_the_spoiler_it_cuts() {
+        let shown = |text: &str| {
+            let info: PostInfo = serde_json::from_value(serde_json::json!({
+                "tag_ids": [],
+                "first_message": {
+                    "id": 5, "author_id": 2, "preview": text,
+                    "deleted": false, "has_attachments": false
+                }
+            }))
+            .unwrap();
+            let opening = PostRow::from_wire(&info).opening.unwrap();
+            opening.preview.one_line("(-)", |_| None)
+        };
+        let long = format!("so ||{}||", "a".repeat(300));
+        let cut: String = long.chars().take(POST_PREVIEW_CHARS).collect();
+        assert_eq!(shown(&cut), "so (-)");
+        assert_eq!(shown("a || b"), "a || b");
+    }
 
     fn rid(n: u8) -> RequestId {
         RequestId::from_random_bytes([n; 16])

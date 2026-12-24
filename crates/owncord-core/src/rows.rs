@@ -233,6 +233,14 @@ pub fn rich_of(content: &str) -> Arc<RichText> {
     Arc::new(owncord_text::parse(content))
 }
 
+/// The start of the message `content` as a reply quotes it: its first
+/// [`REPLY_SNIPPET_CHARS`] characters, where the server cuts it too. What it
+/// hides stays hidden.
+fn reply_text(content: &str) -> Arc<RichText> {
+    let cut: String = content.chars().take(REPLY_SNIPPET_CHARS).collect();
+    Arc::new(owncord_text::parse_cut(&cut, REPLY_SNIPPET_CHARS))
+}
+
 /// Parses a sample that touches every token pattern, so the first real
 /// message does not pay for compiling them (G-282). Call it on a worker.
 pub fn warm_markup() {
@@ -394,8 +402,9 @@ pub enum ReplySnippet {
         byline: Byline,
         /// The author's picture, as in [`MessageRow::author_avatar`].
         avatar: Option<Arc<str>>,
-        /// Its text, cut by the server to 100 characters (markup).
-        text: Arc<str>,
+        /// The start of its text: the first [`REPLY_SNIPPET_CHARS`]
+        /// characters, parsed.
+        text: Arc<RichText>,
         /// It has attachments (shown when the text is empty).
         has_attachments: bool,
     },
@@ -414,7 +423,7 @@ impl fmt::Debug for ReplySnippet {
             } => f
                 .debug_struct("Live")
                 .field("author", author)
-                .field("text_len", &text.len())
+                .field("text_len", &text.text().len())
                 .field("has_attachments", has_attachments)
                 .finish_non_exhaustive(),
         }
@@ -468,12 +477,7 @@ impl ReplyRef {
                 author_name: Arc::clone(&p.author_name),
                 byline: p.byline.clone(),
                 avatar: p.author_avatar.clone(),
-                text: Arc::from(
-                    p.content
-                        .chars()
-                        .take(REPLY_SNIPPET_CHARS)
-                        .collect::<String>(),
-                ),
+                text: reply_text(&p.content),
                 has_attachments: !p.attachments.is_empty(),
             }),
         })
@@ -502,12 +506,7 @@ impl ReplyRef {
                     author_name: clean_name(name),
                     avatar: member_avatar(&byline, member.and_then(|u| u.avatar.as_deref())),
                     byline,
-                    text: Arc::from(
-                        r.content
-                            .chars()
-                            .take(REPLY_SNIPPET_CHARS)
-                            .collect::<String>(),
-                    ),
+                    text: reply_text(&r.content),
                     has_attachments: r.has_attachments,
                 }
             });
@@ -687,7 +686,7 @@ impl MessageRow {
     }
 
     /// The parent `id` was edited to `content`: a live snippet of it shows
-    /// the new text, cut like the server's (100 characters). `false` when
+    /// the new text, cut like the server's. `false` when
     /// nothing changed.
     pub fn refresh_reply(&mut self, id: MessageId, content: &str) -> bool {
         let Some(r) = &self.reply else {
@@ -707,8 +706,8 @@ impl MessageRow {
         if r.id != id {
             return false;
         }
-        let cut: String = content.chars().take(REPLY_SNIPPET_CHARS).collect();
-        if **text == *cut {
+        let new = reply_text(content);
+        if *text == new {
             return false;
         }
         self.reply = Some(Arc::new(ReplyRef {
@@ -718,7 +717,7 @@ impl MessageRow {
                 author_name: Arc::clone(author_name),
                 byline: byline.clone(),
                 avatar: avatar.clone(),
-                text: Arc::from(cut),
+                text: new,
                 has_attachments: *has_attachments,
             }),
         }));
@@ -1525,6 +1524,38 @@ mod tests {
             quote(r#","imported_author":{"name":"Old"}"#),
             (None, "Old".to_owned(), Byline::Imported { color: None })
         );
+    }
+
+    /// A reply quotes the start of its original, cut where the server cuts
+    /// it: a spoiler that the cut opens stays hidden, whoever cut it.
+    #[test]
+    fn a_quote_hides_the_spoiler_it_cuts() {
+        let shown = |row: &MessageRow| match &row.reply.as_ref().unwrap().snippet {
+            Some(ReplySnippet::Live { text, .. }) => text.one_line("(-)", |_| None),
+            _ => panic!("the parent is live"),
+        };
+        let long = format!("so ||{}||", "a".repeat(150));
+        let cut: String = long.chars().take(REPLY_SNIPPET_CHARS).collect();
+        let quotes = |content: &str| {
+            row(&format!(
+                r#","reply_to":3,"referenced_message":{{"id":3,"content":"{content}"}}"#
+            ))
+        };
+        let mut reply = quotes(&cut);
+        assert_eq!(shown(&reply), "so (-)");
+        // What the writer left open shows as typed in a short message.
+        assert_eq!(shown(&quotes("a || b")), "a || b");
+        // An edit of the original, and an original that is loaded.
+        let id = MessageId::new(3).unwrap();
+        assert!(!reply.refresh_reply(id, &long), "it reads the same");
+        assert!(reply.refresh_reply(id, "now ||b||"));
+        assert_eq!(shown(&reply), "now (-)");
+        assert!(reply.refresh_reply(id, &long));
+        assert_eq!(shown(&reply), "so (-)");
+        let mut parent = row("");
+        parent.set_content(&long);
+        reply.reply = Some(ReplyRef::to(id, Some(&parent)));
+        assert_eq!(shown(&reply), "so (-)");
     }
 
     #[test]

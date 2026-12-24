@@ -16,6 +16,7 @@ use owncord_client::types::{
     ChannelId, MessageId, SEARCH_PAGE, SearchFailure, SearchHit, SearchPage, SearchRequest,
     SearchSort,
 };
+use owncord_text::RichText;
 pub use owncord_text::search::Preview;
 
 /// Wait after the last key press before searching.
@@ -283,11 +284,16 @@ pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
     owncord_text::search::preview(&plain_line(content, spoiler), terms)
 }
 
-/// `content` (markup) as one line of words: no markup, a space for a line
-/// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
+/// `content` (markup) as one line of words ([`one_plain_line`]).
 pub fn plain_line(content: &str, spoiler: &str) -> String {
+    one_plain_line(&owncord_text::parse(content), spoiler)
+}
+
+/// `rich` as one line of words: no markup, a space for a line break, and the
+/// word `spoiler` for each spoiler. Mentions stay tokens.
+pub fn one_plain_line(rich: &RichText, spoiler: &str) -> String {
     // One line of words: a line break reads as a space.
-    plain_lines(content, spoiler)
+    without_spoilers(rich, spoiler)
         .chars()
         .map(|c| if breaks_line(c) { ' ' } else { c })
         .collect()
@@ -303,7 +309,10 @@ pub fn breaks_line(c: char) -> bool {
 
 /// [`plain_line`] with the line breaks kept.
 pub fn plain_lines(content: &str, spoiler: &str) -> String {
-    let rich = owncord_text::parse(content);
+    without_spoilers(&owncord_text::parse(content), spoiler)
+}
+
+fn without_spoilers(rich: &RichText, spoiler: &str) -> String {
     let mut shown = String::new();
     let mut at = 0;
     let mut last = None;

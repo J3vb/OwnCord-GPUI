@@ -2865,7 +2865,7 @@ mod tests {
         assert_eq!(reply.id, parent);
         assert!(matches!(
             &reply.snippet,
-            Some(crate::rows::ReplySnippet::Live { text, .. }) if &**text == "the parent"
+            Some(crate::rows::ReplySnippet::Live { text, .. }) if text.text() == "the parent"
         ));
     }
 

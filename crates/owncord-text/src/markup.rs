@@ -39,19 +39,63 @@ pub const MAX_INBOUND_UNITS: usize = 32_000;
 /// hold within the caps comes back as plain text.
 pub fn parse(text: &str) -> RichText {
     let bounded = bound_inbound(text);
-    try_parse(&bounded).unwrap_or_else(|| {
+    parse_bounded(&bounded, false).unwrap_or_else(|| {
         let mut shown = String::with_capacity(bounded.len());
         push_message_text(&mut shown, &bounded, &mut 0);
         RichText::plain(&shown)
     })
 }
 
+/// Parses the start of a message that was cut to `max_chars` characters. A
+/// shorter `text` is the whole message ([`parse`]). At that length the rest is
+/// not known, so where a spoiler may start one stands for all that follows:
+/// also where the writer never closed it.
+pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
+    if text.chars().count() < max_chars {
+        return parse(text);
+    }
+    // Markers alone do not say yet whether their line goes on with the block
+    // above it.
+    let marker = |c: char| c.is_ascii_digit() || " >#-*.)".contains(c);
+    let text = match text.rsplit_once('\n') {
+        Some((above, last)) if last.chars().all(marker) => above,
+        _ => text,
+    };
+    let bounded = bound_inbound(text);
+    let parsed = parse_bounded(&bounded, true).filter(|rich| !rest_can_change(&bounded, rich));
+    match (parsed, bounded.split_once("||")) {
+        (Some(rich), _) => rich,
+        // Whatever its first `||` is, nothing after it is taken in.
+        (None, Some((before, _))) => parse(&format!("{before}||\u{2026}||")),
+        (None, None) => parse(text),
+    }
+}
+
+/// Whether what follows a cut `text`, parsed as `rich`, can change what its
+/// `||` mean: a backtick can turn out to start or end code, and a line with a
+/// character that JavaScript's `.` does not match is no quote, heading or list.
+fn rest_can_change(text: &str, rich: &RichText) -> bool {
+    let open_code =
+        |run: &Run| !run.style.contains(Style::CODE) && rich.run_text(run).contains('`');
+    text.ends_with('`')
+        || !text.matches("```").count().is_multiple_of(2)
+        || rich.runs().iter().any(open_code)
+        || rich.links().iter().any(|l| l.target.contains('`'))
+        || !js::dot_matches_all(&text.replace('\n', ""))
+}
+
 /// The parse of already bounded text; `None` past the [`RichText`] caps.
 /// Public for the fuzz target only.
 #[doc(hidden)]
 pub fn try_parse(bounded: &str) -> Option<RichText> {
+    parse_bounded(bounded, false)
+}
+
+/// The parse of bounded text, which may go on when it is `cut`.
+fn parse_bounded(bounded: &str, cut: bool) -> Option<RichText> {
     let mut b = Builder::default();
-    for segment in blocks::segments(bounded) {
+    let mut segments = blocks::segments(bounded).into_iter().peekable();
+    while let Some(segment) = segments.next() {
         match segment {
             Segment::Code { text, lang } => {
                 b.start_block(
@@ -62,7 +106,7 @@ pub fn try_parse(bounded: &str) -> Option<RichText> {
                 );
                 b.push(text, Style::CODE, RunKind::Text, &Overlay::NONE);
             }
-            Segment::Prose(prose) => b.prose(&prose, 0),
+            Segment::Prose(prose) => b.prose(&prose, 0, cut && segments.peek().is_none()),
         }
     }
     b.finish()
@@ -116,6 +160,8 @@ struct Builder {
     spoilers: u32,
     /// Marks on the last letter of `text`.
     marks: usize,
+    /// A `||` of a cut text did not close: nothing after it is taken in.
+    cut_off: bool,
     overflow: bool,
 }
 
@@ -189,20 +235,23 @@ impl Builder {
         .ok()
     }
 
-    /// `renderParsedBlocks` and `renderParsedList` (`contentBlocks.ts`).
-    fn prose(&mut self, blocks: &[ProseBlock], quote: u8) {
-        for block in blocks {
+    /// `renderParsedBlocks` and `renderParsedList` (`contentBlocks.ts`). The
+    /// text of the last block may go on when it is `cut`.
+    fn prose(&mut self, blocks: &[ProseBlock], quote: u8, cut: bool) {
+        let mut blocks = blocks.iter().peekable();
+        while let Some(block) = blocks.next() {
+            let cut = cut && blocks.peek().is_none();
             match block {
-                ProseBlock::Quote(inner) => self.prose(inner, quote.saturating_add(1)),
-                ProseBlock::Paragraph(t) => self.inline_block(BlockKind::Paragraph, quote, t),
-                ProseBlock::Subtext(t) => self.inline_block(BlockKind::Subtext, quote, t),
+                ProseBlock::Quote(inner) => self.prose(inner, quote.saturating_add(1), cut),
+                ProseBlock::Paragraph(t) => self.inline_block(BlockKind::Paragraph, quote, t, cut),
+                ProseBlock::Subtext(t) => self.inline_block(BlockKind::Subtext, quote, t, cut),
                 ProseBlock::Heading(level, t) => {
                     let level = match level {
                         1 => HeadingLevel::H1,
                         2 => HeadingLevel::H2,
                         _ => HeadingLevel::H3,
                     };
-                    self.inline_block(BlockKind::Heading(level), quote, t);
+                    self.inline_block(BlockKind::Heading(level), quote, t, cut);
                 }
                 ProseBlock::List {
                     ordered,
@@ -211,7 +260,8 @@ impl Builder {
                 } => {
                     let mut root = 0_u32;
                     let mut sub: Option<(bool, u32)> = None;
-                    for item in items {
+                    let mut items = items.iter().peekable();
+                    while let Some(item) = items.next() {
                         let (marker, level) = if item.level == 1 && root > 0 {
                             let (sub_ordered, count) = sub.get_or_insert((item.ordered, 0));
                             *count = count.saturating_add(1);
@@ -231,16 +281,18 @@ impl Builder {
                             root = root.saturating_add(1);
                             (marker, 0)
                         };
-                        self.inline_block(BlockKind::ListItem { marker, level }, quote, &item.text);
+                        let kind = BlockKind::ListItem { marker, level };
+                        let cut = cut && items.peek().is_none();
+                        self.inline_block(kind, quote, &item.text, cut);
                     }
                 }
             }
         }
     }
 
-    fn inline_block(&mut self, kind: BlockKind, quote: u8, text: &str) {
+    fn inline_block(&mut self, kind: BlockKind, quote: u8, text: &str, cut: bool) {
         self.start_block(kind, quote);
-        let nodes = inline::parse_inline(text);
+        let nodes = inline::parse_inline(text, cut);
         self.inline(&nodes, &Overlay::NONE);
     }
 
@@ -271,9 +323,20 @@ impl Builder {
     /// `appendInline` (`contentInline.ts`).
     fn inline(&mut self, nodes: &[Inline<'_>], o: &Overlay) {
         for node in nodes {
+            if self.cut_off {
+                return;
+            }
             match node {
                 Inline::Text(t) => self.text_run(t, o),
                 Inline::Code(t) => self.push(t, o.style | Style::CODE, RunKind::Text, o),
+                Inline::Open => {
+                    let hidden = Inline::Styled {
+                        style: InlineStyle::Spoiler,
+                        children: vec![Inline::Text("\u{2026}".to_owned())],
+                    };
+                    self.inline(&[hidden], o);
+                    self.cut_off = true;
+                }
                 Inline::Link { url, raw, children } => {
                     if starts_with_http(url) && is_openable(url) {
                         let mark = self.mark();
@@ -491,6 +554,117 @@ mod tests {
             let r = parse(empty);
             assert!(r.text().is_empty() && r.links().is_empty() && r.spoiler_count() == 0);
         }
+    }
+
+    /// Which letters of a message show and which are under a spoiler: letters
+    /// are the CJK ones, each used once.
+    fn letters(r: &RichText, hidden: bool) -> std::collections::HashSet<char> {
+        r.runs()
+            .iter()
+            .filter(|run| run.spoiler.is_some() == hidden)
+            .flat_map(|run| r.run_text(run).chars())
+            .filter(|c| ('\u{4E00}'..'\u{9FFF}').contains(c))
+            .collect()
+    }
+
+    /// Markup around letters that are each used once.
+    fn lettered_text() -> impl Strategy<Value = String> {
+        const MARKS: &[&str] = &[
+            "||",
+            "||",
+            "||",
+            "||",
+            "|",
+            "`",
+            "`",
+            "``",
+            "```",
+            "**",
+            "*",
+            "***",
+            "__",
+            "_",
+            "~~",
+            "\\",
+            "[",
+            "](https://a.example)",
+            "]",
+            "(",
+            ")",
+            "<https://b.example/",
+            ">",
+            " ",
+            "https://c.example/",
+            "a",
+            "\n",
+            "\n> ",
+            "\n>>> ",
+            "\n# ",
+            "\n- ",
+            "\n1. ",
+            "\n-# ",
+        ];
+        prop::collection::vec(prop::sample::select(MARKS), 1..24).prop_map(|marks| {
+            let letters = ('\u{4E00}'..'\u{9FFF}').map(String::from);
+            (marks.iter().zip(letters))
+                .map(|(mark, letter)| format!("{mark}{letter}"))
+                .collect()
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(500))]
+
+        /// What the whole message hides, no cut of it shows.
+        #[test]
+        fn a_cut_shows_nothing_the_message_hides(input in lettered_text()) {
+            let hidden = letters(&parse(&input), true);
+            for at in 1..input.chars().count() {
+                let cut: String = input.chars().take(at).collect();
+                let shown = letters(&parse_cut(&cut, at), false);
+                prop_assert!(shown.is_disjoint(&hidden), "cut to {cut:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_message_hides_an_open_spoiler() {
+        let line = |text: &str| parse_cut(text, text.chars().count()).one_line("(-)", |_| None);
+        for (cut, shown) in [
+            ("hi ||aaa", "hi (-)"),
+            ("hi ||aaa|", "hi (-)"),
+            ("hi ||aaa||", "hi (-)"),
+            ("hi ||", "hi (-)"),
+            ("||a|| b ||c **d** e", "(-) b (-)"),
+            ("**b** ~~||a", "b ~~(-)"),
+            ("- a\n- ||b", "a (-)"),
+            ("> ||b", "(-)"),
+            // Whether the code ends is not known.
+            ("a `b || c", "a `b (-)"),
+            ("```a || b", "```a (-)"),
+            ("`a ||b||`", "`a (-)"),
+            ("||a ` b|| c", "(-)"),
+            ("**||a ` b** c", "(-)"),
+            ("*||a*", "(-)"),
+            // Which lines are quotes is not known.
+            ("||a\r\n> b", "(-)"),
+            ("> a ||b\n>", "a (-)"),
+            ("a ||b\n1.", "a (-)"),
+            // What the cut cannot change shows as in the whole message.
+            ("`a || b` c", "a || b c"),
+            ("```a || b``` c", "a || b c"),
+            ("||a\n\n# b", "||a b"),
+            ("a \\|| b", "a || b"),
+            // A bold text that closes in it, a longer mark that may not.
+            ("***a||b**c", "*a(-)"),
+            ("[a || b](https://a.example) c", "a (-)"),
+            ("[Sticker: ||x||]", "[Sticker: (-)]"),
+        ] {
+            assert_eq!(line(cut), shown, "{cut:?}");
+        }
+        // A shorter text is whole: what its writer left open stays as typed.
+        assert_eq!(parse_cut("a || b", 7), parse("a || b"));
+        assert_eq!(parse("a || b").text(), "a || b");
     }
 
     #[test]

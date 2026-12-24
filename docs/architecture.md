@@ -1152,6 +1152,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
   Message text is drawn without the characters that force a direction and with
   at most four marks on a letter. Editing and copying use the text as sent.
+  Where only the start of a message is known (the quote over a reply, the
+  preview of a forum post), a spoiler that does not close hides what follows.
 - **REN-7** No embedded web content but YouTube's player, in a web view that
   loads nothing else, keeps nothing and can ask the app for nothing (D-456).
 - **REN-8** Notification text is plain; Linux escapes body markup when the
