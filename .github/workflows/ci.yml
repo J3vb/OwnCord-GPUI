@@ -121,7 +121,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon libglib2.0-dev libasound2-dev pkg-config
+            dbus-daemon libglib2.0-dev libasound2-dev pkg-config \
+            xvfb pipewire pipewire-bin gstreamer1.0-pipewire
       # The prebuilt libwebrtc pinned by SHA-256, and clang >= 21 on Linux
       # (G-024, G-026, G-059); sets LK_CUSTOM_WEBRTC for later steps.
       - name: libwebrtc toolchain

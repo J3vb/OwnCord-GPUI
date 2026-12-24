@@ -1,30 +1,35 @@
 //! Shared screens (`docs/screen-share.md`, D-290): the screens and windows
 //! that can be shared, and a [`Share`] that captures one, scales it and gives
 //! it back as H.264 made by the graphics card, or as pictures. What is sent
-//! and at which rate is up to the caller. Windows only for now.
+//! and at which rate is up to the caller. On Linux there are only pictures
+//! for now.
 //!
-//! Only Windows' own capture is used: nothing is put into another process,
-//! its memory is not read, and no higher rights are asked for.
+//! Only the system's own capture is used: nothing is put into another
+//! process, its memory is not read, and no higher rights are asked for.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows has an encoder"))]
 mod annexb;
-#[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(windows, target_os = "linux", test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod listing;
-#[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg(any(windows, target_os = "linux", test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod pace;
-#[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg(any(windows, target_os = "linux", test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod rules;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+use linux as backend;
+#[cfg(not(any(windows, target_os = "linux")))]
 mod unsupported;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use unsupported as backend;
 #[cfg(windows)]
 mod windows;
@@ -56,6 +61,12 @@ pub enum SourceId {
         /// since the listing is refused.
         process: u32,
     },
+    /// What the user picks in the desktop's own dialog, which opens when the
+    /// share starts (Wayland): no app may list screens and windows there.
+    Portal {
+        /// Another number is another question.
+        ask: u32,
+    },
 }
 
 /// Something that can be shared.
@@ -83,6 +94,9 @@ pub enum ScreenProblem {
     /// The window was closed or the screen unplugged.
     #[error("the screen or window is gone")]
     Gone,
+    /// The user closed the desktop's dialog without a choice.
+    #[error("the user picked nothing")]
+    Declined,
     /// The graphics card has no encoder for this, or it stopped working.
     #[error("the graphics card gives no video")]
     NoEncoder,
@@ -239,8 +253,23 @@ pub enum Event<'a> {
     Ended(ScreenProblem),
 }
 
-/// The screens, then the windows from front to back, without this app's own.
-/// Blocks while the system is asked.
+/// Tells the desktop which app asks to share: `id` is the name of its desktop
+/// file. Only Wayland desktops show it, in their dialog.
+pub fn name_app(id: &str) {
+    #[cfg(target_os = "linux")]
+    backend::name_app(id);
+    #[cfg(not(target_os = "linux"))]
+    let _ = id;
+}
+
+/// Where the desktop's own dialog picks what is shared (Wayland), the source
+/// that opens it, another one each time; `None` where [`sources`] lists them.
+pub fn desktop_picks() -> Option<SourceId> {
+    backend::desktop_picks()
+}
+
+/// The screens, then the windows from front to back, without this app's own;
+/// none where the desktop picks. Blocks while the system is asked.
 pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
     backend::sources()
 }
@@ -292,7 +321,10 @@ pub fn previews_show() -> bool {
 type Sink = Box<dyn FnMut(Event<'_>) + Send>;
 
 /// What the owner of a share and its thread both hold.
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    allow(dead_code, reason = "no backend here")
+)]
 struct Link {
     /// Counts the thread's rounds in milliseconds since `made`.
     alive: AtomicU64,
@@ -310,7 +342,10 @@ struct Wishes {
     rest: bool,
 }
 
-#[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    allow(dead_code, reason = "no backend here")
+)]
 impl Link {
     fn new() -> Self {
         Self {
@@ -358,13 +393,24 @@ struct Bell {
     wake: std::sync::Condvar,
 }
 
+/// Work that the share's thread waits for rings its bell.
+#[cfg(target_os = "linux")]
+impl std::task::Wake for Link {
+    fn wake(self: Arc<Self>) {
+        self.bell.ring();
+    }
+}
+
 impl Bell {
     fn ring(&self) {
         *lock(&self.rung) = true;
         self.wake.notify_one();
     }
 
-    #[cfg_attr(not(windows), allow(dead_code, reason = "no backend here yet"))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux")),
+        allow(dead_code, reason = "no backend here")
+    )]
     fn wait(&self, most: Duration) {
         let (mut rung, _) = self
             .wake
@@ -494,7 +540,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     #[test]
     fn elsewhere_nothing_can_be_shared_yet() {
         assert_eq!(sources(), Err(ScreenProblem::Unsupported));

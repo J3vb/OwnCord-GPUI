@@ -58,7 +58,7 @@ impl FakeApps {
     }
 
     /// Every capture so far: its target, and whether it still runs.
-    fn captures(&self) -> Vec<(SoundTarget, bool)> {
+    pub(super) fn captures(&self) -> Vec<(SoundTarget, bool)> {
         let captures = self.captures.lock().unwrap();
         let one = |c: &Captured| (c.target.clone(), c.alive.strong_count() > 0);
         captures.iter().map(one).collect()

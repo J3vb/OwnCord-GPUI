@@ -2178,7 +2178,10 @@ impl VoiceOrchestrator {
                 }
                 VoiceOutputKind::Error(VoiceError::ScreenShare(problem)) => {
                     self.screen_runs(&mut st, false);
-                    self.notify_user(VoiceNotice::ScreenShare(*problem));
+                    // The user knows what they pressed.
+                    if *problem != ScreenShareProblem::Declined {
+                        self.notify_user(VoiceNotice::ScreenShare(*problem));
+                    }
                 }
                 VoiceOutputKind::ScreenShare(state) => {
                     if *state != ScreenShareState::Off {

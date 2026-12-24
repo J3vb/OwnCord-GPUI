@@ -121,7 +121,10 @@ impl Listing {
             .filter(|stream| !stream.muted)
             .filter(|stream| match target {
                 Target::Everything => true,
-                Target::Window { .. } => self.processes(stream).any(|p| tree.contains(&p)),
+                // 0 is a window of which nobody knows whose it is.
+                Target::Window { process, .. } => {
+                    *process != 0 && self.processes(stream).any(|p| tree.contains(&p))
+                }
                 Target::App(app) => self.app(stream).as_ref() == Some(app),
             })
             .map(|stream| stream.index)

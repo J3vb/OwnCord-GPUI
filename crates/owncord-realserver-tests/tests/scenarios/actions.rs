@@ -718,6 +718,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "shared_sound",
     // The server hears of a shared screen once its pictures go out; the interop
     // tests share one through a real server.
+    "desktop_picks_screen",
     "screen_previews",
     "screen_previews_show",
     "share_screen",

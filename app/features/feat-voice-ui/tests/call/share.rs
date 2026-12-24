@@ -31,6 +31,8 @@ pub(super) struct Screens {
     /// Those that give no picture, as a minimised window.
     dark: Rc<RefCell<HashSet<ScreenSource>>>,
     taken: Rc<RefCell<Vec<Taken>>>,
+    /// The desktop's own dialog picks: the number of its next question.
+    asks: Rc<Cell<Option<u32>>>,
     /// The user sees that they are taken.
     pub(super) show: Rc<Cell<bool>>,
 }
@@ -53,12 +55,19 @@ impl Default for Screens {
             sources: Rc::new(RefCell::new(Ok(all.into()))),
             dark: Rc::default(),
             taken: Rc::default(),
+            asks: Rc::default(),
             show: Rc::default(),
         }
     }
 }
 
 impl Screens {
+    pub(super) fn asked_by_the_desktop(&self) -> Option<ScreenSource> {
+        let ask = self.asks.get()?;
+        self.asks.set(Some(ask + 1));
+        Some(ScreenSource::Desktop { ask })
+    }
+
     pub(super) fn list(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
         self.sources.borrow().clone()
     }
@@ -158,6 +167,37 @@ fn a_window_is_picked_and_goes_live_as_chosen(cx: &mut TestAppContext) {
     let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
     assert!(!c.shown("share-picker"));
+}
+
+/// Where only the desktop knows the screens, its dialog opens in place of the
+/// picker, and the card has no name of what is shared. All of the computer's
+/// sound goes along only when the user says so.
+#[gpui::test]
+fn the_desktops_own_dialog_takes_the_place_of_the_picker(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.screens.asks.set(Some(5));
+    let ask = |ask| ScreenSource::Desktop { ask };
+    c.click("call-screen");
+    assert!(!c.shown("share-picker"));
+    let first = share(ask(5), ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(first), false)]);
+
+    // The user can stop it while the desktop still asks.
+    c.sharing(ScreenShareState::Starting, SoundShareState::Off);
+    c.click("call-screen");
+    assert!(c.shown("share-card") && !c.shown("share-card-name"));
+    c.click("share-card-mode-1");
+    let motion = share(ask(5), ShareMode::Motion, ShareQuality::Medium, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
+    c.click("share-card-sound");
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
+    c.click("share-change");
+    assert!(!c.shown("share-picker") && !c.shown("share-card"));
+    let next = ScreenShare {
+        source: ask(6),
+        ..motion
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(next), true)]);
 }
 
 #[gpui::test]

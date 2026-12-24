@@ -137,7 +137,8 @@ impl ShareChoice {
 #[derive(Debug, Clone)]
 struct Shared {
     source: ScreenSource,
-    /// The window's title, or which screen.
+    /// The window's title, or which screen; empty where only the desktop
+    /// knows.
     name: SharedString,
     choice: ShareChoice,
 }
@@ -249,10 +250,20 @@ impl ScreenShares {
         cx.notify();
     }
 
-    /// Opens the picker in `window`; to `change` only what is shared.
+    /// Opens the picker in `window`; to `change` only what is shared. Where
+    /// the desktop picks, its dialog opens at once.
     fn pick(&mut self, change: bool, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.shared.as_ref().filter(|_| change);
-        let choice = before.map_or_else(|| ShareChoice::of(&self.actions.store()), |s| s.choice);
+        let mut choice =
+            before.map_or_else(|| ShareChoice::of(&self.actions.store()), |s| s.choice);
+        if let Some(source) = self.actions.desktop_picks() {
+            // It would be all of this computer's sound: only when the user
+            // says so, on the card.
+            choice.sound &= before.is_some();
+            self.close_card(cx);
+            self.share(source, SharedString::default(), choice, cx);
+            return;
+        }
         let source = before.map(|s| s.source);
         let shares = cx.entity().downgrade();
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));

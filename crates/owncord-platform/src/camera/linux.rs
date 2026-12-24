@@ -3,7 +3,6 @@
 //!
 //! `source ! [mode] ! decodebin ! videoconvert ! I420 ! appsink`
 
-use std::sync::Once;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -14,19 +13,8 @@ use gstreamer_video::{VideoFormat, VideoFrameExt, VideoFrameRef, VideoInfo};
 
 use super::{CameraDevice, CameraError, CameraFrame, CameraRequest, Chroma, Mode, pick_mode};
 
-/// Starts GStreamer, once, without the trap that ends the process with
-/// `exit(-1)` when a plugin faults while it loads: that leaves no crash
-/// record. The trap can only be set before the first start.
 fn start() -> Result<(), CameraError> {
-    static TRAP_OFF: Once = Once::new();
-    TRAP_OFF.call_once(|| {
-        // SAFETY: reads GStreamer's own flag; callable at any time.
-        let started = unsafe { gst::ffi::gst_is_initialized() };
-        if started == gst::glib::ffi::GFALSE {
-            gst::segtrap_set_enabled(false);
-        }
-    });
-    gst::init().map_err(|_| CameraError::Unsupported)
+    crate::gst::start().map_err(|_| CameraError::Unsupported)
 }
 
 /// Whether every format in `caps` is greyscale (V4L2 `GREY`, `Y16`).

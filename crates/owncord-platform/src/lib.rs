@@ -29,6 +29,8 @@ pub mod crash;
 mod desktop_file;
 pub mod global_keys;
 pub mod graphics;
+#[cfg(target_os = "linux")]
+mod gst;
 pub mod idle;
 pub mod install;
 pub mod instance;
