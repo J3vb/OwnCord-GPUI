@@ -122,7 +122,7 @@ pub struct Script {
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
-    /// `voice_join` frames wait for [`TestServer::release_voice_joins`].
+    /// `voice_join` frames wait for [`FakeServer::release_voice_joins`].
     pub hold_voice_joins: bool,
     /// Join-to-create hubs: a `voice_join` of the hub seats nobody and is
     /// answered with `voice_moved` (reason `temp_room`) naming the room.

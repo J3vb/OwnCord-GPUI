@@ -9,7 +9,7 @@ name: Perf
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "47 3 * * *"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -17,6 +17,10 @@ on:
         description: The p99 draw time that fails the run
         type: string
         required: true
+      build_only:
+        description: Only compile, to fill main's build cache
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -31,38 +35,6 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
 
 jobs:
-  lint:
-    name: B5 bench clippy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # GPUI's build libraries (G-130), the glib headers for owncord-voice's
-      # LiveKit glue, then Xvfb and Mesa's software Vulkan to draw without a
-      # GPU.
-      - name: Linux packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon libglib2.0-dev libasound2-dev pkg-config xvfb mesa-vulkan-drivers
-      # owncord-app links owncord-voice, so this job needs clang >= 21 and the
-      # pinned libwebrtc like the main CI job (G-215).
-      - name: libwebrtc toolchain
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Clippy (the bench feature)
-        run: cargo clippy --locked -p owncord-app --features bench --examples -- -D warnings
-
   scroll:
     name: B5 scroll (lavapipe)
     runs-on: ubuntu-24.04
@@ -73,28 +45,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # GPUI's build libraries (G-130), the glib headers for owncord-voice's
-      # LiveKit glue, then Xvfb and Mesa's software Vulkan to draw without a
-      # GPU.
-      - name: Linux packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon libglib2.0-dev libasound2-dev pkg-config xvfb mesa-vulkan-drivers
-      # owncord-app links owncord-voice, so this job needs clang >= 21 and the
-      # pinned libwebrtc like the main CI job (G-215).
-      - name: libwebrtc toolchain
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Xvfb and Mesa's software Vulkan draw without a GPU.
+      - uses: ./.github/actions/setup
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          packages: app
+          also: xvfb mesa-vulkan-drivers
+          webrtc: "true"
+          cache: "true"
       - name: Build (release)
         run: cargo build --locked --release -p owncord-app --features bench --example scroll
       - name: Fling over 10,000 messages among 2,000 members
+        if: ${{ !inputs.build_only }}
         shell: bash
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json

@@ -1,4 +1,4 @@
-//! Which game is running, for "Playing <game>" (UI-128, UI-166).
+//! Which game is running, for `Playing <game>` (UI-128, UI-166).
 //!
 //! Takes the user's running programs ([`owncord_platform::programs`]) and
 //! matches them against the games installed through Steam, Epic, Heroic (Epic

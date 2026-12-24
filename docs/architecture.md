@@ -1780,9 +1780,9 @@ speaker and camera choices stay behind.
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, hygiene (xtask checks, the protocol copy, workflow
-lint), secret scan, and the performance
-gate and voice interop when their paths changed (D-460). Expected PR wall clock: about 9 min with warm caches, about 16
-without (D-400). Coverage floors, the duplication baseline, the quarantine
+and script lint), secret scan, and the performance
+gate and voice interop when their paths changed (D-460). The goal is under 20 minutes for a PR; D-551 has the times
+and what the build cache is for. Coverage floors, the duplication baseline, the quarantine
 list, the mutants score and the minimum Rust version job are off until the
 first release (D-461).
 
@@ -1808,13 +1808,14 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
 - **CI.** One Linux job for clippy then tests, two Windows jobs side by side
-  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
-  tag and SHA-256 and verified on restore;
-  voice job path-filtered; nightly runs voice on both OS, advisories against an
-  unlocked lockfile, packaging smoke and the update rehearsal.
+  (D-400); one shared setup, and a build cache saved only from `main` for the
+  jobs a PR waits for (D-551); libwebrtc fetched by tag and checked by SHA-256;
+  voice job path-filtered; nightly runs voice on both OS and advisories against
+  an unlocked lockfile; packages are built, tried and updated every week
+  (`packages.yml`). A red run on main or on a schedule opens an issue.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from
-  checksum-verified tarballs; Dependabot weekly with a cooldown (GPUI, gpui-kit
-  and LiveKit bumped by hand); `cargo auditable` builds; CycloneDX SBOM plus a
+  checksum-verified tarballs; Dependabot weekly with a cooldown, grouped, without
+  major versions (GPUI, gpui-kit and LiveKit bumped by hand; D-551); `cargo auditable` builds; CycloneDX SBOM plus a
   notice for the C/C++ inside libwebrtc; build provenance attestations.
 - **Packaging (D-364).** Our own scripts in `packaging/`: a per-user NSIS
   installer on Windows; `.deb` and AppImage on Linux built on the oldest

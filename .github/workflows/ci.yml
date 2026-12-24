@@ -1,8 +1,8 @@
 name: CI
 
 # PR gate (docs/architecture.md sections 12 and 13). Branch protection needs
-# only `ci-ok`. No mutation testing, coverage or duplication ratchets, golden
-# screenshots, MSRV or reproducibility jobs until the first release (D-461).
+# only `ci-ok`. No golden screenshots, MSRV or reproducibility jobs until the
+# first release (D-461).
 
 on:
   push:
@@ -22,6 +22,8 @@ env:
   # Backtraces keep file and line. Full debug info made linking the test
   # binaries the longest part of a run, and the caches twice as big (D-400).
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Links the Windows tests; other systems do not read it.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
   RUST_BACKTRACE: short
 
 jobs:
@@ -45,16 +47,25 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # The checkout is the merge with the base, so HEAD^1 is the base.
+      # The checkout of a PR is the merge with the base, so HEAD^1 is the base.
+      # On main the performance and interop jobs only fill their build cache,
+      # which needs doing when something it depends on changed.
       - id: changed
-        if: github.event_name == 'pull_request'
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          files="$(git diff --name-only --no-renames HEAD^1 HEAD | grep -vE '/tests/|(^|[/_])tests\.rs$|\.md$' || true)"
           changed() {
             if grep -qE "$2" <<< "$files"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"
           }
-          changed perf '^(app/owncord-(ui|viewmodel|services)/src/|app/features/feat-chat/src/views/|app/owncord-app/examples/scroll\.rs|patches/|crates/owncord-(text|bench)/|Cargo\.lock|scripts/webrtc-toolchain\.sh|\.github/workflows/(ci|perf)\.yml)'
-          changed interop '^(tests/interop/|crates/|Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/|scripts/webrtc-toolchain\.sh|\.github/workflows/(ci|interop)\.yml)'
+          build='(.*/)?Cargo\.(toml|lock)$|rust-toolchain\.toml|\.cargo/|patches/|scripts/webrtc-toolchain\.sh|\.github/actions/setup/'
+          if [ "$EVENT" = push ]; then
+            changed perf "^($build|\.github/workflows/perf\.yml)"
+            changed interop "^($build|\.github/workflows/interop\.yml)"
+          else
+            changed perf "^($build|app/|crates/|\.github/workflows/(ci|perf)\.yml)"
+            changed interop "^($build|tests/interop/|crates/|\.github/workflows/(ci|interop)\.yml)"
+          fi
       # On a PR this is the merge with main, the state that would land.
       - id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -74,21 +85,6 @@ jobs:
           if [ "$PASSED" = "true" ]; then mode=passed; fi
           if [ "$DRAFT" = "true" ]; then mode=draft; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-
-  fmt:
-    name: Format
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt
-      - run: cargo fmt --all -- --check
 
   # Windows builds slower, so clippy and the tests run side by side there. On
   # Linux clippy takes seconds and a second runner would only do more setup.
@@ -111,37 +107,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The app crates link GPUI, whose Linux font and window code builds
-      # against these system libraries (G-130). owncord-voice links LiveKit:
-      # its C++ glue needs the glib headers; its audio devices (cpal) need
-      # the ALSA headers (G-216).
-      - name: Linux packages (GPUI, libwebrtc)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon libglib2.0-dev libasound2-dev pkg-config \
-            xvfb pipewire pipewire-bin gstreamer1.0-pipewire
-      # The prebuilt libwebrtc pinned by SHA-256, and clang >= 21 on Linux
-      # (G-024, G-026, G-059); sets LK_CUSTOM_WEBRTC for later steps.
-      - name: libwebrtc toolchain
-        shell: bash
-        run: bash scripts/webrtc-toolchain.sh
-      # Before the cache step: the linker is part of the cache key.
-      - name: Link with lld (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
-      # A failed test on main must not leave the next PRs without a cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Clippy on Windows does without a cache: it is never the last job, and
+      # the repository's 10 GB are for the jobs that are (D-551).
+      - uses: ./.github/actions/setup
         with:
-          key: ${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
+          packages: app
+          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire
+          webrtc: "true"
+          components: rustfmt,clippy
+          cache: ${{ matrix.part != 'clippy' }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: matrix.part != 'clippy'
         with:
@@ -153,42 +127,41 @@ jobs:
       - name: Clippy (release tool)
         if: matrix.part == 'all'
         run: cargo clippy --locked -p owncord-client --features release-tool --example release -- -D warnings
+      # The examples the performance runs measure with.
+      - name: Clippy (measuring programs)
+        if: matrix.part == 'all'
+        run: cargo clippy --locked -p owncord-app --features bench --examples -- -D warnings
+      # Without the features the tests switch on in the app's own crates.
+      - name: Clippy (the app as we ship it)
+        if: matrix.part == 'all'
+        run: cargo clippy --locked -p owncord-app --bin owncord-native -- -D warnings
       - name: Tests
         if: matrix.part != 'clippy'
         run: cargo nextest run --locked --workspace --profile ci
-      # Linux only: a second build of the workspace, and no doc test depends
-      # on the system.
-      - name: Doc tests
+      # Links in comments. Code in comments is never compiled, so there are no
+      # doc tests to run.
+      - name: Documentation
         if: matrix.part == 'all'
-        run: cargo test --locked --workspace --doc
+        env:
+          # The comments are for us, so they may name private items.
+          RUSTDOCFLAGS: -D warnings -A rustdoc::private_intra_doc_links
+        run: cargo doc --locked --workspace --no-deps --document-private-items
       # Patched upstream crates (D-70) are not workspace members; run the
       # unit tests we added to them. gpui-base's published tests do not build.
       - name: Patched crate tests
         if: matrix.part == 'all'
         run: cargo test --locked -p gpui_platform_linux --lib
+      - name: Patched crate tests (Windows)
+        if: matrix.part == 'tests'
+        run: cargo test --locked -p gpui_platform_windows --lib native_view
 
-  deny:
-    name: cargo-deny
+  # One job, because the machines are what a busy day runs out of: as five jobs
+  # these took as many places in the queue for half a minute of work each. A
+  # check that fails does not hide the ones after it.
+  checks:
+    name: Quick checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: cargo-deny@0.22.3
-      - run: cargo deny --all-features --locked check
-
-  xtask:
-    name: Repository checks (xtask)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -196,76 +169,81 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo xtask all
+          components: rustfmt
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+          cache: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3,zizmor@1.33.1
+      # `go install` verifies a module against the Go checksum database.
+      - name: Install actionlint and gitleaks
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: |
+          cargo fmt --all -- --check
+          # Crates of their own, outside the workspace.
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/owncord-text/fuzz/Cargo.toml -- --check
+      - name: Repository checks (xtask)
+        if: ${{ !cancelled() }}
+        run: cargo xtask all
       # The shrink-only lists against main's (HEAD^1 of the merge). The label is
       # read now and not from the event, so adding it and running this job again
       # is enough.
       - name: No list got looser
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
         run: |
-          if cargo xtask compare-lists HEAD^1; then exit 0; fi
-          if gh api "$LABELS" --jq '.[].name' | grep -qx raise-baseline; then
+          result=0
+          cargo xtask compare-lists HEAD^1 || result=$?
+          # 3 is a looser list, anything else a check that did not run.
+          if [ "$result" != 3 ]; then exit "$result"; fi
+          labels="$(gh api "$LABELS" --jq '.[].name')"
+          if grep -qx raise-baseline <<< "$labels"; then
             echo "::warning::This pull request loosens a list (raise-baseline)."
             exit 0
           fi
-          echo "::error::A shrink-only list got looser. Split the code, or say why in the description and add the label raise-baseline."
+          echo "::error::A shrink-only list got looser. Split the code, or say why in the description, add the label raise-baseline and run this job again."
           exit 1
       - name: Protocol copy matches the pinned OwnCord commit
+        if: ${{ !cancelled() }}
         run: scripts/update-protocol.sh --check
       - name: Patched crates match upstream + patch
+        if: ${{ !cancelled() }}
         run: bash patches/verify.sh
-
-  workflow-lint:
-    name: Workflow lint (actionlint)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.26"
-          cache: false
-      # `go install` verifies the module against the Go checksum database.
-      - name: Install actionlint
-        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: '"$(go env GOPATH)/bin/actionlint" -color'
-
-  secret-scan:
-    name: Secret scan (gitleaks)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.26"
-          cache: false
-      - name: Install gitleaks
-        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      - name: Licences and advisories (cargo-deny)
+        if: ${{ !cancelled() }}
+        run: cargo deny --all-features --locked check
+      - name: Workflows (actionlint)
+        if: ${{ !cancelled() }}
+        run: actionlint -color
+      # What actionlint does not judge: who a trigger lets in, what a job can
+      # change, whether a release builds on a cache.
+      - name: Workflows (zizmor)
+        if: ${{ !cancelled() }}
+        run: zizmor --offline --no-progress .github/workflows/ .github/actions/
+      # The runner's own shellcheck, which actionlint uses too.
+      - name: Shell scripts
+        if: ${{ !cancelled() }}
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       # Only the history of the commit under test: without --log-opts
       # gitleaks runs `git log --all`, which also scans every other fetched
       # branch, whose allowlist entries are not on this one (G-321).
-      - name: Scan the history of this commit
-        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose --log-opts="--full-history HEAD" .'
+      - name: Secret scan (gitleaks)
+        if: ${{ !cancelled() }}
+        run: gitleaks git --no-banner --redact --verbose --log-opts="--full-history HEAD" .
 
   realserver:
     name: Real-server scenarios (Linux)
@@ -279,17 +257,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # owncord-platform opens cameras through GStreamer (D-282, G-648).
-      - name: GStreamer headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/setup
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          packages: client
+          cache: "true"
       - name: Pinned OwnCord commit
         id: pin
         run: echo "commit=$(tr -d '[:space:]' < crates/owncord-proto/schema/OWNCORD_COMMIT)" >> "$GITHUB_OUTPUT"
@@ -324,6 +295,7 @@ jobs:
     with:
       # Looser than the 6 ms budget of the scheduled run: see D-460.
       gate_p99_ms: "8"
+      build_only: ${{ github.event_name == 'push' }}
 
   interop:
     name: Voice interop
@@ -332,11 +304,13 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/interop.yml
+    with:
+      build_only: ${{ github.event_name == 'push' }}
 
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [plan, fmt, rust, deny, xtask, workflow-lint, secret-scan, realserver, perf, interop]
+    needs: [plan, checks, rust, realserver, perf, interop]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -347,7 +321,7 @@ jobs:
           LONG: ${{ needs.rust.result }} ${{ needs.realserver.result }}
           PERF: ${{ needs.perf.result }}:${{ needs.plan.outputs.perf }}
           INTEROP: ${{ needs.interop.result }}:${{ needs.plan.outputs.interop }}
-          SHORT: ${{ needs.plan.result }} ${{ needs.fmt.result }} ${{ needs.deny.result }} ${{ needs.xtask.result }} ${{ needs.workflow-lint.result }} ${{ needs.secret-scan.result }}
+          SHORT: ${{ needs.plan.result }} ${{ needs.checks.result }}
         run: |
           echo "mode: $MODE; long jobs: $LONG; short jobs: $SHORT"
           if [ "$MODE" = "draft" ]; then

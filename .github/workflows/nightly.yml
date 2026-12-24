@@ -1,8 +1,8 @@
 name: Nightly
 
 # Deeper and slower checks than the PR gate (docs/architecture.md sections 12
-# and 13). No mutation testing or golden screenshots until the first release
-# (D-461). Nothing here gates a merge; a red night is fixed like a red PR.
+# and 13). No golden screenshots until the first release (D-461). Nothing here
+# gates a merge; a red night is fixed like a red PR.
 
 on:
   schedule:
@@ -17,6 +17,8 @@ on:
       - "scripts/measure.ps1"
       - "scripts/measure-b3.sh"
       - "scripts/webrtc-toolchain.sh"
+      - "fuzz/**"
+      - "crates/owncord-text/fuzz/**"
 
 permissions: {}
 
@@ -46,25 +48,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # owncord-app links owncord-voice (LiveKit): glib headers, clang >= 21
-      # and the pinned libwebrtc, as in the PR job (G-215).
-      - name: Linux packages (GPUI, libwebrtc)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon libglib2.0-dev pkg-config \
-            xvfb pipewire pipewire-bin gstreamer1.0-pipewire
-      - name: libwebrtc toolchain
-        shell: bash
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/setup
         with:
-          save-if: false
+          packages: app
+          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire
+          webrtc: "true"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.154
@@ -85,17 +73,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # owncord-platform opens cameras through GStreamer (D-282, G-648).
-      - name: GStreamer headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/setup
         with:
-          save-if: false
+          packages: client
       - name: Pinned OwnCord commit
         id: pin
         run: echo "commit=$(tr -d '[:space:]' < crates/owncord-proto/schema/OWNCORD_COMMIT)" >> "$GITHUB_OUTPUT"
@@ -137,17 +117,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # owncord-platform opens cameras through GStreamer (D-282, G-648).
-      - name: GStreamer headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/setup
         with:
-          save-if: false
+          packages: client
       - name: OwnCord dev head
         id: head
         run: |
@@ -183,9 +155,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: ./.github/actions/setup
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny@0.22.3
@@ -216,25 +186,26 @@ jobs:
       # crash-handler and AddressSanitizer both replace pthread_create (G-746).
       # The same for the build and the runs, or everything builds twice.
       RUSTFLAGS: --cfg sanitizer_compat
+      FUZZ_TOOLCHAIN: nightly-2026-12-20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The pictures' decoder lives in owncord-client, which links GStreamer
       # through owncord-platform.
-      - name: GStreamer headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - uses: ./.github/actions/setup
+        with:
+          packages: client
+          rust: "false"
       # libFuzzer instrumentation needs a nightly compiler.
       - name: Install nightly
-        run: rustup toolchain install nightly --profile minimal
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
       - name: Install cargo-fuzz
-        run: cargo +nightly install cargo-fuzz@0.13.2 --locked
+        run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz@0.13.2 --locked
       - name: Build the targets
         run: |
-          (cd crates/owncord-text/fuzz && cargo +nightly fuzz build)
-          (cd fuzz && cargo +nightly fuzz build)
+          (cd crates/owncord-text/fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
+          (cd fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
       - name: Seed
         run: |
           crates/owncord-text/fuzz/seed.sh
@@ -245,7 +216,7 @@ jobs:
           run_target() {
             local dir="$1"
             shift
-            (cd "$dir" && cargo +nightly fuzz run "$@" > /dev/null 2>&1) || failed=1
+            (cd "$dir" && cargo "+$FUZZ_TOOLCHAIN" fuzz run "$@" > /dev/null 2>&1) || failed=1
           }
           run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
           run_target fuzz frames -- -dict=frames.dict -max_total_time=300
@@ -278,23 +249,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Linux packages (GPUI, Xvfb, lavapipe)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libglib2.0-dev pkg-config xvfb mesa-vulkan-drivers
-      - name: libwebrtc toolchain
-        shell: bash
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # No cache: 2.4 GB for a build once a night would push out those of the
+      # pull requests.
+      - uses: ./.github/actions/setup
         with:
-          key: release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          packages: app
+          also: xvfb mesa-vulkan-drivers
+          webrtc: "true"
       - name: Release build of the measure example
         run: cargo build --locked --release -p owncord-app --example measure
       - name: Measure (Linux)

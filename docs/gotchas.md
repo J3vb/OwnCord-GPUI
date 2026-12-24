@@ -621,7 +621,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the job checks out with `fetch-depth: 0`, which fetches all branches, and `gitleaks git` without `--log-opts` runs `git log --all`. Allowlists in `.gitleaks.toml` are read from the checked-out commit, so another branch's findings are judged by this branch's config.
 - Fix: `--log-opts="--full-history HEAD"`, so the scan covers the history of the commit under test (on a PR, the merge commit: main plus the PR). A finding on another branch fails that branch's own PR.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
+- Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`checks`).
 
 ### G-322 The working sets of the idle app on a Windows runner fall far below its private memory
 - Symptom: the nightly measurement on `windows-2025` read 62 MB working set 30 s after start and 16 MB after 600 s idle, with 32 MB private bytes; the next run also showed the private working set (Task Manager's Memory column) falling from 29 MB to 6 MB while private bytes stayed at 46 MB. A working-set B2 looks better than the memory the app holds.

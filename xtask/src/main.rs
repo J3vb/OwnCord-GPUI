@@ -38,10 +38,14 @@ const CHECKS: &[(&str, Check)] = &[
     ("check-limits", limits::run),
 ];
 
+/// `compare-lists` ends with this when a list got looser, so that CI can tell
+/// it from a check that did not run.
+const LOOSER: u8 = 3;
+
 const USAGE: &str = "\
 usage: cargo xtask [all | <check>]           run every check, or one
        cargo xtask update-lists              write the shrink-only lists again
-       cargo xtask compare-lists <revision>  fail if a list got looser since";
+       cargo xtask compare-lists <revision>  end with 3 if a list got looser since";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -56,7 +60,15 @@ fn main() -> ExitCode {
     let passed = match args.as_slice() {
         [] | ["all"] => run_all(&ws),
         ["update-lists"] => report("update-lists", limits::update(&ws)),
-        ["compare-lists", revision] => report("compare-lists", limits::compare(&ws, revision)),
+        ["compare-lists", revision] => {
+            let found = limits::compare(&ws, revision);
+            let looser = found.as_ref().is_ok_and(|rows| !rows.is_empty());
+            let passed = report("compare-lists", found);
+            if looser {
+                return ExitCode::from(LOOSER);
+            }
+            passed
+        }
         ["-h" | "--help" | "help"] => {
             println!("{USAGE}");
             true

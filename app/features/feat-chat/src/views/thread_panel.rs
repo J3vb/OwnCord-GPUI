@@ -2,7 +2,7 @@
 //! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
-//! chip that opens it: "<name> · N replies · last 5m ago".
+//! chip that opens it: `<name> · N replies · last 5m ago`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -455,7 +455,7 @@ impl ThreadPanel {
         });
     }
 
-    /// "Message <thread>".
+    /// `Message <thread>`.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
@@ -1055,7 +1055,7 @@ impl Render for ThreadPanel {
     }
 }
 
-/// The chip under a starter message: "<name> · N replies · last 5m ago",
+/// The chip under a starter message: `<name> · N replies · last 5m ago`,
 /// which opens the thread. `None` when the row starts no known thread.
 pub(crate) fn thread_chip(
     row: &MessageRow,

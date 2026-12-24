@@ -45,7 +45,7 @@ while IFS=$'\t' read -r name version sha; do
   tar -xzf "$crate" -C "$WORK/a"
   strip_cargo_files "$WORK/a/$dir"
   if [ "$WRITE" = 1 ]; then
-    cp -r "$PATCHES/$dir" "$WORK/b/$dir"
+    cp -R "$PATCHES/$dir" "$WORK/b/$dir"
     # Paths a/<dir>/... and b/<dir>/..., no timestamps.
     rc=0
     (cd "$WORK" && diff -ruN "a/$dir" "b/$dir") > "$WORK/$dir.raw" || rc=$?
