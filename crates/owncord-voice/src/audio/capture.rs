@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use super::AudioEvent;
 use super::frames::FRAME;
-use super::process::Processing;
+use super::processing::Processing;
 use super::resample::ToFrames;
 
 /// Where captured frames go: the published microphone track's source.
