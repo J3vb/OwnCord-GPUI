@@ -4,6 +4,7 @@ pub mod call;
 pub(crate) mod certificates;
 pub mod chat;
 pub mod connect;
+mod device_names;
 pub mod forums;
 pub mod moderation;
 mod people;

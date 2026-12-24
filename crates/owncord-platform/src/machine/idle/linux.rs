@@ -1,14 +1,24 @@
-//! Linux: the idle time asked of the desktop over the session bus.
+//! Linux: the idle time asked of the desktop over the session bus, then of
+//! the Wayland compositor.
 //!
 //! After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src-tauri/src/idle.rs`.
 
 use std::time::Duration;
 
+mod wayland;
+
 /// Longest wait for one D-Bus answer.
 const CALL_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) async fn platform_idle() -> Option<Duration> {
+    match from_the_bus().await {
+        Some(idle) => Some(idle),
+        None => tokio::task::spawn_blocking(wayland::idle).await.ok()?,
+    }
+}
+
+async fn from_the_bus() -> Option<Duration> {
     let conn = tokio::time::timeout(CALL_TIMEOUT, zbus::Connection::session())
         .await
         .ok()?

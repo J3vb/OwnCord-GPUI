@@ -336,7 +336,7 @@ fn segments<T: Copy + PartialEq + 'static>(
             )
             .children(option.note.map(|note| {
                 div()
-                    .text_size(px(11.))
+                    .text_size(t.text.between(11.))
                     .text_color(c.text_muted)
                     .child(note)
             }))

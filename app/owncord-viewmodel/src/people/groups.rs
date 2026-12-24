@@ -27,6 +27,19 @@ pub enum GroupKind {
     Offline,
 }
 
+impl GroupKind {
+    /// The id a folded group is saved under, beside those of the sidebar's
+    /// ([`crate::GroupKey::id`]).
+    pub(crate) fn id(&self) -> String {
+        match self {
+            Self::Role(id) => format!("members:role:{id}"),
+            Self::Unlisted(name) => format!("members:name:{name}"),
+            Self::Online => "members:online".to_owned(),
+            Self::Offline => "members:offline".to_owned(),
+        }
+    }
+}
+
 /// One member in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupEntry {

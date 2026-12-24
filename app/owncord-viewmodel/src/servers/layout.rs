@@ -1,20 +1,26 @@
 //! `Layout`: how the user left the window (D-233): where it stood, whether
-//! the member list was hidden and, by server key, the folded sidebar groups
-//! and the open DM tabs; the recent emoji, the skin tone and the thread
-//! panel's width too (D-385). Saved at each change and read back at the next start.
+//! the member list was hidden and, by server key, the folded groups of the
+//! sidebar and the member list and the open DM tabs; the recent emoji, the
+//! skin tone and the widths of the thread panel and the member list too
+//! (D-385). Saved at each change and read back at the next start.
 //!
 //! What a folded group still shows is ported from J3vb/OwnCord
 //! `Client/src/features/channels/channelRowModel.ts`
 //! (`rowVisibleWhenCollapsed`; AGPL-3.0).
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace};
+use owncord_client::layout::{
+    FoundLayout, LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace,
+};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channels::tree::GroupKey;
 use crate::conversation::emoji_catalog::{RecentEmoji, SkinTone};
-use crate::servers::tab_order::{TabEdit, edited};
+use crate::people::groups::GroupKind;
+use crate::servers::tab_order::{TabEdit, edited, joined};
 
 /// The saved layout of every server.
 #[derive(Default)]
@@ -42,10 +48,21 @@ impl Layout {
     /// Whether the group `key` of `server` is folded.
     #[must_use]
     pub fn folded(&self, server: &str, key: &GroupKey) -> bool {
-        let Some(saved) = self.file.servers.get(server) else {
-            return false;
-        };
-        !saved.folded.is_empty() && key.id().is_some_and(|id| saved.folded.contains(&*id))
+        self.folds(server)
+            .is_some_and(|folds| key.id().is_some_and(|id| folds.contains(&*id)))
+    }
+
+    /// Whether the group `kind` of `server`'s member list is folded.
+    #[must_use]
+    pub fn members_folded(&self, server: &str, kind: &GroupKind) -> bool {
+        self.folds(server)
+            .is_some_and(|folds| folds.contains(&kind.id()))
+    }
+
+    /// The ids of the folded groups of `server`, `None` without any.
+    fn folds(&self, server: &str) -> Option<&BTreeSet<String>> {
+        let saved = self.file.servers.get(server)?;
+        Some(&saved.folded).filter(|folds| !folds.is_empty())
     }
 
     /// Folds or unfolds groups of `server`; a group without a header does
@@ -56,13 +73,24 @@ impl Layout {
         keys: impl IntoIterator<Item = &'a GroupKey>,
         folded: bool,
     ) -> bool {
+        let ids = keys.into_iter().filter_map(GroupKey::id);
+        self.fold(server, ids.map(Cow::into_owned), folded)
+    }
+
+    /// Folds or unfolds a group of `server`'s member list. Returns whether
+    /// anything changed.
+    pub fn set_members_folded(&mut self, server: &str, kind: &GroupKind, folded: bool) -> bool {
+        self.fold(server, [kind.id()], folded)
+    }
+
+    fn fold(&mut self, server: &str, ids: impl IntoIterator<Item = String>, folded: bool) -> bool {
         let mut next = self.file.clone();
         let saved = next.servers.entry(server.to_owned()).or_default();
-        for id in keys.into_iter().filter_map(GroupKey::id) {
+        for id in ids {
             if folded {
-                saved.folded.insert(id.into_owned());
+                saved.folded.insert(id);
             } else {
-                saved.folded.remove(&*id);
+                saved.folded.remove(&id);
             }
         }
         next.servers.retain(|_, s| *s != Default::default());
@@ -180,6 +208,20 @@ impl Layout {
         self.replace(next)
     }
 
+    /// The member list's width, once the user chose one.
+    #[must_use]
+    pub fn member_width(&self) -> Option<u32> {
+        self.file.member_width
+    }
+
+    /// The user chose the member list's width; `None` is the default again.
+    /// Returns whether anything changed.
+    pub fn set_member_width(&mut self, width: Option<u32>) -> bool {
+        let mut next = self.file.clone();
+        next.member_width = width;
+        self.replace(next)
+    }
+
     /// The server shown last, by key.
     #[must_use]
     pub fn shown_server(&self) -> Option<&str> {
@@ -207,6 +249,27 @@ impl Layout {
     pub fn edit_tabs(&mut self, known: &[&str], edit: &TabEdit) -> bool {
         let mut next = self.file.clone();
         next.tabs = edited(&self.file.tabs, known, edit);
+        self.replace(next)
+    }
+
+    /// Takes over how the current client was arranged, for the servers
+    /// `added` by an import; those that were `here` before stay as they are.
+    /// Returns whether anything changed.
+    pub fn take_over(&mut self, found: &FoundLayout, here: &[&str], added: &[&str]) -> bool {
+        if added.is_empty() {
+            return false;
+        }
+        let mut next = self.file.clone();
+        if !found.tabs.is_empty() {
+            next.tabs = joined(&self.file.tabs, here, &found.tabs, added);
+        }
+        next.hide_muted |= found.hide_muted;
+        for (server, folded) in &found.folded {
+            if added.contains(&&**server) {
+                let saved = next.servers.entry(server.clone()).or_default();
+                saved.folded.extend(folded.iter().cloned());
+            }
+        }
         self.replace(next)
     }
 
@@ -371,6 +434,60 @@ mod tests {
         assert!(again.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], false));
         assert!(again.file.servers.is_empty(), "nothing is left behind");
         assert_eq!(saved.0.lock().unwrap().len(), 1);
+    }
+
+    /// A role keeps its fold through a rename, and a group of the sidebar
+    /// with the same number is another one. The width is every server's.
+    #[test]
+    fn the_member_list_is_kept_as_it_was_left() {
+        use owncord_client::types::RoleId;
+        let role = GroupKind::Role(RoleId::new(1).unwrap());
+        let named = GroupKind::Unlisted("online".into());
+        let mut l = Layout::default();
+        assert!(l.set_members_folded(HOME, &role, true));
+        assert!(!l.set_members_folded(HOME, &role, true));
+        assert!(l.set_members_folded(HOME, &GroupKind::Offline, true));
+        assert!(l.set_member_width(Some(300)));
+        let mut again = Layout::new(l.file.clone(), None);
+        assert!(again.members_folded(HOME, &role));
+        assert!(again.members_folded(HOME, &GroupKind::Offline));
+        assert!(!again.members_folded(HOME, &GroupKind::Online));
+        assert!(!again.folded(HOME, &cat(1)) && !again.members_folded("other.example", &role));
+        assert_eq!(again.member_width(), Some(300));
+
+        for kind in [&role, &GroupKind::Offline] {
+            assert!(again.set_members_folded(HOME, kind, false));
+        }
+        assert!(again.file.servers.is_empty(), "nothing is left behind");
+        assert!(again.set_members_folded(HOME, &named, true));
+        assert!(
+            !again.members_folded(HOME, &GroupKind::Online),
+            "a role of that name"
+        );
+    }
+
+    #[test]
+    fn an_import_arranges_only_the_servers_it_added() {
+        let voice = std::collections::BTreeSet::from(["voice".to_owned()]);
+        let found = FoundLayout {
+            tabs: ["b", "a", HOME].map(|k| TabPlace::Server(k.into())).into(),
+            hide_muted: true,
+            folded: [("a".to_owned(), voice.clone()), (HOME.to_owned(), voice)].into(),
+        };
+        let mut l = Layout::default();
+        assert!(!l.take_over(&found, &[HOME], &[]));
+        assert!(!l.hide_muted(), "nothing new, nothing changes");
+        assert!(l.take_over(&found, &[HOME], &["a", "b"]));
+        let row: Vec<_> = l.tabs().iter().flat_map(TabPlace::servers).collect();
+        assert_eq!(row, [HOME, "b", "a"]);
+        assert!(l.hide_muted());
+        assert!(l.folded("a", &GroupKey::VoiceFallback));
+        assert!(!l.folded(HOME, &GroupKey::VoiceFallback));
+
+        // Without an order of its own there, the tabs stay as they stand.
+        let mut l = Layout::default();
+        assert!(!l.take_over(&FoundLayout::default(), &[], &["a"]));
+        assert!(l.tabs().is_empty());
     }
 
     /// Each server has its own; the default leaves nothing behind, and a

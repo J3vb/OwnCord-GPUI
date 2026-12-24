@@ -102,6 +102,9 @@ pub(crate) fn failed_line(
                 }
             })
     };
+    let said = Text::new(Key::SendNotSent)
+        .arg("why", text.resolve())
+        .resolve();
     Some(
         div()
             .debug_selector(move || format!("send-failed-{ix}"))
@@ -114,14 +117,23 @@ pub(crate) fn failed_line(
             .text_color(c.text_muted)
             .child(
                 div()
-                    .flex_none()
-                    .text_color(c.text_danger)
-                    .child(icon(IconName::CircleAlert).size(px(14.))),
-            )
-            .child(
-                Text::new(Key::SendNotSent)
-                    .arg("why", text.resolve())
-                    .resolve(),
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c.text_danger)
+                            .child(icon(IconName::CircleAlert).size(px(14.))),
+                    )
+                    // Words directly in a flex row do not wrap.
+                    .child(
+                        div()
+                            .debug_selector(move || format!("send-failed-why-{ix}"))
+                            .min_w_0()
+                            .child(said),
+                    ),
             )
             .children(
                 again.then(|| {

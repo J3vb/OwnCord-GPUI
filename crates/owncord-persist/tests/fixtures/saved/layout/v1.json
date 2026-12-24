@@ -7,6 +7,7 @@
   "recent_emoji": ["wave"],
   "skin_tone": 3,
   "thread_width": 420,
+ "member_width": 280,
   "shown_server": "chat.example:8443",
   "tabs": [
     { "server": "chat.example:8443" },

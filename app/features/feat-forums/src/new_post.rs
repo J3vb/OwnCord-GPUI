@@ -13,7 +13,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Subscription, WeakEntity,
+    Window,
 };
 use owncord_client::types::{
     ChannelId, ChannelRow, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, NewPost, PostOutcome,
@@ -54,6 +55,8 @@ pub struct NewPostDialog {
     title: TextField,
     message: ComposerEditor,
     tags: Vec<TagId>,
+    /// The first tag to pick, which gets the keyboard when one is missing.
+    first_tag: FocusHandle,
     error: Option<(Part, Text)>,
     /// A request is out: nothing closes the window.
     sending: bool,
@@ -138,6 +141,7 @@ impl NewPostDialog {
                 title,
                 message,
                 tags: Vec::new(),
+                first_tag: cx.focus_handle().tab_stop(true),
                 error: None,
                 sending: false,
                 request: 0,
@@ -292,7 +296,8 @@ impl NewPostDialog {
                 match e.0 {
                     Part::Title => self.title.focus(window, cx),
                     Part::Message => self.message.focus(window, cx),
-                    Part::Tags | Part::Files | Part::Post => {}
+                    Part::Tags => window.focus(&self.first_tag, cx),
+                    Part::Files | Part::Post => {}
                 }
                 self.error = Some(e);
                 cx.notify();

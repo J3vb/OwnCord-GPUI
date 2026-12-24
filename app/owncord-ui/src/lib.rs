@@ -28,9 +28,11 @@ pub mod errors;
 pub mod fonts;
 pub mod forum_tag;
 pub mod import_card;
+mod kept_text;
 pub mod kit;
 pub mod left_out;
 mod link_stops;
+mod list_focus;
 pub mod logo;
 pub mod message_list;
 pub mod message_row;
@@ -47,6 +49,7 @@ pub mod server_icon;
 pub mod server_marks;
 pub mod sign_in;
 mod span_tips;
+pub mod status_end;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -66,12 +69,14 @@ pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
 pub use edge::edge;
+pub use kept_text::KeptAs;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
     MenuHandler, MenuItem, MenuKey, MenuMark, MenuSide, MenuTile, SliderField, TextField, Toggle,
 };
 pub use left_out::{LeftOut, left_out, word_button};
-pub use link_stops::{PressLink, link_stops};
+pub use link_stops::{PressLink, link_stops, pressed_at};
+pub use list_focus::{ListFocus, Stops};
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
     EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,

@@ -65,8 +65,10 @@ pub(crate) struct RoomCounters {
     pub(crate) inbound: Streams,
     /// What the media server receives from this client.
     pub(crate) outbound: Streams,
-    /// What was decoded of each incoming stream.
+    /// What was decoded of each incoming audio stream.
     pub(crate) decoded: HashMap<String, Decoded>,
+    /// How many pictures of each incoming video stream were decoded.
+    pub(crate) pictures: HashMap<String, u32>,
 }
 
 /// Reads the counters out of the SDK's reports (both peer connections).
@@ -98,6 +100,7 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
                 out.received.bytes += s.inbound.bytes_received;
                 out.received.packets += s.received.packets_received;
                 if s.stream.kind != "audio" {
+                    (out.pictures).insert(s.rtc.id.clone(), s.inbound.frames_decoded);
                     continue;
                 }
                 out.inbound.insert(
@@ -168,8 +171,9 @@ pub(crate) struct StatsMeter {
     /// The streams of the last polls, oldest first; starts with none, so a
     /// stream seen for the first time counts from zero.
     history: VecDeque<(Streams, Streams)>,
-    /// What was decoded up to the last poll.
+    /// What was decoded up to the last poll, sound and pictures.
     decoded: HashMap<String, Decoded>,
+    pictures: HashMap<String, u32>,
 }
 
 impl StatsMeter {
@@ -180,6 +184,7 @@ impl StatsMeter {
             bytes: [0; 3],
             history: VecDeque::from([Default::default()]),
             decoded: HashMap::new(),
+            pictures: HashMap::new(),
         }
     }
 
@@ -216,7 +221,9 @@ impl StatsMeter {
             (self.decoded.get(id))
                 .is_some_and(|then| now.samples > then.samples && now.energy > then.energy)
         });
-        self.decoded = counters.decoded;
+        let video_seen = (counters.pictures.iter())
+            .any(|(id, now)| self.pictures.get(id).is_some_and(|then| now > then));
+        (self.decoded, self.pictures) = (counters.decoded, counters.pictures);
         self.history
             .push_back((counters.inbound, counters.outbound));
         if self.history.len() > LOSS_HISTORY_POLLS {
@@ -230,6 +237,7 @@ impl StatsMeter {
             received,
             audio_send_bps: u32::try_from(audio.saturating_mul(8)).unwrap_or(u32::MAX),
             audio_heard,
+            video_seen,
         }
     }
 }
@@ -319,6 +327,10 @@ mod tests {
         heard.inbound.total_samples_received = 480;
         heard.inbound.concealed_samples = 80;
         heard.inbound.total_audio_energy = 0.5;
+        let mut seen = InboundRtpStats::default();
+        seen.rtc.id = "camera".into();
+        seen.stream.kind = "video".into();
+        seen.inbound.frames_decoded = 30;
         let got = read(&[
             RtcStats::RemoteInboundRtp(far),
             pair(0.0),
@@ -327,6 +339,7 @@ mod tests {
             RtcStats::OutboundRtp(sent),
             RtcStats::OutboundRtp(video),
             RtcStats::InboundRtp(heard),
+            RtcStats::InboundRtp(seen),
         ]);
         assert_eq!(got.rtt_ms, Some(24));
         assert_eq!(got.audio_bytes_sent, 900);
@@ -345,6 +358,7 @@ mod tests {
         assert_eq!(got.sent, flow(1_800, 200, 1_500), "video too");
         assert_eq!(got.received, flow(600, 50, 700), "of the busiest pair");
         assert_eq!(got.decoded["in"].samples, 400, "without the filled gaps");
+        assert_eq!(got.pictures, HashMap::from([("camera".to_owned(), 30)]));
         assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
     }
 
@@ -365,6 +379,23 @@ mod tests {
         assert!(!poll(300, 2.0), "silence");
         assert!(!poll(300, 3.0), "only filled gaps");
         assert!(poll(400, 4.0));
+    }
+
+    #[test]
+    fn video_is_seen_while_pictures_are_decoded() {
+        let t0 = Instant::now();
+        let mut m = StatsMeter::new(t0);
+        let mut poll = |id: &str, n| {
+            let counters = RoomCounters {
+                pictures: HashMap::from([(id.to_owned(), n)]),
+                ..RoomCounters::default()
+            };
+            m.next(counters, t0).video_seen
+        };
+        assert!(!poll("a", 5), "nothing to compare with yet");
+        assert!(poll("a", 9));
+        assert!(!poll("a", 9), "it stands still");
+        assert!(!poll("b", 40), "another stream");
     }
 
     #[test]

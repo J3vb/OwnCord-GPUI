@@ -8,7 +8,7 @@ use owncord_ui::kit::{IconName, MenuWrap};
 use owncord_ui::{Key, MenuItem, Text, UserText, toast};
 
 use crate::home::{self, at_home};
-use crate::layer::{Profiles, is_me, member, talk_off};
+use crate::layer::{Profiles, is_me, member, offline, talk_off};
 
 /// The entries for `person`; nothing for somebody not on the server's list.
 pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -> Vec<MenuItem> {
@@ -50,23 +50,22 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             .detail((!can_mention).then(|| Text::new(Key::PersonMentionOff).resolve()))
             .disabled(!can_mention),
     );
+    let unless = |off: Option<Key>, item: MenuItem| {
+        item.detail(off.map(|key| Text::new(key).resolve()))
+            .disabled(off.is_some())
+    };
     if !me {
         let off = talk_off(m, person, cx);
-        let why = |item: MenuItem| {
-            item.detail(off.map(|key| Text::new(key).resolve()))
-                .disabled(off.is_some())
-        };
-        items.push(why(MenuItem::new(
-            Text::new(Key::PersonMessage),
-            run(Profiles::message),
-        )
-        .icon(IconName::Send)));
-        items.push(why(MenuItem::new(
-            Text::new(Key::PersonCall),
-            run(Profiles::call),
-        )
-        .icon(IconName::Phone)));
-        items.extend(chat.and_then(|chat| {
+        items.push(unless(
+            off,
+            MenuItem::new(Text::new(Key::PersonMessage), run(Profiles::message))
+                .icon(IconName::Send),
+        ));
+        items.push(unless(
+            off,
+            MenuItem::new(Text::new(Key::PersonCall), run(Profiles::call)).icon(IconName::Phone),
+        ));
+        items.extend(chat.clone().and_then(|chat| {
             let tree = m.tree_of(person.session, cx)?;
             let channel = *tree.voice_places().get(&person.user)?;
             let room = UserText::new(tree.channel(channel)?.name.to_string()).0;
@@ -92,9 +91,12 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             let roles = MenuItem::submenu(Text::new(Key::PersonRoles), roles);
             moderate.push(roles.icon(IconName::Shield));
         }
-        if !moderate.is_empty() {
-            items.push(MenuItem::separator());
-            items.extend(moderate);
+        let voice = chat.map_or_else(Vec::new, |chat| chat.voice_items(person, cx));
+        for group in [moderate, voice] {
+            if !group.is_empty() {
+                items.push(MenuItem::separator());
+                items.extend(group);
+            }
         }
     }
     items.push(MenuItem::separator());
@@ -117,7 +119,8 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             Key::PersonBlock
         };
         let item = MenuItem::new(Text::new(key), run(Profiles::toggle_block)).icon(IconName::Ban);
-        items.push(if blocked { item } else { item.danger() });
+        let item = if blocked { item } else { item.danger() };
+        items.push(unless(offline(m, person, cx), item));
     }
     items
 }

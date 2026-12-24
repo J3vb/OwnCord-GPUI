@@ -14,7 +14,7 @@ use gpui::{
 use owncord_client::types::{
     ChannelId, ChannelRow, ForumBoard, ForumSort, SessionId, TagId, UserId,
 };
-use owncord_ui::{OverlayHost, Theme, VirtualRows};
+use owncord_ui::{ListFocus, OverlayHost, Theme, VirtualRows};
 use owncord_viewmodel::{
     ForumFoot, ForumLayout, ForumPages, ForumPosts, Lost, MainContent, ShownAgain, ViewModels,
 };
@@ -45,6 +45,7 @@ pub struct ForumView {
     pub(crate) names: Rc<Names>,
     names_made: u32,
     rows: Rc<VirtualRows<RowKey>>,
+    pub(crate) keyboard: ListFocus<ChannelId>,
     width: Rc<Cell<Pixels>>,
     _tick: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -108,6 +109,7 @@ impl ForumView {
             read: Task::ready(()),
             offline: false,
             rows: Rc::new(VirtualRows::new()),
+            keyboard: ListFocus::new(cx),
             width: Rc::new(Cell::new(px(0.))),
             _tick: tick,
             _subscriptions: subscriptions,
@@ -320,7 +322,7 @@ impl ForumView {
 }
 
 impl Render for ForumView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let choices = *self.models.read(cx).forum_choices.read(cx);
         let width = self.width.get();
@@ -333,6 +335,7 @@ impl Render for ForumView {
         let columns = shape == Shape::Table && !none;
         let empty = foot == ForumFoot::End && none && left_out == 0;
         self.rows.sync(keys.clone());
+        (self.keyboard).begin(&rows::stops(&keys), &self.rows.list(), window, cx);
         let (seen, me) = (Rc::clone(&self.width), cx.entity().downgrade());
         div()
             .id("forum")
@@ -362,7 +365,8 @@ impl Render for ForumView {
             .child(if empty {
                 rows::empty(!self.pages.tags().is_empty(), self.may_post(cx), cx)
             } else {
-                div()
+                self.keyboard
+                    .area(div().id("forum-posts"))
                     .flex_1()
                     .min_h_0()
                     .when(choices.layout != ForumLayout::Reader, |d| d.px(t.space.s3))

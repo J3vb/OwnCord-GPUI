@@ -497,6 +497,17 @@ fn a_refused_status_names_its_server(cx: &mut TestAppContext) {
         said(cx),
         ["Couldn't change your status on chat.example:8443. Try again."]
     );
+    // One without a name goes by its address, which streamer mode masks.
+    cx.update(|cx| {
+        owncord_ui::toast::clear(cx);
+        owncord_ui::streamer::set(true, cx);
+    });
+    rig.queue.offer(session(), LiveAlert::StatusRefused);
+    cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
+    assert_eq!(
+        said(cx),
+        ["Couldn't change your status on ••••••••. Try again."]
+    );
 }
 
 #[gpui::test]

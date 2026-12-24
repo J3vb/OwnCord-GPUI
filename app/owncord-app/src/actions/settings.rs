@@ -36,6 +36,7 @@ use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::ViewModels;
 
 use crate::actions::connect::ClientConnect;
+use crate::actions::device_names::told_apart;
 use crate::process::logging::Logs;
 
 /// The production settings actions: values go to the client's store; Log
@@ -61,7 +62,7 @@ impl SettingsActions for ClientSettings {
     fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>> {
         let client = self.client.clone();
         cx.background_executor()
-            .spawn(async move { client.audio_devices() })
+            .spawn(async move { told_apart(client.audio_devices()) })
     }
 
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {

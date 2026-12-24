@@ -92,7 +92,8 @@ keys! {
     /// Saves the theme as a file.
     ThemeExport = "Export";
     /// The file was not written.
-    ThemeExportFailed = "Couldn't save the theme file. Try another folder.";
+    ThemeExportFailed =
+        "Couldn't save the theme file. Try another folder, or free up disk space.";
     /// Deletes a theme.
     ThemeDelete = "Delete";
     /// Asks first (`{name}`).

@@ -239,13 +239,17 @@ impl<S: Source> Queue<S> {
         self.read_detail(cx);
     }
 
-    /// Closes the open item, and says why.
-    fn close(&mut self, why: Said<S>, cx: &mut Context<Self>) {
+    /// Closes the open item.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.close_saying(None, cx);
+    }
+
+    fn close_saying(&mut self, said: Option<Said<S>>, cx: &mut Context<Self>) {
         if self.open.take().is_none() {
             return;
         }
         self.detail_read = None;
-        self.said = Some(why);
+        self.said = said;
         cx.emit(QueueEvent::Moved);
         cx.notify();
     }
@@ -327,7 +331,7 @@ impl<S: Source> Queue<S> {
         match answer {
             Ok(detail) => open.detail = Load::Ready(Rc::new(detail)),
             Err(ModerationError::Forbidden) => self.deny(cx),
-            Err(ModerationError::OwnCase) => self.close(Said::OwnCase, cx),
+            Err(ModerationError::OwnCase) => self.close_saying(Some(Said::OwnCase), cx),
             Err(ModerationError::Gone) => self.gone(cx),
             // An older copy of the item is not left standing as the current one.
             Err(_) => open.detail = Load::Failed,
@@ -336,7 +340,7 @@ impl<S: Source> Queue<S> {
     }
 
     fn gone(&mut self, cx: &mut Context<Self>) {
-        self.close(Said::Gone, cx);
+        self.close_saying(Some(Said::Gone), cx);
         self.read_list(cx);
     }
 

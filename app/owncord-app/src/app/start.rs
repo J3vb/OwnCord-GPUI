@@ -196,7 +196,8 @@ pub(super) fn actions(
     unsaved.extend(persistence.disk().map(|(_, writer)| writer.unsaved()));
     keep.tasks
         .extend(crate::follow::save_notice::follow(unsaved, cx));
-    let connect = ClientConnect::new(base.client.clone(), &base.persistence);
+    let connect = ClientConnect::new(base.client.clone(), &base.persistence)
+        .arranging(&models.read(cx).layout.clone());
     let settings = Rc::new(ClientSettings {
         client: base.client.clone(),
         connect: connect.clone(),

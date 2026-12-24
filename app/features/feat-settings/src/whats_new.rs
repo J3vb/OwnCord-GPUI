@@ -19,6 +19,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{RouteKind, SettingsTab, ViewModels};
 
+use crate::bad_ending;
 use crate::release_notes::{self, REPO_URL, Release};
 
 const REDDIT_URL: &str = "https://www.reddit.com/r/OwnCord/";
@@ -35,6 +36,7 @@ pub struct WhatsNew {
     focus: FocusHandle,
     back: Option<FocusHandle>,
     _route: Subscription,
+    _bad_ending: Option<Subscription>,
 }
 
 impl WhatsNew {
@@ -63,6 +65,7 @@ impl WhatsNew {
             focus: cx.focus_handle(),
             back: None,
             _route: cx.observe(&navigator, |_, _, cx| cx.notify()),
+            _bad_ending: bad_ending::follow(cx),
         })
     }
 
@@ -207,7 +210,8 @@ impl WhatsNew {
             .debug_selector(|| "feedback-card".into())
             .absolute()
             .right(px(16.))
-            .bottom(px(64.))
+            // Over the message box.
+            .bottom(px(88.))
             .occlude()
             .w(px(320.))
             .p(px(14.))
@@ -221,6 +225,7 @@ impl WhatsNew {
             .shadow_lg()
             .text_size(t.text.sm)
             .text_color(c.text_muted)
+            .child(owncord_ui::toast::above_here())
             .child(
                 div()
                     .flex()
@@ -296,7 +301,7 @@ impl Render for WhatsNew {
             window.focus(&back, cx);
         }
         let due = self.store.text(registry::FEEDBACK) == FEEDBACK_DUE;
-        if in_chat && due && !self.hold_card {
+        if in_chat && due && !self.hold_card && !bad_ending::shows(cx) {
             return Self::card(cx);
         }
         div().into_any_element()

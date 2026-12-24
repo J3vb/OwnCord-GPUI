@@ -84,6 +84,11 @@ impl ConnectView {
             part("import", div().mt(px(8.)).mx(px(-8.)).child(card))
         });
         let below = sign_in::below_form(cx).map(|v| part("below", div().child(v)));
+        // Its row over the form has no room here.
+        let settings = (room == Room::Small).then(|| {
+            let button = self.settings_button(cx);
+            part("settings", div().mt(px(8.)).flex().justify_center()).child(button)
+        });
         let page = div()
             .px(x)
             .py(y)
@@ -98,6 +103,7 @@ impl ConnectView {
                 part("logo", self.logo_row(cx))
             })
             .child(content)
+            .children(settings)
             .children(below);
         div()
             .id("connect-panel")
@@ -121,7 +127,7 @@ impl ConnectView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(18.))
+                    .text_size(Theme::of(cx).text.between(18.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(Theme::of(cx).colors.header_primary)
                     // Product name, never translated.
@@ -216,7 +222,7 @@ impl ConnectView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(15.))
+                        .text_size(t.text.between(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.header_primary)
                         .child(Text::new(Key::ServersHeading).resolve())
@@ -260,6 +266,12 @@ impl ConnectView {
                     .text_color(c.text_muted)
                     .child(side.resolve())
             }))
+            .children(picked.filter(|_| open).map(|server| {
+                div()
+                    .debug_selector(|| "server-fold-menu".into())
+                    .flex_none()
+                    .child(self.row_menu(server, cx))
+            }))
             .child(icon(chevron).size(px(18.)).text_color(c.text_normal))
             .on_click(cx.listener(|v, _, _, cx| {
                 v.list_open = !v.list_open;
@@ -302,7 +314,7 @@ impl ConnectView {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(15.))
+                    .text_size(t.text.between(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.header_primary)
                     .child(Self::row_name(server, cx)),

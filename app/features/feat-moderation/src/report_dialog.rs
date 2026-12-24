@@ -1,5 +1,6 @@
 //! The window that reports a message, a file in it or a person to the
-//! server's moderators. What was filled in stays when the server refuses it.
+//! server's moderators. What was filled in stays when the server refuses it,
+//! and what was typed when Escape closes the window.
 
 use std::rc::Rc;
 
@@ -13,10 +14,11 @@ use owncord_bridge::ask;
 use owncord_client::moderation::{ModerationError, ReportReason};
 use owncord_client::standing::{MAX_REPORT_CHARS, REPORT_REASONS, Reported};
 use owncord_client::types::SessionId;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form, room_line};
 use owncord_ui::moderation_words::{plain_line, reason_key};
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme, Toast, ToastKind, UserText,
+    ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme, Toast, ToastKind,
+    UserText, focus_ring,
 };
 
 use crate::StandingActions;
@@ -48,7 +50,10 @@ pub struct ReportDialog {
     rows: Vec<FocusHandle>,
     busy: bool,
     error: Option<Text>,
-    _typing: Subscription,
+    kept: KeptAs,
+    /// Sent or cancelled: nothing is left to keep.
+    done: bool,
+    _subscriptions: [Subscription; 2],
 }
 
 impl ReportDialog {
@@ -98,13 +103,26 @@ impl ReportDialog {
         cx: &mut App,
     ) {
         let detail = ComposerEditor::area(Text::new(Key::ReportDetail), 3, 8, window, cx);
+        let kept = KeptAs::new("report", (session, subjects.first().map(|s| &s.0)));
+        if let Some(typed) = kept.take(cx) {
+            detail.set_value(typed, window, cx);
+        }
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let _typing = detail.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if matches!(ev, ComposerEvent::Changed) && this.error.take().is_some() {
-                    cx.notify();
-                }
-            });
+            let _subscriptions = [
+                detail.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
+                    if matches!(ev, ComposerEvent::Changed) {
+                        this.error = None;
+                        cx.notify();
+                    }
+                }),
+                cx.on_release(|this: &mut Self, cx| {
+                    if !this.done {
+                        let typed = this.detail.value(cx);
+                        this.kept.keep(&typed, cx);
+                    }
+                }),
+            ];
             let rows = (0..subjects.len() + REPORT_REASONS.len())
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect();
@@ -121,10 +139,12 @@ impl ReportDialog {
                 rows,
                 busy: false,
                 error: None,
-                _typing,
+                kept,
+                done: false,
+                _subscriptions,
             }
         });
-        present(host, &dialog, window, cx);
+        present_form(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
             let first = if d.subjects.len() > 1 {
                 0
@@ -141,7 +161,7 @@ impl ReportDialog {
             .and_then(|at| REPORT_REASONS.get(at).copied())
             .ok_or_else(|| Text::new(Key::ReportNoReason))?;
         let detail = plain_line(&self.detail.value(cx));
-        if detail.chars().count() > MAX_REPORT_CHARS {
+        if room(&detail) < 0 {
             return Err(Text::new(Key::ReportTooLong).arg("max", MAX_REPORT_CHARS.to_string()));
         }
         Ok((reason, detail))
@@ -169,28 +189,35 @@ impl ReportDialog {
         let answer = ask(cx, ModerationError::Failed, async move {
             api.report(what, reason, detail).await
         });
+        let kept = self.kept.clone();
         cx.spawn(async move |this, cx| {
-            let why = answer.await.err().map(refused);
-            let told = this.update(cx, |this, cx| {
+            let why = answer.await.err().map(|e| Text::new(refused(e)));
+            let in_window = this.update(cx, |this, cx| {
                 this.busy = false;
-                match why {
+                match &why {
                     None => this.close(cx),
-                    Some(key) => this.error = Some(Text::new(key)),
+                    Some(why) => this.error = Some(why.clone()),
                 }
                 cx.notify();
             });
-            // Closed before the answer came: how it ended is told anyway.
-            let said = match why {
-                None => Toast::new(ToastKind::Success, Text::new(Key::ReportSent)),
-                Some(key) if told.is_err() => Toast::new(ToastKind::Error, Text::new(key)),
-                Some(_) => return,
-            };
-            cx.update(|cx| said.show(cx));
+            cx.update(|cx| match why {
+                None => {
+                    kept.take(cx);
+                    Toast::new(ToastKind::Success, Text::new(Key::ReportSent)).show(cx);
+                }
+                // The window was closed meanwhile.
+                Some(why) if in_window.is_err() => {
+                    Toast::new(ToastKind::Error, why).show(cx);
+                }
+                Some(_) => {}
+            });
         })
         .detach();
     }
 
-    fn close(&self, cx: &mut Context<Self>) {
+    /// Closes the window for good: what was typed goes with it.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.done = true;
         close_later(&self.host, cx.entity_id(), self.window, cx);
     }
 
@@ -204,16 +231,10 @@ impl ReportDialog {
     }
 
     /// One row of a choice: a circle, filled when it is picked.
-    fn row(
-        &self,
-        of: Pick,
-        at: usize,
-        label: SharedString,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn row(&self, of: Pick, at: usize, label: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let ring = focus_ring(cx);
         let (on, focus, id) = match of {
             Pick::Subject => (
                 self.subject == at,
@@ -237,12 +258,7 @@ impl ReportDialog {
             .px(t.space.s2)
             .py(px(5.))
             .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if focus.is_focused(window) {
-                c.focus_ring
-            } else {
-                gpui::transparent_black()
-            })
+            .focus_visible(move |s| s.shadow(ring))
             .hover(move |s| s.bg(c.bg_hover))
             .cursor_pointer()
             .child(
@@ -268,12 +284,6 @@ impl ReportDialog {
                     .child(label),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.pick(of, at, cx)))
-            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                    this.pick(of, at, cx);
-                    cx.stop_propagation();
-                }
-            }))
             .into_any_element()
     }
 
@@ -293,6 +303,12 @@ impl ReportDialog {
     }
 }
 
+/// How many characters still fit in the details `detail`.
+fn room(detail: &str) -> i64 {
+    let used = i64::try_from(detail.chars().count()).unwrap_or(i64::MAX);
+    MAX_REPORT_CHARS as i64 - used
+}
+
 /// What the window says when the server took no report.
 fn refused(e: ModerationError) -> Key {
     use ModerationError as E;
@@ -307,12 +323,12 @@ fn refused(e: ModerationError) -> Key {
 }
 
 impl Render for ReportDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let subjects = (self.subjects.len() > 1).then(|| {
             let rows = self.subjects.iter().enumerate();
             let rows = rows
-                .map(|(i, (_, name))| self.row(Pick::Subject, i, name.clone(), window, cx))
+                .map(|(i, (_, name))| self.row(Pick::Subject, i, name.clone(), cx))
                 .collect();
             Self::choice(Key::ReportWhat, rows, cx)
         });
@@ -320,10 +336,11 @@ impl Render for ReportDialog {
         let reasons = reasons
             .map(|(i, r)| {
                 let label = Text::new(reason_key(*r)).resolve();
-                self.row(Pick::Reason, i, label, window, cx)
+                self.row(Pick::Reason, i, label, cx)
             })
             .collect();
         let (cancel, send) = (cx.weak_entity(), cx.weak_entity());
+        let left = room(&plain_line(&self.detail.value(cx)));
         frame(&t, self.title.clone())
             .debug_selector(|| "report".into())
             .child(help(&t, Text::new(Key::ReportPrivacy)))
@@ -334,6 +351,7 @@ impl Render for ReportDialog {
                     .debug_selector(|| "report-detail".into())
                     .child(self.detail.render_area("report-detail-field".into())),
             )
+            .children(room_line(&t, "report-room", left))
             .children(
                 self.error
                     .clone()

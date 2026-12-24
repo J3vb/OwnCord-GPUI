@@ -7152,6 +7152,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
+ "wayland-client",
+ "wayland-protocols",
  "webview2-com",
  "windows 0.62.2",
  "windows-core 0.62.2",

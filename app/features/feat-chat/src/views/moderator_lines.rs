@@ -13,16 +13,90 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, DismissEvent, Entity, EventEmitter, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
+    IntoElement, ParentElement as _, Pixels, Point, Render, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred,
     div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{CallAction, ChannelId, SessionId, UserId, VoiceStateRow};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{ConnectionBadge, ViewModels, VoiceModeration};
+use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_viewmodel::{ConnectionBadge, Moderation, ViewModels, VoiceModeration};
 
 use crate::ChatActions;
+
+/// One of the lines that need no channel to pick, which the menu of a person
+/// has too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VoiceAct {
+    Mute,
+    Deafen,
+    Disconnect,
+}
+
+impl VoiceAct {
+    /// Its icon and words for somebody who is as `now` says.
+    pub(super) fn face(self, now: Moderation) -> (IconName, Key) {
+        match self {
+            Self::Mute if now.muted => (IconName::Mic, Key::ModeratorUnmute),
+            Self::Mute => (IconName::MicOff, Key::ModeratorMute),
+            Self::Deafen if now.deafened => (IconName::Headphones, Key::ModeratorUndeafen),
+            Self::Deafen => (IconName::HeadphoneOff, Key::ModeratorDeafen),
+            Self::Disconnect => (IconName::PhoneOff, Key::ModeratorDisconnect),
+        }
+    }
+
+    /// What it does to `user` in `channel`, who was as `now` says when it
+    /// was drawn.
+    pub(super) fn action(self, channel: ChannelId, user: UserId, now: Moderation) -> CallAction {
+        match self {
+            Self::Mute => CallAction::Mute {
+                channel,
+                user,
+                muted: !now.muted,
+            },
+            Self::Deafen => CallAction::Deafen {
+                channel,
+                user,
+                deafened: !now.deafened,
+            },
+            Self::Disconnect => CallAction::Disconnect { user },
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Mute => "moderator-mute",
+            Self::Deafen => "moderator-deafen",
+            Self::Disconnect => "moderator-disconnect",
+        }
+    }
+}
+
+/// Where `user` is and what may be done to them now.
+pub(super) fn offer(
+    m: &ViewModels,
+    session: SessionId,
+    user: UserId,
+    cx: &App,
+) -> Option<(VoiceStateRow, VoiceModeration)> {
+    if m.shown_tree().read(cx).session() != Some(session) {
+        return None;
+    }
+    let row = m.voice_row(session, user)?.clone();
+    let offer = m.voice_moderation(user, cx);
+    (!offer.is_empty()).then_some((row, offer))
+}
+
+/// Why nothing can be done on `session` now.
+pub(super) fn away(m: &ViewModels, session: SessionId, cx: &App) -> Option<Key> {
+    match m.servers.read(cx).entry(session).map(|e| e.badge) {
+        Some(ConnectionBadge::Connected) => None,
+        Some(ConnectionBadge::Reconnecting | ConnectionBadge::Connecting) => {
+            Some(Key::ModeratorReconnecting)
+        }
+        _ => Some(Key::ModeratorNotConnected),
+    }
+}
 
 /// The lines; nothing for somebody the user may not touch. Emits
 /// [`DismissEvent`] once one was picked.
@@ -71,27 +145,12 @@ impl ModeratorLines {
         self.moving && self.list.get().contains(&at)
     }
 
-    /// Where they are and what may be done to them now.
     fn offer(&self, cx: &App) -> Option<(VoiceStateRow, VoiceModeration)> {
-        let m = self.models.read(cx);
-        if m.shown_tree().read(cx).session() != Some(self.session) {
-            return None;
-        }
-        let row = m.voice_row(self.session, self.user)?.clone();
-        let offer = m.voice_moderation(self.user, cx);
-        (!offer.is_empty()).then_some((row, offer))
+        offer(self.models.read(cx), self.session, self.user, cx)
     }
 
-    /// Why nothing can be done now.
     fn away(&self, cx: &App) -> Option<Key> {
-        let servers = self.models.read(cx).servers.read(cx);
-        match servers.entry(self.session).map(|e| e.badge) {
-            Some(ConnectionBadge::Connected) => None,
-            Some(ConnectionBadge::Reconnecting | ConnectionBadge::Connecting) => {
-                Some(Key::ModeratorReconnecting)
-            }
-            _ => Some(Key::ModeratorNotConnected),
-        }
+        away(self.models.read(cx), self.session, cx)
     }
 
     /// Does `action` if it is still offered, and closes the menu.
@@ -159,6 +218,29 @@ impl ModeratorLines {
             })
     }
 
+    /// The line that does `act`.
+    fn act(
+        &self,
+        act: VoiceAct,
+        now: Moderation,
+        color: Hsla,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let user = self.user;
+        let (glyph, label) = act.face(now);
+        (self.line(act.id(), glyph, label, color, cx)).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.pick(
+                    |row, offer| {
+                        offer.controls?;
+                        Some(act.action(row.channel_id, user, now))
+                    },
+                    cx,
+                );
+            },
+        ))
+    }
+
     fn channels(
         &self,
         to: &[(ChannelId, std::sync::Arc<str>)],
@@ -171,7 +253,7 @@ impl ModeratorLines {
             .map(|(id, name)| {
                 let id = *id;
                 let afk = tree.channel(id).is_some_and(|c| c.voice.afk);
-                let name: SharedString = name.to_string().into();
+                let name = UserText::new(name.to_string()).0;
                 owncord_ui::pressable(div().id(("moderator-to", id.get().unsigned_abs())), cx)
                     .debug_selector(move || format!("moderator-to-{}", id.get()))
                     .px(t.space.s2)
@@ -242,7 +324,6 @@ impl Render for ModeratorLines {
         let Some((_, offer)) = self.offer(cx) else {
             return div();
         };
-        let user = self.user;
         let mut lines = div()
             .debug_selector(|| "moderator-lines".into())
             .child(div().my(t.space.s1).h(px(1.)).bg(c.border))
@@ -268,46 +349,9 @@ impl Render for ModeratorLines {
                 )
             });
         if let Some(now) = offer.controls {
-            let (glyph, label) = if now.muted {
-                (IconName::Mic, Key::ModeratorUnmute)
-            } else {
-                (IconName::MicOff, Key::ModeratorMute)
-            };
-            lines = lines.child(
-                self.line("moderator-mute", glyph, label, c.text_normal, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pick(
-                            |row, offer| {
-                                offer.controls.map(|_| CallAction::Mute {
-                                    channel: row.channel_id,
-                                    user,
-                                    muted: !now.muted,
-                                })
-                            },
-                            cx,
-                        );
-                    })),
-            );
-            let (glyph, label) = if now.deafened {
-                (IconName::Headphones, Key::ModeratorUndeafen)
-            } else {
-                (IconName::HeadphoneOff, Key::ModeratorDeafen)
-            };
-            lines = lines.child(
-                self.line("moderator-deafen", glyph, label, c.text_normal, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pick(
-                            |row, offer| {
-                                offer.controls.map(|_| CallAction::Deafen {
-                                    channel: row.channel_id,
-                                    user,
-                                    deafened: !now.deafened,
-                                })
-                            },
-                            cx,
-                        );
-                    })),
-            );
+            lines = lines
+                .child(self.act(VoiceAct::Mute, now, c.text_normal, cx))
+                .child(self.act(VoiceAct::Deafen, now, c.text_normal, cx));
         }
         if !offer.move_to.is_empty() {
             let glyph = IconName::ArrowRight;
@@ -334,22 +378,8 @@ impl Render for ModeratorLines {
                     .when(self.moving, |d| d.child(self.channels(&offer.move_to, cx))),
             );
         }
-        if offer.controls.is_some() {
-            lines = lines.child(
-                self.line(
-                    "moderator-disconnect",
-                    IconName::PhoneOff,
-                    Key::ModeratorDisconnect,
-                    c.text_danger,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick(
-                        |_, offer| offer.controls.map(|_| CallAction::Disconnect { user }),
-                        cx,
-                    );
-                })),
-            );
+        if let Some(now) = offer.controls {
+            lines = lines.child(self.act(VoiceAct::Disconnect, now, c.text_danger, cx));
         }
         lines
     }

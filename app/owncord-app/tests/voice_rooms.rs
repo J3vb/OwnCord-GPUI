@@ -9,6 +9,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/chat_window.rs"]
+mod chat_window;
 mod common;
 
 use std::rc::Rc;
@@ -16,11 +18,9 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px, size,
+    VisualTestContext, point, px,
 };
-use owncord_app::window::shell::AppShell;
 use owncord_client::types::{CallAction, ChannelId, ConnectionState, SessionId, UserId};
-use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{ViewModels, fixtures};
 
 const LOUNGE: &str = "voice-room-10";
@@ -55,13 +55,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
         fixtures::call(&m, sid(), Duration::ZERO, cx);
         m
     });
-    let mut registry = DestinationRegistry::new();
-    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), chat.clone(), None, cx));
-    let (m, registry) = (models.clone(), Rc::new(registry));
-    let (_, _, mut vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            cx.new(|cx| AppShell::new(m, registry, w, cx))
-        });
+    let mut vcx = chat_window::open(&models, chat.clone(), cx);
     // A field loses the focus only in the active window.
     vcx.update(|window, _| window.activate_window());
     vcx.run_until_parked();

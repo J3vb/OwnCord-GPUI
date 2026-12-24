@@ -22,9 +22,12 @@ use gpui::{
     AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size,
 };
 use owncord_client::SettingsStore;
+use owncord_client::last_run::{Ending, LastRun};
 use owncord_client::settings::{SettingValue, registry};
+use owncord_client::support::ReportParts;
 use owncord_client::updater::{Offer, Package, ServerEpoch, UpdateError, Verdict, Version};
 use owncord_services::updates::{Progress, Updates, init_updates};
+use owncord_services::{SupportDesk, init_support};
 use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 const PAGE: &str = "https://github.com/J3vb/OwnCord-GPUI/releases/tag/v1.1.0";
@@ -399,6 +402,48 @@ fn the_notes_wait_until_somebody_sees_them(cx: &mut TestAppContext) {
     assert!(shows(&mut vcx, "whats-new"));
     let (_, mut vcx) = started(cx, &store, "1.1.0");
     assert!(!shows(&mut vcx, "whats-new"), "seen");
+}
+
+/// The cards in the corner take turns: how the last run ended comes first.
+#[gpui::test]
+fn one_card_at_a_time_shows_in_the_corner(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let store = Arc::new(SettingsStore::new());
+    for (key, value) in [
+        (registry::SEEN_VERSION, "1.2.0"),
+        (registry::FEEDBACK, "due"),
+    ] {
+        let value = SettingValue::Text(Arc::from(value));
+        store.set(key, value).unwrap();
+    }
+    let desk = cx.update(|cx| {
+        init_support(Rc::new(|_| ReportParts::default()), None, cx);
+        SupportDesk::get(cx).unwrap()
+    });
+    let crashed = LastRun {
+        version: "1.0.0".into(),
+        started_ms: 1_797_942_000_000,
+        seen_ms: 1_797_942_131_204,
+        memory_mib: None,
+        ending: Ending::Crashed,
+        found: Vec::new(),
+    };
+    desk.update(cx, |d, cx| d.found(crashed, cx));
+
+    let (_, mut feedback) = started(cx, &store, "1.2.0");
+    assert!(!shows(&mut feedback, "feedback-card"));
+    let models = cx.update(fixtures::models);
+    let (_, _, mut first) =
+        owncord_ui::testing::open_window(cx, size(px(900.), px(700.)), move |_, cx| {
+            let card = FirstStart::new(store, models, || true, cx);
+            cx.new(|_| Over(card.into()))
+        });
+    assert!(!shows(&mut first, "first-start"));
+
+    desk.update(cx, |d, cx| d.dismiss(cx));
+    cx.run_until_parked();
+    assert!(shows(&mut feedback, "feedback-card"));
+    assert!(shows(&mut first, "first-start"));
 }
 
 /// Edge case: the way to the history leaves the card for the next start.

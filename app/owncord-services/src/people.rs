@@ -48,6 +48,10 @@ pub trait PeopleChat: 'static {
 
     /// Joins the voice channel `channel` of the server on screen.
     fn join_room(&self, channel: ChannelId, cx: &mut App);
+
+    /// What a moderator can do to `person` in the voice channel they are in:
+    /// nothing for anybody else, and nothing for the user's own person.
+    fn voice_items(&self, person: Person, cx: &App) -> Vec<MenuItem>;
 }
 
 #[derive(Default)]

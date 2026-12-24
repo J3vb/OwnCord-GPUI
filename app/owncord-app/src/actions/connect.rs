@@ -6,6 +6,7 @@
 
 mod faces;
 mod import;
+mod imported;
 mod steps;
 
 mod notice;
@@ -202,6 +203,7 @@ impl ClientConnect {
     /// Clears what was kept for `server`, which left the saved list.
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
+        self.import.forget_drafts(&server.key);
         crate::alerts::server_removed(&server.key, cx);
         crate::follow::server_choices::removed(&server.key, &self.client, cx);
         if let Some(hash) = server.icon.clone() {
@@ -217,8 +219,10 @@ impl ClientConnect {
 
     /// Runs a step on the runtime and brings its answer back to the screen.
     fn spawn(&self, cx: &App, step: impl Future<Output = StepResult> + Send + 'static) -> StepTask {
+        let (import, client) = (self.import.clone(), self.client.clone());
         ask(cx, FailureKind::Session.into(), async move {
-            step.await.map(backend_step)
+            let step = step.await?;
+            Ok(backend_step(import.join_drafts(&client, step)))
         })
     }
 }
@@ -441,9 +445,12 @@ impl ConnectBackend for ClientConnect {
 
     fn launch(&self, key: &str, cx: &mut App) -> LaunchTask {
         let task = spawn_tokio(cx, self.sign_ins.launch(key));
+        let (import, client) = (self.import.clone(), self.client.clone());
         cx.background_executor().spawn(async move {
             match task.await {
-                Ok(answer) => answer.map(|a| a.map(backend_step)),
+                Ok(answer) => {
+                    answer.map(|a| a.map(|step| backend_step(import.join_drafts(&client, step))))
+                }
                 Err(_) => Some(Err(FailureKind::Session.into())),
             }
         })

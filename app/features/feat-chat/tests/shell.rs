@@ -37,9 +37,10 @@ thread_local! {
 struct Sent {
     sends: RefCell<Vec<(SessionId, ChannelId, String)>>,
     reject: Cell<Option<SendRejected>>,
-    /// Poll asks, in order, and how each one ends (`None`: not sent).
+    /// Poll asks, in order, how each one ends (`None`: not sent), and when.
     polls: RefCell<Vec<owncord_client::types::PollAction>>,
     poll_outcome: Cell<Option<owncord_client::types::ActionOutcome>>,
+    poll_wait: Cell<Duration>,
     /// How many message ids were asked for.
     message_ids: Cell<u8>,
     /// What was forwarded, and the answers to come (then: it worked).
@@ -242,11 +243,11 @@ impl ChatActions for Chat {
         &self,
         session: SessionId,
         action: owncord_client::types::PollAction,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         fixtures::here(session);
         self.0.polls.borrow_mut().push(action);
-        gpui::Task::ready(self.0.poll_outcome.get())
+        polls::answer(&self.0, cx)
     }
     fn forward(
         &self,

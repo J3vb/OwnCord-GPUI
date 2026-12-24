@@ -16,7 +16,7 @@ use owncord_viewmodel::{Member, MemberList};
 
 use super::rows::role_chips;
 use super::{ProfileCard, Shape};
-use crate::layer::{Profiles, is_me, talk_off};
+use crate::layer::{Profiles, is_me, offline, talk_off};
 
 impl ProfileCard {
     /// `button` opens the menu `items` builds; nothing when that is empty
@@ -84,13 +84,21 @@ impl ProfileCard {
         })
     }
 
-    /// Reporting and moderating them; the card closes for the window.
+    /// Reporting and moderating them, also in voice; the card closes for a
+    /// window.
     pub(super) fn more(&self, cx: &App) -> Option<AnyElement> {
         let (actions, person) = (Rc::clone(&self.actions), self.person);
         let (close, overlay) = (self.hide(), self.overlay.clone());
         let items = move |cx: &App| {
             let items = actions.moderate(person, &overlay, cx).into_iter();
-            items.map(|i| i.after(&close)).collect()
+            let mut items: Vec<_> = items.map(|i| i.after(&close)).collect();
+            // These open no window, so the card stays.
+            let voice = people_chat(cx).map_or_else(Vec::new, |c| c.voice_items(person, cx));
+            if !items.is_empty() && !voice.is_empty() {
+                items.push(MenuItem::separator());
+            }
+            items.extend(voice);
+            items
         };
         let label = Text::new(Key::PersonMore);
         let button = Button::icon("profile-more-button", IconName::Ellipsis, label);
@@ -124,12 +132,13 @@ impl ProfileCard {
         } else {
             Key::PersonBlock
         });
+        let offline = offline(m, self.person, cx);
         // Beside the direct message itself, writing and calling are there.
         if matches!(self.shape, Shape::Panel(_)) {
             let block = Button::new("profile-block-button", ButtonKind::Secondary, block)
                 .leading_icon(IconName::Ban)
                 .on_click(self.on(Profiles::toggle_block));
-            return row.child(shown("profile-block", None, block));
+            return row.child(shown("profile-block", offline, block));
         }
         let off = talk_off(m, self.person, cx);
         let mention_off = people_chat(cx)
@@ -170,7 +179,7 @@ impl ProfileCard {
         ))
         .child(shown(
             "profile-block",
-            None,
+            offline,
             Button::icon("profile-block-button", IconName::Ban, block)
                 .on_click(self.on(Profiles::toggle_block)),
         ))

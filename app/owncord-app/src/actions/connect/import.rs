@@ -4,17 +4,20 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{ImportDone, ImportRowState, ImportServer};
-use gpui::{App, SharedString, Task};
+use gpui::{App, SharedString, Task, WeakEntity};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::{ClientHandle, ProfileStore, SavedServer};
+use owncord_viewmodel::Layout;
 
 /// The import, and what it found so far.
 #[derive(Clone, Default)]
 pub(super) struct Import {
     /// Where an import goes; `None` turns the import off (tests).
-    target: Option<ImportTarget>,
+    pub(super) target: Option<ImportTarget>,
     /// What the last offer read from the current client.
-    found: Arc<Mutex<Option<Found>>>,
+    pub(super) found: Arc<Mutex<Option<Found>>>,
+    /// Where an import arranges its servers (none in tests).
+    pub(super) layout: Option<WeakEntity<Layout>>,
 }
 
 impl Import {
@@ -22,7 +25,7 @@ impl Import {
     pub(super) fn to(target: ImportTarget) -> Self {
         Self {
             target: Some(target),
-            found: Arc::default(),
+            ..Self::default()
         }
     }
 
@@ -66,8 +69,17 @@ impl Import {
         client.peer_volumes_imported();
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
-        done.settings = report.settings;
+        let arranged = self.arrange(&found, &before, &report.servers.added_keys, cx);
+        done.settings = report.settings + usize::from(arranged);
         Some(done)
+    }
+
+    /// The server `key` left the saved list: the text left unsent there is
+    /// not waited for any more.
+    pub(super) fn forget_drafts(&self, key: &str) {
+        if let Some(target) = &self.target {
+            target.forget_drafts(key);
+        }
     }
 
     /// The user wants no import.
