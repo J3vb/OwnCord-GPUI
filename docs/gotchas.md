@@ -383,7 +383,7 @@ Neutral, factual wording only: this repository is public.
 - Fix: the session takes the DM close count before it calls the route and applies the reply through `DomainState::apply_dm_reply`, which merges it like a `GET /dms` read: a DM closed since stays closed (D-130). The test `a_member_removed_while_their_route_is_in_flight_never_sees_the_group_again` holds a reply on the fake server (`hold_group_replies`) and removes the member meanwhile; `a_group_route_reply_after_a_close_does_not_bring_the_group_back` covers the state.
 - Also: a `ready` holds the whole list, so it counts as a close of every DM; a reply or a `GET /dms` read begun before a reconnect's `ready` cannot bring back a group that `ready` left out (`a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back`).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/state.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
+- Refs: `crates/owncord-core/src/state/dms.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
 
 ### G-408 A route's reply could undo a newer `dm_channel_open`
 - Symptom: none seen in a shipped build; found while writing the group routes. Two members renamed a group one after the other; the first one's reply arrived after the second one's `dm_channel_open`, so the list showed the older name until the next frame.
@@ -1332,7 +1332,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the connect-time revalidation read the newest page before the send and applied it after the `chat_message`. REST rows carry no `client_message_id`, so the fetched row differed from the live one and replaced it.
 - Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+- Refs: `crates/owncord-core/src/state/revalidate.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
 
 ### G-223 Reading a `ListState` inside its scroll handler panics
 - Symptom: the first wheel scroll over the message list panicked with "RefCell already mutably borrowed" in gpui's `list.rs`.
