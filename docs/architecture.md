@@ -1398,8 +1398,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_moved` from a session that neither owns the call, has a join
     outstanding nor just had its call ended by the server, are ignored for
     the call.
-- libwebrtc and audio devices initialise on first join only. Linux raises
-  `RLIMIT_RTPRIO` through `owncord-platform` before first join.
+- libwebrtc and audio devices initialise on first join only. The device
+  callbacks run at raised priority on Windows, not on Linux (D-514).
 
 ### 9.3 Signalling TLS
 
