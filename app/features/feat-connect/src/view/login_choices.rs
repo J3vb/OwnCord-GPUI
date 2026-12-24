@@ -40,6 +40,31 @@ impl ConnectView {
         self.check_store(cx);
     }
 
+    /// The address in the form changed, so the boxes may too: they show what
+    /// a sign-in would send now.
+    pub(super) fn follow_address(&mut self, cx: &mut Context<Self>) {
+        let key = server_key_of(&self.host.value(cx));
+        let server = (self.servers.iter())
+            .find(|s| key.as_ref().is_some_and(|k| k.as_str() == s.key))
+            .cloned();
+        self.follow_server(server.as_ref(), cx);
+        cx.notify();
+    }
+
+    /// The form is about to name `address`: what the user set for another
+    /// server is not for that one.
+    pub(super) fn leave_boxes_of_another(&mut self, address: &str, cx: &App) {
+        if self.names_another(address, cx) {
+            self.boxes_chosen = false;
+        }
+    }
+
+    /// Whether the form is about another server than `address`.
+    fn names_another(&self, address: &str, cx: &App) -> bool {
+        let form = server_key_of(&self.host.value(cx));
+        form.is_some() && form != server_key_of(address)
+    }
+
     /// Ticks or clears Remember password.
     pub fn set_remember(&mut self, on: bool, cx: &mut Context<Self>) {
         self.boxes.remember = on;
@@ -73,10 +98,10 @@ impl ConnectView {
     /// `address`. When the form is about another server, what they would
     /// start with there.
     pub(crate) fn keep_choice_for(&self, address: &str, cx: &App) -> KeepChoice {
-        let (form, to) = (server_key_of(&self.host.value(cx)), server_key_of(address));
-        if form.is_none() || form == to {
+        if !self.names_another(address, cx) {
             return self.boxes;
         }
+        let to = server_key_of(address);
         let saved = |k: &_| self.servers.iter().find(|s| s.key == *k);
         first_choice(to.as_ref().and_then(|k| saved(k.as_str())))
     }

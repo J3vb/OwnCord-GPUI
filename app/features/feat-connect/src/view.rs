@@ -166,7 +166,12 @@ impl ConnectView {
             FieldEvent::Changed => this.question.typing = true,
         };
         let mut subs = vec![
-            host.subscribe(window, cx, on_form),
+            host.subscribe(window, cx, move |this, ev, window, cx| {
+                if matches!(ev, FieldEvent::Changed) {
+                    this.follow_address(cx);
+                }
+                on_form(this, ev, window, cx);
+            }),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
             host.on_blur(window, cx, Self::address_left),
@@ -1032,7 +1037,9 @@ impl ConnectView {
     ) {
         self.dialog = None;
         self.close_prompts(cx);
+        self.leave_boxes_of_another(host, cx);
         self.host.set_value(host.clone(), window, cx);
+        self.follow_address(cx);
         self.username.set_value(username.clone(), window, cx);
         self.password.clear_password(window, cx);
         // A password saved before may not be the account's any more.
@@ -1084,7 +1091,7 @@ impl ConnectView {
         self.code.set_value(code.to_owned(), window, cx);
     }
 
-    /// Fills in the address, username and password (tests).
+    /// Fills in the address, username and password as if typed (tests).
     pub fn fill_form_for_test(
         &mut self,
         [host, username, password]: [&str; 3],
@@ -1092,6 +1099,7 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         self.host.set_value(host.to_owned(), window, cx);
+        self.follow_address(cx);
         self.username.set_value(username.to_owned(), window, cx);
         self.password.set_value(password.to_owned(), window, cx);
     }
@@ -1117,13 +1125,6 @@ impl ConnectView {
         }
         if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
             return;
-        }
-        // Enter in the address field sends the form before that is left.
-        let saved = (self.servers.iter())
-            .find(|s| key.as_ref().is_some_and(|k| k.as_str() == s.key))
-            .cloned();
-        if saved.as_ref().map(|s| &s.key) != self.selected.as_ref() {
-            self.follow_server(saved.as_ref(), cx);
         }
         let keep = self.boxes;
         let password = self.password.value(cx);

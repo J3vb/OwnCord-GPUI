@@ -67,14 +67,68 @@ fn the_boxes_follow_the_server_until_they_are_set(cx: &mut TestAppContext) {
     assert_eq!(type_address(&mut vcx, "other"), (false, true));
     vcx.update(|_, cx| view.update(cx, |v, cx| v.set_auto_login(false, cx)));
     assert_eq!(type_address(&mut vcx, "home"), (false, false));
+}
+
+/// What goes out is what the boxes showed: they change with the address
+/// while it is typed, so also before Enter in that field.
+#[gpui::test]
+fn enter_in_the_address_field_sends_the_boxes_shown(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers.borrow_mut().extend([
+        known("work", "Work", "bob"),
+        remembered("home", "Home", "alice", false),
+        saved("new", "New", ""),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    let typed = |vcx: &mut VisualTestContext, host| {
+        vcx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.pick_server("new", w, cx);
+                v.fill_form_for_test(["", "u", "p"], w, cx);
+            })
+        });
+        vcx.simulate_keystrokes("shift-tab");
+        vcx.simulate_input(host);
+        boxes(&view, vcx)
+    };
+    assert_eq!(typed(&mut vcx, "other"), (false, true));
+    assert_eq!(typed(&mut vcx, "home"), (true, false));
+    assert_eq!(typed(&mut vcx, "work"), (false, false));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(fake.calls.borrow().as_slice(), ["sign_in work u p"]);
+    assert_eq!(*fake.choices.borrow(), [(false, false, false)]);
+}
+
+/// The form that follows a dialog is about the server the dialog sent to,
+/// and its boxes with it. What was set for another server is not for it.
+#[gpui::test]
+fn the_form_after_a_dialog_shows_what_it_sends(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Open));
+    fake.servers.borrow_mut().extend([
+        known("work", "Work", "bob"),
+        remembered("home", "Home", "alice", true),
+    ]);
+    let lost = Err(FailureKind::Unconfirmed.into());
+    fake.replies.borrow_mut().push_back(lost);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.update(|w, cx| {
         view.update(cx, |v, cx| {
-            v.pick_server("new", w, cx);
-            v.fill_form_for_test(["work", "u", "p"], w, cx);
-            v.submit(w, cx);
+            v.pick_server("work", w, cx);
+            v.set_auto_login(true, cx);
         })
     });
-    assert_eq!(*fake.choices.borrow(), [(false, false, false)], "Enter");
+    register(&view, &mut vcx, ["home", "carol", "long enough", ""]);
+    assert!(!dialog_open(&view, &mut vcx));
+    let form = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((form.0.as_ref(), form.1.as_ref()), ("home", "carol"));
+    assert_eq!(boxes(&view, &mut vcx), (true, true));
+
+    vcx.simulate_input("long enough");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(*fake.choices.borrow(), [(false, true, true)]);
 }
 
 /// A click on a server whose session is kept signs in with it. When it has
