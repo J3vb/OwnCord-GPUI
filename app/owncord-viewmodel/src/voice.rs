@@ -9,6 +9,7 @@
 //! (a click on the channel the user is in does not join again).
 
 mod identity_ask;
+mod last_place;
 mod own_mic;
 mod sharing;
 mod watch_next;
@@ -314,6 +315,8 @@ pub struct VoiceCall {
     status: CallStatus,
     /// The session and channel the timer runs for, and since when.
     since: Option<(SessionId, ChannelId, Instant)>,
+    /// Where the call before this one was, and when it ended.
+    ended: Option<(SessionId, ChannelId, Instant)>,
     controls: SelfVoice,
     /// A moderator's mute or deafen of the user in the call.
     moderation: Moderation,
@@ -612,11 +615,7 @@ impl VoiceCall {
     /// channel (a server restart, a moved room), as the current client's
     /// `joinedAt`. Returns whether anything shown changed.
     pub fn set_status(&mut self, status: CallStatus, now: Instant) -> bool {
-        match (call_channel(&status), self.since) {
-            (None, _) => self.since = None,
-            (Some(place), Some((s, c, _))) if place == (s, c) => {}
-            (Some((s, c)), _) => self.since = Some((s, c, now)),
-        }
+        self.moved_to(call_channel(&status), now);
         if status == self.status {
             return false;
         }
