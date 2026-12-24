@@ -2,13 +2,13 @@
 
 Every feature of the current OwnCord desktop client and its status in this
 client. A PR that adds or changes a feature gives the new row text in its
-description (`docs/architecture.md` section 12, definition of done), and this
+description (`docs/contributing.md`, definition of done), and this
 file is updated from those in batches. Phase exits are
-gated on this file (section 14).
+gated on this file (`docs/history/roadmap.md`).
 
 Status values: `not started`, `in progress`, `done`, `partial: <what is
 missing>`, `deferred: <decision>`, `out: <reason>` (decided exclusions,
-section 1 non-goals and section 15).
+section 1 non-goals and `docs/decisions/`).
 
 Settings rows are the settings tabs of the current client.
 
