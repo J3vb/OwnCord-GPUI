@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): an entry with an icon shows its check too.
 use crate::ThemeStyled as _;
 use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use crate::actions::{SelectLeft, SelectRight};
@@ -1365,11 +1366,20 @@ impl PopupMenu {
     ) -> MenuItemElement {
         let has_left_icon = options.has_left_icon;
         let is_left_check = options.check_side.is_left() && item.is_checked();
-        let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(Icon::new(IconName::Check).xsmall())
-        } else {
-            None
-        };
+        // The entry's own icon takes the place of a check on the left.
+        let own_icon = matches!(
+            item,
+            PopupMenuItem::Item { icon: Some(_), .. }
+                | PopupMenuItem::ElementItem { icon: Some(_), .. }
+        );
+        let right_check_icon = (item.is_checked()
+            && (options.check_side.is_right() || own_icon))
+            .then(|| {
+                div()
+                    .flex_none()
+                    .debug_selector(|| "menu-check".into())
+                    .child(Icon::new(IconName::Check).xsmall())
+            });
 
         let selected = self.selected_index == Some(ix);
         const EDGE_PADDING: Pixels = px(4.);
