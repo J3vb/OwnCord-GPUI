@@ -271,6 +271,21 @@ fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {
         })
 }
 
+/// Calls `f` on Tab in `window`, which brings the buttons over a picture.
+pub(crate) fn on_tab<V: 'static>(
+    window: &Window,
+    cx: &mut Context<V>,
+    mut f: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    let here = window.window_handle().window_id();
+    // The observers hear the keys of every window.
+    cx.observe_keystrokes(move |this, ev, window, cx| {
+        if ev.keystroke.key == "tab" && window.window_handle().window_id() == here {
+            f(this, cx);
+        }
+    })
+}
+
 /// Keys held when the window loses the focus go up unseen.
 fn let_keys_go<V: 'static>(
     actions: &Rc<dyn CallActions>,
@@ -286,7 +301,7 @@ fn let_keys_go<V: 'static>(
 }
 
 /// One video in a window of its own: only the picture, and its buttons while
-/// the pointer moves on it.
+/// the pointer moves on it or the keyboard is on them.
 pub struct PopOut {
     models: Entity<ViewModels>,
     actions: Rc<dyn CallActions>,
@@ -294,6 +309,8 @@ pub struct PopOut {
     surface: Entity<Surface>,
     title: gpui::SharedString,
     controls: bool,
+    /// The keyboard is on one of the buttons.
+    keyed: bool,
     idle: Option<Task<()>>,
     press: Press,
     music: Entity<Music>,
@@ -340,6 +357,7 @@ impl PopOut {
         let mut this = Self {
             _subscriptions: vec![
                 keys,
+                on_tab(window, cx, |this, cx| this.pointer_moved(cx)),
                 cx.observe_in(&music, window, |this, music, window, cx| {
                     if let Some(volume) = &this.volume {
                         volume.follow(&music, window, cx);
@@ -365,6 +383,7 @@ impl PopOut {
             surface,
             title: Default::default(),
             controls: false,
+            keyed: false,
             idle: None,
             press: Press::default(),
             music,
@@ -517,8 +536,13 @@ fn button(
 impl Render for PopOut {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let header = self.controls.then(|| self.header(window, cx));
-        let volume = (self.volume.as_ref().filter(|_| self.controls))
+        // They would go from under the keyboard with the pointer.
+        self.keyed = (self.keyed || window.last_input_was_keyboard())
+            && !self.focus.is_focused(window)
+            && self.focus.contains_focused(window, cx);
+        let controls = self.controls || self.keyed;
+        let header = controls.then(|| self.header(window, cx));
+        let volume = (self.volume.as_ref().filter(|_| controls))
             .map(|v| volume_strip(v.line(&self.music, cx), cx));
         let refused = self.surface.read(cx).state() == VideoState::Refused;
         let picture = div()
@@ -539,8 +563,9 @@ impl Render for PopOut {
                 }
             }))
             .on_mouse_move(cx.listener(|this, _, _, cx| this.pointer_moved(cx)))
-            .on_hover(cx.listener(|this, on: &bool, _, cx| {
-                if !*on {
+            .on_hover(cx.listener(|this, on: &bool, window, cx| {
+                // A key ends a hover too.
+                if !*on && !window.last_input_was_keyboard() {
                     this.pointer_left(cx);
                 }
             }))

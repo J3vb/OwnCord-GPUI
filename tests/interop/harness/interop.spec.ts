@@ -8,8 +8,7 @@
 // Runs inside an OwnCord checkout: harness/run.sh copies this file to
 // Client/tests/e2e/interop/ and reuses OwnCord's fullstack fixtures
 // (tests/e2e/fullstack/fixtures.ts, tests/e2e/support/*), which are
-// J3vb/OwnCord code (AGPL-3.0) and are imported, not copied. The first
-// harness of this kind is probes/voice-interop/harness/gpui-probe.spec.ts.
+// J3vb/OwnCord code (AGPL-3.0) and are imported, not copied.
 //
 // Requires OWNCORD_E2E_LIVEKIT_BINARY and OWNCORD_INTEROP_PEER (the program).
 import { spawn } from "node:child_process";
