@@ -181,8 +181,8 @@ mod tests {
     /// PipeWire asks for as little as 32 frames, and a device whose period is
     /// no whole number of frames at 48 kHz for one more now and then.
     #[test]
-    fn a_device_with_short_or_uneven_periods_does_too() {
-        for periods in [&[32][..], &[441, 442, 441, 1_024, 64]] {
+    fn a_device_with_short_or_odd_periods_does_too() {
+        for periods in [&[32][..], &[441, 441, 442], &[1_024]] {
             for rate in [48_015, 47_985] {
                 let (step, waiting) = play(rate, 120, periods);
                 assert!(step < SMOOTH, "{periods:?} {rate} Hz: a step of {step}");

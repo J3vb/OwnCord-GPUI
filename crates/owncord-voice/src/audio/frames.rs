@@ -25,7 +25,7 @@ pub const PRIME: usize = SAMPLE_RATE as usize * 30 / 1000;
 pub const MAX_QUEUED: usize = SAMPLE_RATE as usize * 200 / 1000;
 
 /// The latency trim: a ring still holding more than [`PRIME`] plus one
-/// device period after every pull, for this long without a break, has kept
+/// device period (at least [`FRAME`]) after every pull, for this long without a break, has kept
 /// a backlog a stall left behind, so its oldest audio is dropped back to
 /// [`PRIME`]. Slow on purpose: a burst of network jitter must not cost
 /// audio, a backlog that persists costs mouth-to-ear delay.

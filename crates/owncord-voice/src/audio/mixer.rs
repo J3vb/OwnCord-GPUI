@@ -24,7 +24,9 @@ use owncord_proto::UserId;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::beside::Beside;
-use super::frames::{MAX_QUEUED, MIX_FRAMES, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
+use super::frames::{
+    FRAME, MAX_QUEUED, MIX_FRAMES, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16,
+};
 use super::loudness::{Limiter, gain};
 use super::pace::{Level, Pace};
 
@@ -118,9 +120,11 @@ impl Lane {
             self.primed = false;
         }
         let left = self.queued();
+        // What comes in does so 10 ms at a time, also for a shorter period.
+        let most = PRIME + frames.max(FRAME);
         // A backlog over the trim bound says nothing about the clocks.
-        self.level.hear(left.min(PRIME + frames), frames);
-        if left > PRIME + frames {
+        self.level.hear(left.min(most), frames);
+        if left > most {
             self.over += frames;
             if self.over >= TRIM_AFTER {
                 self.cut_back();
