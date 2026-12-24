@@ -114,7 +114,7 @@ impl VoiceOrchestrator {
         self.keep_lost_call_after(st, session, away);
         if let Some(s) = st.sessions.get_mut(&session) {
             let now = Instant::now();
-            s.resumed_at = Some(now);
+            s.resumed_at = Some((now, away));
             s.late_refresh = None;
             s.earlier_joins_are_over();
             s.forget_old_cut(away);

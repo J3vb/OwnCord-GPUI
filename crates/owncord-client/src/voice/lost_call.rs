@@ -36,7 +36,8 @@ use tokio::time::Instant;
 use super::cut_switch::{CUT_WITHIN, CutSwitch};
 use super::join_refused::Failure;
 use super::{
-    CallStatus, JoinWhy, Outstanding, REJOIN_WITHIN, Resumes, State, VoiceNotice, VoiceOrchestrator,
+    CallStatus, JoinWhy, LOST_SETTLE, Outstanding, REJOIN_WITHIN, REPLAY_WINDOW, Resumes, State,
+    VoiceNotice, VoiceOrchestrator,
 };
 
 /// The wait after the first join of a lost call that failed, doubled with
@@ -146,7 +147,12 @@ impl VoiceOrchestrator {
     pub(super) fn lost_settled(&self, st: &mut State) {
         st.lost = None;
         let Some(owner) = st.held else { return };
-        self.call_lost(st, owner, Duration::ZERO);
+        // After a resume the time before it counts, too.
+        let away = (st.sessions.get(&owner.session_id))
+            .and_then(|s| s.resumed_at)
+            .filter(|(at, _)| at.elapsed() <= REPLAY_WINDOW + LOST_SETTLE)
+            .map_or(Duration::ZERO, |(at, away)| away + at.elapsed());
+        self.call_lost(st, owner, away);
         // A kick or a move told only now is about this call.
         if st.lost_call.is_some()
             && let Some(s) = st.sessions.get_mut(&owner.session_id)
