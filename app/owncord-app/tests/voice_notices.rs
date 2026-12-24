@@ -226,6 +226,9 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
         let got = said(&notice, &models, cx);
         assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
     }
+    let text = "Couldn't use that camera. Still using the previous one.".to_owned();
+    let kept = said(&VoiceNotice::CameraKept, &models, cx);
+    assert_eq!(kept, Some((ToastKind::Warning, text)));
 }
 
 #[gpui::test]

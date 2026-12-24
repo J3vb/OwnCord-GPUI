@@ -19,12 +19,9 @@ use super::super::format::FormatPick;
 use super::super::video::Own;
 use super::publish_video::{CallVideo, budget, budgeted};
 use super::{Call, EngineTask, sleep_until};
-use crate::camera::{Cameras, Capture, CaptureRequest, CaptureState, shape};
+use crate::camera::{Cameras, Capture, CaptureRequest, CaptureState, closed, shape};
 use crate::room::VideoSpec;
 use crate::video::TrackFrames;
-
-/// The longest the engine's end waits for the camera's thread.
-const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// The longest a camera may take from the user's choice to its first
 /// picture, with the time the one before it needs to close. The capture
@@ -40,8 +37,14 @@ pub(super) struct LocalCamera {
     capture: Option<Capture>,
     /// When the capture must have given a picture.
     due: Option<Instant>,
-    /// The thread of the last capture, which may still hold the camera.
-    last: Option<JoinHandle<()>>,
+    /// Another camera the user picked in a call, and when it must have given
+    /// a picture. It opens beside the capture and takes over with it.
+    next: Option<(Capture, Instant)>,
+    /// The capture opens in the place of this camera, which comes back when
+    /// it does not work.
+    before: Option<Option<DeviceId>>,
+    /// The threads of earlier captures, which may still hold a camera.
+    last: Vec<JoinHandle<()>>,
     /// This one ended by itself: not opened again until somebody asks.
     gave_up: Option<(CaptureRequest, CameraProblem)>,
     /// The user's own tile, while the camera is on in a call.
@@ -52,6 +55,17 @@ pub(super) struct LocalCamera {
     stale_preview: bool,
 }
 
+/// How `capture` does. One that still opens when it is `due` hangs.
+fn state_of(capture: &Capture, due: Option<Instant>) -> CaptureState {
+    match capture.state() {
+        CaptureState::Opening if due.is_some_and(|due| due <= Instant::now()) => {
+            tracing::warn!(target: "owncord_voice", "the camera did not open in time");
+            CaptureState::Silent
+        }
+        state => state,
+    }
+}
+
 impl LocalCamera {
     pub(super) fn new(cameras: Arc<dyn Cameras>) -> Self {
         Self {
@@ -60,7 +74,9 @@ impl LocalCamera {
             device: None,
             capture: None,
             due: None,
-            last: None,
+            next: None,
+            before: None,
+            last: Vec::new(),
             gave_up: None,
             own: None,
             preview: None,
@@ -68,62 +84,158 @@ impl LocalCamera {
         }
     }
 
-    /// Waits until the capture does something else, or should have.
+    /// Waits until a capture does something else, or should have.
     pub(super) async fn changed(&mut self) {
-        let due = self.due;
-        let Some(capture) = &mut self.capture else {
-            return std::future::pending().await;
-        };
+        async fn change(capture: Option<&mut Capture>) {
+            match capture {
+                Some(capture) => capture.changed().await,
+                None => std::future::pending().await,
+            }
+        }
+        let next_due = self.next.as_ref().map(|(_, due)| *due);
+        let due = self.due.into_iter().chain(next_due).min();
         tokio::select! {
-            () = capture.changed() => {}
+            () = change(self.capture.as_mut()) => {}
+            () = change(self.next.as_mut().map(|(next, _)| next)) => {}
             () = sleep_until(due) => {}
         }
     }
 
-    /// Captures while `wanted`, from the chosen camera in the chosen
-    /// quality. How that goes.
-    fn run(&mut self, wanted: bool) -> Option<CaptureState> {
-        if !wanted {
-            self.end();
-            self.gave_up = None;
-            return None;
-        }
-        let request = CaptureRequest {
+    fn request(&self) -> CaptureRequest {
+        CaptureRequest {
             device: self.device.clone(),
             quality: self.settings.camera,
-        };
+        }
+    }
+
+    /// Captures while `wanted`, from the chosen camera in the chosen
+    /// quality. How that goes. In a call, a camera that runs stays until
+    /// another one works, and for good when that one does not, which `out`
+    /// then tells.
+    fn run(
+        &mut self,
+        wanted: bool,
+        in_call: bool,
+        out: &mut Vec<VoiceOutputKind>,
+    ) -> Option<CaptureState> {
+        if !wanted {
+            self.end();
+            (self.gave_up, self.before) = (None, None);
+            return None;
+        }
+        self.switch(in_call, out);
+        let request = self.request();
         self.gave_up.take_if(|(of, _)| *of != request);
-        if self.capture.as_ref().is_some_and(|c| c.request != request) {
+        self.before.take_if(|before| *before == request.device);
+        if self.next.is_none() && self.capture.as_ref().is_some_and(|c| c.request != request) {
             self.end();
         }
-        let mut state = self.capture.as_ref().map(Capture::state);
-        if state != Some(CaptureState::Opening) {
-            self.due = None;
-        } else if self.due.is_some_and(|due| due <= Instant::now()) {
-            tracing::warn!(target: "owncord_voice", "the camera did not open in time");
-            state = Some(CaptureState::Ended(CameraProblem::Failed));
+        let mut problem = None;
+        match self.capture.as_ref().map(|c| state_of(c, self.due)) {
+            Some(CaptureState::Running(_)) => (self.due, self.before) = (None, None),
+            Some(CaptureState::Silent) => problem = Some(CameraProblem::Failed),
+            Some(CaptureState::Ended(why)) => problem = Some(why),
+            Some(CaptureState::Opening) | None => {}
         }
-        if let Some(CaptureState::Ended(problem)) = state {
+        if let Some(problem) = problem {
             self.end();
-            self.gave_up = Some((request.clone(), problem));
+            match self.before.take() {
+                Some(before) => self.keep(before, out),
+                None => self.gave_up = Some((request, problem)),
+            }
         }
         if let Some((_, problem)) = self.gave_up {
             return Some(CaptureState::Ended(problem));
         }
         if self.capture.is_none() {
             self.due = Some(Instant::now() + OPEN_LIMIT);
+            self.capture = Some(self.start());
         }
-        let (cameras, last) = (&self.cameras, &mut self.last);
-        let capture = self
+        self.capture.as_ref().map(Capture::state)
+    }
+
+    /// Goes over to another camera that the user picked, without a gap: it
+    /// opens beside the one that runs (the current client's
+    /// `cameraDeviceSwitch.ts`).
+    fn switch(&mut self, in_call: bool, out: &mut Vec<VoiceOutputKind>) {
+        let request = self.request();
+        // The user went on to another one, or back to the first.
+        if self
+            .next
+            .as_ref()
+            .is_some_and(|(n, _)| n.request != request)
+        {
+            self.end_next();
+        }
+        let running = self
             .capture
-            .get_or_insert_with(|| Capture::start(cameras.clone(), request, last.take()));
-        Some(capture.state())
+            .as_ref()
+            .filter(|c| in_call && matches!(c.state(), CaptureState::Running(_)));
+        let Some(before) = running.map(|c| c.request.device.clone()) else {
+            // Nothing to keep: the next one is the camera, open or not.
+            if let Some(next) = self.next.take() {
+                self.take_over(next);
+            }
+            return;
+        };
+        if before == request.device {
+            return;
+        }
+        let Some((next, due)) = self.next.take() else {
+            let due = Instant::now() + OPEN_LIMIT;
+            self.next = Some((self.start(), due));
+            return;
+        };
+        match state_of(&next, Some(due)) {
+            CaptureState::Opening => self.next = Some((next, due)),
+            CaptureState::Running(_) => self.take_over((next, due)),
+            // It may be the same camera under another name, or one too many
+            // for the USB port: once more, alone.
+            CaptureState::Ended(CameraProblem::Busy | CameraProblem::Failed) => {
+                self.last.extend(next.end());
+                self.end();
+                self.before = Some(before);
+            }
+            CaptureState::Ended(_) | CaptureState::Silent => {
+                self.last.extend(next.end());
+                self.keep(before, out);
+            }
+        }
+    }
+
+    /// The picked camera does not work: `before` is the one to use again.
+    fn keep(&mut self, before: Option<DeviceId>, out: &mut Vec<VoiceOutputKind>) {
+        tracing::info!(target: "owncord_voice", "the chosen camera does not work, the one before it stays");
+        let wanted = std::mem::replace(&mut self.device, before.clone());
+        let error = VoiceError::CameraKept {
+            wanted,
+            kept: before,
+        };
+        out.push(VoiceOutputKind::Error(error));
+    }
+
+    /// Opens the chosen camera.
+    fn start(&mut self) -> Capture {
+        let last = std::mem::take(&mut self.last);
+        Capture::start(self.cameras.clone(), self.request(), last)
+    }
+
+    fn take_over(&mut self, (next, due): (Capture, Instant)) {
+        self.end();
+        (self.capture, self.due) = (Some(next), Some(due));
+    }
+
+    fn end_next(&mut self) {
+        if let Some((next, _)) = self.next.take() {
+            self.last.extend(next.end());
+        }
     }
 
     fn end(&mut self) {
+        self.end_next();
         self.due = None;
         if let Some(capture) = self.capture.take() {
-            self.last = capture.end();
+            self.last.extend(capture.end());
             self.stale_preview = true;
         }
     }
@@ -135,14 +247,13 @@ impl LocalCamera {
         }
     }
 
-    /// Ends the capture and waits for its thread, a while.
+    /// Ends the captures and waits for their threads, a while.
     pub(super) async fn close(&mut self) {
         self.end();
-        if let Some(thread) = self.last.take() {
-            let ended = tokio::task::spawn_blocking(move || thread.join());
-            if tokio::time::timeout(CLOSE_WAIT, ended).await.is_err() {
-                tracing::warn!(target: "owncord_voice", "the camera did not close in time");
-            }
+        let last = std::mem::take(&mut self.last);
+        let closed = tokio::task::spawn_blocking(move || closed(&last));
+        if !matches!(closed.await, Ok(true)) {
+            tracing::warn!(target: "owncord_voice", "the camera did not close in time");
         }
     }
 }
@@ -251,7 +362,8 @@ impl EngineTask {
             }
         }
         let on = |call: &Option<Call>| call.as_ref().is_some_and(|c| c.camera.on);
-        let capture = self.camera.run(on(&self.call) || preview);
+        let in_call = on(&self.call);
+        let capture = self.camera.run(in_call || preview, in_call, &mut out);
         let mut problem = None;
         if let Some(CaptureState::Ended(why)) = capture {
             problem = Some(why);

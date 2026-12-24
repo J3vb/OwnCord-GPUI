@@ -296,6 +296,9 @@ pub enum VoiceNotice {
     },
     /// The camera went off by itself.
     Camera(CameraProblem),
+    /// The camera picked during the call does not work: the one before it
+    /// stays, and is the chosen one again.
+    CameraKept,
     /// The shared screen stopped by itself.
     ScreenShare(ScreenShareProblem),
     /// The server did not take the shared screen, which is off again; the
@@ -2175,6 +2178,9 @@ impl VoiceOrchestrator {
                 VoiceOutputKind::Peer(peer) => self.tell_new_key(&mut st, output.owner, peer),
                 VoiceOutputKind::Error(VoiceError::Camera(problem)) => {
                     self.notify_user(VoiceNotice::Camera(*problem));
+                }
+                VoiceOutputKind::Error(VoiceError::CameraKept { .. }) => {
+                    self.notify_user(VoiceNotice::CameraKept);
                 }
                 VoiceOutputKind::Error(VoiceError::ScreenShare(problem)) => {
                     self.screen_runs(&mut st, false);

@@ -17,6 +17,8 @@ keys! {
     CameraNotAllowed = "You may not show your camera in this channel";
     /// Why there is no camera.
     CameraNotSent = "The camera could not be sent to the call";
+    /// The camera picked during a call does not work.
+    CameraKept = "Couldn't use that camera. Still using the previous one.";
     /// The preview until its first picture.
     CameraOpening = "Opening the camera\u{2026}";
     /// The channel shows as many videos as it takes.

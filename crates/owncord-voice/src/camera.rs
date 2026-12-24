@@ -23,6 +23,10 @@ use crate::video::TrackFrames;
 /// The longest a camera may take for its first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(10);
 
+/// The longest the camera before it may take to close: a driver that hangs
+/// holds up no other camera.
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
+
 /// After this long without a picture the camera counts as stalled, which is
 /// logged (the current client's `cameraStallWatchdog.ts`).
 const STALLED_AFTER: Duration = Duration::from_secs(2);
@@ -192,6 +196,8 @@ pub(crate) enum CaptureState {
     Opening,
     /// Pictures of this size come.
     Running(PictureSize),
+    /// It opened, gave no picture in time and ended.
+    Silent,
     /// It ended by itself.
     Ended(CameraProblem),
 }
@@ -208,12 +214,12 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    /// Opens a camera on a new thread, after `previous` (which may hold the
-    /// same device) has ended.
+    /// Opens a camera on a new thread, once the threads of `previous`, which
+    /// may hold the same device, have [`closed`] it.
     pub(crate) fn start(
         cameras: Arc<dyn Cameras>,
         request: CaptureRequest,
-        previous: Option<JoinHandle<()>>,
+        previous: impl IntoIterator<Item = JoinHandle<()>>,
     ) -> Self {
         let (told, state) = watch::channel(CaptureState::Opening);
         let outlets = Arc::<Outlets>::default();
@@ -225,11 +231,12 @@ impl Capture {
             stop: stop.clone(),
             told,
         };
+        let previous: Vec<_> = previous.into_iter().collect();
         let thread = std::thread::Builder::new()
             .name("oc-camera".into())
             .spawn(move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
+                if !closed(&previous) {
+                    tracing::warn!(target: "owncord_voice", "the camera before this one hangs");
                 }
                 job.run();
             });
@@ -250,7 +257,8 @@ impl Capture {
     pub(crate) fn state(&self) -> CaptureState {
         let state = *self.state.borrow();
         // The thread ends without a word only when it never ran or failed.
-        if self.state.has_changed().is_err() && !matches!(state, CaptureState::Ended(_)) {
+        let running = matches!(state, CaptureState::Opening | CaptureState::Running(_));
+        if running && self.state.has_changed().is_err() {
             return CaptureState::Ended(CameraProblem::Failed);
         }
         state
@@ -289,6 +297,19 @@ impl Drop for Capture {
     }
 }
 
+/// Waits until these threads of captures ended, [`CLOSE_WAIT`] at most.
+/// Whether they did.
+pub(crate) fn closed(threads: &[JoinHandle<()>]) -> bool {
+    let until = Instant::now() + CLOSE_WAIT;
+    while !threads.iter().all(JoinHandle::is_finished) {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+    true
+}
+
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -311,29 +332,35 @@ impl Job {
         if self.stopped() {
             return;
         }
-        if let Err(error) = self.capture() {
-            tracing::info!(target: "owncord_voice", %error, "the camera ended");
-            self.told.send_replace(CaptureState::Ended(problem(error)));
+        if let Err(state) = self.capture() {
+            self.told.send_replace(state);
         }
     }
 
-    fn capture(&self) -> Result<(), CameraError> {
+    /// Captures until it is stopped, or the state it ends in by itself.
+    fn capture(&self) -> Result<(), CaptureState> {
+        let ended = |error: CameraError| {
+            tracing::info!(target: "owncord_voice", %error, "the camera ended");
+            CaptureState::Ended(problem(error))
+        };
         let (largest, fps) = shape(self.request.quality);
-        let mut camera = self.cameras.open(&CameraRequest {
+        let request = CameraRequest {
             device: self.request.device.as_ref().map(|d| d.0.to_string()),
             width: largest.width,
             height: largest.height,
             fps,
-        })?;
+        };
+        let mut camera = self.cameras.open(&request).map_err(ended)?;
         let mut pace = Pace::new(fps);
         let mut last = Instant::now();
         let mut stalled = false;
         while !self.stopped() {
-            let came = camera.next(LOOK_EVERY, &mut |frame| {
+            let mut take = |frame: CameraFrame<'_>| {
                 if pace.takes(Instant::now()) {
                     self.picture(&frame, largest);
                 }
-            })?;
+            };
+            let came = camera.next(LOOK_EVERY, &mut take).map_err(ended)?;
             let silent = last.elapsed();
             if came {
                 if stalled {
@@ -344,7 +371,8 @@ impl Job {
                 last = Instant::now();
             } else if *self.told.borrow() == CaptureState::Opening {
                 if silent >= FIRST_PICTURE {
-                    return Err(CameraError::Failed);
+                    tracing::info!(target: "owncord_voice", "the camera gave no picture");
+                    return Err(CaptureState::Silent);
                 }
             } else if silent >= STALLED_AFTER && !stalled {
                 stalled = true;

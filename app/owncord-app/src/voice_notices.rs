@@ -123,6 +123,7 @@ fn message(
         VoiceNotice::Device(report) => device(*report)?,
         VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
         VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
+        VoiceNotice::CameraKept => (Warning, Text::new(Key::CameraKept)),
         VoiceNotice::CameraRefused { code, .. } => {
             let key = match code {
                 Some(WsErrorCode::VideoLimit) => Key::CameraLimit,

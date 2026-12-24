@@ -310,8 +310,18 @@ the engine's, as it needs state.
   pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
   picture to the chosen quality when it is larger, and gives it to the
   publication, the user's own tile and the preview. The first picture may
-  take 10 s; after it, 2 s without one are logged. A new capture first waits for the thread of the one before it, since most
-  cameras open once. The capture runs on while the window is hidden.
+  take 10 s; after it, 2 s without one are logged. A new capture first waits
+  for the threads of those before it, since most cameras open once, but 3 s at
+  most: a driver that hangs holds up no other camera. The capture runs on
+  while the window is hidden.
+- **Another camera during a call** opens beside the one that is sent, and
+  takes over with its first picture (`LocalCamera::switch`, after the current
+  client's `cameraDeviceSwitch.ts`). One that gives none changes nothing. One
+  that is refused is opened once more alone, as it may be the same camera
+  under another name, and the first one comes back when that fails. In both
+  cases `VoiceError::CameraKept` tells it: the client puts the setting back
+  and the user reads it. Another quality of the same camera, and a choice in
+  the preview without a call, close the camera first.
 - **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
   after every step of the engine and compares what is wanted (on, a preview
   open, the settings, the right to send it) with what is there (the capture,

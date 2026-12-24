@@ -1140,6 +1140,15 @@ pub enum VoiceError {
     /// The camera went off by itself; a [`CameraState::Off`] follows.
     #[error("the camera is off: {0:?}")]
     Camera(CameraProblem),
+    /// The camera the user picked during a call does not work. The one
+    /// before it stays, and is the one to use from now on.
+    #[error("the chosen camera does not work, the one before it stays")]
+    CameraKept {
+        /// The one picked; `None` is the system's default, here and below.
+        wanted: Option<DeviceId>,
+        /// The one that stays.
+        kept: Option<DeviceId>,
+    },
     /// A shared sound stopped by itself; a [`SoundShareState::Off`] follows.
     #[error("the shared sound stopped: {1:?}")]
     SoundShare(SharedSound, SoundShareProblem),

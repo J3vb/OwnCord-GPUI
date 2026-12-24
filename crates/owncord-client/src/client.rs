@@ -58,7 +58,7 @@ use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
     PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareableScreen,
     SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
-    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -598,7 +598,8 @@ impl Client {
             inner.mic_watchers.subscribe(),
             root.clone(),
         ));
-        let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
+        let settings = Arc::clone(&inner.settings);
+        let output_router = rt.spawn(route_outputs(voice, outputs, settings, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
@@ -740,6 +741,7 @@ async fn follow_voice_settings(
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
+    settings: Arc<SettingsStore>,
     events: Arc<OnceLock<Arc<EventLog>>>,
     stop: CancellationToken,
 ) {
@@ -754,6 +756,12 @@ async fn route_outputs(
                         voice.send_frame(&o);
                     } else {
                         let accepted = voice.accept_output(&o);
+                        if accepted
+                            && let VoiceOutputKind::Error(e) = &o.kind
+                            && let VoiceError::CameraKept { wanted, kept } = e
+                        {
+                            settings.camera_kept(wanted.as_ref(), kept.clone());
+                        }
                         if let (true, Some(events)) = (accepted, events.get()) {
                             note_output(events, &o.kind);
                         }

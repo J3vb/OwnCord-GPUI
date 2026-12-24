@@ -24,9 +24,9 @@ use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{
-    CallOwnership, CameraProblem, CameraQuality, CameraState, FakeVoiceEngine, VideoFormat,
-    VideoSettings, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, FakeVoiceEngine,
+    VideoFormat, VideoSettings, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, output_channel, test_security,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -391,5 +391,34 @@ async fn camera_problems_and_settings_pass_through() {
             .iter()
             .any(|d| matches!(d, VoiceDirective::SetVideo(v) if *v == want))
     );
+    h.shutdown().await;
+}
+
+/// The camera picked during the call does not work, and the one before it
+/// goes on: that is the chosen one again, except after another choice.
+#[tokio::test(start_paused = true)]
+async fn a_camera_that_does_not_work_is_not_the_chosen_one_any_more() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let mut notices = h.take_voice_notices().unwrap();
+    let (_, call) = held(&server, &h).await;
+    let settings = h.settings();
+    let pick = |id: &str| {
+        let value = SettingValue::Text(Arc::from(id));
+        settings.set(registry::CAMERA_DEVICE, value).unwrap();
+    };
+    let id = |id: &str| Some(DeviceId(Arc::from(id)));
+    let kept = |wanted, kept| VoiceOutputKind::Error(VoiceError::CameraKept { wanted, kept });
+    pick("broken");
+    emit(&engine, call, kept(id("broken"), id("good"))).await;
+    assert_eq!(notices.try_recv().unwrap(), VoiceNotice::CameraKept);
+    assert_eq!(settings.text(registry::CAMERA_DEVICE), "good");
+    pick("third");
+    emit(&engine, call, kept(id("broken"), id("good"))).await;
+    assert_eq!(settings.text(registry::CAMERA_DEVICE), "third");
+    // The system's choice was the one before.
+    emit(&engine, call, kept(id("third"), None)).await;
+    assert_eq!(settings.text(registry::CAMERA_DEVICE), "");
     h.shutdown().await;
 }
