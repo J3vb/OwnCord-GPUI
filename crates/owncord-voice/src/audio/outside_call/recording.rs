@@ -1,6 +1,6 @@
 //! A recording from the microphone, for a voice message (UI-102): its own
 //! input stream on its own thread, apart from any call. The frames pass the
-//! same path as a call's ([`super::capture`], [`super::process`]), without
+//! same path as a call's ([`super::super::capture`], [`super::super::process`]), without
 //! the voice gate and push-to-talk: a recording keeps every pause.
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -12,11 +12,12 @@ use owncord_voice_api::{AudioProcessing, DeviceId, Sensitivity};
 use rtrb::RingBuffer;
 use tokio::sync::mpsc;
 
-use super::backend::{Backend, BackendError, Direction, InputCallback, StreamHealth};
-use super::capture::{CaptureShared, FrameSink, Sender, StageFactory};
-use super::frames::FRAME;
-use super::host::with_shared_host;
-use super::process::{Processing, Processor};
+use super::super::backend::{Backend, BackendError, Direction, InputCallback, StreamHealth};
+use super::super::capture::{CaptureShared, FrameSink, Sender, StageFactory};
+use super::super::frames::FRAME;
+use super::super::host::with_shared_host;
+use super::super::process::Processor;
+use super::super::processing::Processing;
 
 /// How often the recording thread checks the stream's health.
 const HEALTH_EVERY: Duration = Duration::from_millis(100);
@@ -193,8 +194,8 @@ mod tests {
 
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
-    use super::super::backend::{Fault, InputFactory, OpenStream, OutputCallback};
-    use super::super::capture::PassThrough;
+    use super::super::super::backend::{Fault, InputFactory, OpenStream, OutputCallback};
+    use super::super::super::capture::PassThrough;
     use super::*;
 
     /// Inputs that call back twice with 10 ms of stereo when opened.

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use owncord_voice_api::DeviceId;
 
-use super::backend::{Backend, Direction, InputCallback, StreamHealth};
-use super::host::with_shared_host;
+use super::super::backend::{Backend, Direction, InputCallback, StreamHealth};
+use super::super::host::with_shared_host;
 
 /// How long the microphone has to send a first sound; a headset that
 /// changes to its call profile takes most of a second.
@@ -104,7 +104,9 @@ fn probe_on(
 mod tests {
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
-    use super::super::backend::{BackendError, Fault, InputFactory, OpenStream, OutputCallback};
+    use super::super::super::backend::{
+        BackendError, Fault, InputFactory, OpenStream, OutputCallback,
+    };
     use super::*;
 
     /// Inputs that call back once with `samples` when opened.

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
-use super::backend::{Backend, Direction, StreamHealth};
-use super::host::with_shared_host;
+use super::super::backend::{Backend, Direction, StreamHealth};
+use super::super::host::with_shared_host;
 
 /// How often the clip thread checks the stream's health.
 const HEALTH_EVERY: Duration = Duration::from_millis(250);
@@ -27,7 +27,7 @@ pub struct ClipOutput {
 
 impl ClipOutput {
     /// Opens the default output and runs `fill` (interleaved f32 and the
-    /// channel count, at [`SAMPLE_RATE`](super::SAMPLE_RATE)) until this is
+    /// channel count, at [`SAMPLE_RATE`](super::super::SAMPLE_RATE)) until this is
     /// dropped. Returns at once: a device that does not open, or a stream
     /// that stops, shows up as [`failed`](Self::failed).
     pub fn start(fill: ClipFill) -> Self {

@@ -15,9 +15,11 @@ use std::time::{Duration, Instant};
 
 use owncord_voice_api::DeviceId;
 
-use super::SAMPLE_RATE;
-use super::backend::{Backend, BackendError, Direction, OpenStream, OutputCallback, StreamHealth};
-use super::host::CpalHost;
+use super::super::SAMPLE_RATE;
+use super::super::backend::{
+    Backend, BackendError, Direction, OpenStream, OutputCallback, StreamHealth,
+};
+use super::super::host::CpalHost;
 
 /// The most sounds playing at once.
 pub const MAX_SOUNDS: usize = 8;
@@ -269,7 +271,7 @@ fn once(samples: Arc<[f32]>) -> OutputCallback {
 mod tests {
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
-    use super::super::backend::InputFactory;
+    use super::super::super::backend::InputFactory;
     use super::*;
 
     /// A scripted output side.

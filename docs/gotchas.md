@@ -854,7 +854,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `PeerFeed` wraps the producer end of an `rtrb` ring whose consumer lives in the mixer (D-57); `rtrb` is allowed only in `owncord-voice` (`xtask/layers.toml`), so a test crate cannot make a ring of its own either.
 - Fix: `PeerFeed::tap` and `PeerTap::drain` behind the `test-support` feature of `owncord-voice`; only dev crates enable it. `tests/interop/src/audio.rs` drains each tap every 10 ms into a per-user recorder.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-voice/src/audio/mixer.rs`, D-58.
+- Refs: `crates/owncord-voice/src/audio/mixer/feed.rs`, D-58.
 
 ### G-361 A call that moves between devices of one account looks like a key change to the other side
 - Symptom: after the same account moves a call from one client to the other, the web client of another user logs two warnings that the interop test's key-error watcher counted as failures: "peer is using a new device key, accepted and pinned" and "peer public key changed", both naming the moving account's user id.
