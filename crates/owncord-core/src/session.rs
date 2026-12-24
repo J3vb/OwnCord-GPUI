@@ -45,6 +45,7 @@ mod command;
 mod commands;
 mod dispatch;
 mod dm_requests;
+mod failure;
 mod forum_posts;
 mod forward_actions;
 mod handle;

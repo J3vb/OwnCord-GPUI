@@ -8,6 +8,7 @@
 //! package's size, hash and own signature. Until all of that holds, the only
 //! thing written is the downloaded file itself.
 
+mod first_answer;
 mod keys;
 mod manifest;
 #[cfg(feature = "release-tool")]
@@ -52,9 +53,6 @@ const SIGNATURE_END: &str = ".minisig";
 /// The manifest and its signature are two files, replaced one after the
 /// other: a pair that does not match is asked for once more after this long.
 const ASK_AGAIN: Duration = Duration::from_secs(20);
-/// How long an install that never had a good answer waits for one before it
-/// says so.
-const FIRST_ANSWER: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 
 /// Why a check or an update did not work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -295,25 +293,6 @@ impl Updater {
             id: &id,
         };
         Ok(verdict::judge(manifest, &install, servers, asked, now))
-    }
-
-    /// Until when this install, which never had a good answer, waits for its
-    /// first one. The first check that fails starts the wait.
-    async fn first_answer_by(
-        &self,
-        mut state: DocFile<UpdateStateFile>,
-        now: Timestamp,
-    ) -> Result<i64, UpdateError> {
-        // A clock that was ahead would make the wait longer.
-        let since = match state.value.asking_since {
-            Some(since) if since <= now.as_second() => since,
-            _ => {
-                state.value.asking_since = Some(now.as_second());
-                blocking(move || state.save().map_err(state_error)).await?;
-                now.as_second()
-            }
-        };
-        Ok(since.saturating_add(FIRST_ANSWER.as_secs()))
     }
 
     /// The channel's manifest, once its signature was checked.

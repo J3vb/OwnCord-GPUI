@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::failure::FailureWatch;
 use super::{
     AttemptId, COMMAND_QUEUE, ConnectionState, GroupDmOp, KILL_GRACE, SessionCommand,
     SessionCounters, SessionExit, Task, VoiceSignal,
@@ -19,7 +20,7 @@ use crate::alerts::AlertSink;
 use crate::asset_api::AssetSource;
 use crate::connection::{Connector, SessionConfig, WallClock};
 use crate::dm_api::DmSource;
-use crate::error::{Busy, TerminalReason};
+use crate::error::Busy;
 use crate::history::HistorySource;
 use crate::outbox::{Delivery, OutboxError, ReplyTo};
 use crate::subscriptions::VisiblePanes;
@@ -439,19 +440,6 @@ pub struct ServerSession {
     task: Option<tokio::task::JoinHandle<SessionExit>>,
 }
 
-/// Shows the session as ended when its task panics: nobody waits for the
-/// task before teardown, so its last state would stay on screen.
-struct FailureWatch(watch::Sender<ConnectionState>);
-
-impl Drop for FailureWatch {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0
-                .send_replace(ConnectionState::Terminal(TerminalReason::Failed));
-        }
-    }
-}
-
 impl Drop for ServerSession {
     fn drop(&mut self) {
         if let Some(t) = self.task.take() {
@@ -476,7 +464,7 @@ impl ServerSession {
             counters: Arc::clone(&counters),
         };
         let kill = CancellationToken::new();
-        let watch = FailureWatch(state_tx.clone());
+        let watch = FailureWatch::new(state_tx.clone());
         let task = Task::new(
             params,
             cmd_rx,
