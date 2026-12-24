@@ -10,9 +10,7 @@ use feat_moderation::{
     ActRights, BannedList, CenterPage, MemberActions, ModerationActions, NoticeActions, Notices,
     PurgeDialog, Purged, ReportDialog, StandingActions,
 };
-use gpui::{App, AppContext as _, Entity, Task, WeakEntity, Window};
-use owncord_bridge::spawn_tokio;
-use owncord_client::account::BoxFuture;
+use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationApi;
 use owncord_client::standing::StandingApi;
@@ -44,14 +42,6 @@ impl ClientModeration {
 impl StandingActions for ClientModeration {
     fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(Arc::new(self.client.moderation(session)?))
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        let task = spawn_tokio(cx, work);
-        cx.background_executor().spawn(async move {
-            // A runtime that is gone leaves the work without an answer.
-            let _ = task.await;
-        })
     }
 }
 

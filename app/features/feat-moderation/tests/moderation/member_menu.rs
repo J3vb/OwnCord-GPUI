@@ -13,7 +13,7 @@ use owncord_ui::OverlayHost;
 use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 use super::common::members::FakeMembers;
-use super::common::{One, session};
+use super::common::{One, init, session};
 
 const ME: i64 = 1;
 /// The roles, by position: a member, a moderator's helper, the viewer's own
@@ -82,7 +82,7 @@ fn models(rights: &[Right], timed_out: bool, cx: &mut App) -> Entity<ViewModels>
 }
 
 fn labels(rights: &[Right], timed_out: bool, user: i64, cx: &mut TestAppContext) -> Vec<String> {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let actions: Rc<dyn MemberActions> = Rc::new(One::<FakeMembers>(Some(Arc::default())));
     cx.update(|cx| {
         let overlay = cx.new(OverlayHost::new);
@@ -135,7 +135,7 @@ fn nothing_is_offered_against_an_equal(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn only_roles_below_the_viewers_own_can_change(cx: &mut TestAppContext) {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let api = Arc::new(FakeMembers::default());
     let actions: Rc<dyn MemberActions> = Rc::new(One(Some(Arc::clone(&api))));
     let of = |rights: &[Right], user: i64, cx: &mut TestAppContext| {
@@ -172,7 +172,7 @@ fn only_roles_below_the_viewers_own_can_change(cx: &mut TestAppContext) {
 /// there to take away, not to give.
 #[gpui::test]
 fn a_role_with_more_rights_is_not_offered(cx: &mut TestAppContext) {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let actions: Rc<dyn MemberActions> = Rc::new(One::<FakeMembers>(Some(Arc::default())));
     let to_somebody_without = |rights: &[Right]| {
         cx.update(|cx| {

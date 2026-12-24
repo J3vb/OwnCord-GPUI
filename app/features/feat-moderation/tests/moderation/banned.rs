@@ -12,7 +12,7 @@ use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleR
 use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 use super::common::members::FakeMembers;
-use super::common::{One, TestWindow, session, user};
+use super::common::{One, TestWindow, init, session, user};
 
 const BANNED: &str = r#"[
     {"id":70,"username":"rowdy","ban_expires":null,"role_ids":[1]},
@@ -30,7 +30,7 @@ struct Screen {
 }
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 12, cx);

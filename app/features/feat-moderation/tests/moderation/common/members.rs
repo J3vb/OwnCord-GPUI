@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use feat_moderation::{MemberActions, StandingActions};
-use gpui::{App, BackgroundExecutor, Task};
-use owncord_client::account::BoxFuture;
+use gpui::{App, BackgroundExecutor};
 use owncord_client::member_actions::{Ban, BannedMember, MemberApi, Purge};
 use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
 use owncord_client::standing::StandingApi;
@@ -109,10 +108,6 @@ impl MemberApi for FakeMembers {
 impl StandingActions for One<FakeMembers> {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         None
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
     }
 }
 

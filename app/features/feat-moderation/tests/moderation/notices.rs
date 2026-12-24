@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use feat_moderation::{MemberActions, NoticeActions, Notices, StandingActions};
-use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
-use owncord_client::account::BoxFuture;
+use gpui::{App, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
@@ -17,7 +16,7 @@ use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 use super::common::members::FakeMembers;
 use super::common::standing::FakeStanding;
-use super::common::{TestWindow, session};
+use super::common::{TestWindow, init, session};
 
 struct Servers {
     standing: HashMap<SessionId, Arc<FakeStanding>>,
@@ -29,10 +28,6 @@ struct Servers {
 impl StandingActions for Servers {
     fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(Arc::clone(self.standing.get(&session)?) as Arc<dyn StandingApi>)
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
     }
 }
 
@@ -68,7 +63,7 @@ fn warning(id: i64, more: &str) -> String {
 
 /// Two servers signed in, neither connected yet.
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 2, cx);

@@ -9,7 +9,7 @@ use owncord_client::moderation::ModerationError;
 use owncord_client::types::ChannelId;
 
 use super::common::members::FakeMembers;
-use super::common::{DialogWindow, TestWindow as _, session};
+use super::common::{DialogWindow, One, TestWindow as _, session};
 
 type Screen = DialogWindow<FakeMembers>;
 
@@ -90,4 +90,14 @@ fn a_closed_window_still_tells_how_it_ended(cx: &mut TestAppContext) {
         s.answered();
         assert_eq!(s.toasts(), before + 1);
     }
+}
+
+/// The server signed out while the window was open.
+#[gpui::test]
+fn without_a_session_the_purge_window_stays(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.actions = Rc::new(One(None));
+    s.purge();
+    s.click("mod-purge-confirm");
+    assert!(s.shows("mod-purge") && s.shows("mod-purge-error"));
 }

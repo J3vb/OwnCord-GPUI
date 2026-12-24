@@ -11,10 +11,8 @@ use std::sync::Arc;
 
 use futures_util::FutureExt as _;
 use gpui::{Context, EventEmitter, Task};
+use owncord_bridge::ask;
 use owncord_client::moderation::{Answer, ModerationApi, ModerationError};
-
-use crate::ModerationActions;
-use crate::actions::ask;
 
 /// One tab's items and what a moderator does with them.
 pub trait Source: Sized + 'static {
@@ -104,7 +102,6 @@ enum Writing {
 /// One tab.
 pub struct Queue<S: Source> {
     api: Arc<dyn ModerationApi>,
-    actions: Rc<dyn ModerationActions>,
     filter: S::Filter,
     rows: Load<Vec<S::Row>>,
     open: Option<Open<S>>,
@@ -124,14 +121,9 @@ impl<S: Source> EventEmitter<QueueEvent<S>> for Queue<S> {}
 
 impl<S: Source> Queue<S> {
     /// The tab; it reads its list at once.
-    pub fn new(
-        api: Arc<dyn ModerationApi>,
-        actions: Rc<dyn ModerationActions>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(api: Arc<dyn ModerationApi>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             api,
-            actions,
             filter: S::Filter::default(),
             rows: Load::Loading,
             open: None,
@@ -285,11 +277,9 @@ impl<S: Source> Queue<S> {
         }
         self.list_again = false;
         let (api, filter) = (Arc::clone(&self.api), self.filter);
-        let answer = ask(
-            &*self.actions,
-            async move { S::list(&*api, filter).await },
-            cx,
-        );
+        let answer = ask(cx, ModerationError::Failed, async move {
+            S::list(&*api, filter).await
+        });
         self.list_read = Some(cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| this.list_came(answer, cx)).ok();
@@ -317,11 +307,9 @@ impl<S: Source> Queue<S> {
     fn read_detail(&mut self, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
         let (api, id) = (Arc::clone(&self.api), open.id.clone());
-        let answer = ask(
-            &*self.actions,
-            async move { S::detail(&*api, id).await },
-            cx,
-        );
+        let answer = ask(cx, ModerationError::Failed, async move {
+            S::detail(&*api, id).await
+        });
         self.detail_read = Some(cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| this.detail_came(answer, cx))
@@ -367,11 +355,9 @@ impl<S: Source> Queue<S> {
         self.said = None;
         let answer = {
             let (api, id, write) = (Arc::clone(&self.api), id.clone(), write.clone());
-            ask(
-                &*self.actions,
-                async move { S::send(&*api, id, write).await },
-                cx,
-            )
+            ask(cx, ModerationError::Failed, async move {
+                S::send(&*api, id, write).await
+            })
             .shared()
         };
         let told = answer.clone();

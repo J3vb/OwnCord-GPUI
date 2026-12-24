@@ -9,17 +9,16 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
-use feat_moderation::{ActRights, ModerationActions, StandingActions};
+use feat_moderation::{ActRights, ModerationActions};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
-    Styled as _, Task, TestAppContext, VisualTestContext, Window, div, px, size,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
 };
-use owncord_client::account::BoxFuture;
+use owncord_bridge::Tokio;
 use owncord_client::moderation::{
     Act, Answer, AppealDetail, AppealFilter, AppealRow, Decision, ModerationApi, ModerationError,
     Outcome, ReportDetail, ReportFilter, ReportRow, VoiceHalf,
 };
-use owncord_client::standing::StandingApi;
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::OverlayHost;
 use owncord_ui::toast::Toasts;
@@ -33,6 +32,12 @@ pub fn user(id: i64) -> UserId {
 
 pub fn session(id: u64) -> SessionId {
     SessionId::new(id).unwrap()
+}
+
+/// Starts the UI; the calls run on the test's own executor.
+pub fn init(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    cx.update(Tokio::for_tests);
 }
 
 /// What a test sees and does in its window.
@@ -75,7 +80,7 @@ impl Render for Host {
 
 impl<Api: Default> DialogWindow<Api> {
     pub fn new(cx: &mut TestAppContext) -> Self {
-        owncord_ui::testing::init(cx);
+        init(cx);
         let api = Arc::new(Api::default());
         let actions = Rc::new(One(Some(Arc::clone(&api))));
         let size = size(px(900.), px(800.));
@@ -343,16 +348,6 @@ impl ModerationApi for FakeModeration {
 
 /// The app around the center: every session has the same queues.
 pub struct Fake(pub Arc<FakeModeration>, pub Cell<ActRights>);
-
-impl StandingActions for Fake {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        None
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
-    }
-}
 
 impl ModerationActions for Fake {
     fn api(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {

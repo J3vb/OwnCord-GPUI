@@ -11,7 +11,7 @@ use owncord_client::types::{RoleId, UserId};
 use owncord_ui::OverlayHost;
 
 use super::common::members::FakeMembers;
-use super::common::{DialogWindow, TestWindow as _, session};
+use super::common::{DialogWindow, One, TestWindow as _, session};
 
 type Screen = DialogWindow<FakeMembers>;
 
@@ -210,6 +210,24 @@ fn a_nickname_is_set_and_taken_away(cx: &mut TestAppContext) {
     s.vcx.simulate_input(&"a".repeat(33));
     s.click("mod-nickname-confirm");
     assert!(s.shows("mod-nickname-error") && s.api.calls().is_empty());
+}
+
+/// The server signed out while the window was open.
+#[gpui::test]
+fn without_a_session_the_window_stays(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.actions = Rc::new(One(None));
+    s.ban(false);
+    s.click("mod-ban-confirm");
+    assert!(s.shows("mod-ban-error"));
+    s.click("mod-ban-cancel");
+    assert!(!s.shows("mod-ban"));
+
+    s.open(|host, actions, member, w, cx| {
+        NicknameDialog::open(host, actions, member, None, w, cx);
+    });
+    s.click("mod-nickname-confirm");
+    assert!(s.shows("mod-nickname-error"));
 }
 
 #[gpui::test]

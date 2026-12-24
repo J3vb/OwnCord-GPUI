@@ -14,7 +14,7 @@ use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{ViewModels, fixtures};
 
-use super::common::{Fake, FakeModeration, ME, TestWindow, appeal, report, session, user};
+use super::common::{Fake, FakeModeration, ME, TestWindow, appeal, init, report, session, user};
 
 const ALL: ActRights = ActRights {
     remove: true,
@@ -46,7 +46,7 @@ struct Screen {
 }
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 12, cx);

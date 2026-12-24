@@ -9,19 +9,20 @@ use feat_moderation::center::appeals::{AppealWrite, Appeals};
 use feat_moderation::center::queue::{Load, Queue, QueueEvent, Said, Source};
 use feat_moderation::center::reports::{ReportWrite, Reports};
 use gpui::{AppContext as _, Entity, TestAppContext};
+use owncord_bridge::Tokio;
 use owncord_client::moderation::{
     Act, Decision, ModerationError, Outcome, QueueState, ReportFilter, VoiceHalf,
 };
 
-use super::common::{Fake, FakeModeration, appeal, report, user};
+use super::common::{FakeModeration, appeal, report, user};
 
 fn queue<S: Source>(cx: &mut TestAppContext) -> (Arc<FakeModeration>, Entity<Queue<S>>) {
     let api = Arc::new(FakeModeration::default());
     api.put(report("a", "{}"));
     api.put(report("b", r#"{"state":"assigned","assignee_id":2}"#));
     api.put_appeal(appeal("x", r#"{"state":"assigned","assignee_id":2}"#));
-    let actions = Rc::new(Fake(Arc::clone(&api), Default::default()));
-    let q = cx.update(|cx| cx.new(|cx| Queue::new(api.clone(), actions, cx)));
+    cx.update(Tokio::for_tests);
+    let q = cx.update(|cx| cx.new(|cx| Queue::new(api.clone(), cx)));
     cx.run_until_parked();
     (api, q)
 }

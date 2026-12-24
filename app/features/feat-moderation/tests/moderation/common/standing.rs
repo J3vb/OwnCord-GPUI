@@ -3,8 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use feat_moderation::StandingActions;
-use gpui::{App, Task};
-use owncord_client::account::BoxFuture;
+use gpui::App;
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
@@ -88,9 +87,5 @@ impl StandingApi for FakeStanding {
 impl StandingActions for One<FakeStanding> {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(self.0.clone()? as Arc<dyn StandingApi>)
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
     }
 }
