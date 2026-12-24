@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, WindowId, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ChannelId, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, SessionId,
     ShareMode, ShareQuality,
 };
-use owncord_client::{SettingValue, SettingsStore};
+use owncord_client::{SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -136,7 +136,8 @@ impl ShareChoice {
 /// What this client shares, as the user asked for it.
 #[derive(Debug, Clone)]
 struct Shared {
-    source: ScreenSource,
+    /// What the call was asked last.
+    share: ScreenShare,
     /// The window's title, or which screen; empty where only the desktop
     /// knows.
     name: SharedString,
@@ -178,6 +179,7 @@ pub struct ScreenShares {
     place: Option<(SessionId, ChannelId)>,
     /// When a click outside closed the card.
     left: Option<Instant>,
+    _follows: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -190,6 +192,14 @@ impl ScreenShares {
     ) -> Self {
         let voice = models.read(cx).voice.clone();
         let me = cx.weak_entity();
+        let mut settings = actions.store().subscribe(SettingGroup::Voice);
+        let follows = cx.spawn(async move |this, cx| {
+            while settings.changed().await.is_ok() {
+                if this.update(cx, Self::follow_settings).is_err() {
+                    return;
+                }
+            }
+        });
         let subs = vec![
             cx.observe(&voice, |this: &mut Self, voice, cx| {
                 let (place, on) = {
@@ -223,6 +233,7 @@ impl ScreenShares {
             card: None,
             left: None,
             place: voice.read(cx).place(),
+            _follows: follows,
             _subscriptions: subs,
         }
     }
@@ -273,7 +284,7 @@ impl ScreenShares {
             self.share(source, SharedString::default(), choice, cx);
             return;
         }
-        let source = before.map(|s| s.source);
+        let source = before.map(|s| s.share.source);
         let shares = cx.entity().downgrade();
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         // From the card the focus goes back to what had it before that.
@@ -323,7 +334,7 @@ impl ScreenShares {
     ) {
         let share = choice.share(source, &self.actions.store());
         self.shared = Some(Shared {
-            source,
+            share,
             name,
             choice,
         });
@@ -333,8 +344,21 @@ impl ScreenShares {
 
     /// Goes on with what is shared in another way.
     fn set_choice(&mut self, choice: ShareChoice, cx: &mut Context<Self>) {
-        if let Some(Shared { source, name, .. }) = self.shared.clone() {
-            self.share(source, name, choice, cx);
+        if let Some(Shared { share, name, .. }) = self.shared.clone() {
+            self.share(share.source, name, choice, cx);
+        }
+    }
+
+    /// The pointer and the small copy follow the settings while something is
+    /// shared.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        let on = self.on(cx);
+        let Some(Shared { share, choice, .. }) = self.shared.as_ref().filter(|_| on) else {
+            return;
+        };
+        let choice = *choice;
+        if choice.share(share.source, &self.actions.store()) != *share {
+            self.set_choice(choice, cx);
         }
     }
 

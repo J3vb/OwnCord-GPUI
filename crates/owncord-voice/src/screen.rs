@@ -79,6 +79,9 @@ pub trait Screens: Send + Sync + 'static {
 pub trait RunningScreen: Send + Sync {
     /// Changes the size and rate from the next picture on.
     fn set_shape(&self, shape: Shape);
+    /// Shows the mouse pointer from now on, or no more, where the system can
+    /// still change that.
+    fn set_cursor(&self, cursor: bool);
     /// How long its thread has given no sign of life.
     fn silent_for(&self) -> Duration;
 }
@@ -140,6 +143,10 @@ impl Screens for SystemScreens {
 impl RunningScreen for system::Share {
     fn set_shape(&self, shape: Shape) {
         Self::set_shape(self, shape);
+    }
+
+    fn set_cursor(&self, cursor: bool) {
+        Self::set_cursor(self, cursor);
     }
 
     fn silent_for(&self) -> Duration {
@@ -368,36 +375,39 @@ impl ScreenCapture {
 
     /// Goes on with `share`; `false` when that needs another capture.
     pub(crate) fn follow(&mut self, share: &ScreenShare, rests: bool) -> bool {
-        let new = request(share, rests);
-        if new == self.request {
-            return true;
-        }
-        let (Some(new), Some(old)) = (new, &mut self.request) else {
-            return false;
+        let same = match (request(share, rests), self.request) {
+            (Some(new), Some(old)) => {
+                let changed = Request {
+                    shape: new.shape,
+                    cursor: new.cursor,
+                    ..old
+                };
+                new == changed
+            }
+            (new, old) => new == old,
         };
-        if new
-            != (Request {
-                shape: new.shape,
-                ..*old
-            })
-        {
-            return false;
+        if same {
+            self.reshape(share, rests);
         }
-        old.shape = new.shape;
-        if let Some(running) = &self.running {
-            running.set_shape(new.shape);
-        }
-        true
+        same
     }
 
-    /// Goes on with the size and rate of `share`, whatever that shares.
+    /// Goes on with the size, rate and pointer of `share`, whatever that
+    /// shares.
     pub(crate) fn reshape(&mut self, share: &ScreenShare, rests: bool) {
-        if let (Some(new), Some(old)) = (request(share, rests), &mut self.request)
-            && new.shape != old.shape
-        {
+        let (Some(new), Some(old)) = (request(share, rests), &mut self.request) else {
+            return;
+        };
+        if new.shape != old.shape {
             old.shape = new.shape;
             if let Some(running) = &self.running {
                 running.set_shape(new.shape);
+            }
+        }
+        if new.cursor != old.cursor {
+            old.cursor = new.cursor;
+            if let Some(running) = &self.running {
+                running.set_cursor(new.cursor);
             }
         }
     }
@@ -408,6 +418,7 @@ impl ScreenCapture {
         if let (Some(request), Some(next)) = (&mut self.request, next.request) {
             *request = Request {
                 shape: request.shape,
+                cursor: request.cursor,
                 ..next
             };
         }

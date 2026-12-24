@@ -89,6 +89,10 @@ fn session(
                 pictures.set_fps(shape.fps)?;
             }
         }
+        if let Some(cursor) = wishes.cursor {
+            request.cursor = cursor;
+            pictures.set_cursor(cursor);
+        }
         pace.set_rest(wishes.rest);
         if wishes.key {
             pace.key();

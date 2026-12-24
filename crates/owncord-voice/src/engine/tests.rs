@@ -2,6 +2,7 @@
 
 mod camera;
 mod share_minimised;
+mod share_pointer;
 mod share_screen;
 mod share_sound;
 mod sounds;

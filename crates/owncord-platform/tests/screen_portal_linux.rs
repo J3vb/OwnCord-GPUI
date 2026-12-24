@@ -478,7 +478,8 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
     assert_eq!(Screen::most(), "30/1");
 
     // It rests: the desktop hears that fewer pictures do, and does not ask
-    // again what to share.
+    // again what to share. Nor for the pointer, which stays as it is.
+    running.set_cursor(false);
     running.set_shape(Shape { fps: 2, ..SHAPE });
     Screen::connect();
     assert_eq!(Screen::most(), "2/1");

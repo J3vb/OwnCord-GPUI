@@ -159,11 +159,9 @@ impl Capture {
                 self.damage = Some(damage);
             }
         }
-        if self.cursor {
-            let shapes = CursorNotifyMask::DISPLAY_CURSOR;
-            x.xfixes_select_cursor_input(root, shapes)
-                .map_err(Lost::from)?;
-        }
+        let shapes = CursorNotifyMask::DISPLAY_CURSOR;
+        x.xfixes_select_cursor_input(root, shapes)
+            .map_err(Lost::from)?;
         Ok(())
     }
 
@@ -172,7 +170,8 @@ impl Capture {
         let lost = noted("X11 events", ScreenProblem::Failed);
         while let Some(event) = self.server.x.poll_for_event().map_err(&lost)? {
             match event {
-                Event::DamageNotify(_) | Event::XfixesCursorNotify(_) => self.changed = true,
+                Event::DamageNotify(_) => self.changed = true,
+                Event::XfixesCursorNotify(_) => self.changed |= self.cursor,
                 Event::DestroyNotify(e) if matches!(self.of, Of::Window(w) if w == e.window) => {
                     return Err(ScreenProblem::Gone);
                 }
@@ -420,6 +419,11 @@ impl Pictures for Capture {
     fn set_fps(&mut self, fps: u32) -> Result<(), ScreenProblem> {
         self.fps = fps;
         Ok(())
+    }
+
+    fn set_cursor(&mut self, on: bool) {
+        self.cursor = on;
+        self.changed = true;
     }
 
     /// The server does not ring, so it is asked a few times for each picture.

@@ -229,6 +229,12 @@ impl<'a> Session<'a> {
             if let Some(shape) = wishes.shape {
                 self.reshape(shape);
             }
+            if let Some(cursor) = wishes.cursor {
+                self.request.cursor = cursor;
+                if let Pictures::Capture(capture) = &self.pictures {
+                    capture.set_cursor(cursor);
+                }
+            }
             self.pace.set_rest(wishes.rest);
             if wishes.key {
                 self.pace.key();

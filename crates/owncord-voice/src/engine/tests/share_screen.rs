@@ -19,6 +19,7 @@ use crate::screen::{
 /// What the owner of a capture and the test both see of it.
 struct Life {
     shape: Mutex<Shape>,
+    cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
 }
 
@@ -42,6 +43,10 @@ impl RunningScreen for Running {
         *self.0.shape.lock().unwrap() = shape;
     }
 
+    fn set_cursor(&self, cursor: bool) {
+        *self.0.cursor.lock().unwrap() = cursor;
+    }
+
     fn silent_for(&self) -> Duration {
         *self.0.silent.lock().unwrap()
     }
@@ -58,6 +63,7 @@ impl Screens for FakeScreens {
         }
         let life = Arc::new(Life {
             shape: Mutex::new(request.shape),
+            cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
         });
         self.captures.lock().unwrap().push(Captured {
@@ -93,7 +99,7 @@ impl FakeScreens {
 
     /// Every capture so far: its source, and the height it is asked in while
     /// it runs.
-    fn captures(&self) -> Vec<(SourceId, Option<u32>)> {
+    pub(super) fn captures(&self) -> Vec<(SourceId, Option<u32>)> {
         let captures = self.captures.lock().unwrap();
         let one = |c: &Captured| {
             let life = c.life.upgrade();
@@ -101,6 +107,13 @@ impl FakeScreens {
             (c.request.source, height)
         };
         captures.iter().map(one).collect()
+    }
+
+    /// Whether each capture that still runs shows the pointer.
+    pub(super) fn pointers(&self) -> Vec<bool> {
+        let captures = self.captures.lock().unwrap();
+        let running = captures.iter().filter_map(|c| c.life.upgrade());
+        running.map(|l| *l.cursor.lock().unwrap()).collect()
     }
 
     /// Pictures a second asked of the capture started last.

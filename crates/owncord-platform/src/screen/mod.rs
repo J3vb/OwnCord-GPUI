@@ -358,6 +358,7 @@ struct Link {
 struct Wishes {
     stop: bool,
     shape: Option<Shape>,
+    cursor: Option<bool>,
     key: bool,
     rest: bool,
 }
@@ -381,11 +382,12 @@ impl Link {
         self.bell.ring();
     }
 
-    /// The wishes now; a new shape and an asked keyframe are given once.
+    /// The wishes now; a change and an asked keyframe are given once.
     fn take(&self) -> Wishes {
         let mut wishes = lock(&self.wishes);
         let now = *wishes;
         wishes.shape = None;
+        wishes.cursor = None;
         wishes.key = false;
         now
     }
@@ -472,6 +474,13 @@ impl Share {
     /// rate of pictures makes a new encoder, which starts with a keyframe.
     pub fn set_shape(&self, shape: Shape) {
         self.link.wish(|w| w.shape = Some(shape));
+    }
+
+    /// Shows the mouse pointer from now on, or no more. A desktop that asked
+    /// what to share draws it as the share began: for another answer it would
+    /// ask again.
+    pub fn set_cursor(&self, cursor: bool) {
+        self.link.wish(|w| w.cursor = Some(cursor));
     }
 
     /// Makes the next picture a keyframe, at once, also when the screen does

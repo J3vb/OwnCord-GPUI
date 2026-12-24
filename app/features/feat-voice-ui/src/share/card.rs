@@ -205,7 +205,7 @@ impl Render for ShareCard {
             let voice = self.models.read(cx).voice.read(cx);
             (choice.sound, voice.share_sound() == SoundShareState::On)
         };
-        let what = match shared.source {
+        let what = match shared.share.source {
             ScreenSource::Screen { .. } => Key::ShareCardScreen,
             ScreenSource::Desktop { .. } => Key::ShareCardAny,
             _ => Key::ShareCardWindow,
@@ -294,23 +294,26 @@ impl Render for ShareCard {
                         d.child(pill(words(key), sound_on, cx))
                     }),
             )
-            .when(matches!(shared.source, ScreenSource::Desktop { .. }), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(t.text.sm)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c.text_normal)
-                        .child(words(Key::ShareAllSound))
-                        .child(div().debug_selector(|| "share-card-sound".into()).child(
-                            Toggle::new("share-card-sound", choice.sound).on_change(
-                                move |sound, _, cx| set(ShareChoice { sound, ..choice }, cx),
-                            ),
-                        )),
-                )
-            })
+            .when(
+                matches!(shared.share.source, ScreenSource::Desktop { .. }),
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(t.text.sm)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(words(Key::ShareAllSound))
+                            .child(div().debug_selector(|| "share-card-sound".into()).child(
+                                Toggle::new("share-card-sound", choice.sound).on_change(
+                                    move |sound, _, cx| set(ShareChoice { sound, ..choice }, cx),
+                                ),
+                            )),
+                    )
+                },
+            )
             .child(heading(Key::ShareModeHeading, cx))
             .child(mode)
             .child(heading(Key::ShareQualityHeading, cx))

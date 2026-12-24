@@ -348,17 +348,25 @@ fn screens_and_windows_are_listed_and_shared() {
 
     // The pointer is seen on the window, and not where another covers it.
     desktop.point(105, 105);
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
-        let event = told.recv_timeout(Duration::from_secs(5)).unwrap();
-        if let Told::Picture { pixels, .. } = &event
-            && pixels[0] == BLUE
-            && pixels[1] != BLUE
-        {
-            break;
+    let pointer = || {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let event = told.recv_timeout(Duration::from_secs(5)).unwrap();
+            if let Told::Picture { pixels, .. } = &event
+                && pixels[0] == BLUE
+                && pixels[1] != BLUE
+            {
+                break;
+            }
+            assert!(Instant::now() < end, "no pointer: {event:?}");
         }
-        assert!(Instant::now() < end, "no pointer: {event:?}");
-    }
+    };
+    pointer();
+    // The user wants it seen no more, and then again.
+    running.set_cursor(false);
+    wait_for(&told, "switched off", size(500, 200), [BLUE, BLUE]);
+    running.set_cursor(true);
+    pointer();
     desktop.point(790, 590);
     wait_for(&told, "no pointer", size(500, 200), [BLUE, BLUE]);
 
