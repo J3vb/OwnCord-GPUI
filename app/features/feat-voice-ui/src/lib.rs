@@ -16,6 +16,7 @@ pub mod music;
 pub mod popout;
 pub mod preview;
 pub mod share;
+mod stream_info;
 pub mod surface;
 pub mod tile;
 mod volume;

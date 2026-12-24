@@ -18,7 +18,8 @@ use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
 use super::{
-    ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, waits_for, words,
+    ScreenShares, ShareChoice, modes, qualities, rate_text, segments, sending, size_text,
+    waits_for, words,
 };
 use crate::CallActions;
 use crate::focus::Back;
@@ -273,7 +274,7 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
 }
 
 impl Render for ShareCard {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
@@ -362,6 +363,7 @@ impl Render for ShareCard {
                             .debug_selector(move || sound_name.into()),
                     ),
             )
+            .children(sending::line(live, &self.models, &self.actions, window, cx))
             .when(
                 matches!(shared.share.source, ScreenSource::Desktop { .. }),
                 |d| {

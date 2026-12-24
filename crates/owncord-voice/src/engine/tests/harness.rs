@@ -157,6 +157,12 @@ pub(super) struct Script {
     pub(super) refused_video: Mutex<Vec<VideoSource>>,
     /// What the next readings of a room's counters answer.
     pub(super) counters: Mutex<VecDeque<RoomCounters>>,
+    /// What each reading of a camera or screen answers, and how often one was
+    /// read.
+    pub(super) streams: Mutex<HashMap<VideoSource, StreamCounters>>,
+    /// The same of this client's own.
+    pub(super) own_stream: Mutex<Option<StreamCounters>>,
+    pub(super) stream_reads: AtomicU64,
 }
 
 impl Script {
@@ -410,6 +416,12 @@ impl MediaRoom for FakeRoom {
         Box::pin(async move { next })
     }
 
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.streams.lock().unwrap().get(&source).cloned();
+        Box::pin(async move { now })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let gate = self.script.closes.lock().unwrap().pop_front();
         let (script, room) = (self.script.clone(), self.room);
@@ -470,6 +482,12 @@ impl LocalVideo for FakeVideo {
         let (room, spec) = (self.room, *spec);
         self.script.push(Log::ChangeVideo { room, spec });
         !self.script.video_stuck.swap(false, Ordering::SeqCst)
+    }
+
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.own_stream.lock().unwrap().clone();
+        Box::pin(async move { now })
     }
 
     fn is_published(&self) -> bool {

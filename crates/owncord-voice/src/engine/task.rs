@@ -14,6 +14,7 @@ mod share_screen;
 mod share_sound;
 mod speaking;
 mod stats;
+mod stream_info;
 mod timers;
 
 pub(super) use call::LiveRoom;
@@ -26,6 +27,8 @@ pub(super) use microphone::MAX_PUBLISH_TRIES;
 pub(super) use rooms::{MAX_JOIN_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, rejoin_delay};
 #[cfg(test)]
 pub(super) use stats::STATS_EVERY;
+#[cfg(test)]
+pub(super) use stream_info::READ_EVERY;
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -52,6 +55,7 @@ use self::remote_audio::LiveAudio;
 use self::share_screen::{CallScreen, LocalScreen};
 use self::share_sound::{CallShares, Sounds};
 use self::stats::LiveStats;
+use self::stream_info::StreamInfos;
 use super::own_speaking::RingAnnouncer;
 use super::speakers::Speakers;
 use super::video::Video;
@@ -83,6 +87,7 @@ pub(super) struct EngineTask {
     closing: Vec<Place>,
     next_room: u64,
     video: Video,
+    infos: StreamInfos,
     camera: LocalCamera,
     screen: LocalScreen,
     sounds: Sounds,
@@ -127,6 +132,7 @@ impl EngineTask {
             closing: Vec::new(),
             next_room: 0,
             video: Video::new(stage),
+            infos: StreamInfos::default(),
             camera: LocalCamera::new(cameras),
             screen: LocalScreen::new(screens),
             sounds: Sounds::new(sounds),
@@ -189,6 +195,7 @@ impl EngineTask {
             self.share_screen().await;
             self.camera().await;
             self.share_sounds().await;
+            self.read_streams();
         }
     }
 

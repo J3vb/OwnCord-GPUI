@@ -22,10 +22,14 @@ mod music;
 mod people;
 #[path = "call/popout.rs"]
 mod popout;
+#[path = "call/sending.rs"]
+mod sending;
 #[path = "call/share.rs"]
 mod share;
 #[path = "call/small.rs"]
 mod small;
+#[path = "call/stream_info.rs"]
+mod stream_info;
 #[path = "call/unseen.rs"]
 mod unseen;
 #[path = "call/watching.rs"]

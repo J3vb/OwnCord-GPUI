@@ -17,6 +17,7 @@ mod share_minimised;
 mod share_pointer;
 mod share_screen;
 mod share_sound;
+mod stream_info;
 mod switch_call;
 mod video;
 
@@ -56,7 +57,7 @@ use crate::outlets::PictureSink;
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo,
+    StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
 use crate::video::Encoders;
 

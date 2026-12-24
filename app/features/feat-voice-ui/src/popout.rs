@@ -545,7 +545,7 @@ impl Render for PopOut {
         self.keyed = (self.keyed || window.last_input_was_keyboard())
             && !self.focus.is_focused(window)
             && self.focus.contains_focused(window, cx);
-        let controls = self.controls || self.keyed;
+        let controls = self.controls || self.keyed || self.surface.read(cx).info_open(cx);
         let header = controls.then(|| self.header(window, cx));
         let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
         let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))

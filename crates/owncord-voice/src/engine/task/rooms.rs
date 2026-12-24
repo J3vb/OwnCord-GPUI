@@ -170,6 +170,11 @@ impl EngineTask {
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
+            Done::StreamRead {
+                id,
+                source,
+                counters,
+            } => self.stream_read(id, source, counters),
             Done::Joined { id, place, result } => {
                 // It runs no more: a call that ends now waits for no join.
                 let current = self

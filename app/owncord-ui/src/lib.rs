@@ -28,6 +28,7 @@ pub mod message_list;
 pub mod message_row;
 pub mod moderation_words;
 pub mod overlay;
+pub mod popover;
 pub mod qr;
 pub mod rich_text;
 mod row_focus;
@@ -59,6 +60,7 @@ pub use message_list::{
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
+pub use popover::popover;
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
     OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,

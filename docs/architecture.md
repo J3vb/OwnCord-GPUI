@@ -1493,6 +1493,9 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
 - Ceilings (16,384 px side, 8K) before allocating. Local previews use the
   same path, capped to tile size and 30 fps.
 - Pop-out tiles are separate GPUI windows with a view of their own.
+- How a stream goes (rate, codec, loss, what holds one of the user's own back)
+  is read from its counters once a second, and only while an `InfoWatch` of it
+  is open (UI-183).
 - The call announces the video formats libwebrtc finds a decoder for on this
   PC, out of VP8, H.264 and VP9 (D-281).
 

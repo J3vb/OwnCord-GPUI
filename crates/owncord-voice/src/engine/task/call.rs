@@ -24,7 +24,7 @@ use super::{LiveAudio, LiveStats};
 use crate::e2ee::{E2eeMachine, FrameKey};
 use crate::room::{
     BoxFuture, JoinFailed, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed, Rights,
-    RoomCounters, RoomSignal, SlotKey, VideoSpec, WantedSounds, WantedVideo,
+    RoomCounters, RoomSignal, SlotKey, StreamCounters, VideoSpec, WantedSounds, WantedVideo,
 };
 
 pub(super) enum Media {
@@ -108,6 +108,13 @@ impl LiveRoom {
 
     pub(super) fn counters(&self) -> Option<BoxFuture<Option<RoomCounters>>> {
         self.0.as_ref().map(|r| r.counters())
+    }
+
+    pub(super) fn video_counters(
+        &self,
+        source: VideoSource,
+    ) -> Option<BoxFuture<Option<StreamCounters>>> {
+        self.0.as_ref().map(|r| r.video_counters(source))
     }
 
     /// Closes the room; the room stays inside until the close has finished.
@@ -268,6 +275,12 @@ pub(super) enum Done {
     Counted {
         id: u64,
         counters: Option<RoomCounters>,
+    },
+    /// A reading of a camera or screen in room `id` ended.
+    StreamRead {
+        id: u64,
+        source: VideoSource,
+        counters: Option<StreamCounters>,
     },
     Closed(Place),
 }
