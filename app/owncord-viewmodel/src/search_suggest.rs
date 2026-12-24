@@ -9,7 +9,7 @@ use std::sync::Arc;
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, MemberRow, UserId};
 use owncord_text::search::{FILTER_KEYS, filter_token};
 
-use crate::autocomplete::{MentionSource, MentionSuggestion, mention_suggestions};
+use crate::conversation::autocomplete::{MentionSource, MentionSuggestion, mention_suggestions};
 
 /// Most members or channels listed for a filter.
 pub const MAX_FILTER_VALUES: usize = 6;

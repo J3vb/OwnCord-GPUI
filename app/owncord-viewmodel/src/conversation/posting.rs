@@ -8,7 +8,7 @@ use owncord_client::types::{
 };
 
 use crate::ViewModels;
-use crate::message_window::WindowRow;
+use crate::conversation::window::WindowRow;
 
 impl ViewModels {
     /// Why the viewer cannot post in `channel` of `session` at `now_ms`

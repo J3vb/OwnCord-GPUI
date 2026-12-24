@@ -13,7 +13,7 @@ use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPla
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channels::tree::GroupKey;
-use crate::emoji_catalog::{RecentEmoji, SkinTone};
+use crate::conversation::emoji_catalog::{RecentEmoji, SkinTone};
 use crate::tab_order::{TabEdit, edited};
 
 /// The saved layout of every server.

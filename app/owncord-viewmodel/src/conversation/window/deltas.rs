@@ -5,7 +5,7 @@ use std::sync::Arc;
 use owncord_client::types::{Delta, DeltaKind, HistoryEdge, JumpLanding, MessageKey, MessageRow};
 
 use super::{JumpTo, ListChange, MessageWindow, WindowRow};
-use crate::blocked_runs::Folds;
+use crate::conversation::blocked_runs::Folds;
 
 impl MessageWindow {
     /// Applies one delta. Returns whether the window changed. Deltas for

@@ -13,7 +13,7 @@
 use jiff::civil::DateTime;
 use owncord_client::types::{HistoryEdge, MessageId, MessageKey, MessageRow, UnreadRow, UserId};
 
-use crate::message_window::MessageWindow;
+use crate::conversation::window::MessageWindow;
 
 /// The server's cap on a channel's unread count: at it, the real number is
 /// not known.

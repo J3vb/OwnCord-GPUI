@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use crate::autocomplete::{CatalogEmoji, unicode_rank};
+use crate::conversation::autocomplete::{CatalogEmoji, unicode_rank};
 
 /// The newest Unicode version whose emoji are offered.
 pub const MAX_UNICODE: (u32, u32) = (15, 1);

@@ -24,7 +24,7 @@ use owncord_client::types::{
     UserId, WindowKey,
 };
 
-use crate::blocked_runs::Folds;
+use crate::conversation::blocked_runs::Folds;
 
 mod deltas;
 mod grouping;

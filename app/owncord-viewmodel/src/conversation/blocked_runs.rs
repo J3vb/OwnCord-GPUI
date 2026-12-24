@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use owncord_client::types::{MessageId, MessageKey, MessageRow, UserId};
 
-use crate::message_window::{ListChange, MessageWindow};
+use crate::conversation::window::{ListChange, MessageWindow};
 
 /// How a row stands in a run of blocked people's messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

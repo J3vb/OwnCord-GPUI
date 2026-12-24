@@ -12,26 +12,22 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
-pub mod autocomplete;
-mod blocked_runs;
 pub mod blocks;
 pub mod call_grid;
 pub mod call_link;
 pub mod calls;
 mod channels;
-pub mod composer_draft;
+mod conversation;
 pub mod direct;
 pub mod dm_tabs;
 pub mod dm_view;
 pub mod embeds;
-pub mod emoji_catalog;
 pub mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod forum_pages;
 pub mod forum_settings;
 pub mod forum_view;
-pub mod forward;
 pub mod identity;
 pub mod image_view;
 pub mod invites;
@@ -41,12 +37,9 @@ pub mod media_pages;
 pub mod member_groups;
 pub mod member_list;
 mod member_search;
-pub mod message_window;
 pub mod models;
 pub mod moderation;
 pub mod navigator;
-pub mod pins;
-mod posting;
 pub mod profile;
 pub mod rank;
 pub mod requests;
@@ -58,19 +51,19 @@ pub mod server_list;
 pub mod settings_tab;
 pub mod sign_ins;
 pub mod tab_order;
-pub mod thread_pages;
-pub mod threads;
 pub mod tile_pack;
 pub mod time;
 pub mod time_formats;
-pub mod visit;
 pub mod voice;
 pub mod voice_channel;
 pub mod voice_sounds;
 
+pub use conversation::autocomplete;
+pub use conversation::emoji_catalog;
+pub use conversation::forward;
+pub use conversation::thread_pages;
 pub use owncord_text::slash;
 
-pub use blocked_runs::Fold;
 pub use blocks::Blocks;
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
 pub use call_link::CallLink;
@@ -83,11 +76,17 @@ pub use channels::tree::{
     ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence,
     VoiceParticipant, group_channels, step_in,
 };
-pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
+pub use conversation::blocked_runs::Fold;
+pub use conversation::composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
+pub use conversation::emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use conversation::pins::PinChanges;
+pub use conversation::visit::{OpenAt, UnreadBar, Visit};
+pub use conversation::window::{
+    GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow, index_by_key,
+};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
-pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forum_view::{ForumChoices, ForumLayout};
@@ -96,14 +95,12 @@ pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
-pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
 pub use models::{
     AccumulatorSource, Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
 };
 pub use moderation::ModerationSignals;
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use owncord_client::types::VisiblePanes;
-pub use pins::PinChanges;
 pub use requests::DmRequests;
 pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
@@ -122,7 +119,6 @@ pub use time::{
     relative, today, until_next_day, until_tomorrow,
 };
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
-pub use visit::{OpenAt, UnreadBar, Visit};
 pub use voice::{
     CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
     PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster,

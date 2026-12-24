@@ -107,7 +107,7 @@ pub fn call_channel(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
 /// that do not parse count as none.
 pub fn call_minutes(call: &CallLog) -> Option<i64> {
     let ended = call.ended_at.as_ref()?;
-    let ms = |t: &str| crate::message_window::parse_ms(t);
+    let ms = |t: &str| crate::conversation::window::parse_ms(t);
     let lasted = ms(&ended.0)
         .zip(ms(&call.started_at.0))
         .map_or(0, |(end, start)| end.saturating_sub(start));

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use owncord_client::gifs::Gif;
 use owncord_client::types::{ChannelId, MessageId, ReplyTo, SavedDraft, SessionId};
 
-use crate::autocomplete::PickedMention;
+use crate::conversation::autocomplete::PickedMention;
 
 /// The conversation a draft belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

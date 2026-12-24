@@ -8,8 +8,8 @@ use owncord_client::types::{ChannelId, ChannelPlace, SessionId, UserId, WindowKe
 
 use super::ViewModels;
 use crate::channels::tree::{ChannelGroup, ChannelTree};
+use crate::conversation::window::MessageWindow;
 use crate::member_list::MemberList;
-use crate::message_window::MessageWindow;
 use crate::rights::Right;
 
 impl ViewModels {
