@@ -6,6 +6,8 @@
 //! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
 //! prompt UI-03.
 
+mod open_servers;
+
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -546,63 +548,6 @@ impl ConnectView {
         }
     }
 
-    /// Shows the server `key` when it is signed in to already.
-    fn show_open_server(&self, key: Option<&str>, cx: &mut Context<Self>) -> bool {
-        let models = self.models.read(cx);
-        let Some(session) = key.and_then(|k| models.session_of(k, cx)) else {
-            return false;
-        };
-        let navigator = models.navigator.clone();
-        navigator.update(cx, |n, cx| {
-            if n.open_server(session) {
-                cx.notify();
-            }
-        });
-        true
-    }
-
-    fn show_opening(&mut self, cx: &mut Context<Self>) {
-        if self.opening.is_some() && self.show_open_server(self.opening.as_deref(), cx) {
-            self.opening = None;
-        }
-    }
-
-    /// Why `username` cannot sign in to the server `key` now: it is open as
-    /// someone else, and a server has one session.
-    fn open_as_another(&self, key: Option<&str>, username: &str, cx: &App) -> Option<SharedString> {
-        let servers = self.models.read(cx).servers.read(cx);
-        let entry = (servers.entries().iter())
-            .find(|e| e.session.is_some() && key == Some(e.key.as_ref()))?;
-        // The name it signed in with; the tab has the display name.
-        let saved = self.backend.saved_servers();
-        let saved = saved.iter().find(|s| key == Some(s.key.as_str()))?;
-        let user = Some(saved.username.as_str()).filter(|u| !u.is_empty())?;
-        let username = username.trim();
-        if username.is_empty() || username.eq_ignore_ascii_case(user) {
-            return None;
-        }
-        Some(
-            Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", UserText::new(entry.name.to_string()).0)
-                .arg("user", UserText::new(user.to_owned()).0)
-                .resolve(),
-        )
-    }
-
-    /// Closes the dialog and shows the server at `address` when it is signed
-    /// in to already: a server has one session.
-    fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
-        let key = server_key_of(address);
-        if !self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
-            return false;
-        }
-        self.dialog = None;
-        self.close_prompts(cx);
-        self.backend.abandon(cx);
-        cx.notify();
-        true
-    }
-
     /// The user does something here: no server of the launch takes this
     /// screen's place.
     fn in_use(&self, cx: &mut Context<Self>) {
@@ -665,7 +610,7 @@ impl ConnectView {
         let Some(key) = server_key_of(&address) else {
             return;
         };
-        let open = self.models.read(cx).session_of(key.as_str(), cx);
+        let open = self.models.read(cx).signed_in_to(key.as_str(), cx);
         if open.is_some() || self.sign_in_blocked() || self.flow.stage() != &Stage::Form {
             return;
         }
@@ -1078,6 +1023,7 @@ impl ConnectView {
     ) {
         if !self.leaves_for_open_server(&form.address, cx) && self.flow.start(Job::Register) {
             self.sent = (form.address.clone().into(), form.username.clone().into());
+            self.make_room_at(&form.address, cx);
             let task = self.backend.register(form, cx);
             self.run(task, window, cx);
         }
@@ -1111,6 +1057,7 @@ impl ConnectView {
     ) {
         if !self.leaves_for_open_server(&form.address, cx) && self.flow.start(Job::Recover) {
             self.sent = (form.address.clone().into(), form.username.clone().into());
+            self.make_room_at(&form.address, cx);
             let task = self.backend.recover(form, cx);
             self.run(task, window, cx);
         }
@@ -1152,7 +1099,9 @@ impl ConnectView {
             cx.notify();
             return;
         }
-        if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
+        if self.ended_at(&host, cx).is_none()
+            && self.show_open_server(key.as_ref().map(|k| k.as_str()), cx)
+        {
             return;
         }
         let keep = self.keep_choice();
@@ -1172,6 +1121,7 @@ impl ConnectView {
             remember: keep.remember,
             auto_login: keep.auto_login,
         };
+        self.make_room_at(&host, cx);
         let task = self.backend.sign_in(request, cx);
         self.run(task, window, cx);
     }
@@ -1275,6 +1225,7 @@ impl ConnectView {
             self.backend.abandon(cx);
             self.close_prompts(cx);
             self.refocus(window, cx);
+            self.follow_route(window, cx);
             cx.notify();
         }
     }
@@ -2255,23 +2206,25 @@ fn apply_signed_in(
     saved: &[SavedServer],
     cx: &mut App,
 ) {
-    let place = put_in_tab(info, models, saved, None, cx);
     let n = models.read(cx).navigator.read(cx);
     // The user went elsewhere, or asked for something else here meanwhile:
     // the new server waits in its tab.
-    if n.main() == Route::Connect && !n.is_wanted_on_connect() {
+    let shows = n.main() == Route::Connect && !n.is_wanted_on_connect();
+    let behind: &[Arc<str>] = &[];
+    let place = put_in_tab(info, models, saved, (!shows).then_some(behind), cx);
+    if shows {
         place.open(models, cx);
     }
 }
 
 /// Gives a finished sign-in its tab, with its drafts and what the user should
-/// know. One of a launch, whose servers are `launched`, leaves the active tab
-/// as it is.
+/// know. With `behind` it leaves the active tab as it is; new servers of a
+/// launch stand in the order given there.
 pub(crate) fn put_in_tab(
     info: SignedInfo,
     models: &Entity<ViewModels>,
     saved: &[SavedServer],
-    launched: Option<&[Arc<str>]>,
+    behind: Option<&[Arc<str>]>,
     cx: &mut App,
 ) -> Place {
     let m = models.read(cx);
@@ -2299,8 +2252,8 @@ pub(crate) fn put_in_tab(
         .find(|s| s.key == *info.server)
         .map_or(&*info.server, SavedServer::shown_name);
     servers.update(cx, |s, cx| {
-        match launched {
-            Some(all) => s.signed_in_behind(&info.server, name, info.session, all),
+        match behind {
+            Some(order) => s.signed_in_behind(&info.server, name, info.session, order),
             None => {
                 s.signed_in(&info.server, name, info.session);
             }

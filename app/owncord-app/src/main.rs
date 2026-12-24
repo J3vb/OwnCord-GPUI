@@ -24,7 +24,8 @@ fn main() -> ExitCode {
     // request and exits (design note docs/architecture-notes/platform.md
     // section 2), so it says what went wrong itself.
     let request = os::launch_request();
-    let lock = match os::instance::start(InstanceOptions::default(), &request) {
+    let data = PersistRoot::Discover.data_dir();
+    let lock = match os::instance::start(InstanceOptions::over(data), &request) {
         Ok(Startup::Primary(lock)) => Arc::new(lock),
         Ok(Startup::Forwarded(reply)) => {
             if reply == Reply::Busy {

@@ -194,6 +194,10 @@ keys! {
     /// Toast: a saved file can't be written.
     SaveFailing =
         "OwnCord can't save your latest changes. Free up disk space or close programs that hold its files. It keeps trying.";
+    /// Toast, once a server shows: saved files that are not written this
+    /// run, `{files}`, in `{folder}`.
+    SavedFilesUnused =
+        "OwnCord can't use these saved files: {files}. They are damaged or from a newer version, so what you change there is not kept when you quit. Fix or remove them in {folder}, or update OwnCord, then restart.";
     /// Sign-in: a folder of saved files can't be used: `{path}`.
     SavedFolderUnusable =
         "OwnCord can't use its folder {path}, so nothing saved was loaded. Sign-in is off, so a changed certificate cannot pass as a new server. Free up disk space or fix the folder's permissions, then restart OwnCord.";

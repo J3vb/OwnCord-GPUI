@@ -418,6 +418,8 @@ keys! {
     SettingsOutputVolume = "Output volume";
     /// The OS default device.
     SettingsDeviceDefault = "System default";
+    /// A saved device whose name is not known.
+    SettingsDevicePicked = "Your device";
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing = "{name} (not connected)";
     /// Advanced section.
@@ -456,7 +458,7 @@ keys! {
     ClearAll = "Clear all cache & restart";
     /// What Clear all cache & restart does.
     ClearAllDesc =
-        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels, volumes per person, voice input mode and key, and the choice about updates are kept.";
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.

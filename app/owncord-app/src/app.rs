@@ -274,9 +274,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         ));
         watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
-        let save_notice = persistence
-            .disk()
-            .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
+        watchers.extend(crate::saved_files::follow(
+            persistence.problems(),
+            &models,
+            cx,
+        ));
+        let mut unsaved = vec![handle.unsent_unwritten()];
+        unsaved.extend(persistence.disk().map(|(_, writer)| writer.unsaved()));
+        let save_notice = crate::save_notice::follow(unsaved, cx);
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),

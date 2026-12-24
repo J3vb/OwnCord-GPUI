@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
@@ -91,6 +91,8 @@ pub struct SettingsWindow {
     pub(crate) devices: Vec<DeviceInfo>,
     /// Whether the device list was read since the window opened.
     devices_read: bool,
+    /// The reading of them under way.
+    reading_devices: Task<()>,
     /// What had the focus before the window opened; it gets it back.
     back: Option<FocusHandle>,
     /// One focus stop per nav tab, in `SettingsTab::ALL` order.
@@ -305,6 +307,7 @@ impl SettingsWindow {
             overlay,
             devices: Vec::new(),
             devices_read: false,
+            reading_devices: Task::ready(()),
             tab_focus: SettingsTab::ALL
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -380,6 +383,8 @@ impl SettingsWindow {
         self.search.set_value("", window, cx);
         self.searched(cx);
         self.consent_reset = false;
+        self.reload_cards(cx);
+        self.devices_read = false;
         self.reload_devices(cx);
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
@@ -402,6 +407,8 @@ impl SettingsWindow {
         }
         let accent = self.text_setting(registry::ACCENT);
         self.accent_field.set_value(&accent, window, cx);
+        self.notifications
+            .update(cx, |n, cx| n.show_saved_volume(window, cx));
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -429,20 +436,26 @@ impl SettingsWindow {
         }
     }
 
-    fn reload_devices(&mut self, cx: &mut Context<Self>) {
-        self.reload_cards(cx);
-        self.devices_read = false;
+    /// Reads the devices there are again. Until the answer, the last list
+    /// stays.
+    pub(crate) fn reload_devices(&mut self, cx: &mut Context<Self>) {
         let task = self.actions.audio_devices(cx);
-        cx.spawn(async move |this, cx| {
+        self.reading_devices = cx.spawn(async move |this, cx| {
             let devices = task.await;
             this.update(cx, |this, cx| {
+                let store = this.actions.store().clone();
+                for d in &devices {
+                    // The name shows while the device is not there.
+                    if store.device(d.kind).0 == *d.id.0 {
+                        store.pick_device(d.kind, &d.id.0, &d.name);
+                    }
+                }
                 this.devices = devices;
                 this.devices_read = true;
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
     }
 
     /// The open tab.
@@ -622,6 +635,9 @@ impl SettingsWindow {
             .then(|| self.active_session_id(cx))
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
+        if self.shown_tab(cx) == Some(SettingsTab::Appearance) {
+            self.own_themes.update(cx, |o, cx| o.resume(window, cx));
+        }
         let standing = (self.shown_tab(cx) == Some(SettingsTab::PrivacySafety))
             .then(|| self.active_session_id(cx))
             .flatten();
@@ -733,17 +749,9 @@ impl SettingsWindow {
 
     /// Picks the device `id` (empty: the OS default) for `kind`.
     pub fn pick_device(&mut self, kind: DeviceKind, id: &str, cx: &mut Context<Self>) {
-        let key = match kind {
-            DeviceKind::AudioInput => registry::INPUT_DEVICE,
-            DeviceKind::AudioOutput => registry::OUTPUT_DEVICE,
-            DeviceKind::Camera => registry::CAMERA_DEVICE,
-        };
-        // A device id is at most 512 bytes; the OS gives shorter ones, so
-        // a refusal here only drops a pick nobody can make.
-        self.actions
-            .store()
-            .set(key, SettingValue::Text(Arc::from(id)))
-            .ok();
+        let there = (self.devices.iter()).find(|d| d.kind == kind && *d.id.0 == *id);
+        let name = there.map_or("", |d| &*d.name);
+        self.actions.store().pick_device(kind, id, name);
         cx.notify();
     }
 
@@ -751,26 +759,26 @@ impl SettingsWindow {
     #[must_use]
     pub fn device_label(&self, kind: DeviceKind, cx: &gpui::App) -> SharedString {
         let _ = cx;
-        let key = match kind {
-            DeviceKind::AudioInput => registry::INPUT_DEVICE,
-            DeviceKind::AudioOutput => registry::OUTPUT_DEVICE,
-            DeviceKind::Camera => registry::CAMERA_DEVICE,
-        };
-        let id = self.actions.store().text(key);
+        let (id, name) = self.actions.store().device(kind);
         if id.is_empty() {
             return Text::new(Key::SettingsDeviceDefault).resolve();
         }
-        match self
-            .devices
-            .iter()
-            .find(|d| d.kind == kind && *d.id.0 == id)
-        {
-            Some(d) => SharedString::from(d.name.to_string()),
-            // Until the list is read, the pick shows as it is saved.
-            None if !self.devices_read => SharedString::from(id),
-            None => Text::new(Key::SettingsDeviceMissing)
-                .arg("name", id)
-                .resolve(),
+        let there = (self.devices.iter()).find(|d| d.kind == kind && *d.id.0 == *id);
+        if let Some(d) = there {
+            return SharedString::from(d.name.to_string());
+        }
+        // The id says nothing to the user, so it never shows.
+        let name = if name.is_empty() {
+            Text::new(Key::SettingsDevicePicked).resolve()
+        } else {
+            SharedString::from(name)
+        };
+        if self.devices_read {
+            Text::new(Key::SettingsDeviceMissing)
+                .arg("name", name)
+                .resolve()
+        } else {
+            name
         }
     }
 

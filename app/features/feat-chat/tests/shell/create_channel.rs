@@ -121,3 +121,33 @@ fn deleting_a_channel_asks_first(cx: &mut TestAppContext) {
     let channel = ch(2);
     assert_eq!(sent.managed.take(), [ChannelOp::DeleteChannel { channel }]);
 }
+
+/// A click on a notification shows another channel under the dialog: what is
+/// typed still goes to the dialog, and the message box gets the keyboard once
+/// it closes.
+#[gpui::test]
+fn the_dialog_keeps_the_keyboard_when_the_channel_changes(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    categories(&models, &mut vcx, 70, LIST);
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    let header = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:1");
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_channel(session(), ch(2));
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    let in_box = |vcx: &mut VisualTestContext| {
+        vcx.update(|w, cx| shell.read(cx).composer().is_focused(w, cx))
+    };
+    assert!(!in_box(&mut vcx));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!shown(&mut vcx, "channel-preview-new"), "closed");
+    assert!(in_box(&mut vcx));
+}

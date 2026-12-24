@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, Window, div, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::DeviceKind;
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
 
 use crate::SettingsActions;
 use crate::pages;
@@ -86,32 +86,55 @@ impl SettingsWindow {
             DeviceKind::AudioOutput => "settings-output-device",
             DeviceKind::Camera => "settings-camera-device",
         };
-        let mut items = vec![MenuItem::new(Text::new(Key::SettingsDeviceDefault), {
-            let me = me.clone();
-            move |_, cx| {
-                me.update(cx, |s, cx| s.pick_device(kind, "", cx)).ok();
-            }
-        })];
-        for d in self.devices.iter().filter(|d| d.kind == kind) {
-            let (me, device) = (me.clone(), d.id.0.to_string());
-            items.push(MenuItem::user(
-                UserText::new(d.name.to_string()),
-                move |_, cx| {
-                    me.update(cx, |s, cx| s.pick_device(kind, &device, cx)).ok();
-                },
-            ));
-        }
+        let (near, open) = (me.clone(), me.clone());
+        let read = move |cx: &mut App| {
+            open.update(cx, |s, cx| s.reload_devices(cx)).ok();
+        };
         div()
+            .id((id, 0_usize))
             .debug_selector(move || id.into())
             .max_w(px(320.))
+            // The menu is made when it opens, so the list is read before.
+            .on_hover(move |over, _, cx| {
+                if *over {
+                    near.update(cx, |s, cx| s.reload_devices(cx)).ok();
+                }
+            })
             .child(
                 Button::user(
                     id,
                     ButtonKind::Secondary,
                     UserText::new(self.device_label(kind, cx)),
                 )
-                .with_menu(items),
+                .with_menu_at(
+                    MenuSide::Below,
+                    move |cx| {
+                        me.read_with(cx, |s, _| s.device_items(kind, &me))
+                            .unwrap_or_default()
+                    },
+                    move |open, _, cx| {
+                        if open {
+                            read(cx);
+                        }
+                    },
+                ),
             )
+    }
+
+    /// The entries of the menu of `kind`: the system's own, then each one
+    /// that is there.
+    fn device_items(&self, kind: DeviceKind, me: &WeakEntity<Self>) -> Vec<MenuItem> {
+        let pick = |id: &str| {
+            let (me, id) = (me.clone(), id.to_owned());
+            move |_: &mut Window, cx: &mut App| {
+                me.update(cx, |s, cx| s.pick_device(kind, &id, cx)).ok();
+            }
+        };
+        let own = MenuItem::new(Text::new(Key::SettingsDeviceDefault), pick(""));
+        let there = (self.devices.iter())
+            .filter(|d| d.kind == kind)
+            .map(|d| MenuItem::user(UserText::new(d.name.to_string()), pick(&d.id.0)));
+        std::iter::once(own).chain(there).collect()
     }
 
     /// Sets the on/off setting `key`.

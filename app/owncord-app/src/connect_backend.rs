@@ -49,10 +49,20 @@ fn show_notes(
     .detach();
 }
 
-/// The sign-in screen's notice for a saved file that did not load.
-fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
+/// The sign-in screen's notice for a saved file that did not load. Files the
+/// app runs without are only named once a server shows (`saved_files`).
+fn notice(p: &owncord_client::persistence::LoadProblem) -> Option<SavedFileNotice> {
     let path = SharedString::from(p.path.display().to_string());
-    match (p.doc, p.issue) {
+    Some(match (p.doc, p.issue) {
+        (
+            SavedDoc::NotifyChoices
+            | SavedDoc::Layout
+            | SavedDoc::Volumes
+            | SavedDoc::TrustedSites
+            | SavedDoc::Themes
+            | SavedDoc::Games,
+            _,
+        ) => return None,
         (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
         (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
         (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
@@ -62,7 +72,7 @@ fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
             SavedFileNotice::VoicePinsUnreadable(path)
         }
         (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
-    }
+    })
 }
 
 /// The production backend.
@@ -92,7 +102,7 @@ impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
-        let notices = persistence.problems().iter().map(notice).collect();
+        let notices = persistence.problems().iter().filter_map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
         let paths = persistence.disk().map(|(p, _)| p.clone());
         let sign_ins = SignIns::new(
@@ -416,6 +426,10 @@ impl ConnectBackend for ClientConnect {
         })
     }
 
+    fn close_ended(&self, session: SessionId, cx: &mut App) {
+        self.close_server(session, cx);
+    }
+
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.profiles.list()
     }
@@ -601,18 +615,21 @@ mod tests {
 
     type StepResult = Result<BackendStep, StepFailure>;
 
-    /// Every saved file that did not load is named on the sign-in screen:
-    /// unreadable voice peer pins with a notice that leaves sign-in on.
+    /// The sign-in screen names each saved file that a sign-in is about:
+    /// unreadable voice peer pins with a notice that leaves sign-in on. The
+    /// others wait for a server.
     #[test]
     fn every_unreadable_saved_file_has_a_notice() {
         use owncord_client::persistence::LoadProblem;
-        let at = |doc, issue| {
+        let named = |doc, issue| {
             notice(&LoadProblem {
                 doc,
                 issue,
                 path: std::path::PathBuf::from("/data/f.json"),
             })
         };
+        assert_eq!(named(SavedDoc::Layout, LoadIssue::Newer), None);
+        let at = |doc, issue| named(doc, issue).unwrap();
         let path = SharedString::from("/data/f.json");
         let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
         assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
@@ -948,6 +965,7 @@ mod tests {
                         token_saved: false,
                         last_channel: None,
                         drafts: Vec::new(),
+                        unsent_trouble: None,
                         waiting,
                     }),
                     Some(Connect::SignOutPending) => Err(Box::new(Retry {

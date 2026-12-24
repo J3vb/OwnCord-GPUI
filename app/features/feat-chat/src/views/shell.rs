@@ -122,7 +122,7 @@ pub struct ServerShell {
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
     /// Channels whose followed threads all show, past the first few.
-    pub(crate) all_threads: std::collections::HashSet<ChannelId>,
+    pub(crate) all_threads: std::collections::HashSet<(SessionId, ChannelId)>,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
     /// What the open status menu holds.
@@ -982,7 +982,12 @@ impl ServerShell {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        self.composer.focus(window, cx);
+        // A dialog may stay open over a change of place, which a click on a
+        // notification brings: the keyboard is its own until it closes.
+        let back = self.composer.focus_handle(cx);
+        if !self.overlay.update(cx, |o, _| o.return_to(back)) {
+            self.composer.focus(window, cx);
+        }
         self.message_box
             .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
     }

@@ -120,8 +120,11 @@ fn no_dialog(cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(Key::SaveUnavailable)).show(cx);
 }
 
+/// The download ran on when the user went to another server: so does this.
 fn tell(why: SaveError, cx: &mut App) {
-    Toast::new(ToastKind::Error, failure_text(why)).show(cx);
+    Toast::new(ToastKind::Error, failure_text(why))
+        .sticky()
+        .show(cx);
 }
 
 /// The file is where the user asked for it: open it, or show where it is.

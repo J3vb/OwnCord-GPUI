@@ -48,6 +48,7 @@ mod imp {
 
     use super::{Registration, SchemeSpec};
     use crate::desktop_file as file;
+    use crate::install::{InstallKind, kind_of};
 
     pub(super) fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registration> {
         let apps = file::xdg_dir("XDG_DATA_HOME", &[".local", "share"])?.join("applications");
@@ -59,7 +60,7 @@ mod imp {
             return Ok(Registration::Unchanged);
         }
         let written = write_link_entry(&apps, spec, &program)?;
-        if written == Registration::Written {
+        if needs_default(written, || default_handler(spec)) {
             set_default_handler(spec)?;
         }
         Ok(written)
@@ -128,10 +129,15 @@ mod imp {
     /// The AppImage file when running from one (its mount path changes per
     /// run), else the binary.
     pub(crate) fn launcher(exe: &Path) -> PathBuf {
-        std::env::var_os("APPIMAGE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_file())
-            .unwrap_or_else(|| exe.to_path_buf())
+        started_by(kind_of(exe), exe)
+    }
+
+    /// What starts `exe`, which was installed as `kind`.
+    pub(super) fn started_by(kind: InstallKind, exe: &Path) -> PathBuf {
+        match kind {
+            InstallKind::AppImage(image) => image,
+            _ => exe.to_path_buf(),
+        }
     }
 
     pub(super) fn link_entry(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<String> {
@@ -156,6 +162,30 @@ mod imp {
         }
         file::write(&path, &text)?;
         Ok(Registration::Written)
+    }
+
+    /// Whether the links still need our entry named as what opens them: once
+    /// it is new, and as long as nothing opens them. What the user picked
+    /// instead stays.
+    pub(super) fn needs_default(
+        written: Registration,
+        now: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        written == Registration::Written || now().is_some_and(|entry| entry.trim().is_empty())
+    }
+
+    /// The entry that opens the links now, empty when there is none; `None`
+    /// when that could not be asked.
+    fn default_handler(spec: SchemeSpec<'_>) -> Option<String> {
+        let answer = Command::new("xdg-mime")
+            .args(["query", "default"])
+            .arg(mime_type(spec))
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        let entry = String::from_utf8_lossy(&answer.stdout).into_owned();
+        answer.status.success().then_some(entry)
     }
 
     /// `xdg-mime default <file> x-scheme-handler/<scheme>`, run directly (no
@@ -210,8 +240,12 @@ mod imp {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::imp::{installed_entry_links, link_entry, remove_first_entry, write_link_entry};
+    use super::imp::{
+        installed_entry_links, link_entry, needs_default, remove_first_entry, started_by,
+        write_link_entry,
+    };
     use super::*;
+    use crate::install::linux_kind;
 
     const SPEC: SchemeSpec<'static> = SchemeSpec {
         scheme: "owncord-next",
@@ -244,6 +278,44 @@ mod tests {
             "it would hide the installed app from the menu"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A terminal that is an AppImage hands its own variables to what is
+    /// started in it: the links, the start at login and a restart still
+    /// start this app.
+    #[test]
+    fn another_appimage_is_not_what_starts_this_app() {
+        let dir = std::env::temp_dir().join(format!("oc-launcher-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("Some.AppImage");
+        std::fs::write(&image, "x").unwrap();
+        let mount = Path::new("/tmp/.mount_SomeAb12");
+        let started_by = |exe: &str| {
+            let (exe, image) = (Path::new(exe), Some(image.clone()));
+            started_by(linux_kind(exe, image, Some(mount.to_path_buf())), exe)
+        };
+        let ours = "/usr/bin/owncord-native";
+        assert_eq!(started_by(ours), Path::new(ours));
+        assert_eq!(
+            started_by("/tmp/.mount_SomeAb12/usr/bin/owncord-native"),
+            image
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Naming our entry can fail at the start that writes it: it is tried
+    /// again while nothing opens the links, and never over another app.
+    #[test]
+    fn links_nothing_opens_get_our_entry_at_a_later_start() {
+        let now = |entry: Option<&str>| {
+            let entry = entry.map(str::to_owned);
+            needs_default(Registration::Unchanged, || entry)
+        };
+        assert!(needs_default(Registration::Written, || None));
+        assert!(now(Some("\n")));
+        assert!(!now(Some("com.owncord.native.link.desktop\n")));
+        assert!(!now(Some("another.desktop\n")));
+        assert!(!now(None), "could not be asked");
     }
 
     /// The hidden entry of earlier builds goes; a menu entry stays.

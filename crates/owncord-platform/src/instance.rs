@@ -61,6 +61,10 @@ pub struct InstanceOptions {
     /// Unix only: the directory for the lock and the socket. `None` picks
     /// the user's runtime directory.
     pub dir: Option<std::path::PathBuf>,
+    /// Unix only: the folder with the saved files, which one instance at a
+    /// time may use, also when `dir` is another one (a shell without the
+    /// session's variables). `None`: only `dir` counts.
+    pub data: Option<std::path::PathBuf>,
     /// How long a second launch keeps trying while the lock is held and a
     /// connected primary does not answer.
     pub connect_wait: Duration,
@@ -71,11 +75,23 @@ pub struct InstanceOptions {
     pub shutdown_wait: Duration,
 }
 
+impl InstanceOptions {
+    /// The options of the app, whose saved files are in `data`.
+    #[must_use]
+    pub fn over(data: Option<std::path::PathBuf>) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for InstanceOptions {
     fn default() -> Self {
         Self {
             name: INSTANCE_NAME.to_owned(),
             dir: None,
+            data: None,
             connect_wait: Duration::from_secs(2),
             reply_wait: Duration::from_secs(2),
             shutdown_wait: Duration::from_secs(6),

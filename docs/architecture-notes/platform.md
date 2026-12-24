@@ -37,11 +37,12 @@ it.
 ## 2. Single instance (DL-3, DL-4; D-41)
 
 Decided in `main` before logging, the runtime, the client or GPUI start, so a
-second launch touches no file of the primary and exits in milliseconds.
+second launch touches no saved file of the primary and exits in milliseconds.
 
 | | Linux | Windows |
 | --- | --- | --- |
 | Lock | `flock(LOCK_EX \| LOCK_NB)` on `instance.lock` in the instance dir | named mutex `Local\com.owncord.native.<user SID>` |
+| Data folder | a second `flock` on `data.lock` in the data folder, taken after the first: two launches with different runtime directories (a shell without the session's variables) have different instance dirs but share their files. Busy counts as an instance that does not answer; a folder that takes no lock is ignored | none: the mutex does not depend on the environment |
 | Held | the lock fd lives until process exit (never dropped with the listener) | the mutex handle lives until process exit |
 | Instance dir | `$XDG_RUNTIME_DIR/com.owncord.native/` (0700); without `XDG_RUNTIME_DIR`, the owner-only data dir; refused unless a real directory owned by the user with mode 0700; the socket path must fit 108 bytes | none |
 | Channel | Unix socket `instance.sock`, a file-path name (never an abstract name), mode 0600; bound only by the lock holder after unlinking a stale file | pipe `\\.\pipe\com.owncord.native.<user SID>.<session id>` (pipe names are machine-wide, the mutex is per session) with an explicit DACL for the user's SID only; remote clients rejected; up to 6 instances (4 busy, 1 refused, 1 waiting) |

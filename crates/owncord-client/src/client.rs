@@ -22,6 +22,7 @@ mod messages;
 mod moderation;
 mod polls;
 mod profile;
+mod unsent;
 mod voice;
 
 use std::collections::{HashMap, HashSet};
@@ -78,7 +79,7 @@ use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
-use crate::unsent::{SavedDraft, UnsentStore};
+use crate::unsent::{SavedDraft, UnsentStore, UnsentTrouble, Unwritten};
 use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
@@ -456,6 +457,8 @@ struct Inner {
     /// The files of unsent messages; a session enters and leaves with its
     /// entry in `registry`, whose lock is taken first.
     uploads: Uploads,
+    /// Whether unsent text could not be written.
+    unwritten: Unwritten,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -585,6 +588,7 @@ impl Client {
             servers,
             broker: Arc::new(Broker::new()),
             uploads: Uploads::new(rt.clone()),
+            unwritten: Unwritten::default(),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -1261,22 +1265,6 @@ impl ClientHandle {
             Arc::clone(entry.media.as_ref()?),
             entry.token.clone(),
         ))
-    }
-
-    /// Opens the account's kept unsent text, waiting at most
-    /// [`ClientTimings::identity`] for the keychain; without it the session
-    /// runs and keeps nothing.
-    async fn open_unsent(&self, account: Option<&AccountData>) -> Option<UnsentStore> {
-        let account = account?;
-        let folder = account.warm.clone()?;
-        let open = UnsentStore::open(folder, &account.keychain, account.user, &account.host);
-        match tokio::time::timeout(self.inner.timings.identity, open).await {
-            Ok(store) => store,
-            Err(_) => {
-                tracing::warn!("the keychain is slow; unsent messages are not kept this time");
-                None
-            }
-        }
     }
 
     /// Loads the voice identity key of `params`' account when the peer pin

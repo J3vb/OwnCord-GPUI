@@ -10,11 +10,13 @@
 
 mod common;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{bounds, click, open, open_tab};
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use common::{Actions, bounds, click, open, open_tab};
+use feat_settings::SettingsWindow;
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
 use owncord_client::themes::{SavedTheme, ThemeStore};
 use owncord_services::ThemeDesk;
 use owncord_services::themes::{KEEP_SECONDS, css, tokens};
@@ -189,4 +191,48 @@ fn leaving_the_editor_with_changes_asks_first(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-unsaved-confirm");
     assert!(vcx.debug_bounds("own-theme-editor").is_none());
     assert_eq!(store.list()[0].name, "Evening plum");
+}
+
+/// The window closes to the tray over a theme being made: the editor is open
+/// again, with everything in it, when the page is next shown. A theme that
+/// was cancelled does not come back.
+#[gpui::test]
+fn an_unsaved_theme_comes_back_after_the_window_closes(cx: &mut TestAppContext) {
+    let store = Arc::new(ThemeStore::new(Default::default(), None));
+    let themes = Arc::clone(&store);
+    cx.update(|cx| owncord_services::init_themes(themes, cx));
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1800.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Forest");
+    typed(&mut vcx, "own-theme-chat", "#10201a");
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+
+    let (m, actions) = (models.clone(), Rc::clone(&fake));
+    let (view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(m, Rc::new(Actions(actions)), w, cx))
+        });
+    vcx.run_until_parked();
+    bounds(&mut vcx, "own-theme-editor");
+    click(&mut vcx, "own-theme-save");
+    let made = store.list().remove(0);
+    assert_eq!(made.name, "Forest");
+    assert_eq!(made.colors.get("bg-primary").unwrap(), "#10201a");
+
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Not this one");
+    click(&mut vcx, "own-theme-cancel");
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    let (_view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(models, Rc::new(Actions(fake)), w, cx))
+        });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("own-theme-editor").is_none());
 }

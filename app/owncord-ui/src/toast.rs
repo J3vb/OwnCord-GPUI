@@ -67,6 +67,8 @@ pub struct Toast {
     actions: Vec<(SharedString, Run)>,
     duration: Option<Duration>,
     closable: bool,
+    /// Asked to stay: it is not only about the server on screen.
+    sticky: bool,
 }
 
 impl Toast {
@@ -80,6 +82,7 @@ impl Toast {
             actions: Vec::new(),
             duration: (kind != ToastKind::Error).then_some(DEFAULT_DURATION),
             closable: false,
+            sticky: false,
         }
     }
 
@@ -102,9 +105,11 @@ impl Toast {
         self
     }
 
-    /// Keeps the toast until it is closed.
+    /// Keeps the toast until it is closed, also when another server is shown:
+    /// for what is about the app or names its server.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
+        self.sticky = true;
         self
     }
 
@@ -123,7 +128,7 @@ impl Toast {
         toasts.update(cx, |t, cx| t.push(self, cx))
     }
 
-    fn is_sticky(&self) -> bool {
+    fn is_lasting(&self) -> bool {
         self.duration.is_none()
     }
 
@@ -144,7 +149,8 @@ pub fn dismiss(id: ToastId, cx: &mut App) {
     }
 }
 
-/// Closes every toast.
+/// Closes the toasts about the server that was on screen: all but those that
+/// were asked to stay ([`Toast::sticky`]).
 pub fn clear(cx: &mut App) {
     if let Some(toasts) = Toasts::global(cx) {
         toasts.update(cx, |t, cx| t.clear(cx));
@@ -296,8 +302,8 @@ impl Toasts {
             // place, and one that would leave by itself is not shown.
             let oldest = self
                 .live()
-                .find(|e| !e.toast.is_sticky())
-                .or_else(|| self.live().next().filter(|_| toast.is_sticky()))
+                .find(|e| !e.toast.is_lasting())
+                .or_else(|| self.live().next().filter(|_| toast.is_lasting()))
                 .map(|e| e.id);
             let Some(oldest) = oldest else {
                 return id;
@@ -308,7 +314,7 @@ impl Toasts {
             id,
             left: toast.duration,
             // The keyboard can reach one that would leave, and hold it.
-            focus: cx.focus_handle().tab_stop(!toast.is_sticky()),
+            focus: cx.focus_handle().tab_stop(!toast.is_lasting()),
             toast,
             count: 1,
             leaving: false,
@@ -336,7 +342,10 @@ impl Toasts {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self.live().map(|e| e.id).collect();
+        let ids: Vec<_> = (self.live())
+            .filter(|e| !e.toast.sticky)
+            .map(|e| e.id)
+            .collect();
         for id in ids {
             self.leave(id, cx);
         }
@@ -511,7 +520,7 @@ impl Toasts {
                 )
         });
         let actions: Vec<_> = actions.collect();
-        let close = (e.toast.is_sticky() || e.toast.closable).then(|| {
+        let close = (e.toast.is_lasting() || e.toast.closable).then(|| {
             let me = cx.weak_entity();
             div()
                 .debug_selector(|| "toast-close".into())

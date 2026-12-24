@@ -198,10 +198,24 @@ impl NewPostDialog {
         }
     }
 
+    /// The forum, also while another server is on screen.
     fn channel(&self, cx: &App) -> Option<Arc<ChannelRow>> {
-        let tree = self.models.read(cx).shown_tree().read(cx);
-        let here = tree.session() == Some(self.session);
-        tree.channel(self.forum).filter(|_| here).cloned()
+        let m = self.models.read(cx);
+        m.channel(self.session, self.forum).cloned()
+    }
+
+    /// Whether its forum or its session is gone.
+    pub(crate) fn is_orphan(&self, cx: &App) -> bool {
+        self.channel(cx).is_none()
+    }
+
+    /// Whether closing the window would lose something: what was written, a
+    /// file, or the answer to a post on its way.
+    pub(crate) fn is_in_use(&self, cx: &App) -> bool {
+        self.sending
+            || !self.title.value(cx).trim().is_empty()
+            || !self.message.value(cx).trim().is_empty()
+            || !self.files(cx).is_empty()
     }
 
     fn edited(&mut self, part: Part, cx: &mut Context<Self>) {

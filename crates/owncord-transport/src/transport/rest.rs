@@ -116,6 +116,21 @@ impl Transport {
             .await
     }
 
+    /// [`Self::patch_json`] with its own time limit.
+    ///
+    /// # Errors
+    /// As [`Self::patch_json`].
+    pub async fn patch_json_within<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.send_json_within(reqwest::Method::PATCH, path, body, bearer, timeout)
+            .await
+    }
+
     async fn send_json_within<B: Serialize + ?Sized>(
         &self,
         method: reqwest::Method,

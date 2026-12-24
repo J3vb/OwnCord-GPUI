@@ -25,6 +25,8 @@ use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+pub use fixtures::GENERAL;
+
 /// The forum with posts.
 pub const IDEAS: i64 = 2;
 /// The empty one.
@@ -298,6 +300,27 @@ impl Forum {
             });
         });
         self.settle();
+    }
+
+    /// Signs in to a second server and shows it.
+    pub fn show_other_server(&mut self) {
+        let other = SessionId::new(4).unwrap();
+        let models = self.models.clone();
+        self.vcx.update(|_, cx| {
+            let m = models.read(cx);
+            let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+            servers.update(cx, |s, _| s.signed_in("other.example", "Other", other));
+            navigator.update(cx, |n, cx| {
+                n.open_server(other);
+                cx.notify();
+            });
+        });
+        self.settle();
+    }
+
+    /// The forum's session ends for good.
+    pub fn end_session(&mut self) {
+        self.apply(DeltaKind::SessionEnded);
     }
 
     fn apply(&mut self, kind: DeltaKind) {

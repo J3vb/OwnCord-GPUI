@@ -16,20 +16,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
 use owncord_voice_api::{
-    AudioProcessing, CameraQuality, DeviceId, DeviceSelection, PeerVolume, Sensitivity,
+    AudioProcessing, CameraQuality, DeviceId, DeviceKind, DeviceSelection, PeerVolume, Sensitivity,
     VideoFormat, VideoSettings,
 };
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
 use super::registry::{self, SettingDef, SettingGroup, SettingValue};
-
-/// Network settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct NetworkSettings {
-    /// Developer setting (NET-2): allow `http://` to a loopback address.
-    pub allow_plain_loopback: bool,
-}
 
 /// Why a change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -126,7 +119,6 @@ pub struct SettingsStore {
     voice: watch::Sender<DeviceSelection>,
     processing: watch::Sender<AudioProcessing>,
     video: watch::Sender<VideoSettings>,
-    network: watch::Sender<NetworkSettings>,
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -138,6 +130,15 @@ impl std::fmt::Debug for SettingsStore {
 impl Default for SettingsStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Where the pick for `kind` is saved: its id and its name.
+fn device_keys(kind: DeviceKind) -> (&'static str, &'static str) {
+    match kind {
+        DeviceKind::AudioInput => (registry::INPUT_DEVICE, registry::INPUT_DEVICE_NAME),
+        DeviceKind::AudioOutput => (registry::OUTPUT_DEVICE, registry::OUTPUT_DEVICE_NAME),
+        DeviceKind::Camera => (registry::CAMERA_DEVICE, registry::CAMERA_DEVICE_NAME),
     }
 }
 
@@ -188,12 +189,6 @@ fn video_view(group: &GroupValues) -> VideoSettings {
     }
 }
 
-fn network_view(group: &GroupValues) -> NetworkSettings {
-    NetworkSettings {
-        allow_plain_loopback: group.bool(registry::ALLOW_PLAIN_LOOPBACK),
-    }
-}
-
 fn publish<T: PartialEq>(tx: &watch::Sender<T>, value: T) {
     tx.send_if_modified(|v| {
         let changed = *v != value;
@@ -211,14 +206,12 @@ impl SettingsStore {
         let voice = voice_view(&state.group(SettingGroup::Voice));
         let processing = processing_view(&state.group(SettingGroup::Voice));
         let video = video_view(&state.group(SettingGroup::Voice));
-        let network = network_view(&state.group(SettingGroup::Network));
         Self {
             state: Mutex::new(state),
             groups,
             voice: watch::Sender::new(voice),
             processing: watch::Sender::new(processing),
             video: watch::Sender::new(video),
-            network: watch::Sender::new(network),
         }
     }
 
@@ -237,7 +230,6 @@ impl SettingsStore {
                     publish(&self.processing, processing_view(&values));
                     publish(&self.video, video_view(&values));
                 }
-                SettingGroup::Network => publish(&self.network, network_view(&values)),
                 SettingGroup::Appearance
                 | SettingGroup::TextImages
                 | SettingGroup::Notifications
@@ -452,25 +444,24 @@ impl SettingsStore {
         ])
     }
 
-    /// The network group.
+    /// The id of the device picked for `kind` (empty: the system's own) and
+    /// the name it had, as far as it is known.
     #[must_use]
-    pub fn network(&self) -> NetworkSettings {
-        *self.network.borrow()
+    pub fn device(&self, kind: DeviceKind) -> (String, String) {
+        let (id, name) = device_keys(kind);
+        (self.text(id), self.text(name))
     }
 
-    /// Follows the network group.
-    #[must_use]
-    pub fn subscribe_network(&self) -> watch::Receiver<NetworkSettings> {
-        self.network.subscribe()
-    }
-
-    /// Replaces the network group.
-    pub fn set_network(&self, value: NetworkSettings) {
-        // A bool is always valid for this key.
-        let _ = self.set(
-            registry::ALLOW_PLAIN_LOOPBACK,
-            SettingValue::Bool(value.allow_plain_loopback),
-        );
+    /// Picks the device `id` for `kind` (empty: the system's own) and keeps
+    /// its `name`, which says which one it was while it is not connected.
+    pub fn pick_device(&self, kind: DeviceKind, id: &str, name: &str) {
+        let (id_key, name_key) = device_keys(kind);
+        let text = |t: &str| SettingValue::Text(Arc::from(t));
+        // A name the file does not take is left out; the pick still counts.
+        // An id is at most 512 bytes and the OS gives shorter ones.
+        let _ = self
+            .set_many(&[(id_key, text(id)), (name_key, text(name))])
+            .or_else(|_| self.set_many(&[(id_key, text(id)), (name_key, text(""))]));
     }
 }
 
@@ -498,14 +489,28 @@ mod tests {
     #[test]
     fn unchanged_values_do_not_notify() {
         let s = SettingsStore::new();
-        let rx = s.subscribe_network();
-        s.set_network(NetworkSettings::default());
-        assert!(!rx.has_changed().unwrap_or(true));
-        s.set_network(NetworkSettings {
-            allow_plain_loopback: true,
-        });
-        assert!(rx.has_changed().unwrap_or(false));
-        assert!(s.network().allow_plain_loopback);
+        let rx = s.subscribe(SettingGroup::App);
+        let on = s.bool(registry::CLOSE_TO_TRAY);
+        s.set(registry::CLOSE_TO_TRAY, SettingValue::Bool(on))
+            .unwrap();
+        assert!(!rx.has_changed().unwrap(), "the default again");
+        s.set(registry::CLOSE_TO_TRAY, SettingValue::Bool(!on))
+            .unwrap();
+        assert!(rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_pick_keeps_the_name_of_its_device() {
+        let s = SettingsStore::new();
+        let mic = DeviceKind::AudioInput;
+        s.pick_device(mic, "wasapi:{0}", "Desk mic");
+        assert_eq!(s.device(mic), ("wasapi:{0}".into(), "Desk mic".into()));
+        // A name that cannot be saved does not stop the pick.
+        s.pick_device(mic, "mic-2", "Bad\nname");
+        assert_eq!(s.device(mic), ("mic-2".into(), String::new()));
+        assert_eq!(s.device(DeviceKind::Camera), Default::default());
+        s.pick_device(mic, "", "");
+        assert_eq!(s.voice().input, None);
     }
 
     #[test]

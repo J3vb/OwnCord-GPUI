@@ -336,6 +336,50 @@ fn followed_threads_stand_under_their_channel(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("followed-thread-56").is_none());
 }
 
+/// Channel numbers repeat from server to server: the threads unfolded under
+/// a channel of one stay folded under the same number of another.
+#[gpui::test]
+fn unfolded_threads_belong_to_their_server(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let threads: Vec<_> = (0..7_i64)
+        .map(|n| {
+            let mut t = map_vote(true);
+            t.id = ch(50 + n);
+            t.last_message_at = Some(Arc::from(format!("2026-12-19T1{n}:00:00Z")));
+            t
+        })
+        .collect();
+    thread_delta(&models, &mut vcx, 2, threads.clone());
+    click(&mut vcx, "more-threads-1");
+    assert!(vcx.debug_bounds("followed-thread-50").is_some());
+
+    let other = SessionId::new(2).unwrap();
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, _| s.signed_in("work:8443", "Work", other));
+        models.update(cx, |m, cx| {
+            let kinds = vec![
+                DeltaKind::ChannelTreeChanged {
+                    channels: fixtures::channels().to_vec().into(),
+                },
+                DeltaKind::ThreadsChanged {
+                    threads: threads.into_iter().map(Arc::new).collect(),
+                },
+            ];
+            m.apply_group(DeltaGroup::new(other, Rev(1), kinds), cx);
+        });
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_server(other);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("followed-thread-56").is_some());
+    assert!(vcx.debug_bounds("followed-thread-50").is_none());
+}
+
 /// An archived thread says that sending reopens it; a starter that was
 /// deleted says so in its place.
 #[gpui::test]

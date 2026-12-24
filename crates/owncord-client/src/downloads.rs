@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use owncord_persist::PartFile;
+use owncord_persist::part_file::is_part_file;
 use owncord_proto::SessionId;
 use owncord_transport::{MediaDownload, TransportError};
 
@@ -127,13 +128,6 @@ pub fn fetch_for_opening(
 
 /// A part file older than this is left from a download that ended badly.
 const PART_STALE: std::time::Duration = std::time::Duration::from_secs(3600);
-
-/// Whether `p` is a download's part file (`owncord_persist::PartFile`).
-fn is_part_file(p: &Path) -> bool {
-    p.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with(".owncord-") && n.ends_with(".part"))
-}
 
 /// Readies `dir` for `next`: creates it, then removes all but the newest
 /// [`OPEN_KEEP`] - 1 other files (a file another app still holds open

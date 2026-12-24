@@ -32,6 +32,7 @@ use crate::platform::server_key_for;
 use crate::profiles::{ProfileStore, SavedServer};
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 use crate::types::{FailureKind, RegistrationMode};
+use crate::unsent::UnsentTrouble;
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
@@ -105,6 +106,11 @@ pub enum SignInNote {
     PasswordNotSaved,
     /// The system keychain did not open.
     NoKeychain,
+    /// What the last run left unsent does not open; the file was moved aside.
+    UnsentSetAside,
+    /// What the last run left unsent could not be read now. The file stays,
+    /// and nothing is kept in this run.
+    UnsentNotRead,
     /// A log out left something in the keychain or on disk.
     LogOutNotRemoved,
     /// The server did not get the log out.
@@ -1484,6 +1490,10 @@ impl SignIns {
                 if !done.has_keychain {
                     notes.push(SignInNote::NoKeychain);
                 }
+                notes.extend(done.unsent_trouble.map(|t| match t {
+                    UnsentTrouble::SetAside => SignInNote::UnsentSetAside,
+                    UnsentTrouble::NotRead => SignInNote::UnsentNotRead,
+                }));
                 self.client.note_sign_in(
                     done.session,
                     Live {

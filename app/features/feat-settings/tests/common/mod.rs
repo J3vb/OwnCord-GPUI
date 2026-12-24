@@ -50,6 +50,8 @@ pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
 
 pub struct Fake {
     pub store: Arc<SettingsStore>,
+    /// Devices beside the ones always there.
+    pub plugged: RefCell<Vec<DeviceInfo>>,
     pub log_outs: RefCell<Vec<SessionId>>,
     pub statuses: RefCell<Vec<(SessionId, UserStatus)>>,
     pub resets: std::cell::Cell<usize>,
@@ -137,11 +139,13 @@ impl SettingsActions for Actions {
             kind,
             is_default: false,
         };
-        Task::ready(vec![
+        let mut all = vec![
             device("mic-1", "Desk mic", DeviceKind::AudioInput),
             device("out-1", "Headset", DeviceKind::AudioOutput),
             device("cam-1", "Webcam", DeviceKind::Camera),
-        ])
+        ];
+        all.extend(self.0.plugged.borrow().iter().cloned());
+        Task::ready(all)
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
@@ -334,6 +338,7 @@ pub fn session() -> SessionId {
 pub fn fake() -> Fake {
     Fake {
         store: Arc::new(SettingsStore::new()),
+        plugged: RefCell::default(),
         log_outs: RefCell::default(),
         statuses: RefCell::default(),
         resets: std::cell::Cell::default(),

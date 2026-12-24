@@ -28,6 +28,19 @@ fn it_restarts_only_after_a_full_clear(cx: &mut TestAppContext) {
     store.set(registry::FONT_SIZE, size.clone()).unwrap();
     let light = SettingValue::Text("light".into());
     store.set(registry::THEME, light.clone()).unwrap();
+    // Somebody with push-to-talk who does not want updates looked for.
+    let kept = [
+        (
+            registry::INPUT_MODE,
+            SettingValue::Text(registry::PUSH_TO_TALK.into()),
+        ),
+        (registry::PUSH_TO_TALK_KEY, SettingValue::Int(0x78)),
+        (registry::UPDATE_CHECKS, SettingValue::Bool(false)),
+        (registry::UPDATE_NOTICE, SettingValue::Bool(true)),
+    ];
+    for (key, value) in &kept {
+        store.set(key, value.clone()).unwrap();
+    }
     let clears = Rc::new(Cell::new(0));
     // Drops the caller's task at once, as a closed window does, unless asked
     // for its answer.
@@ -69,6 +82,9 @@ fn it_restarts_only_after_a_full_clear(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(store.get(registry::FONT_SIZE), Some(SettingValue::Int(16)));
     assert_eq!(store.get(registry::THEME), Some(light));
+    for (key, value) in kept {
+        assert_eq!(store.get(key), Some(value), "{key}");
+    }
     assert_ne!(cx.update(|cx| Quit::phase(cx)), Some(QuitPhase::Running));
     assert!(restart::wanted());
 }

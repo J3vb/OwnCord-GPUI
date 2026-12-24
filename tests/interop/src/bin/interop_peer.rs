@@ -15,7 +15,7 @@
 //! (the sound of their shared screen), `share sharp`, `share smooth`,
 //! `share copied` (with a smaller copy beside it) and `share off` (a screen of
 //! two colours in turn), `report`, `quit`. A plain `http` server must be on
-//! this machine (the developer setting, NET-2); an `https` server needs
+//! this machine (NET-2); an `https` server needs
 //! `--pin`, the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
 //! a real sign-in, with the answer given up front).

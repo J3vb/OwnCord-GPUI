@@ -31,6 +31,7 @@ mod people;
 pub mod platform;
 pub mod restart;
 mod save_notice;
+mod saved_files;
 pub mod self_voice;
 mod server_faces;
 pub mod settings;

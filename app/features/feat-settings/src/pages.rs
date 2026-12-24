@@ -523,6 +523,10 @@ mod tests {
         registry::CALL_STRIP,
         registry::CALL_CHAT,
         registry::CALL_CHAT_WIDTH,
+        // Saved with the device they name.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
         // The user bar's mute and deafen, and what the keys need to know.
         registry::KEYS_BOUND,
         registry::SELF_MUTED,
@@ -531,8 +535,6 @@ mod tests {
         // The forum screen's own buttons.
         registry::FORUM_LAYOUT,
         registry::FORUM_GUIDELINES,
-        // Set in the file only, for development servers.
-        registry::ALLOW_PLAIN_LOOPBACK,
         // What the first start and an update show once.
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,

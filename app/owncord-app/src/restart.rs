@@ -8,8 +8,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{App, Task};
 use owncord_client::settings::{SettingsStore, registry};
 
-/// The settings a reset keeps, as the current client does.
-const KEPT_SETTINGS: &[&str] = &[registry::THEME, registry::NOTIFICATION_LEVEL];
+/// The settings a reset keeps: those of the current client (with
+/// push-to-talk, no reset may leave an open microphone), and what the user
+/// answered about looking for updates.
+const KEPT_SETTINGS: &[&str] = &[
+    registry::THEME,
+    registry::NOTIFICATION_LEVEL,
+    registry::INPUT_MODE,
+    registry::PUSH_TO_TALK_KEY,
+    registry::UPDATE_CHECKS,
+    registry::UPDATE_NOTICE,
+];
 
 static WANTED: AtomicBool = AtomicBool::new(false);
 

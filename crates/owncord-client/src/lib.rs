@@ -101,15 +101,14 @@ pub use profiles::{
 };
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{
-    GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
-    SettingsStore,
+    GroupValues, SettingError, SettingGroup, SettingValue, SettingsSink, SettingsStore,
 };
 pub use signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
     TotpChallenge, check_kept_session, recover, register, sign_in,
 };
 pub use trusted_sites::TrustedSites;
-pub use unsent::SavedDraft;
+pub use unsent::{SavedDraft, UnsentTrouble};
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
     VoiceCounters, VoiceNotice, VoiceOrchestrator,

@@ -308,6 +308,12 @@ keys! {
     /// The system keychain did not open.
     NoKeychain =
         "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
+    /// The unsent text of the last run does not open.
+    UnsentSetAside =
+        "Messages and drafts you had not sent on {server} could not be read, so they are not back. OwnCord put their file aside.";
+    /// The unsent text of the last run could not be read this time.
+    UnsentNotRead =
+        "Messages and drafts you had not sent on {server} could not be read just now. They are still on this PC: restart OwnCord to get them back. Until then nothing you leave unsent is kept.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
         "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start.";

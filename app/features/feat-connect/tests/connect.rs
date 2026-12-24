@@ -243,6 +243,12 @@ impl ConnectBackend for Shared {
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.0.servers.borrow().clone()
     }
+    fn close_ended(&self, session: SessionId, _cx: &mut App) {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("close {}", session.get()));
+    }
     fn forget_server(&self, key: &str, _cx: &mut App) {
         self.0.calls.borrow_mut().push(format!("forget {key}"));
         self.0.servers.borrow_mut().retain(|s| s.key != key);
@@ -2030,7 +2036,8 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
 }
 
 /// A sign-in that finishes after the user went back to another server leaves
-/// that server on screen.
+/// that server on screen and its tab the active one; the new one waits in its
+/// own.
 #[gpui::test]
 fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake {
@@ -2042,6 +2049,8 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     sign_in_by_keyboard(&mut vcx);
     let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
     let other = SessionId::new(9).unwrap();
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    servers.update(&mut vcx, |s, _| s.signed_in("home:8443", "Home", other));
     navigator.update(&mut vcx, |n, cx| {
         n.open_server(other);
         cx.notify();
@@ -2050,6 +2059,12 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let shown = vcx.read_entity(&navigator, |n, _| n.session());
     assert_eq!(shown, Some(other));
+    let (active, tabs) = vcx.read_entity(&servers, |s, _| {
+        let tabs: Vec<_> = s.entries().iter().map(|e| e.session).collect();
+        (s.active().and_then(|e| e.session), tabs)
+    });
+    assert_eq!(active, Some(other));
+    assert_eq!(tabs, [Some(other), Some(session())]);
 }
 
 /// Edge case: the window closes to the tray while a sign-in is under way. It
@@ -2507,3 +2522,6 @@ fn a_keychain_that_opens_later_ends_the_question(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("no-store").is_none());
     assert!(vcx.debug_bounds("store-in-file").is_none());
 }
+
+#[path = "connect/several.rs"]
+mod several;

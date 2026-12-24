@@ -27,8 +27,8 @@ use owncord_client::platform::global_keys::Backend;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel,
-    PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
+    ChannelId, DeltaGroup, DeltaKind, DeviceId, DeviceInfo, DeviceKind, MemberRow, MicLevel,
+    NotificationLevel, PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
@@ -104,14 +104,26 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     );
     assert_eq!(label(&mut vcx), "Desk mic");
 
-    // A device that was unplugged keeps its pick and says so.
-    fake.store
-        .set(
-            registry::INPUT_DEVICE,
-            SettingValue::Text(Arc::from("gone")),
-        )
-        .unwrap();
-    assert_eq!(label(&mut vcx), "gone (not connected)");
+    // A device that was unplugged keeps its pick and says so, by its name.
+    let mic = DeviceKind::AudioInput;
+    fake.store.pick_device(mic, "wasapi:{0}.{1}", "Travel mic");
+    assert_eq!(label(&mut vcx), "Travel mic (not connected)");
+    fake.store.pick_device(mic, "wasapi:{0}.{1}", "");
+    assert_eq!(label(&mut vcx), "Your device (not connected)");
+
+    // Plugged in while the window is open: the list is read again when the
+    // menu opens, and the name is kept from then on.
+    fake.plugged.borrow_mut().push(DeviceInfo {
+        id: DeviceId(Arc::from("wasapi:{0}.{1}")),
+        name: Arc::from("Travel mic"),
+        kind: mic,
+        is_default: false,
+    });
+    click(&mut vcx, "settings-input-device");
+    assert_eq!(label(&mut vcx), "Travel mic");
+    assert_eq!(fake.store.device(mic).1, "Travel mic");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
@@ -1387,9 +1399,14 @@ fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
     fake.store
         .set(registry::FONT_SIZE, SettingValue::Int(18))
         .unwrap();
+    fake.store
+        .set(registry::SOUND_VOLUME, SettingValue::Int(40))
+        .unwrap();
     vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
     let shown = vcx.update(|_, cx| view.read(cx).slider_value(registry::FONT_SIZE, cx));
     assert_eq!(shown, Some(18));
+    let volume = vcx.update(|_, cx| view.read(cx).notifications().read(cx).volume_shown(cx));
+    assert_eq!(volume, 40);
 }
 
 #[gpui::test]

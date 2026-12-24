@@ -37,6 +37,16 @@ const COLORS: [(&str, &str, Key); PICKED.len()] = [
 /// The editor is done: saved or cancelled.
 pub(crate) struct EditorClosed;
 
+/// Changes that were not saved yet when the window closed to the tray.
+pub(crate) struct ThemeDraft {
+    /// The theme as it was opened.
+    start: SavedTheme,
+    /// As it was then, with the name typed.
+    edited: SavedTheme,
+}
+
+impl gpui::Global for ThemeDraft {}
+
 pub(crate) struct ThemeEditor {
     desk: Entity<ThemeDesk>,
     /// The theme as it was opened.
@@ -64,8 +74,24 @@ impl ThemeEditor {
             base: base_now(cx),
             ..SavedTheme::default()
         });
+        let edited = start.clone();
+        Self::resume(desk, ThemeDraft { start, edited }, window, cx)
+    }
+
+    /// Goes on with what a closed window left.
+    pub(crate) fn resume(
+        desk: Entity<ThemeDesk>,
+        kept: ThemeDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let ThemeDraft { start, edited } = kept;
         let name = TextField::new(Text::new(Key::ThemeName), false, window, cx);
-        name.set_value(start.name.clone(), window, cx);
+        name.set_value(edited.name.clone(), window, cx);
+        let draft = SavedTheme {
+            name: start.name.clone(),
+            ..edited
+        };
         let mut subs = vec![
             name.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
                 this.error = None;
@@ -90,7 +116,7 @@ impl ThemeEditor {
             })
             .collect();
         let picture =
-            cx.new(|cx| PicturePart::new(desk.clone(), start.picture.clone(), window, cx));
+            cx.new(|cx| PicturePart::new(desk.clone(), draft.picture.clone(), window, cx));
         subs.push(cx.observe(&picture, |this, picture, cx| {
             this.draft.picture = picture.read(cx).now().cloned();
             cx.notify();
@@ -98,7 +124,7 @@ impl ThemeEditor {
         name.focus(window, cx);
         let this = Self {
             desk,
-            draft: start.clone(),
+            draft,
             start,
             name,
             colors,
@@ -113,6 +139,17 @@ impl ThemeEditor {
     /// Whether leaving now would lose something.
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.draft != self.start || self.name.value(cx).trim() != self.start.name
+    }
+
+    /// What to go on with later; `None` without changes.
+    pub(crate) fn kept(&self, cx: &App) -> Option<ThemeDraft> {
+        self.dirty(cx).then(|| ThemeDraft {
+            start: self.start.clone(),
+            edited: SavedTheme {
+                name: self.name.value(cx).to_string(),
+                ..self.draft.clone()
+            },
+        })
     }
 
     /// The part with the picture.

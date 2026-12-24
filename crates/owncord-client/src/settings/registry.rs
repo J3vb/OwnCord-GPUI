@@ -76,8 +76,8 @@ pub enum SettingKind {
     Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
-    /// `Text`, an audio or video device id as the OS names it; empty follows
-    /// the OS default.
+    /// `Text`, an audio or video device id as the OS names it, or that
+    /// device's name; empty follows the OS default.
     Device,
     /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
     /// theme.
@@ -101,8 +101,6 @@ pub enum SettingGroup {
     TextImages,
     /// Desktop notifications, sounds, badge.
     Notifications,
-    /// Developer network options.
-    Network,
     /// The client's log and event log.
     Logs,
     /// How the app itself behaves: closing, developer tools.
@@ -111,12 +109,11 @@ pub enum SettingGroup {
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Voice,
         Self::TextImages,
         Self::Notifications,
-        Self::Network,
         Self::Logs,
         Self::App,
     ];
@@ -129,9 +126,8 @@ impl SettingGroup {
             Self::Voice => 1,
             Self::TextImages => 2,
             Self::Notifications => 3,
-            Self::Network => 4,
-            Self::Logs => 5,
-            Self::App => 6,
+            Self::Logs => 4,
+            Self::App => 5,
         }
     }
 }
@@ -245,6 +241,12 @@ pub const INPUT_DEVICE: &str = "voice.input_device";
 pub const OUTPUT_DEVICE: &str = "voice.output_device";
 /// `voice.camera_device`.
 pub const CAMERA_DEVICE: &str = "voice.camera_device";
+/// `voice.input_device_name`: how the OS named the microphone picked.
+pub const INPUT_DEVICE_NAME: &str = "voice.input_device_name";
+/// `voice.output_device_name`: the same for the speaker.
+pub const OUTPUT_DEVICE_NAME: &str = "voice.output_device_name";
+/// `voice.camera_device_name`: the same for the camera.
+pub const CAMERA_DEVICE_NAME: &str = "voice.camera_device_name";
 /// `voice.input_volume` (percent).
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
@@ -399,8 +401,6 @@ pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 pub const FLASH_TASKBAR: &str = "notifications.flash_taskbar";
 /// `notifications.unread_badge`.
 pub const UNREAD_BADGE: &str = "notifications.unread_badge";
-/// `network.allow_plain_loopback` (developer setting NET-2).
-pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
 /// Whether closing the window keeps the app in the tray.
 pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
 /// Whether a start at login leaves the window in the tray.
@@ -454,7 +454,7 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
+    use SettingGroup::{App, Appearance, Logs, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -572,6 +572,9 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "headphones", "headset"],
             ),
             def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
+            def(INPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
+            def(OUTPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
+            def(CAMERA_DEVICE_NAME, Voice, Device, text(""), &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
@@ -1000,13 +1003,6 @@ pub fn all() -> &'static [SettingDef] {
                 &["voice", "call"],
             ),
             def(
-                ALLOW_PLAIN_LOOPBACK,
-                Network,
-                Bool,
-                SettingValue::Bool(false),
-                &["developer", "http", "localhost"],
-            ),
-            def(
                 LOG_MIN_LEVEL,
                 Logs,
                 Choice(&["debug", "info", "warn", "error"]),
@@ -1116,7 +1112,6 @@ mod tests {
                 SettingGroup::Voice => "voice.",
                 SettingGroup::TextImages => "text_images.",
                 SettingGroup::Notifications => "notifications.",
-                SettingGroup::Network => "network.",
                 SettingGroup::Logs => "logs.",
                 SettingGroup::App => "app.",
             };

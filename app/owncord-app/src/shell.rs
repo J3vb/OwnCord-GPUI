@@ -67,7 +67,8 @@ impl AppShell {
                 let server = navigator.read(cx).session();
                 let before = std::mem::replace(&mut this.shown, server);
                 if before.is_some() && before != server {
-                    // Left the server: what the toasts said was about it.
+                    // Left the server: what the toasts said was about it,
+                    // except in those that were asked to stay.
                     toast::clear(cx);
                 }
                 cx.notify();

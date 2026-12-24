@@ -38,7 +38,8 @@ pub(super) fn rows(
     }
     let threads = m.threads.read(cx).followed(session, parent);
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
-    let all = shell.all_threads.contains(&parent);
+    let list = (session, parent);
+    let all = shell.all_threads.contains(&list);
     let keys = &shell.channel_rows;
     let shown = if all { threads.len() } else { MAX_ROWS };
     let mut out: Vec<AnyElement> = threads
@@ -90,8 +91,8 @@ pub(super) fn rows(
                 .child(label.resolve())
                 .on_click(move |_, _, cx| {
                     drop(me.update(cx, |s, cx| {
-                        if !s.all_threads.remove(&parent) {
-                            s.all_threads.insert(parent);
+                        if !s.all_threads.remove(&list) {
+                            s.all_threads.insert(list);
                         }
                         cx.notify();
                     }));

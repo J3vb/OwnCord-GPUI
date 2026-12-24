@@ -47,7 +47,7 @@ use crate::signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge,
     check_kept_session, recover, register, sign_in,
 };
-use crate::unsent::SavedDraft;
+use crate::unsent::{SavedDraft, UnsentTrouble};
 use crate::warm::WarmFiles;
 
 /// Why a step of the flow failed.
@@ -367,6 +367,8 @@ pub struct Connected {
     pub last_channel: Option<ChannelId>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
+    /// Why the unsent text of that session did not come back.
+    pub unsent_trouble: Option<UnsentTrouble>,
     /// The server gave no answer yet: the session waits for it.
     pub waiting: bool,
 }
@@ -1146,6 +1148,7 @@ impl SignInFlow {
                     has_keychain: keychain.is_some(),
                     last_channel,
                     drafts: client.drafts(session),
+                    unsent_trouble: client.unsent_trouble(session),
                     waiting,
                 })
             }

@@ -12,6 +12,7 @@ fn options() -> InstanceOptions {
     let name = format!("com.owncord.native.test-{}-{n}", std::process::id());
     InstanceOptions {
         dir: Some(std::env::temp_dir().join(&name)),
+        data: None,
         name,
         connect_wait: Duration::from_millis(500),
         reply_wait: Duration::from_secs(2),
@@ -280,4 +281,43 @@ fn a_directory_others_can_enter_is_refused() {
         start(opts, &activate()),
         Err(InstanceError::InsecureDir)
     ));
+}
+
+/// Started from a shell without the session's runtime directory, a second
+/// launch has a lock of its own there: the lock in the data folder keeps it
+/// from writing the same files, until the first one ends.
+#[cfg(unix)]
+#[test]
+fn two_runtime_directories_still_mean_one_instance_per_data_folder() {
+    let root = options();
+    let data = root.dir.clone().unwrap().join("data");
+    let with_data = || InstanceOptions {
+        data: Some(data.clone()),
+        shutdown_wait: Duration::from_millis(300),
+        ..options()
+    };
+    let Startup::Primary(lock) = start(with_data(), &activate()).unwrap() else {
+        panic!("first launch");
+    };
+    let got = second(&with_data(), activate());
+    assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
+    drop(lock);
+    let got = second(&with_data(), activate()).unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+}
+
+/// A data folder that takes no lock keeps nobody from starting.
+#[cfg(unix)]
+#[test]
+fn a_data_folder_without_locks_still_starts() {
+    let opts = options();
+    let file = std::env::temp_dir().join(format!("{}-file", opts.name));
+    std::fs::write(&file, b"x").unwrap();
+    let opts = InstanceOptions {
+        data: Some(file.join("data")),
+        ..opts
+    };
+    let got = start(opts, &activate()).unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+    std::fs::remove_file(&file).unwrap();
 }

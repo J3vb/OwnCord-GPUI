@@ -35,7 +35,7 @@ fn open(cx: &mut TestAppContext) -> Entity<ViewModels> {
     })
 }
 
-/// The toast `notice` shows, if any.
+/// The toast `notice` shows, if any. One of an earlier notice may still stand.
 fn said(
     notice: &VoiceNotice,
     models: &Entity<ViewModels>,
@@ -43,8 +43,10 @@ fn said(
 ) -> Option<(ToastKind, String)> {
     cx.update(|cx| {
         owncord_ui::toast::clear(cx);
+        let before = shown(cx).len();
         show(notice, models, cx);
-        shown(cx).pop().map(|t| (t.kind, t.message))
+        let new = shown(cx).split_off(before).pop();
+        new.map(|t| (t.kind, t.message))
     })
 }
 

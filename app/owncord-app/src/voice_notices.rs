@@ -56,7 +56,8 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             || Text::new(Key::VoiceUnknownMember).resolve(),
             |n| UserText::new(n.to_string()).0,
         );
-        // It stays until it is closed: the user may be away from the PC.
+        // It stays until it is closed, also when a notification opens another
+        // server: the user may be away from the PC.
         Toast::new(
             ToastKind::Warning,
             Text::new(Key::VoicePeerKeyChanged).arg("name", name),
@@ -66,7 +67,13 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         return;
     }
     if let Some((kind, text)) = message(notice, models, cx) {
-        Toast::new(kind, text).show(cx);
+        let toast = Toast::new(kind, text);
+        // Trouble with a device is about this PC, not about a server.
+        let toast = match (notice, kind) {
+            (VoiceNotice::Device(_), ToastKind::Error) => toast.sticky(),
+            _ => toast,
+        };
+        toast.show(cx);
     }
 }
 

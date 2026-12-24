@@ -27,6 +27,10 @@ pub const MAX_BAN_REASON_CHARS: usize = 200;
 /// "go on deleting": an hour, less the time a request may be on its way.
 pub const BAN_RETRY: Duration = Duration::from_secs(55 * 60);
 
+/// A ban that also deletes messages answers when they are gone; the server
+/// takes up to 20 seconds for them.
+const BAN_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The server lists this many members at most at a time.
 const PAGE: usize = 500;
 /// Pages read at most: more bans than anyone scrolls through.
@@ -191,7 +195,12 @@ impl MemberApi for Moderation {
                 ban_duration_hours: ban.hours,
                 delete_message_seconds: (ban.delete_seconds > 0).then_some(ban.delete_seconds),
             };
-            let answer = self.patch(&format!("{MEMBERS}/{user}"), &body).await?;
+            let path = format!("{MEMBERS}/{user}");
+            let answer = if ban.delete_seconds > 0 {
+                self.patch_within(&path, &body, BAN_TIMEOUT).await?
+            } else {
+                self.patch(&path, &body).await?
+            };
             Ok(purge(&answer))
         })
     }

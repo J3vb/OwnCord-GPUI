@@ -2,6 +2,8 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod people;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -402,6 +404,7 @@ impl ViewModels {
     /// because they came before the tab, and the DM tabs its server had.
     pub fn signed_in(&self, session: SessionId, cx: &mut App) {
         self.refresh_unread(session, cx);
+        self.follow_own_name(session, cx);
         let user = self.servers.read(cx).user(session);
         let Some((server, user)) = self.server_key(session, cx).zip(user) else {
             return;
@@ -726,7 +729,7 @@ impl ViewModels {
             .host
             .as_ref()
             .and_then(server_key_for)
-            .and_then(|key| m.session_of(key.as_str(), cx));
+            .and_then(|key| m.signed_in_to(key.as_str(), cx));
         let navigator = m.navigator.clone();
         navigator.update(cx, |n, cx| {
             match session {
@@ -834,6 +837,7 @@ impl ViewModels {
         let mut emoji_set = false;
         let mut sidebar = false;
         let mut chat = false;
+        let mut people = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -1008,22 +1012,10 @@ impl ViewModels {
                 | DeltaKind::PresenceChanged { .. }
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
-                    if holds {
-                        let changed = self.shown_members.update(cx, |m, _| m.apply_later(delta));
-                        out.members |= changed;
-                        voice |= changed;
-                    } else {
-                        // Regrouped when the server is shown.
-                        let changed = self
-                            .rest
-                            .entry(session)
-                            .or_default()
-                            .members
-                            .apply_later(delta);
-                        // The call view names these people.
-                        voice |= changed
-                            && (self.voice.read(cx).place()).is_some_and(|p| p.0 == session);
-                    }
+                    people = true;
+                    let shown = self.members_changed(session, delta, cx);
+                    out.members |= shown.list;
+                    voice |= shown.voice;
                 }
                 DeltaKind::UnreadChanged { .. }
                 | DeltaKind::TypingChanged { .. }
@@ -1055,6 +1047,9 @@ impl ViewModels {
         }
         if names {
             self.set_channel_names(session, cx);
+        }
+        if people {
+            self.follow_own_name(session, cx);
         }
         if calls {
             self.check_failed_ring(cx);
