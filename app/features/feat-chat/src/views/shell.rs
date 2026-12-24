@@ -335,7 +335,8 @@ impl ServerShell {
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {
-                if this.overlay.read(cx).depth() == 0 && !this.regain_pick(window, cx) {
+                let covered = this.overlay.read(cx).depth() > 0 || this.under_settings(cx);
+                if !covered && !this.regain_pick(window, cx) {
                     window.focus(&this.focus, cx);
                 }
             }),
@@ -896,7 +897,7 @@ impl ServerShell {
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
             self.tray.update(cx, |t, cx| t.show(None, window, cx));
-            if self.content(cx).is_some() {
+            if self.content(cx).is_some() && !self.under_settings(cx) {
                 // The message box is gone: the shell has the keys.
                 window.focus(&self.focus, cx);
             }
@@ -1002,6 +1003,12 @@ impl ServerShell {
         focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
         self.message_box
             .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
+    }
+
+    /// Whether the settings window lies over the shell and has the keys:
+    /// what happens here by itself leaves the focus there.
+    pub(crate) fn under_settings(&self, cx: &App) -> bool {
+        self.models.read(cx).navigator.read(cx).settings().is_some()
     }
 
     /// Turns the list's paging asks into client commands, and ends the

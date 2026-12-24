@@ -41,6 +41,7 @@ use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::controls::{level_at, level_place, slider_place};
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
+use crate::keep_focus::Lost;
 use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
@@ -87,7 +88,9 @@ pub struct SettingsWindow {
     search: TextField,
     /// The words the pages mark, as [`search::normalized`].
     query: String,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
+    /// What lost the focus last, till it has it again.
+    pub(crate) lost: Option<Lost>,
     overlay: Entity<OverlayHost>,
     pub(crate) devices: Vec<DeviceInfo>,
     /// Whether the device list was read since the window opened.
@@ -251,6 +254,7 @@ impl SettingsWindow {
                 }
                 cx.notify();
             }),
+            cx.on_focus_lost(window, Self::keep_focus),
             // Its rows are drawn as part of this window's page.
             cx.observe_in(&account, window, |this, _, window, cx| {
                 this.sync_pages(window, cx);
@@ -309,6 +313,7 @@ impl SettingsWindow {
             search,
             query: String::new(),
             focus: cx.focus_handle(),
+            lost: None,
             overlay,
             devices: Vec::new(),
             devices_read: false,
@@ -422,6 +427,7 @@ impl SettingsWindow {
         self.own_themes.update(cx, OwnThemes::close_editor);
         self.your_games.update(cx, YourGames::close);
         self.close_import(cx);
+        self.lost = None;
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
         }
@@ -1533,6 +1539,7 @@ impl Render for SettingsWindow {
             return div().id("settings-closed").into_any_element();
         };
         self.follow_zoom(window, cx);
+        self.give_focus_back(window, cx);
         let t = *Theme::of(cx);
         let c = t.colors;
         let area = window.viewport_size();

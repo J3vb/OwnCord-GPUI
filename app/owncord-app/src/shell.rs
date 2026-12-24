@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AnyView, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use owncord_client::types::SessionId;
@@ -57,6 +57,10 @@ impl AppShell {
         }
         let subs = vec![
             cx.on_focus_lost(window, |this, window, cx| {
+                // The settings window keeps the focus itself.
+                if this.settings_open(cx) {
+                    return;
+                }
                 let had = window.focused(cx);
                 if had.as_ref().is_none_or(|f| !f.is_rendered(window)) {
                     this.left = had;
@@ -119,6 +123,10 @@ impl AppShell {
         self
     }
 
+    fn settings_open(&self, cx: &App) -> bool {
+        self.models.read(cx).navigator.read(cx).settings().is_some()
+    }
+
     /// Gives the focus back to what had it before its view went away, once
     /// that view was drawn again and unless something else took the focus.
     fn give_back_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -167,7 +175,7 @@ impl Render for AppShell {
         if kind == RouteKind::Server && !m.shown_tree().read(cx).groups().is_empty() {
             metrics::channel_list_drawn();
         }
-        let settings_open = m.navigator.read(cx).settings().is_some();
+        let settings_open = self.settings_open(cx);
         let content = self.view(kind, window, cx);
         // The settings window (UI-15) lies over the route's view; that view
         // stays built, so closing settings returns to it as it was.
@@ -291,5 +299,64 @@ mod tests {
         assert_eq!(sent.borrow().last(), Some(&VoiceControl::Mute(false)));
         navigate(Some(session), &mut vcx);
         assert!(vcx.update(|window, _| field.is_focused(window)));
+    }
+
+    /// A control of a settings window that is there until it is used up.
+    struct Control {
+        focus: FocusHandle,
+        gone: bool,
+        /// What had the focus when the window heard that it was lost.
+        lost: Option<FocusHandle>,
+    }
+
+    impl Render for Control {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let gone = self.gone;
+            div().children((!gone).then(|| div().track_focus(&self.focus)))
+        }
+    }
+
+    /// Edge case: signed out, a control of the settings window goes away.
+    /// The window looks after the focus itself, so it is left alone.
+    #[gpui::test]
+    fn a_focus_lost_in_the_settings_is_left_to_them(cx: &mut TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let (models, control) = cx.update(|cx| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let control = cx.new(|cx| Control {
+                focus: cx.focus_handle(),
+                gone: false,
+                lost: None,
+            });
+            (models, control)
+        });
+        let mut registry = DestinationRegistry::new();
+        let c = control.clone();
+        registry.register(RouteKind::Settings, move |window, cx| {
+            c.update(cx, |c, cx| {
+                window.focus(&c.focus, cx);
+                cx.on_focus_lost(window, |c, window, cx| c.lost = window.focused(cx))
+                    .detach();
+            });
+            c.clone().into()
+        });
+        let (m, registry) = (models.clone(), Rc::new(registry));
+        let (_, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |w, cx| {
+                cx.new(|cx| AppShell::new(m, registry, w, cx))
+            });
+        let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+        navigator.update(&mut vcx, |n, cx| {
+            n.open_settings(owncord_viewmodel::SettingsTab::Appearance);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        control.update(&mut vcx, |c, cx| {
+            c.gone = true;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let (lost, had) = vcx.read_entity(&control, |c, _| (c.lost.clone(), c.focus.clone()));
+        assert_eq!(lost, Some(had));
     }
 }

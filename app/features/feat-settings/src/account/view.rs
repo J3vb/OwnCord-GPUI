@@ -756,10 +756,16 @@ impl AccountPage {
 
     /// Text in a box of its own, in the code font.
     fn copy_button(&self, what: Copy, label: Key, cx: &mut Cx) -> AnyElement {
-        let (name, label) = match what {
-            _ if self.copied == Some(what) => ("account-copy", Key::AccountSecurityCopied),
-            Copy::Key => ("account-copy-key", label),
-            Copy::Codes => ("account-copy", label),
+        // The name stays while it says "Copied", and the focus with it.
+        let name = match what {
+            Copy::Key => "account-copy-key",
+            Copy::Codes => "account-copy",
+        };
+        let copied = self.copied == Some(what);
+        let label = if copied {
+            Key::AccountSecurityCopied
+        } else {
+            label
         };
         self.plain_button(
             name.into(),

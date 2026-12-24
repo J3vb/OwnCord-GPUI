@@ -108,6 +108,7 @@ fn two_factor_turns_on_with_the_first_code(cx: &mut TestAppContext) {
     p.click("account-copy-key");
     let copied = p.vcx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+    assert!(p.drawn("account-copy-key"), "the button keeps its name");
 
     p.type_in("account-field-code", "12 34");
     p.click("account-send");

@@ -161,16 +161,16 @@ impl ServerShell {
         if self.overlay.read(cx).depth() == 0 {
             self.halted.card = None;
         }
+        let settings = self.under_settings(cx);
         if asked != self.halted.asked {
             if self.halted.card.take().is_some() {
                 self.overlay.update(cx, |o, cx| o.close_top(cx));
-                if page.is_none() && self.overlay.read(cx).depth() == 0 {
+                if page.is_none() && !settings && self.overlay.read(cx).depth() == 0 {
                     self.focus_composer(window, cx);
                 }
             }
             self.halted.asked = asked;
         }
-        let settings = self.models.read(cx).navigator.read(cx).settings().is_some();
         if settings || self.overlay.read(cx).depth() > 0 {
             return;
         }

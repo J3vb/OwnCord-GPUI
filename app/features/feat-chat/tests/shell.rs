@@ -1459,6 +1459,8 @@ mod thread_list;
 mod thread_reading;
 #[path = "shell/threads.rs"]
 mod threads;
+#[path = "shell/under_settings.rs"]
+mod under_settings;
 #[path = "shell/user_bar.rs"]
 mod user_bar;
 #[path = "shell/viewer.rs"]

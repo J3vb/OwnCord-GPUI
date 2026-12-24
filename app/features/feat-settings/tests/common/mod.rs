@@ -58,6 +58,8 @@ pub struct Fake {
     pub profile_hold: std::cell::Cell<bool>,
     pub dm: std::cell::Cell<DmPrivacy>,
     pub dm_unavailable: std::cell::Cell<bool>,
+    /// How long the server takes to change them.
+    pub dm_delay: std::cell::Cell<Duration>,
     pub blocked: RefCell<Vec<UserId>>,
     /// The previews asked for; the n-th has id n.
     pub played: RefCell<Vec<AppSound>>,
@@ -187,13 +189,21 @@ impl SettingsActions for Actions {
         &self,
         _: SessionId,
         value: DmPrivacy,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
         self.0.dm.set(value);
-        Task::ready(Ok(value))
+        let delay = self.0.dm_delay.get();
+        if delay.is_zero() {
+            return Task::ready(Ok(value));
+        }
+        let timer = cx.background_executor().timer(delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            Ok(value)
+        })
     }
     fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
         Task::ready(Ok(self.0.blocked.borrow().clone()))
@@ -345,6 +355,7 @@ pub fn fake() -> Fake {
             message_requests: true,
         }),
         dm_unavailable: std::cell::Cell::new(false),
+        dm_delay: std::cell::Cell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
         played: RefCell::default(),
         stopped: RefCell::default(),

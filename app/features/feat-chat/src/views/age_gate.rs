@@ -112,6 +112,7 @@ impl ServerShell {
                 // question.
                 if (!closes || self.composer.is_focused(window, cx))
                     && self.models.read(cx).chat_shown(cx)
+                    && !self.under_settings(cx)
                 {
                     window.focus(&self.age_gate.focus, cx);
                 }

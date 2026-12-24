@@ -599,9 +599,10 @@ impl ServerShell {
                     }
                     return;
                 };
-                // Text being written keeps the focus.
+                // Text being written keeps the focus, and so do the settings.
                 let composer = shown.message_box.read(cx).composer.clone();
                 let writing = !composer.value(cx).is_empty();
+                let settings = s.under_settings(cx).then(|| window.focused(cx)).flatten();
                 s.open_edit(&row, &content, window, cx);
                 if let Some(e) = s.editing.as_mut() {
                     e.error = Some(Text::new(if unconfirmed {
@@ -610,7 +611,9 @@ impl ServerShell {
                         Key::EditFailed
                     }));
                 }
-                if writing {
+                if let Some(focus) = settings {
+                    window.focus(&focus, cx);
+                } else if writing {
                     composer.focus(window, cx);
                 }
                 s.remeasure_edited(cx);

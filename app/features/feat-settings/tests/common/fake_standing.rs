@@ -11,6 +11,7 @@ struct State {
     appeals: String,
     reports: String,
     fail_reads: bool,
+    hold: bool,
     refuse: Option<ModerationError>,
     calls: Vec<String>,
 }
@@ -44,6 +45,11 @@ impl FakeStanding {
         self.0.lock().unwrap().refuse = e;
     }
 
+    /// A change gets no answer.
+    pub fn hold(&self) {
+        self.0.lock().unwrap().hold = true;
+    }
+
     /// The calls since the last look, sorted: the page reads its lists at
     /// the same time.
     pub fn calls(&self) -> Vec<String> {
@@ -70,8 +76,13 @@ impl FakeStanding {
     fn write(&self, call: String) -> Answer<'_, ()> {
         let mut s = self.0.lock().unwrap();
         s.calls.push(call);
-        let answer = s.refuse.map_or(Ok(()), Err);
-        Box::pin(async move { answer })
+        let (answer, hold) = (s.refuse.map_or(Ok(()), Err), s.hold);
+        Box::pin(async move {
+            if hold {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
     }
 }
 
