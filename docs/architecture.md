@@ -282,7 +282,10 @@ Enforcement:
    `image::ImageReader::with_guessed_format`, `gpui::App::set_http_client`;
    plus `std::fs::*` in `app/` crates. Exceptions use
    `#[expect(..., reason = "...")]` with a tracking id.
-6. Everything under `crates/` except `owncord-voice` builds and tests without
+6. `cargo xtask check-limits`: the length of files and functions, and how
+   branched a function may be. Older code over a limit is on a list that only
+   shrinks (D-550).
+7. Everything under `crates/` except `owncord-voice` builds and tests without
    GPUI system libraries, without libwebrtc and without a GPU.
 
 ---

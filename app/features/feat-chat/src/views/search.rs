@@ -81,10 +81,10 @@ fn rank(name: &str, query: &str) -> Option<u8> {
         return Some(0);
     }
     let name = name.to_lowercase();
-    let at = name.find(query)?;
-    Some(if at == 0 {
+    let (before, _) = name.split_once(query)?;
+    Some(if before.is_empty() {
         0
-    } else if name[..at].ends_with([' ', '-', '_']) {
+    } else if before.ends_with([' ', '-', '_']) {
         1
     } else {
         2

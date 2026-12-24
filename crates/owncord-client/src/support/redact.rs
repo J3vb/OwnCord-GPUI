@@ -39,7 +39,8 @@ fn url(c: &Captures<'_>) -> Option<String> {
     let host = part(c, 2).rsplit('@').next().unwrap_or_default();
     // The end of the sentence is not the address's.
     let rest = part(c, 3);
-    let tail = &rest[rest.trim_end_matches(['.', ',', ';', ')', ']']).len()..];
+    let path = rest.trim_end_matches(['.', ',', ';', ')', ']']);
+    let tail = rest.strip_prefix(path).unwrap_or_default();
     let out = format!("{}://{host}{tail}", part(c, 1));
     (out != part(c, 0)).then_some(out)
 }

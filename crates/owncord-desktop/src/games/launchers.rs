@@ -156,8 +156,7 @@ pub(super) fn game_dirs(
                 .ends_with("/drive_c")
                 .then(|| spelling.len() - "/drive_c".len())
         });
-        if let Some(at) = at {
-            let tail = &spelling[at + "/drive_c".len()..];
+        if let Some(tail) = at.and_then(|at| spelling.get(at + "/drive_c".len()..)) {
             // A folder that is a prefix's `C:` drive or a system folder on it
             // would claim every program in the prefix: refuse the entry.
             if is_too_broad(tail.trim_end_matches('/')) {
@@ -320,10 +319,9 @@ fn key_under<'a>(path: &'a str, parent: &str) -> Option<&'a str> {
     (!name.is_empty() && !name.contains('\\')).then_some(name)
 }
 
-fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = text.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| &text[prefix.len()..])
+pub(super) fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// GOG Galaxy games from `Software\[Wow6432Node\]GOG.com\Games\<id>` keys, with

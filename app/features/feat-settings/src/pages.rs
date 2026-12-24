@@ -413,7 +413,7 @@ pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// one picked, by click, Enter or Space; the left and right arrows step to
 /// its neighbour and take the focus along. A disabled one shows its value
 /// and takes no input.
-#[allow(clippy::too_many_arguments, reason = "one drawing helper")]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub fn segments(
     name: &str,
     options: &[(&'static str, Key)],

@@ -70,9 +70,7 @@ impl ZoomPan {
 
     /// The zoom in whole percent.
     pub fn percent(&self) -> u32 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let p = (self.zoom * 100.0).round().max(0.0) as u32;
-        p
+        (self.zoom * 100.0).round().max(0.0) as u32
     }
 
     /// The picture's centre from the stage's centre.

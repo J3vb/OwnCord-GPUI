@@ -388,7 +388,6 @@ fn result(
     } else {
         t.colors.interactive_muted
     };
-    #[allow(clippy::cast_precision_loss, reason = "0 to 100")]
     let share = percent as f32 / 100.;
     div()
         .debug_selector(move || format!("poll-result-{ix}-{id}"))

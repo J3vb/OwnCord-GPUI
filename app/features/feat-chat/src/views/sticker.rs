@@ -31,7 +31,6 @@ pub(crate) fn body(
     let Some(id) = sticker.id else {
         return deleted(row, &sticker.name, cx);
     };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let side = (SIDE * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let colors = Theme::of(cx).colors;
     let place = div().size(px(SIDE)).mt(px(2.));
