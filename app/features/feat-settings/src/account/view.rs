@@ -399,13 +399,14 @@ impl AccountPage {
                 div()
                     .min_h(px(28.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(10.))
                     .child(icon(glyph).size(px(16.)).text_color(color))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(160.))
                             .flex()
                             .flex_wrap()
                             .items_baseline()
@@ -420,6 +421,7 @@ impl AccountPage {
                             .child(
                                 div()
                                     .debug_selector(move || format!("account-{name}-state"))
+                                    .min_w_0()
                                     .text_color(c.text_muted)
                                     .child(line.result),
                             ),

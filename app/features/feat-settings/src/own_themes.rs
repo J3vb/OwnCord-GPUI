@@ -256,6 +256,8 @@ impl OwnThemes {
                 div()
                     .flex()
                     .flex_none()
+                    .flex_wrap()
+                    .max_w_full()
                     .gap(px(6.))
                     .child(named(id("use"), use_it))
                     .child(named(id("edit"), edit))

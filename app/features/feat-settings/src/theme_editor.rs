@@ -262,12 +262,14 @@ impl ThemeEditor {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .child(
                         div()
                             .debug_selector(|| "own-theme-name".into())
                             .w(px(260.))
+                            .max_w_full()
                             .child(self.name.render("own-theme-name".into())),
                     )
                     .child(div().flex_1())
@@ -331,6 +333,8 @@ impl ThemeEditor {
         let cell = |&(name, id, label): &(&'static str, &'static str, Key)| {
             div()
                 .flex_1()
+                // Two of them beside each other, or one under the other.
+                .min_w(px(200.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -352,7 +356,9 @@ impl ThemeEditor {
                 div()
                     .py(px(6.))
                     .flex()
-                    .gap(px(28.))
+                    .flex_wrap()
+                    .gap_x(px(28.))
+                    .gap_y(px(12.))
                     .children(pair.iter().map(cell))
                     .into_any_element()
             })

@@ -157,6 +157,7 @@ impl SettingsWindow {
         div()
             .py(px(8.))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(t.space.s4)
             .child(

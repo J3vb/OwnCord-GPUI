@@ -24,6 +24,7 @@ use owncord_ui::{Key, Text, Theme, focus_ring};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
+use crate::narrow::tight;
 use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, Setting, row, section};
 use crate::search::marked;
@@ -467,7 +468,7 @@ impl NotificationsPage {
                 div()
                     .pb(px(10.))
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(if tight(cx) { 1 } else { 3 })
                     .gap(px(8.))
                     .children(tiles),
             )

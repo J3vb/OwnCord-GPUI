@@ -232,6 +232,7 @@ impl PicturePart {
                     div()
                         .debug_selector(move || id.into())
                         .w(px(180.))
+                        .min_w(px(80.))
                         .child(slider.render()),
                 )
                 .child(
@@ -246,6 +247,7 @@ impl PicturePart {
         let sliders = picked.map(|now| {
             let of = |key, value: u8| Text::new(key).arg("value", value.to_string());
             div()
+                .max_w_full()
                 .flex()
                 .flex_col()
                 .gap(px(6.))

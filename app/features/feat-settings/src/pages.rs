@@ -14,6 +14,7 @@ use owncord_ui::theme::Colors;
 use owncord_ui::{Key, Text, Theme, focus_ring_in};
 use owncord_viewmodel::SettingsTab;
 
+use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 /// A tab's label.
@@ -322,6 +323,9 @@ pub fn section_with(
                 .flex()
                 .items_center()
                 .justify_between()
+                .when(narrow(cx), |d| {
+                    d.flex_wrap().gap_x(px(12.)).gap_y(px(4.)).py(px(4.))
+                })
                 .border_b_1()
                 .border_color(c.border)
                 .text_size(t.text.xxs)
@@ -376,7 +380,8 @@ impl From<SharedString> for RowLabel {
     }
 }
 
-/// A row: label and optional description left, `control` right.
+/// A row: label and optional description left, `control` right; where that
+/// is too narrow, `control` under them.
 pub fn row(
     label: impl Into<RowLabel>,
     description: Option<SharedString>,
@@ -385,35 +390,39 @@ pub fn row(
 ) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
-    div()
-        .min_h(px(42.))
-        .py(px(8.))
-        .flex()
-        .items_center()
-        .gap(t.space.s4)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(t.text.sm)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.text_normal)
-                        .child(marked(label.into().0, cx)),
-                )
-                .children(description.map(|d| {
-                    div()
-                        .mt(px(2.))
-                        .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(marked(d, cx))
-                })),
-        )
-        .child(div().flex_none().child(control))
-        .into_any_element()
+    let under = narrow(cx);
+    let texts = div().min_w_0().flex().flex_col();
+    let control = div().child(control);
+    let row = div().min_h(px(42.)).py(px(8.)).flex();
+    let row = if under {
+        row.flex_col().gap(px(8.))
+    } else {
+        row.items_center().gap(t.space.s4)
+    };
+    row.child(
+        texts
+            .when(!under, |d| d.flex_1())
+            .child(
+                div()
+                    .text_size(t.text.sm)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.text_normal)
+                    .child(marked(label.into().0, cx)),
+            )
+            .children(description.map(|d| {
+                div()
+                    .mt(px(2.))
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(marked(d, cx))
+            })),
+    )
+    .child(if under {
+        control.flex().flex_col().items_start()
+    } else {
+        control.flex_none()
+    })
+    .into_any_element()
 }
 
 /// The options of an On | Off control, on first.
@@ -432,7 +441,8 @@ fn segment_ring(chosen: bool, c: &Colors) -> Hsla {
 /// `options` (id suffix and label) with `chosen` lit. `set` runs with the
 /// one picked, by click, Enter or Space; the left and right arrows step to
 /// its neighbour and take the focus along. A disabled one shows its value
-/// and takes no input.
+/// and takes no input. In a narrow window it is as wide as the page, on more
+/// lines when it has to.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub fn segments(
     name: &str,
@@ -447,6 +457,7 @@ pub fn segments(
     let t = *Theme::of(cx);
     let c = t.colors;
     let count = options.len();
+    let fills = narrow(cx);
     let focuses: Rc<[FocusHandle]> = focus.into();
     let segments = options
         .iter()
@@ -462,20 +473,27 @@ pub fn segments(
             div()
                 .id(id)
                 .debug_selector(move || sel.clone())
-                .min_w(px(52.))
                 .h(px(28.))
                 .px(px(10.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(t.text.sm)
-                .when(i > 0, |d| d.border_l_1().border_color(c.border))
                 .map(|d| {
                     if on {
                         d.bg(c.accent).text_color(c.on_accent)
                     } else {
+                        // Over the lines between the segments.
+                        let d = d.when(fills, |d| d.bg(c.bg_secondary));
                         d.text_color(c.text_muted)
                     }
+                })
+                .map(|d| {
+                    if fills {
+                        return d.flex_1();
+                    }
+                    let d = d.min_w(px(52.));
+                    d.when(i > 0, |d| d.border_l_1().border_color(c.border))
                 })
                 .when(!enabled, |d| d.opacity(0.5))
                 .when(enabled, |d| {
@@ -507,6 +525,7 @@ pub fn segments(
         .overflow_hidden()
         .border_1()
         .border_color(c.border)
+        .when(fills, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
         .children(segments)
         .into_any_element()
 }

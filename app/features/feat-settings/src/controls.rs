@@ -198,6 +198,7 @@ impl SettingsWindow {
         });
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(Theme::of(cx).space.s3)
             .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))

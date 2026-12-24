@@ -319,7 +319,7 @@ impl AboutPage {
             .child(muted(Key::AboutNoticesDesc, cx))
             .child(
                 div()
-                    .flex()
+                    .max_w_full()
                     .debug_selector(|| "about-notices".into())
                     .child(notices),
             );

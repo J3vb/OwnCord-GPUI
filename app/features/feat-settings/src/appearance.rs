@@ -14,6 +14,7 @@ use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{Key, RichTextView, Text, Theme, UserText, parse_hex, time_text};
 use owncord_viewmodel::{ViewModels, today};
 
+use crate::narrow::{BESIDE_ROWS, narrow, tight};
 use crate::pages::{Setting, section};
 use crate::search::marked;
 use crate::window::SettingsWindow;
@@ -105,7 +106,8 @@ fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
     let times = models.times.read(cx);
     let day = today(models.tz());
     // About what is left of the window beside the settings' own columns.
-    let width = window.viewport_size().width - px(520.);
+    let beside = if narrow(cx) { BESIDE_ROWS } else { 520. };
+    let width = window.viewport_size().width - px(beside);
     let look = RowLook::default().settle(t.adjust.density, true, width.max(px(1.)));
     let rows = SAMPLE
         .iter()
@@ -231,7 +233,7 @@ fn accent_row(
         .children(swatches)
         .child(
             div()
-                .ml(px(8.))
+                .when(!tight(cx), |d| d.ml(px(8.)))
                 .child(view.accent_field.render("settings-accent-hex", window, cx)),
         );
     div()

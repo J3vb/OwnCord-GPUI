@@ -28,6 +28,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme, focus_ring};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
 use crate::fold::fold_line;
+use crate::narrow::narrow;
 use crate::pages::{Setting, row, section, section_with};
 use crate::search::marked;
 use crate::{SettingsActions, bad_ending};
@@ -663,6 +664,7 @@ impl DiagnosticsPage {
         let ended = bad_ending::line(models.times.read(cx), models.tz(), cx);
         let buttons = div()
             .flex()
+            .flex_wrap()
             .gap(px(8.))
             .child(self.copy_button("help-copy", Copied::Report, Key::HelpCopy, cx))
             .child(self.button(
@@ -756,9 +758,11 @@ impl DiagnosticsPage {
 
     fn log_controls(&self, show: AnyElement, level: AnyElement, cx: &Context<Self>) -> Div {
         let t = *Theme::of(cx);
+        let folds = narrow(cx);
         let labelled = |key, control| {
             div()
                 .flex()
+                .when(folds, |d| d.w_full().flex_wrap())
                 .items_center()
                 .gap(px(8.))
                 .text_size(t.text.sm)
@@ -778,6 +782,7 @@ impl DiagnosticsPage {
             .child(
                 div()
                     .flex()
+                    .when(folds, gpui::Styled::flex_wrap)
                     .items_center()
                     .gap(px(8.))
                     .child(labelled(Key::LogsShow, show))

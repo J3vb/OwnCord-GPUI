@@ -287,6 +287,7 @@ time, so the current client is also the reference for any state not drawn.
   control on the right, a hairline between rows, at least 42 px tall. A single
   choice is a squared segmented control. Changes apply at once.
 - A tab ships only when its settings work (no dead UI).
+- In a narrow window the nav folds into a row: UI-171.
 
 ## UI-16 Edit profile
 

@@ -21,9 +21,11 @@ use owncord_viewmodel::ViewModels;
 use owncord_ui::FieldEvent;
 
 use crate::SettingsActions;
+use crate::narrow::{BESIDE_ROWS, narrow};
 use crate::pages::section;
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 use crate::search::marked;
+use crate::window::window_size;
 
 /// The page's own state.
 pub(crate) struct ProfilePage {
@@ -315,7 +317,7 @@ impl ProfilePage {
     }
 
     /// The preview card: banner strip, avatar, name, handle, about me.
-    fn profile_preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn profile_preview(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let v = self.editor.current(cx);
@@ -342,16 +344,24 @@ impl ProfilePage {
             .as_deref()
             .and_then(parse_hex)
             .unwrap_or(c.accent);
+        // Under the fields it is as wide as they are.
+        let width = if narrow(cx) {
+            let area = window.viewport_size();
+            window_size(f32::from(area.width), f32::from(area.height)).0 - BESIDE_ROWS
+        } else {
+            280.
+        };
         div()
             .debug_selector(|| "settings-profile-preview".into())
-            .w(px(280.))
+            .w(px(width))
+            .max_w_full()
             .flex_none()
             .overflow_hidden()
             .rounded(t.radius.sm)
             .border_1()
             .border_color(c.border)
             .bg(c.bg_secondary)
-            .child(Banner::new(size(px(278.), px(111.)), strip, banner))
+            .child(Banner::new(size(px(width - 2.), px(111.)), strip, banner))
             .child(
                 div()
                     .px(px(14.))
@@ -450,12 +460,16 @@ impl ProfilePage {
                 ),
             ),
         ];
-        let fields = div()
-            .flex_1()
-            .min_w_0()
+        // Beside each other where the fields have the whole page.
+        let pictures = div()
             .flex()
-            .flex_col()
-            .gap(px(14.))
+            .map(|d| {
+                if narrow(cx) {
+                    d.flex_wrap().gap_x(px(26.)).gap_y(px(14.))
+                } else {
+                    d.flex_col().gap(px(14.))
+                }
+            })
             .children(pictures.map(|(label, buttons)| {
                 div()
                     .flex()
@@ -469,7 +483,14 @@ impl ProfilePage {
                             .child(marked(Text::new(label).resolve(), cx)),
                     )
                     .child(buttons)
-            }))
+            }));
+        let fields = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(pictures)
             .child(
                 div()
                     .flex()
@@ -550,8 +571,9 @@ impl ProfilePage {
             .py(px(10.))
             .flex()
             .gap(px(20.))
+            .when(narrow(cx), |d| d.flex_col())
             .child(fields)
-            .child(self.profile_preview(cx))
+            .child(self.profile_preview(window, cx))
             .into_any_element();
         let mut rows = vec![body];
         rows.extend(username_row);

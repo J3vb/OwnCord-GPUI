@@ -266,3 +266,48 @@ fn a_wrong_colour_code_is_named_once_the_field_is_left(cx: &mut TestAppContext) 
     press(&mut vcx, "tab");
     assert!(vcx.debug_bounds(problem).is_none());
 }
+
+/// Edge case: a window with no room beside the page. The buttons of a theme
+/// and the parts of its editor go on more lines, none leaves the page.
+#[gpui::test]
+fn a_theme_fits_a_small_window(cx: &mut TestAppContext) {
+    fn inside(vcx: &mut VisualTestContext, names: &[&'static str]) {
+        let page = bounds(vcx, "settings-page");
+        for name in names {
+            let b = bounds(vcx, name);
+            assert!(
+                b.left() >= page.left() && b.right() <= page.right(),
+                "{name} {b:?} in {page:?}"
+            );
+        }
+    }
+    let (_, mut vcx) = page(cx);
+    for (w, h) in [(640., 480.), (320., 240.)] {
+        vcx.simulate_resize(size(px(w), px(h)));
+        vcx.run_until_parked();
+        inside(
+            &mut vcx,
+            &[
+                "own-theme-use-a",
+                "own-theme-edit-a",
+                "own-theme-copy-a",
+                "own-theme-export-a",
+                "own-theme-delete-a",
+            ],
+        );
+        click(&mut vcx, "own-theme-edit-a");
+        inside(
+            &mut vcx,
+            &[
+                "own-theme-name",
+                "own-theme-cancel",
+                "own-theme-save",
+                "own-theme-preview",
+                "own-theme-chat",
+                "own-theme-accent",
+                "theme-picture-choose",
+            ],
+        );
+        click(&mut vcx, "own-theme-cancel");
+    }
+}

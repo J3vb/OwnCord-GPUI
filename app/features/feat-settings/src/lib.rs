@@ -23,6 +23,7 @@ pub mod kept_secret;
 pub mod keybinds;
 pub mod microphone;
 pub mod my_uploads;
+mod narrow;
 pub mod notifications;
 mod notify_lists;
 pub mod own_themes;
