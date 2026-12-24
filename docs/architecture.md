@@ -157,7 +157,6 @@ crates/                    no crate here depends on GPUI
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
-  owncord-testutil/        dev helpers (must!, temp dirs, paused time, fixture loader)
   owncord-testserver/      dev: scripted fake server
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: fixtures and benchmarks (10k messages, images, video)
@@ -1719,7 +1718,7 @@ alone except pins and call volumes.
 - Documents are written through the persist writer: `tempfile` in the same
   directory, `fsync`, rename, directory `fsync` on Linux; one writer process
   (single-instance lock). Four writers make their own atomic write, each safe
-  and ordered by itself: the picture cache (`owncord-persist/src/blobs.rs`,
+  and ordered by itself: the picture cache (`owncord-persist/src/files/blobs.rs`,
   its own lock), the unsent messages and the warm-start snapshot
   (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
   graphics card mark (`owncord-client/src/graphics.rs`, written before the
@@ -1866,8 +1865,7 @@ is built.
 
 Workspace skeleton per section 2, `rust-toolchain.toml`, `deny.toml`,
 `clippy.toml`, nextest profiles, xtask checks, hardened CI with `ci-ok`,
-`owncord-testutil`, `docs/parity.md`, PR template (pre-flight and
-new-dependency checklist), tracing initialisation with LiveKit/libwebrtc target
+`docs/parity.md`, PR template (pre-flight and new-dependency checklist), tracing initialisation with LiveKit/libwebrtc target
 caps. A **link probe** job links gpui-kit, livekit and rustls with aws-lc-rs
 on Windows (`+crt-static`) and Linux, and reports whether `ring` and a
 second reqwest/tokio-tungstenite reach the tree. Exit: CI green on both OS;

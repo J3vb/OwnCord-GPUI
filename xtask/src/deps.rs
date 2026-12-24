@@ -454,9 +454,9 @@ mod tests {
             "owncord-platform" = []
             "owncord-client" = []
             "feat-*" = ["owncord-ui"]
-            "owncord-testutil" = ["owncord-proto"]
+            "owncord-testserver" = ["owncord-proto"]
             [dev_crates]
-            names = ["owncord-testutil"]
+            names = ["owncord-testserver"]
             [third_party]
             "gpui*" = ["owncord-ui", "feat-*"]
             "gpui-kit" = ["owncord-ui"]
@@ -493,7 +493,7 @@ mod tests {
                 "owncord-ui",
                 &[("gpui", DepKind::Normal), ("gpui-kit", DepKind::Normal)],
             ),
-            member("owncord-testutil", &[("owncord-proto", DepKind::Normal)]),
+            member("owncord-testserver", &[("owncord-proto", DepKind::Normal)]),
             extra,
         ]
     }
@@ -504,7 +504,7 @@ mod tests {
             "owncord-core",
             &[
                 ("owncord-proto", DepKind::Normal),
-                ("owncord-testutil", DepKind::Dev),
+                ("owncord-testserver", DepKind::Dev),
                 ("serde", DepKind::Normal),
             ],
         ));
@@ -532,7 +532,7 @@ mod tests {
     fn dev_crate_as_normal_dependency_fails() {
         let ws = all(member(
             "owncord-core",
-            &[("owncord-testutil", DepKind::Normal)],
+            &[("owncord-testserver", DepKind::Normal)],
         ));
         let problems = check_edges(&ws, &layers());
         assert!(
