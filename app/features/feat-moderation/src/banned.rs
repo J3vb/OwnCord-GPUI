@@ -5,16 +5,18 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 use owncord_client::member_actions::BannedMember;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::section_label;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme, UserText};
 use owncord_viewmodel::{Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::ask;
@@ -22,6 +24,11 @@ use crate::member::{Member, MemberActions, unban};
 
 /// Past this height the list scrolls: the members keep most of the column.
 const MAX_HEIGHT: f32 = 200.;
+/// A row is higher than this: it holds a line of text or a button.
+const LEAST_ROW: f32 = 18.;
+/// The least time between two reads. In a raid somebody comes or goes every
+/// moment, and each may mean another ban.
+const PAUSE: Duration = Duration::from_secs(3);
 
 /// What the list was read for. Somebody banned leaves the members and
 /// somebody unbanned comes back, so another count or sum means another ban
@@ -33,6 +40,27 @@ struct Seen {
     sum: i64,
 }
 
+/// A ban of the list, and when it ends (Unix seconds).
+#[derive(Clone, PartialEq)]
+struct Banned {
+    row: BannedMember,
+    /// `None` for good, or for a time this build cannot read.
+    end: Option<i64>,
+}
+
+impl Banned {
+    fn new(row: BannedMember) -> Self {
+        let end = row.ban_expires.as_ref();
+        let end = end.and_then(|t| parse_rfc3339(&t.0));
+        Self { row, end }
+    }
+
+    /// Whether it still holds: the server keeps listing one that ran out.
+    fn holds(&self, now: i64) -> bool {
+        self.end.is_none_or(|end| end > now)
+    }
+}
+
 /// The section. It draws nothing while nobody is banned.
 pub struct BannedList {
     models: Entity<ViewModels>,
@@ -40,10 +68,14 @@ pub struct BannedList {
     seen: Option<Seen>,
     /// Counts the reads: only the last one's answer counts.
     asked: u64,
-    /// A read is on its way; a change meanwhile asks once more after it.
+    /// A read is on its way or just landed; a change meanwhile asks once
+    /// more after it.
     reading: bool,
     again: bool,
-    rows: Vec<BannedMember>,
+    pause: Option<Task<()>>,
+    rows: Rc<[Banned]>,
+    drawn: CappedRows<UserId>,
+    scroll: ScrollHandle,
     sending: HashSet<UserId>,
     _changes: [Subscription; 3],
 }
@@ -69,7 +101,10 @@ impl BannedList {
             asked: 0,
             reading: false,
             again: false,
-            rows: Vec::new(),
+            pause: None,
+            rows: Rc::default(),
+            drawn: CappedRows::default(),
+            scroll: ScrollHandle::new(),
             sending: HashSet::new(),
         };
         this.look(cx);
@@ -101,10 +136,11 @@ impl BannedList {
         }
         let before = std::mem::replace(&mut self.seen, now);
         if before.map(|s| s.session) != now.map(|s| s.session) {
-            self.rows.clear();
+            self.rows = Rc::default();
             self.sending.clear();
             self.asked += 1;
             self.reading = false;
+            self.pause = None;
             cx.notify();
         }
         self.read(cx);
@@ -114,7 +150,7 @@ impl BannedList {
         let Some(session) = self.seen.map(|s| s.session) else {
             return;
         };
-        if self.reading {
+        if self.reading || self.pause.is_some() {
             self.again = true;
             return;
         }
@@ -146,12 +182,22 @@ impl BannedList {
         }
         self.reading = false;
         if let Ok(rows) = answer {
-            self.rows = rows;
+            let rows: Rc<[Banned]> = rows.into_iter().map(Banned::new).collect();
+            if rows != self.rows {
+                self.rows = rows;
+                cx.notify();
+            }
         }
-        cx.notify();
-        if self.again {
-            self.read(cx);
-        }
+        self.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            this.update(cx, |this, cx| {
+                this.pause = None;
+                if this.again {
+                    this.read(cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     fn unban(&mut self, user: UserId, name: SharedString, cx: &mut Context<Self>) {
@@ -174,7 +220,8 @@ impl BannedList {
                 if this.seen.is_some_and(|s| s.session == session) {
                     this.sending.remove(&user);
                     if done {
-                        this.rows.retain(|r| r.id != user);
+                        let left = this.rows.iter().filter(|r| r.row.id != user);
+                        this.rows = left.cloned().collect();
                     }
                     cx.notify();
                 }
@@ -184,7 +231,10 @@ impl BannedList {
         .detach();
     }
 
-    fn row(&self, row: &BannedMember, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(Banned { row, .. }) = self.rows.get(at) else {
+            return div().into_any_element();
+        };
         let t = *Theme::of(cx);
         let id = row.id;
         let name = UserText::new(row.shown_name().to_owned()).0;
@@ -232,38 +282,50 @@ impl BannedList {
     }
 }
 
-/// Whether the ban of `row` still holds at `now` (Unix seconds): the server
-/// keeps listing one that ran out. A time this build cannot read holds.
-fn in_force(row: &BannedMember, now: i64) -> bool {
-    let end = row.ban_expires.as_ref();
-    end.and_then(|t| parse_rfc3339(&t.0))
-        .is_none_or(|end| end > now)
-}
-
 impl Render for BannedList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_unix();
-        let held: Vec<BannedMember> = (self.rows.iter())
-            .filter(|r| in_force(r, now))
-            .cloned()
+        let held: Vec<usize> = (self.rows.iter().enumerate())
+            .filter(|(_, r)| r.holds(now))
+            .map(|(at, _)| at)
             .collect();
-        let rows: Vec<AnyElement> = held.iter().map(|r| self.row(r, cx)).collect();
+        let root = div().flex_none();
+        if held.is_empty() {
+            return root;
+        }
         let border = Theme::of(cx).colors.border;
-        let head =
-            (!rows.is_empty()).then(|| section_label(Text::new(Key::MembersBanned).resolve(), cx));
-        div().flex_none().children(head.map(|head| {
+        let max = px(MAX_HEIGHT);
+        let fill = px(LEAST_ROW) * held.len() >= max;
+        let keys = || {
+            let ids = held.iter().filter_map(|&at| self.rows.get(at));
+            ids.map(|r| r.row.id).collect()
+        };
+        let in_view = (self.drawn).in_view(fill, keys, &self.scroll, window, cx);
+        let rows = if let Some(rows) = in_view {
+            let me = cx.weak_entity();
+            let list = rows.element(move |ix, _, cx| {
+                let row = me.update(cx, |this, cx| Some(this.row(*held.get(ix)?, cx)));
+                let row = row.ok().flatten();
+                div().w_full().children(row).into_any_element()
+            });
+            div().h(max).child(list.size_full()).into_any_element()
+        } else {
+            let rows: Vec<_> = held.iter().map(|&at| self.row(at, cx)).collect();
+            div()
+                .id("banned-rows")
+                .max_h(max)
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(rows)
+                .into_any_element()
+        };
+        root.child(
             div()
                 .debug_selector(|| "banned-members".into())
                 .border_t_1()
                 .border_color(border)
-                .child(head)
-                .child(
-                    div()
-                        .id("banned-rows")
-                        .max_h(px(MAX_HEIGHT))
-                        .overflow_y_scroll()
-                        .children(rows),
-                )
-        }))
+                .child(section_label(Text::new(Key::MembersBanned).resolve(), cx))
+                .child(rows),
+        )
     }
 }
