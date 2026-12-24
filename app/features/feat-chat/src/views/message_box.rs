@@ -4,6 +4,7 @@
 //! The composer itself is drawn by the pane's [`UploadTray`], under this
 //! view.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -18,13 +19,13 @@ use owncord_client::types::{
 use owncord_client::uploads::LONG_TEXT_FILE;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, over_picture,
+    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, over_picture, pressable,
 };
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 
-use super::autocomplete::{Autocomplete, autocomplete_list};
+use super::autocomplete::{Autocomplete, autocomplete_list, note_room};
 use super::chat_bar::ChatBar;
 use super::composer_ring::ComposerRing;
 use super::gif_thumb::thumb;
@@ -53,6 +54,8 @@ pub struct MessageBox {
     tray: Option<(WeakEntity<UploadTray>, Subscription)>,
     /// The most height the list's rows take.
     list_rows: Pixels,
+    /// The room above the box in its pane, where the list hangs.
+    room: Rc<Cell<Option<Pixels>>>,
     _composer: Subscription,
     _keys: Subscription,
     _window: Option<Subscription>,
@@ -135,6 +138,7 @@ impl MessageBox {
             tray: None,
             gif: None,
             list_rows,
+            room: Rc::default(),
             _composer: typed,
             _keys: keys,
             _window: None,
@@ -749,9 +753,10 @@ impl Render for MessageBox {
             .children(reply)
             .children(gif)
             .children(ring.bar(&self.ring, as_file, cx))
+            .child(note_room(&self.room))
             .children(autocomplete_list(
                 self,
-                self.list_rows,
+                (self.list_rows, self.room.get()),
                 window.scale_factor(),
                 cx,
             ))
@@ -782,8 +787,7 @@ fn gif_chip(
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
         .child(Text::new(Key::ComposerGif).resolve());
-    let remove = div()
-        .id("gif-chip-remove")
+    let remove = pressable(div().id("gif-chip-remove"), cx)
         .debug_selector(|| "gif-chip-remove".into())
         .absolute()
         .top(px(-8.))
@@ -804,10 +808,10 @@ fn gif_chip(
             this.composer.focus(window, cx);
         }))
         .child(icon(IconName::X).size(px(12.)));
-    let chip = div()
-        .id("gif-chip")
+    let chip = pressable(div().id("gif-chip"), cx)
         .debug_selector(|| "gif-chip".into())
         .relative()
+        .rounded(t.radius.md)
         .w(px(w))
         .h(px(h))
         .cursor_pointer()

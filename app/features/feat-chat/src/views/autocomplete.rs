@@ -6,13 +6,14 @@
 //! A picked member or role is sent as its id token while its `@name` stays
 //! whole in the draft.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
 use owncord_services::Spot;
@@ -371,11 +372,25 @@ fn command_hint(command: SlashCommand) -> Key {
     }
 }
 
+/// Notes how much of the pane is above the box: the list hangs there, and
+/// the pane cuts what sticks out.
+pub(super) fn note_room(room: &Rc<Cell<Option<Pixels>>>) -> impl IntoElement + use<> {
+    let room = Rc::clone(room);
+    canvas(
+        move |bounds, window, _| {
+            room.set(Some(bounds.top() - window.content_mask().bounds.top()));
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// The list above the composer, `None` while closed. `rows` is the most
-/// height its rows take.
+/// height its rows take, and `room` the most it has with its hint line.
 pub(super) fn autocomplete_list(
     of: &MessageBox,
-    rows: Pixels,
+    (rows, room): (Pixels, Option<Pixels>),
     scale: f32,
     cx: &mut Context<MessageBox>,
 ) -> Option<AnyElement> {
@@ -555,6 +570,7 @@ pub(super) fn autocomplete_list(
             .right_0()
             .bottom(relative(1.))
             .mb(t.space.s1)
+            .when_some(room, |d, room| d.max_h(room - t.space.s2))
             .flex()
             .flex_col()
             .p(t.space.s1)
@@ -566,6 +582,7 @@ pub(super) fn autocomplete_list(
             .child(
                 div()
                     .id("autocomplete-rows")
+                    .min_h_0()
                     .max_h(rows)
                     .overflow_y_scroll()
                     .track_scroll(&list.scroll)
@@ -573,6 +590,7 @@ pub(super) fn autocomplete_list(
             )
             .child(
                 div()
+                    .flex_none()
                     .mt(t.space.s1)
                     .pt(t.space.s1)
                     .px(t.space.s2)

@@ -1381,7 +1381,7 @@ impl ServerShell {
         }
         let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
         let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
-        if self.close_skin_tones(cx)
+        if self.close_skin_tones(window, cx)
             || self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)

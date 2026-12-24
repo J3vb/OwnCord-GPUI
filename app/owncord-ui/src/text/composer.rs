@@ -91,7 +91,7 @@ keys! {
     StickerNoneHint =
         "Add some in the server admin panel under Stickers (you have the Manage Server permission).";
     /// The reaction picker's search placeholder.
-    EmojiSearch = "Search emoji...";
+    EmojiSearch = "Search emoji";
     /// The reaction picker when nothing matches.
     EmojiEmpty = "No emoji found";
     /// Picker category "Recent".

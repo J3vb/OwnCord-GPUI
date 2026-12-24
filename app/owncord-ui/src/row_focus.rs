@@ -253,6 +253,16 @@ impl RowFocus {
             .map(|(at, _)| at)
     }
 
+    /// Gives the keyboard to the row Tab stops at, of rows that are drawn.
+    pub fn enter(&self, window: &mut Window, cx: &mut App) {
+        let rows = self.rows.borrow();
+        let stop = self.stop.borrow().clone().or(self.active.borrow().clone());
+        let row = (rows.iter().find(|r| Some(&r.id) == stop.as_ref())).or(rows.first());
+        if let Some(row) = row {
+            window.focus(&row.handle.focus, cx);
+        }
+    }
+
     /// Goes to another row; returns whether `ev` asked for that.
     pub fn on_key(&self, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
         // An arrow with Alt or Ctrl is a shortcut of the app.

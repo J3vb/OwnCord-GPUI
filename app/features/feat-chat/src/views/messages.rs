@@ -551,7 +551,7 @@ fn message(
             .upgrade()
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row));
         if !gates.can.delete && picked.is_none() {
             return el;
         }
@@ -815,7 +815,7 @@ fn message(
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row));
     let el = play_on_hover(div().id(row_element(key)), &picture);
     let el = super::message_pick::picked_look(el, picked.as_ref(), cx)
         .debug_selector(move || format!("message-row-{ix}"))

@@ -2,17 +2,19 @@
 //! picks the newest message in view, the arrows go to another one, and a line
 //! under the box says what the keys do.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
-    Keystroke, ParentElement as _, Stateful, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement as _, Keystroke, ParentElement as _, Pixels, Stateful, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{MessageKey, MessageRow};
 use owncord_ui::kit::{IconName, icon, menu_focused, open_menu};
 use owncord_ui::{Key, MessageListEvent, Text, Theme, focus_ring};
 
+use super::chat_bar::{Place, note_place};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
@@ -22,6 +24,8 @@ pub(crate) struct Picked {
     row: Arc<MessageRow>,
     shown: Shown,
     focus: FocusHandle,
+    /// Where its row was drawn.
+    place: Place,
     _events: [Subscription; 2],
 }
 
@@ -38,10 +42,16 @@ impl ServerShell {
         self.picked.as_ref().map(|p| p.row.key)
     }
 
-    /// The focus of the picked message, if `row` is it.
-    pub(super) fn picked_row(&self, row: &MessageRow) -> Option<&FocusHandle> {
+    /// The focus and the place of the picked message, if `row` is it.
+    pub(super) fn picked_row(&self, row: &MessageRow) -> Option<(FocusHandle, Place)> {
         let p = self.picked.as_ref()?;
-        (p.row.key == row.key && p.row.channel == row.channel).then_some(&p.focus)
+        (p.row.key == row.key && p.row.channel == row.channel)
+            .then(|| (p.focus.clone(), Rc::clone(&p.place)))
+    }
+
+    /// Where the picked message is on screen.
+    pub(super) fn picked_place(&self) -> Option<Bounds<Pixels>> {
+        self.picked.as_ref().map(|p| p.place.get())
     }
 
     /// A key pressed anywhere, before what has the focus sees it. Returns
@@ -146,6 +156,7 @@ impl ServerShell {
             row: Arc::clone(&row),
             shown,
             focus,
+            place: Place::default(),
             _events: events,
         });
         self.go_to(row, cx);
@@ -218,11 +229,13 @@ impl ServerShell {
 /// picked.
 pub(super) fn picked_look(
     el: Stateful<gpui::Div>,
-    focus: Option<&FocusHandle>,
+    picked: Option<&(FocusHandle, Place)>,
     cx: &App,
 ) -> Stateful<gpui::Div> {
-    match focus {
-        Some(focus) => el.track_focus(focus).shadow(focus_ring(cx)),
+    match picked {
+        Some((focus, place)) => {
+            (el.track_focus(focus).shadow(focus_ring(cx))).child(note_place(place))
+        }
         None => el,
     }
 }

@@ -622,6 +622,24 @@ fn a_long_text_stays_where_no_file_is_taken(cx: &mut TestAppContext) {
     assert!(r.up.names(1).is_empty());
 }
 
+/// Many files take two rows, and then the tray scrolls: the messages keep
+/// their room.
+#[gpui::test]
+fn many_files_leave_the_messages_their_room(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    r.drop_on("composer", &["/tmp/a.png"]);
+    let tile = bounds(&mut r.vcx, "upload-tile-0").size.height;
+    let names: Vec<_> = (1..10).map(|n| format!("/tmp/{n}.png")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    r.drop_on("composer", &names);
+    assert_eq!(r.up.names(1).len(), 10);
+    // Narrow, as the DM popup is.
+    r.vcx.simulate_resize(size(px(420.), px(720.)));
+    r.vcx.run_until_parked();
+    let tray = bounds(&mut r.vcx, "upload-tray").size.height;
+    assert!(tray > tile * 2. && tray < tile * 3., "{tray}");
+}
+
 /// Enter sends the text with the files, also while they still upload and
 /// also without text. What the outbox does not take comes back.
 #[gpui::test]

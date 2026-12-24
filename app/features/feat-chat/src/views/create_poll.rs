@@ -9,10 +9,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ActionOutcome, ClientMessageId, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
@@ -24,7 +24,7 @@ use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem, icon, tooltip};
 use owncord_ui::{
-    Button, ButtonKind, CheckBox, FieldEvent, Key, OverlayHost, Text, TextField, Theme,
+    Button, ButtonKind, CheckBox, FieldEvent, Key, OverlayHost, Text, TextField, Theme, pressable,
 };
 use owncord_viewmodel::DraftKey;
 
@@ -44,7 +44,9 @@ struct Answer {
     field: TextField,
     /// Empty for none.
     emoji: String,
-    _events: Subscription,
+    /// Its row, which scrolls into view when the keyboard comes to it.
+    row: FocusHandle,
+    _events: [Subscription; 2],
 }
 
 /// "Create a poll" over the shell.
@@ -58,6 +60,7 @@ pub(crate) struct CreatePollDialog {
     at: DraftKey,
     question: TextField,
     answers: Vec<Answer>,
+    scroll: ScrollHandle,
     next_id: u64,
     hours: u32,
     multi: bool,
@@ -143,6 +146,7 @@ impl CreatePollDialog {
                 at,
                 question,
                 answers: Vec::new(),
+                scroll: ScrollHandle::new(),
                 next_id: 0,
                 hours: DEFAULT_HOURS,
                 multi: false,
@@ -165,6 +169,11 @@ impl CreatePollDialog {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.again = false;
+        let written = |s: &str| !s.trim().is_empty();
+        let draft = self.draft(cx);
+        if written(&draft.question) || draft.answers.iter().any(|a| written(&a.0)) {
+            drop(self.host.update(cx, |o, _| o.keep_on_scrim()));
+        }
         cx.notify();
     }
 
@@ -183,11 +192,21 @@ impl CreatePollDialog {
                 FieldEvent::Changed => this.changed(cx),
             },
         );
+        let row = cx.focus_handle();
+        let entered = cx.on_focus_in(&row, window, move |this: &mut Self, _, cx| {
+            if let Some(n) = this.answers.iter().position(|a| a.id == id) {
+                this.scroll.scroll_to_item(n);
+                // The focus moves in a draw, where a redraw cannot be asked.
+                let me = cx.entity().downgrade();
+                cx.defer(move |cx| drop(me.update(cx, |_, cx| cx.notify())));
+            }
+        });
         self.answers.push(Answer {
             id,
             field,
             emoji: String::new(),
-            _events: events,
+            row,
+            _events: [events, entered],
         });
         self.number(window, cx);
         cx.notify();
@@ -232,8 +251,14 @@ impl CreatePollDialog {
         self.focus_answer(n + 1, window, cx);
     }
 
-    /// Opens the emoji picker for an answer.
-    fn choose_emoji(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the emoji picker for an answer, at its button.
+    fn choose_emoji(
+        &mut self,
+        id: u64,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
@@ -244,7 +269,7 @@ impl CreatePollDialog {
         let session = self.at.session;
         drop(
             self.shell
-                .update(cx, |s, cx| s.open_picker_here(pick, session, window, cx)),
+                .update(cx, |s, cx| s.open_picker_at(at, pick, session, window, cx)),
         );
     }
 
@@ -375,20 +400,22 @@ impl CreatePollDialog {
         let input = SharedString::from(format!("poll-answer-{n}"));
         let selector = input.clone();
         div()
+            .track_focus(&a.row)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .flex()
             .items_center()
             .gap(t.space.s1)
             .child(
-                small("emoji")
+                pressable(small("emoji"), cx)
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover))
                     .tooltip(tooltip(Text::new(tip).resolve()))
                     .child(face)
-                    .on_click(cx.listener(move |d, _, window, cx| {
+                    .on_click(cx.listener(move |d, ev: &ClickEvent, window, cx| {
                         if set && !d.busy {
                             d.set_emoji(id, String::new(), cx);
                         } else {
-                            d.choose_emoji(id, window, cx);
+                            d.choose_emoji(id, ev.position(), window, cx);
                         }
                     })),
             )
@@ -407,7 +434,8 @@ impl CreatePollDialog {
                     .child(icon(IconName::X).size(px(16.)))
                     .when(!can_go, |d| d.opacity(0.4))
                     .when(can_go, |d| {
-                        d.cursor_pointer()
+                        pressable(d, cx)
+                            .cursor_pointer()
                             .hover(move |d| d.bg(hover))
                             .tooltip(tooltip(Text::new(Key::PollAnswerRemove).resolve()))
                             .on_click(cx.listener(move |d, _, window, cx| {
@@ -510,6 +538,7 @@ impl Render for CreatePollDialog {
                     .p(px(3.))
                     .max_h(px(ANSWERS_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .gap(t.space.s2)

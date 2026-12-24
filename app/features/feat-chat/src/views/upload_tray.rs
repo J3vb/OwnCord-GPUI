@@ -703,8 +703,12 @@ impl UploadTray {
         let c = t.colors;
         let name = self.name("upload-tray");
         let mut out = div()
+            .id(SharedString::from(name.clone()))
             .debug_selector(move || name.clone())
             .w_full()
+            // Two rows of tiles, and then it scrolls.
+            .max_h(px(2. * TILE) + t.space.s3 + t.space.s3 + t.space.s2)
+            .overflow_y_scroll()
             .px(t.space.s3)
             .pt(t.space.s3)
             .pb(t.space.s2)

@@ -21,7 +21,9 @@ use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_services::gifs::PICKER_ITEM;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, over_picture};
+use owncord_ui::{
+    Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, over_picture, pressable,
+};
 
 use super::external;
 use super::gif_thumb::{may_load, thumb};
@@ -336,8 +338,7 @@ impl GifPicker {
         let c = t.colors;
         let chip = |id: &'static str, label: Key, favorites: bool, cx: &mut Context<Self>| {
             let on = self.favorites == favorites;
-            div()
-                .id(id)
+            pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
                 .px(px(10.))
                 .py(px(3.))

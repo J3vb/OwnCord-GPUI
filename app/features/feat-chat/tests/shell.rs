@@ -1391,6 +1391,8 @@ mod own_status;
 mod panels;
 #[path = "shell/people.rs"]
 mod people;
+#[path = "shell/picker_keys.rs"]
+mod picker_keys;
 #[path = "shell/pictures.rs"]
 mod pictures;
 #[path = "shell/polls.rs"]

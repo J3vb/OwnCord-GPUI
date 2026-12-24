@@ -25,6 +25,7 @@ use owncord_ui::{Key, Text, TextField, Theme};
 use owncord_viewmodel::{TimeZone, ViewModels, now_unix_ms, until_tomorrow};
 
 use super::channel_menu::until;
+use super::chat_bar::{Place, note_place};
 use super::shell::ServerShell;
 use super::status_menu::{CUSTOM_STATUS_MAX, OwnPresence, one_line, status_name};
 
@@ -112,6 +113,8 @@ pub(crate) struct OwnStatus {
     /// The press outside that closed the menu, which on the user bar would
     /// open it again.
     shut_at: Option<Point<Pixels>>,
+    /// Where the button of the emoji picker is.
+    pub(super) emoji_at: Place,
 }
 
 impl OwnStatus {
@@ -122,6 +125,7 @@ impl OwnStatus {
             clear: None,
             times_of: None,
             shut_at: None,
+            emoji_at: Place::default(),
         }
     }
 }
@@ -361,19 +365,23 @@ fn custom_row(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement 
         .border_1()
         .border_color(if over { c.red } else { c.border })
         .child(
-            div().debug_selector(|| "custom-status-emoji".into()).child(
-                Button::icon(
-                    "custom-status-emoji",
-                    IconName::FaceSlightlySmiling,
-                    Text::new(Key::StatusEmoji),
-                )
-                .small()
-                .on_click(move |window, cx| {
-                    emoji
-                        .update(cx, |s, cx| s.open_status_emoji(window, cx))
-                        .ok();
-                }),
-            ),
+            div()
+                .debug_selector(|| "custom-status-emoji".into())
+                .relative()
+                .child(note_place(&shell.own_status.emoji_at))
+                .child(
+                    Button::icon(
+                        "custom-status-emoji",
+                        IconName::FaceSlightlySmiling,
+                        Text::new(Key::StatusEmoji),
+                    )
+                    .small()
+                    .on_click(move |window, cx| {
+                        emoji
+                            .update(cx, |s, cx| s.open_status_emoji(window, cx))
+                            .ok();
+                    }),
+                ),
         )
         .child(
             div()

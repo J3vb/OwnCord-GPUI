@@ -147,7 +147,12 @@ impl ForwardDialog {
                     this.go(0, cx);
                 }
             });
-            let writing = note.subscribe(window, cx, |_: &mut Self, _, _, cx| cx.notify());
+            let writing = note.subscribe(window, cx, |this: &mut Self, _, _, cx| {
+                if !this.note.value(cx).trim().is_empty() {
+                    drop(this.host.update(cx, |o, _| o.keep_on_scrim()));
+                }
+                cx.notify();
+            });
             let _events = vec![
                 typing,
                 writing,

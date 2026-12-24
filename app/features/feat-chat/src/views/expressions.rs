@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::SessionId;
@@ -316,6 +316,8 @@ impl Render for Expressions {
         };
         let body = div()
             .track_focus(&self.focus)
+            // The search field keeps the keys after a press beside it.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .size_full()
             .flex()
             .flex_col()
@@ -327,6 +329,7 @@ impl Render for Expressions {
             (Anchor::BottomRight, self.field.at),
             456.,
             body,
+            window,
             cx,
         )
         .into_any_element()
@@ -365,10 +368,10 @@ impl ServerShell {
             cx,
         );
         let popup = Expressions::open(shell, models, field, emoji.clone(), tab, window, cx);
-        let search = emoji.read(cx).search().clone();
+        let focus = emoji.read(cx).focus().clone();
         self.reaction_picker = Some(OpenPicker {
             view: emoji,
-            search,
+            focus,
             popup: Some(popup),
             back,
         });
