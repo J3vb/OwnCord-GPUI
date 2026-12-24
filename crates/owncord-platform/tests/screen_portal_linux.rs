@@ -45,7 +45,9 @@ type Dict = HashMap<String, OwnedValue>;
 enum User {
     Declines,
     Thinks,
+    /// A screen.
     Picks(u32),
+    PicksWindow(u32),
 }
 
 struct Stub {
@@ -192,14 +194,16 @@ impl PortalStub {
             stub.questions += 1;
             stub.user
         };
+        let picks = |node: u32, kind: u32| {
+            let about = HashMap::from([("source_type".to_owned(), Value::from(kind))]);
+            let streams = Value::from(vec![(node, about)]);
+            Some((0, HashMap::from([("streams", streams)])))
+        };
         let results = match user {
             User::Thinks => None,
             User::Declines => Some((1, HashMap::new())),
-            User::Picks(node) => {
-                let about = HashMap::from([("source_type".to_owned(), Value::from(1_u32))]);
-                let streams = Value::from(vec![(node, about)]);
-                Some((0, HashMap::from([("streams", streams)])))
-            }
+            User::Picks(node) => picks(node, 1),
+            User::PicksWindow(node) => picks(node, 2),
         };
         self.answer(conn, &header, &options, results)
     }
@@ -282,6 +286,7 @@ impl Screen {
         let pipeline = gst::parse::launch(
             "videotestsrc name=what pattern=red is-live=true \
              ! video/x-raw,format=BGRx,width=320,height=200,framerate=30/1 \
+             ! valve name=minimised drop-mode=forward-sticky-events \
              ! pipewiresink mode=provide \
              stream-properties=\"props,media.class=Video/Source,node.name=the-screen\"",
         )
@@ -294,6 +299,13 @@ impl Screen {
         let pipeline = self.0.downcast_ref::<gst::Pipeline>().unwrap();
         let what = pipeline.by_name("what").unwrap();
         what.set_property_from_str("pattern", pattern);
+    }
+
+    /// It gives nothing, as a minimised window.
+    fn minimise(&self, minimised: bool) {
+        let pipeline = self.0.downcast_ref::<gst::Pipeline>().unwrap();
+        let valve = pipeline.by_name("minimised").unwrap();
+        valve.set_property("drop", minimised);
     }
 
     /// Its number in PipeWire.
@@ -353,6 +365,8 @@ impl Screen {
 /// What a share told, without the bytes.
 #[derive(Debug, PartialEq)]
 enum Told {
+    /// Whether it is a window.
+    Picked(bool),
     Started(String, Size),
     /// The colour in the middle.
     Picture(u32),
@@ -380,6 +394,7 @@ fn share(cursor: bool) -> (Share, Receiver<Told>) {
     let (send, told) = channel();
     let tell = move |event: Event<'_>| {
         let event = match event {
+            Event::Picked { window } => Told::Picked(window),
             Event::Started(started) => Told::Started(started.card, started.source),
             Event::Picture(picture) => {
                 let Pixels::Bgra { bgra, stride, size } = picture.pixels else {
@@ -465,6 +480,8 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
     let screen = Screen::new();
     stub.lock().unwrap().user = User::Picks(Screen::node());
     let (running, told) = share(true);
+    let picked = next(&told, "the answer", |_| true);
+    assert_eq!(picked, Told::Picked(false));
     Screen::connect();
     let size = Size {
         width: 320,
@@ -511,5 +528,21 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
         4,
         "asked once for each share"
     );
+    minimised(&screen, &stub);
     let _ = std::fs::remove_dir_all(&place);
+}
+
+/// A window that is minimised gives no picture, and is waited for longer than
+/// pictures need to begin.
+fn minimised(screen: &Screen, stub: &Shared) {
+    stub.lock().unwrap().user = User::PicksWindow(Screen::node());
+    screen.minimise(true);
+    let (_share, told) = share(true);
+    let picked = next(&told, "the answer", |_| true);
+    assert_eq!(picked, Told::Picked(true));
+    Screen::connect();
+    let nothing = told.recv_timeout(Duration::from_secs(7));
+    assert!(nothing.is_err(), "{nothing:?}");
+    screen.minimise(false);
+    next(&told, "its picture", |e| *e == Told::Picture(0x0000_00ff));
 }

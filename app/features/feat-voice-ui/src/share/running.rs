@@ -45,6 +45,8 @@ impl ScreenShares {
             && let Some(at) = self.earlier.iter().position(|s| s.share.source == kept)
         {
             self.shared = Some(self.earlier.remove(at));
+            // They may have changed while the other one was tried.
+            self.follow_settings(cx);
             cx.notify();
         }
     }

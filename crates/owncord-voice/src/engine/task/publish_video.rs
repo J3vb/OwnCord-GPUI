@@ -249,7 +249,7 @@ impl EngineTask {
             }
             Publication::Live { spec: sent, video } => {
                 // One that failed is tried again at the next step.
-                if let Some(spec) = spec.filter(|s| s != sent)
+                if let Some(spec) = spec.map(|s| s.settled(sent)).filter(|s| s != sent)
                     && video.follow(&spec)
                 {
                     *sent = spec;

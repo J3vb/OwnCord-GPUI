@@ -377,6 +377,8 @@ struct Rig {
     outputs: Vec<DeviceInfo>,
     /// Devices whose streams do not open.
     refuse: HashSet<DeviceId>,
+    /// The system keeps every microphone away from the app.
+    kept_away: bool,
     /// The capture rate the host opens at (`None`: 48 kHz).
     input_rate: Option<u32>,
     /// The sound server restarted: every stream open before is dead.
@@ -466,6 +468,10 @@ impl Backend for FakeHost {
             drop(rig);
             let _ = given_up.recv();
             return Err(BackendError("no first sound".into()));
+        }
+        if rig.kept_away {
+            health.refuse();
+            return Err(BackendError("access denied".into()));
         }
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));

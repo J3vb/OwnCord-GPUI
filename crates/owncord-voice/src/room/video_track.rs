@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use livekit::options::{
     DegradationPreference, TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding,
-    VideoPreset, compute_video_encodings,
+    VideoPreset, into_rtp_encodings,
 };
 use livekit::prelude::{LocalVideoTrack, Room, TrackSource};
 use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution};
+use livekit::webrtc::rtp_parameters::RtpEncodingParameters;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
 
@@ -20,6 +21,15 @@ use super::livekit::{Checked, withdraw};
 use super::stream_stats::{self, StreamCounters};
 use super::{BoxFuture, LocalVideo};
 use crate::outlets::PictureSink;
+
+/// Whether smaller copies go out beside a video, for who draws it small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Copies {
+    Off,
+    /// They are wanted, but the limit or the quality has no room for them.
+    NoRoom,
+    On,
+}
 
 /// How one of this client's videos is sent. Most of it changes in place; what
 /// does not needs a new publication ([`VideoSpec::fits`]).
@@ -34,8 +44,7 @@ pub(crate) struct VideoSpec {
     pub(crate) fps: u32,
     /// The most to send, in bit/s.
     pub(crate) bitrate: u64,
-    /// Smaller copies go out beside it, for who draws it small.
-    pub(crate) copies: bool,
+    pub(crate) copies: Copies,
 }
 
 /// The smaller copies: height, bit/s, pictures a second.
@@ -59,12 +68,31 @@ const TWO_COPIES_FROM: u32 = 960;
 impl VideoSpec {
     /// Whether `other` can go out on a publication made with this one. The
     /// format and the number of copies are fixed. A window changes its size
-    /// all the time, which its track takes as it is.
+    /// all the time, which its track takes as it is; and a shared screen gets
+    /// another number of copies only when the user switches them on or off
+    /// ([`Self::settled`]).
     pub(crate) fn fits(&self, other: &Self) -> bool {
-        let screens = self.screen.is_some() && other.screen.is_some();
-        (self.format, self.hardware) == (other.format, other.hardware)
-            && (screens || (self.screen, self.size) == (other.screen, other.size))
-            && self.copies().len() == other.copies().len()
+        let same = (self.format, self.hardware) == (other.format, other.hardware);
+        if self.screen.is_none() || other.screen.is_none() {
+            let of = |s: &Self| (s.screen, s.size, s.copies);
+            return same && of(self) == of(other);
+        }
+        let switched = matches!(
+            (self.copies, other.copies),
+            (Copies::Off, Copies::On) | (Copies::On, Copies::Off)
+        );
+        same && (self.layers().is_some() || !switched)
+    }
+
+    /// This one on a publication made with `sent`, which it fits: its copies
+    /// stay as they were settled then.
+    pub(crate) fn settled(self, sent: &Self) -> Self {
+        let copies = match (sent.copies, self.copies) {
+            // Switched off meanwhile: switched on later they are wanted anew.
+            (Copies::NoRoom, Copies::Off) => Copies::Off,
+            (then, _) => then,
+        };
+        Self { copies, ..self }
     }
 
     /// Whether a shared screen's copy fits beside it in `budget` bit/s (`0`:
@@ -88,7 +116,7 @@ impl VideoSpec {
     /// The smaller copies, smallest first: never larger than the picture,
     /// nor with a higher rate.
     fn copies(&self) -> Vec<VideoPreset> {
-        if !self.copies || self.layers().is_some() {
+        if self.copies != Copies::On || self.layers().is_some() {
             return Vec::new();
         }
         let short = self.size.height.min(self.size.width);
@@ -97,17 +125,7 @@ impl VideoSpec {
             None => COPIES.iter().filter(smaller).collect(),
             Some(_) => SHARE_COPIES.iter().find(smaller).into_iter().collect(),
         };
-        let mut copies: Vec<_> = copies
-            .drain(..)
-            .map(|&(height, rate, fps)| VideoPreset {
-                width: height * 16 / 9,
-                height,
-                encoding: VideoEncoding {
-                    max_bitrate: rate.min(self.bitrate),
-                    max_framerate: fps.min(f64::from(self.fps)),
-                },
-            })
-            .collect();
+        let mut copies: Vec<_> = copies.drain(..).map(|c| self.copy(c)).collect();
         let most = if self.size.width.max(self.size.height) >= TWO_COPIES_FROM {
             2
         } else {
@@ -115,6 +133,40 @@ impl VideoSpec {
         };
         copies.drain(..copies.len().saturating_sub(most));
         copies
+    }
+
+    fn copy(&self, &(height, rate, fps): &(u32, u64, f64)) -> VideoPreset {
+        VideoPreset {
+            width: height * 16 / 9,
+            height,
+            encoding: self.at_most(rate, fps),
+        }
+    }
+
+    fn at_most(&self, rate: u64, fps: f64) -> VideoEncoding {
+        VideoEncoding {
+            max_bitrate: rate.min(self.bitrate),
+            max_framerate: fps.min(f64::from(self.fps)),
+        }
+    }
+
+    /// What goes out on a publication that was made with `count` streams, the
+    /// largest first. A window can have become too small for its copy, which
+    /// then has the size of the window.
+    fn streams(&self, count: usize) -> Vec<RtpEncodingParameters> {
+        let PictureSize { width, height } = self.size;
+        let mut streams = self.copies();
+        let most = count.saturating_sub(1);
+        streams.drain(..streams.len().saturating_sub(most));
+        if self.screen.is_some() && streams.len() < most {
+            streams.extend(SHARE_COPIES.last().map(|c| self.copy(c)));
+        }
+        streams.push(VideoPreset {
+            width,
+            height,
+            encoding: self.at_most(u64::MAX, f64::INFINITY),
+        });
+        into_rtp_encodings(width, height, &streams)
     }
 
     /// What gives way when there is too little bandwidth or processor.
@@ -203,11 +255,8 @@ impl LocalVideo for LiveKitVideo {
     }
 
     fn follow(&self, spec: &VideoSpec) -> bool {
-        let want = compute_video_encodings(spec.size.width, spec.size.height, &spec.options());
         let changed = self.sink.track.change_sending(|now| {
-            if now.encodings.len() != want.len() {
-                return false;
-            }
+            let want = spec.streams(now.encodings.len());
             let mut changed = false;
             for (now, want) in now.encodings.iter_mut().zip(&want) {
                 if (now.max_bitrate, now.max_framerate) != (want.max_bitrate, want.max_framerate) {
@@ -273,6 +322,8 @@ impl PictureSink for VideoSink {
 
 #[cfg(test)]
 mod tests {
+    use livekit::options::compute_video_encodings;
+
     use super::*;
 
     fn spec(width: u32, height: u32, bitrate: u64) -> VideoSpec {
@@ -283,7 +334,7 @@ mod tests {
             size: PictureSize { width, height },
             fps: 30,
             bitrate,
-            copies: true,
+            copies: Copies::On,
         }
     }
 
@@ -319,7 +370,7 @@ mod tests {
         // Nothing smaller to send: the picture alone.
         assert_eq!(streams(spec(320, 180, 600_000)), [(1.0, 600_000)]);
         let alone = VideoSpec {
-            copies: false,
+            copies: Copies::Off,
             ..spec(3840, 2160, 8_000_000)
         };
         assert_eq!(streams(alone), [(1.0, 8_000_000)]);
@@ -343,16 +394,18 @@ mod tests {
             copies,
             ..spec(width, height, 3_000_000)
         };
-        assert_eq!(streams(share(1920, 1080, false)), [(1.0, 3_000_000)]);
+        for none in [Copies::Off, Copies::NoRoom] {
+            assert_eq!(streams(share(1920, 1080, none)), [(1.0, 3_000_000)]);
+        }
         assert_eq!(
-            streams(share(1920, 1080, true)),
+            streams(share(1920, 1080, Copies::On)),
             [(1.0, 3_000_000), (1.5, 1_200_000)]
         );
         assert_eq!(
-            streams(share(1280, 720, true)),
+            streams(share(1280, 720, Copies::On)),
             [(1.0, 3_000_000), (2.0, 450_000)]
         );
-        assert_eq!(streams(share(400, 300, true)), [(1.0, 3_000_000)]);
+        assert_eq!(streams(share(400, 300, Copies::On)), [(1.0, 3_000_000)]);
         let fits = [0, 2_199_999, 2_200_000].map(VideoSpec::share_copy_fits);
         assert_eq!(fits, [true, false, true]);
     }
@@ -385,15 +438,59 @@ mod tests {
             ..share
         };
         assert!(!share.fits(&format));
-        // A window too small for its copy grows.
+    }
+
+    /// The number of streams of a share is settled when it is published:
+    /// after that only the user's own switch changes it.
+    #[test]
+    fn a_shared_screen_keeps_its_copy_in_a_small_window_and_under_a_limit() {
+        use Copies::{NoRoom, Off, On};
+        let share = |copies| VideoSpec {
+            screen: Some(ShareMode::Detail),
+            copies,
+            ..spec(1280, 720, 3_000_000)
+        };
+        for (sent, now, settled) in [
+            (On, On, Some(On)),
+            (On, NoRoom, Some(On)),
+            (On, Off, None),
+            (NoRoom, On, Some(NoRoom)),
+            (NoRoom, Off, Some(Off)),
+            (Off, NoRoom, Some(Off)),
+            (Off, On, None),
+        ] {
+            let (sent, now) = (share(sent), share(now));
+            let goes_on = sent.fits(&now).then(|| now.settled(&sent).copies);
+            assert_eq!(goes_on, settled, "{sent:?} {now:?}");
+        }
+        let vp9 = |copies| VideoSpec {
+            format: VideoFormat::Vp9,
+            ..share(copies)
+        };
+        assert!(vp9(Off).fits(&vp9(On)), "it has layers instead");
+
+        let sent = |spec: VideoSpec, count| {
+            let streams = spec.streams(count).into_iter();
+            streams
+                .map(|e| (e.scale_resolution_down_by.unwrap(), e.max_bitrate.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let full = share(On);
         let tiny = VideoSpec {
             size: PictureSize {
                 width: 400,
                 height: 300,
             },
-            ..share
+            bitrate: 400_000,
+            ..full
         };
-        assert!(!tiny.fits(&share));
+        assert_eq!(sent(full, 2), streams(full));
+        assert_eq!(sent(tiny, 2), [(1.0, 400_000), (1.0, 400_000)]);
+        assert_eq!(sent(full, 1), [(1.0, 3_000_000)]);
+        for (width, height) in [(1920, 1080), (640, 480), (320, 240)] {
+            let camera = spec(width, height, 2_000_000);
+            assert_eq!(sent(camera, streams(camera).len()), streams(camera));
+        }
     }
 
     #[test]

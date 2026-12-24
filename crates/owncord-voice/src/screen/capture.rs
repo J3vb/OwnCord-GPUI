@@ -2,7 +2,7 @@
 //! and where its pictures go.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use livekit::webrtc::prelude::I420Buffer;
@@ -46,6 +46,9 @@ pub(crate) struct ScreenCapture {
     outlets: Arc<Outlets>,
     running: Option<Box<dyn RunningScreen>>,
     started: Instant,
+    /// When the user answered the desktop's dialog, and whether with a
+    /// window.
+    picked: Arc<OnceLock<(Instant, bool)>>,
     /// When its thread is looked at next.
     look: Instant,
     /// It was silent at the last look. One silent look can be the computer
@@ -79,13 +82,15 @@ impl ScreenCapture {
     ) -> Self {
         let state = Arc::new(Mutex::new(CaptureState::Starting));
         let outlets = Arc::<Outlets>::default();
+        let picked = Arc::<OnceLock<_>>::default();
         let request = request(share, rests);
         let started = request.map_or(Err(ScreenProblem::Unsupported), |request| {
-            let (state, outlets) = (state.clone(), outlets.clone());
+            let (state, outlets, picked) = (state.clone(), outlets.clone(), picked.clone());
             from.start(
                 request,
                 Box::new(move |event| {
                     let news = match event {
+                        Event::Picked { window } => picked.set((Instant::now(), window)).is_ok(),
                         Event::Picture(picture) if picture.size.width < 2 || picture.size.height < 2 => false,
                         Event::Picture(picture) => match i420(&picture) {
                             Some(buffer) => {
@@ -124,6 +129,7 @@ impl ScreenCapture {
             outlets,
             running,
             started: Instant::now(),
+            picked,
             look: Instant::now() + LOOK_EVERY,
             silent: false,
         }
@@ -180,13 +186,21 @@ impl ScreenCapture {
         }
     }
 
+    /// The user did not answer the desktop's own dialog yet.
+    pub(crate) fn asks(&self) -> bool {
+        let portal = |r: &Request| matches!(r.source, SourceId::Portal { .. });
+        self.request.as_ref().is_some_and(portal) && self.picked.get().is_none()
+    }
+
     /// When it counts as a window that shows nothing, unless a picture comes
     /// before. The desktop's own dialog may be open for longer.
     pub(crate) fn dark_at(&self) -> Option<Instant> {
-        let window = |r: &Request| matches!(r.source, SourceId::Window { .. });
-        let waits =
-            self.request.as_ref().is_some_and(window) && self.state() == CaptureState::Starting;
-        waits.then(|| self.started + SHOWS_WITHIN)
+        let since = match self.request.as_ref()?.source {
+            SourceId::Window { .. } => self.started,
+            SourceId::Portal { .. } => self.picked.get().filter(|(_, window)| *window)?.0,
+            SourceId::Screen { .. } => return None,
+        };
+        (self.state() == CaptureState::Starting).then(|| since + SHOWS_WITHIN)
     }
 
     pub(crate) fn state(&self) -> CaptureState {

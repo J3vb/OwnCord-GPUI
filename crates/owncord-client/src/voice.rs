@@ -170,6 +170,8 @@ pub struct CallMedia {
     pub listen_only: bool,
     /// No microphone of this computer works.
     pub no_microphone: bool,
+    /// The microphone could not be sent to the call, and is tried again.
+    pub mic_not_sent: bool,
     /// What else the media server takes from this user now.
     pub rights: ShareRights,
     /// How far everyone else's identity is trusted, once their announce was
@@ -232,9 +234,12 @@ impl CallMedia {
                 self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
+            VoiceOutputKind::MicrophoneNotSent(on) => self.mic_not_sent = *on,
             VoiceOutputKind::Device(report) if report.kind == DeviceKind::AudioInput => {
-                self.no_microphone =
-                    matches!(report.status, DeviceStatus::Missing | DeviceStatus::Failed);
+                self.no_microphone = !matches!(
+                    report.status,
+                    DeviceStatus::Working | DeviceStatus::Switched
+                );
             }
             VoiceOutputKind::ShareRights(rights) => self.rights = *rights,
             VoiceOutputKind::Peer(peer) => {

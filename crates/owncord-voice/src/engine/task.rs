@@ -430,6 +430,7 @@ impl EngineTask {
             ring: RingAnnouncer::default(),
             speakers: Speakers::new(security.me),
             publish_tries: 0,
+            mic_not_sent: false,
             devices_down: Vec::new(),
         });
         self.calls += 1;

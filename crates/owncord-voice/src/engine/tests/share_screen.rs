@@ -21,6 +21,7 @@ struct Life {
     shape: Mutex<Shape>,
     cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
+    end_panics: Arc<AtomicBool>,
 }
 
 struct Captured {
@@ -34,9 +35,18 @@ struct Captured {
 pub(super) struct FakeScreens {
     captures: Arc<Mutex<Vec<Captured>>>,
     silent: Arc<Mutex<Duration>>,
+    /// The next capture that ends panics.
+    pub(super) end_panics: Arc<AtomicBool>,
 }
 
 struct Running(Arc<Life>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let fails = self.0.end_panics.swap(false, Ordering::SeqCst);
+        assert!(!fails, "screen capture failure");
+    }
+}
 
 impl RunningScreen for Running {
     fn set_shape(&self, shape: Shape) {
@@ -65,6 +75,7 @@ impl Screens for FakeScreens {
             shape: Mutex::new(request.shape),
             cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
+            end_panics: self.end_panics.clone(),
         });
         self.captures.lock().unwrap().push(Captured {
             request,
@@ -155,7 +166,7 @@ const SPEC: VideoSpec = VideoSpec {
     size: FULL_HD,
     fps: 30,
     bitrate: 3_000_000,
-    copies: false,
+    copies: Copies::Off,
 };
 
 pub(super) fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
@@ -263,8 +274,8 @@ async fn a_screen_is_sent_and_shown_to_the_user_until_it_is_stopped() {
     h.engine.close().await;
 }
 
-/// Viewers keep the picture they watch: only another format, or a copy more
-/// or less, takes a new publication.
+/// Viewers keep the picture they watch: only another format, or a copy the user
+/// switches on or off, takes a new publication.
 #[tokio::test(start_paused = true)]
 async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
     let (mut h, a) = on_air().await;
@@ -363,7 +374,7 @@ async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
     let state = told(&mut h, a).await;
     assert_eq!(state, ["ScreenShare(Starting)", "ScreenShare(On)"]);
     let copies = VideoSpec {
-        copies: true,
+        copies: Copies::On,
         ..small
     };
     assert_eq!(asked(&h.script).last(), Some(&publish(1, copies)));
@@ -698,8 +709,8 @@ async fn a_share_that_never_began_is_not_heard() {
 }
 
 /// Edge case: the user is asked for something else to share while the first
-/// goes on. Without an answer, after a no and after a failure nothing
-/// changes.
+/// goes on. Without an answer and after a no nothing changes, and a question
+/// that fails is told.
 #[tokio::test(start_paused = true)]
 async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     let mut h = Harness::new();
@@ -738,8 +749,14 @@ async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     h.settle().await;
     assert_eq!(h.screens.captures()[0], (portal(1), running));
     h.screens.tell(Event::Ended(ScreenProblem::Failed));
-    assert_eq!(told(&mut h, a).await, [""; 0]);
-    assert_eq!(h.screens.captures()[0], (portal(1), running));
+    let (picked, kept) = (desktop(5).source, desktop(2).source);
+    let kept = format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}");
+    assert_eq!(told(&mut h, a).await, [kept]);
+    assert_eq!(
+        h.screens.captures()[0],
+        (portal(1), Some(720)),
+        "as it was before"
+    );
     share(&h, a, Some(desktop(3)));
     h.settle().await;
     h.screens.picture(1920, 1080);

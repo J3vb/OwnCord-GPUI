@@ -569,6 +569,9 @@ fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
     c.click("share-change");
     c.click("share-source-1");
     c.click("share-go");
+    let hide = SettingValue::Bool(false);
+    c.store.set(registry::SHARE_CURSOR, hide).unwrap();
+    c.vcx.run_until_parked();
     c.asked();
     c.vcx.update(|_, cx| {
         c.models.update(cx, |m, cx| {
@@ -580,9 +583,16 @@ fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
         });
     });
     c.vcx.run_until_parked();
+    // The pointer was hidden while the other one was tried.
+    let hidden = |mode, fps| ScreenShare {
+        cursor: false,
+        ..share(GAME, mode, ShareQuality::High, fps)
+    };
+    let back = hidden(ShareMode::Detail, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(back), true)]);
     c.click("call-screen");
     c.click("share-card-mode-1");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    let motion = hidden(ShareMode::Motion, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
 }
 

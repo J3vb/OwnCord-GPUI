@@ -173,8 +173,11 @@ pub(super) struct Call {
     pub(super) ring: RingAnnouncer,
     /// Who speaks in the call.
     pub(super) speakers: Speakers,
-    /// Failed microphone publishes in a row in the current room.
+    /// Failed microphone publishes in a row in the current room, since the
+    /// last unmute.
     pub(super) publish_tries: u32,
+    /// The client was told that the microphone cannot be sent for now.
+    pub(super) mic_not_sent: bool,
     /// Device classes last reported missing or failed.
     pub(super) devices_down: Vec<DeviceKind>,
 }
@@ -184,7 +187,10 @@ impl Call {
     /// reported down again.
     pub(super) fn device_news(&mut self, report: DeviceReport) -> bool {
         let known = self.devices_down.contains(&report.kind);
-        let down = matches!(report.status, DeviceStatus::Failed | DeviceStatus::Missing);
+        let down = !matches!(
+            report.status,
+            DeviceStatus::Working | DeviceStatus::Switched
+        );
         match (known, down) {
             (false, true) => self.devices_down.push(report.kind),
             (true, false) => self.devices_down.retain(|k| *k != report.kind),
