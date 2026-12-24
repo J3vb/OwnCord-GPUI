@@ -515,7 +515,7 @@ fn call_button(
         Look::Plain | Look::Off => (c.bg_input, c.bg_hover, c.text_normal),
         Look::Lit => (c.accent, c.accent_hover, c.on_accent),
         Look::On => (c.bg_input, c.bg_hover, c.text_danger),
-        Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
+        Look::Accept => (c.success_fill, c.success_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
     };
     owncord_ui::pressable(div().id(id), cx)

@@ -195,7 +195,7 @@ impl Colors {
         self.modifier_selected = self.text_normal.opacity(0.14);
         self.border = toward(chat, text, 0.12);
         self.border_strong = toward(chat, text, 0.2);
-        self.border_control = toward(chat, text, 0.45);
+        self.border_control = self.sign(toward(chat, text, 0.45));
         self.text_faint = self.quieter();
         self.text_micro = toward(muted, chat, 0.35);
         self.header_primary = toward(text, strong, 0.5);

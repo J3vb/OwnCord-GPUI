@@ -344,7 +344,7 @@ pub(super) fn folder_tab(
                 .right_0()
                 .bottom_0()
                 .h(px(2.))
-                .bg(folder_color(folder.color)),
+                .bg(c.sign(folder_color(folder.color))),
         )
         .when(look.cut, |d| d.tooltip(name_tooltip(name.clone(), None)))
         .when(!full && mentions > 0, |d| {

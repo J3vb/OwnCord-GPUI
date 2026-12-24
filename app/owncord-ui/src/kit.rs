@@ -2,8 +2,10 @@
 //! in the workspace that names `gpui_kit`; features use these wrappers, so a
 //! breaking gpui-kit release changes one crate.
 
+mod button_ring;
 mod menu_head;
 mod menu_mark;
+mod slider_line;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -263,13 +265,14 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_danger_hover = c.danger_fill_hover;
     k.button_danger_active = c.danger_fill_hover;
     k.button_danger_foreground = c.on_fill;
-    k.button_success = c.call_fill();
-    k.button_success_hover = c.call_fill_hover();
-    k.button_success_active = c.call_fill_hover();
+    k.button_success = c.success_fill;
+    k.button_success_hover = c.success_fill_hover();
+    k.button_success_active = c.success_fill_hover();
     k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
-    k.switch = c.bg_active;
-    k.switch_thumb = c.on_fill;
+    // The knob is the same on both: black or white, as the accent takes it.
+    k.switch = c.border_control;
+    k.switch_thumb = c.on_accent;
     k.slider_bar = c.accent;
     k.slider_thumb = c.on_fill;
     k.scrollbar_thumb = c.scrollbar_thumb;
@@ -277,6 +280,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
     k.title_bar = c.bg_tertiary;
     k.title_bar_border = c.bg_tertiary;
+    // Solid: outside the frame there is only the desktop.
+    k.window_border = c.bg_tertiary.blend(c.border_strong);
     k.radius = t.radius.sm;
     k.radius_lg = t.radius.lg;
     k.font_family = crate::fonts::UI_FONT.into();
@@ -995,7 +1000,7 @@ impl SliderField {
 
     /// The element; it fills the width it is given.
     pub fn render(&self) -> impl IntoElement + use<> {
-        Slider::new(&self.state)
+        slider_line::Lined(Slider::new(&self.state))
     }
 
     /// The thumb without a bar, for a slider over a drawn one.
@@ -1014,13 +1019,14 @@ pub(crate) fn swatch_popover<E: IntoElement>(
 ) -> impl IntoElement {
     let id = id.into();
     let button = KitButton::new(id.clone())
-        .ghost()
-        .xsmall()
         .tooltip(label.resolve())
         .child(face);
-    Popover::new(ElementId::Name(format!("{id}-popover").into()))
-        .trigger(button)
-        .content(move |_, _, cx| content(cx))
+    let button = Button::styled(button, ButtonKind::Ghost).tiny();
+    button.inside(move |button| {
+        Popover::new(ElementId::Name(format!("{id}-popover").into()))
+            .trigger(button)
+            .content(move |_, _, cx| content(cx))
+    })
 }
 
 #[expect(
@@ -1059,8 +1065,10 @@ pub enum ButtonKind {
 }
 
 /// A button with a label or an icon.
+#[derive(IntoElement)]
 pub struct Button {
     inner: KitButton,
+    kind: ButtonKind,
 }
 
 impl Button {
@@ -1122,7 +1130,7 @@ impl Button {
             ButtonKind::Ghost => b.ghost(),
         };
         let inner = inner.tab_stop(crate::row_focus::stops());
-        Self { inner }
+        Self { inner, kind }
     }
 
     /// Puts `icon` before the label.
@@ -1215,14 +1223,6 @@ impl Button {
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.inner = self.inner.on_click(move |_, w, cx| f(w, cx));
         self
-    }
-}
-
-impl IntoElement for Button {
-    type Element = <KitButton as IntoElement>::Element;
-
-    fn into_element(self) -> Self::Element {
-        self.inner.into_element()
     }
 }
 
@@ -1649,7 +1649,7 @@ pub fn mention_pill(count: u32, cx: &App) -> gpui::Div {
         .h(px(16.))
         .px(px(4.))
         .rounded_full()
-        .bg(t.colors.red)
+        .bg(t.colors.danger_fill)
         .flex()
         .items_center()
         .justify_center()
@@ -1859,8 +1859,9 @@ fn menu_keys(items: &[MenuItem], window: &Window, cx: &mut gpui::Context<PopupMe
 impl Button {
     /// Opens a menu of `items` under the button on click.
     pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
-        self.inner
-            .dropdown_menu(move |menu, window, cx| fill_menu(menu, &items, window, cx))
+        self.inside(move |button| {
+            button.dropdown_menu(move |menu, window, cx| fill_menu(menu, &items, window, cx))
+        })
     }
 
     /// Opens the menu `items` builds when clicked (built at each opening,
@@ -1880,14 +1881,16 @@ impl Button {
         mark: Option<Entity<MenuMark>>,
         on_open: impl Fn(bool) + 'static,
     ) -> impl IntoElement {
-        self.inner
-            .dropdown_menu(move |menu, window, cx| {
-                if let Some(mark) = &mark {
-                    menu_mark::note(mark, cx);
-                }
-                fill_menu(menu, &items(cx), window, cx)
-            })
-            .on_open_change(move |open, _, _| on_open(*open))
+        self.inside(move |button| {
+            button
+                .dropdown_menu(move |menu, window, cx| {
+                    if let Some(mark) = &mark {
+                        menu_mark::note(mark, cx);
+                    }
+                    fill_menu(menu, &items(cx), window, cx)
+                })
+                .on_open_change(move |open, _, _| on_open(*open))
+        })
     }
 }
 
@@ -1916,11 +1919,13 @@ impl Button {
             MenuSide::BelowEnd => gpui::Anchor::TopRight,
             MenuSide::Above => gpui::Anchor::BottomLeft,
         };
-        self.inner
-            .dropdown_menu_with_anchor(anchor, move |menu, w, cx| {
-                fill_menu(menu, &items(cx), w, cx)
-            })
-            .on_open_change(move |open, w, cx| on_open(*open, w, cx))
+        self.inside(move |button| {
+            button
+                .dropdown_menu_with_anchor(anchor, move |menu, w, cx| {
+                    fill_menu(menu, &items(cx), w, cx)
+                })
+                .on_open_change(move |open, w, cx| on_open(*open, w, cx))
+        })
     }
 }
 

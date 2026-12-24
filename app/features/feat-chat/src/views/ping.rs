@@ -78,7 +78,7 @@ impl Render for PingView {
                 .w(px(3.))
                 .h(px(f32::from(n + 1) * 3.))
                 .rounded(px(0.5))
-                .bg(if n < lit { color } else { c.bg_active })
+                .bg(if n < lit { color } else { c.border_control })
         });
         div()
             .id("call-ping")

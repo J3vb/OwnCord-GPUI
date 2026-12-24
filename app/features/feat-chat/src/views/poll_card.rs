@@ -387,7 +387,7 @@ fn result(
     let fill = if a.mine || won {
         t.colors.accent
     } else {
-        t.colors.interactive_muted
+        t.colors.border_control
     };
     let share = percent as f32 / 100.;
     div()

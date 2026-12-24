@@ -1628,7 +1628,7 @@ impl ConnectView {
         }
         let (dot, color) = match self.health.get(&server.key) {
             Some(ServerHealth::Up { latency, .. }) if *latency < SLOW_ANSWER => {
-                (Some(c.green), c.text_muted)
+                (Some(c.sign(c.green)), c.text_muted)
             }
             Some(
                 ServerHealth::Up { .. }
@@ -1636,8 +1636,8 @@ impl ConnectView {
                 | ServerHealth::NeedsAppUpdate
                 | ServerHealth::NeedsServerUpdate
                 | ServerHealth::Untrusted,
-            ) => (Some(c.yellow), c.text_warning),
-            Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
+            ) => (Some(c.sign(c.yellow)), c.text_warning),
+            Some(ServerHealth::Unreachable) => (Some(c.sign(c.red)), c.text_danger),
             None => (None, c.text_muted),
         };
         (dot, self.health_line(&server.key), color)

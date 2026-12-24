@@ -36,7 +36,7 @@ pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
 pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let (fill, ink) = match pill {
-        Pill::Mention => (t.colors.red, t.colors.on_fill),
+        Pill::Mention => (t.colors.danger_fill, t.colors.on_fill),
         Pill::Unread => (t.colors.accent, t.colors.on_accent),
         Pill::Muted => (t.colors.text_faint, t.colors.bg_tertiary),
     };

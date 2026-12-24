@@ -23,7 +23,7 @@ use owncord_viewmodel::files::FileKind;
 
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
 use crate::channel_icon::ChannelIcon;
-use crate::kit::{IconName, icon};
+use crate::kit::{IconName, icon, mention_pill};
 use crate::message_row::ROW_GROUP;
 use crate::row_focus::{RowHandle, pressable_if, stops};
 use crate::server_marks::Ground;
@@ -33,12 +33,12 @@ use crate::theme::{Colors, Theme, ThemeTokens};
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
 pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
-    match status {
+    c.sign(match status {
         UserStatus::Online => c.green,
         UserStatus::Idle => c.yellow,
         UserStatus::Dnd => c.red,
-        UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
-    }
+        UserStatus::Invisible | UserStatus::Offline => c.border_control,
+    })
 }
 
 /// The name of a status.
@@ -449,30 +449,6 @@ impl RenderOnce for ChannelRowView {
             .when_some(self.focus, |d, focus| focus.on(d, cx))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
-}
-
-/// A red mention count pill; past 99 it reads "99+".
-pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
-    let t = Theme::of(cx);
-    let label: SharedString = if count > 99 {
-        Text::new(Key::CountOver99).resolve()
-    } else {
-        count.to_string().into()
-    };
-    div()
-        .flex_none()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px(px(4.))
-        .rounded(t.radius.pill)
-        .bg(t.colors.red)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.on_fill)
-        .child(label)
 }
 
 /// A small icon at the right of a voice participant's row (UI-56).

@@ -1,6 +1,6 @@
 //! Colours that are worked out from those of the theme, so that they do in
-//! every theme and with every accent: what selected text stands on, and the
-//! box of a mention.
+//! every theme and with every accent: what selected text stands on, the box
+//! of a mention, and the colours of dots and lines.
 
 use gpui::Hsla;
 
@@ -16,6 +16,8 @@ const SELECTED_MIN: f64 = 1.3;
 /// the steps to it.
 const BOX_LEAST: f32 = 0.18;
 const BOX_STEP: f32 = 0.02;
+/// Contrast of a dot or a line that says something by itself.
+const SIGN_MIN: f64 = 3.;
 
 impl Colors {
     /// What selected text stands on, in a message and in a field: the accent,
@@ -56,6 +58,34 @@ impl Colors {
             clamp_text(rgb8(ink), &grounds).map_or(self.text_normal, from_rgb8)
         };
         (ink, tint.opacity(part))
+    }
+
+    /// `fill` as a dot or a line that says something by itself: darker in a
+    /// light theme and lighter in a dark one, as far as it takes to stand out
+    /// from every surface.
+    #[must_use]
+    pub fn sign(&self, fill: Hsla) -> Hsla {
+        let surfaces = [self.bg_primary, self.bg_secondary, self.bg_tertiary].map(rgb8);
+        let shows = |color| surfaces.iter().all(|s| ratio(color, *s) >= SIGN_MIN);
+        let from = rgb8(fill);
+        if shows(from) {
+            return fill;
+        }
+        let to = if self.is_light() { [0.; 3] } else { [255.; 3] };
+        let steps = (1..=20).map(|n| mix(from, to, f64::from(n) * 0.05));
+        steps
+            .into_iter()
+            .find(|c| shows(*c))
+            .map_or(fill, from_rgb8)
+    }
+
+    /// The fill of what joins or accepts, hovered.
+    #[must_use]
+    pub fn success_fill_hover(&self) -> Hsla {
+        Hsla {
+            l: self.success_fill.l * 0.9,
+            ..self.success_fill
+        }
     }
 }
 
@@ -186,6 +216,54 @@ mod tests {
             // The quiet text of the own ones may be as clear already.
             let same = raised == faint && !NAMES.contains(&name.as_str());
             assert!(raised > faint || same, "{name}: {raised:.2}");
+        }
+    }
+
+    /// The presence dots, the lines of server folders and the fields' edges,
+    /// which also fill what is empty, can be told from what is under them.
+    #[test]
+    fn dots_and_lines_show_in_every_theme() {
+        use owncord_client::types::UserStatus::{Dnd, Idle, Invisible, Offline, Online};
+        for (name, t) in themes() {
+            let k = t.colors;
+            let dots = [Online, Idle, Dnd, Offline, Invisible];
+            let dots = dots.map(|s| crate::components::status_color(s, &k));
+            let folders = (0..6).map(|n| k.sign(crate::theme::folder_color(n)));
+            for sign in dots.into_iter().chain(folders).chain([k.border_control]) {
+                for ground in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
+                    let r = ratio(rgb8(sign), rgb8(ground));
+                    assert!(r >= 2.99, "{name}: {sign:?} is {r:.2}");
+                }
+            }
+        }
+        // Where they show already they stay as they are.
+        let k = ThemeTokens::dark().colors;
+        assert_eq!(k.sign(k.green), k.green);
+    }
+
+    /// The knob of a switch on its track, on and off, with any accent.
+    #[test]
+    fn the_knob_of_a_switch_shows_in_every_theme() {
+        for (name, t) in themes() {
+            for accent in ACCENTS.into_iter().map(Some).chain([None]) {
+                let k = t.adjusted(Adjust { accent, ..t.adjust }).colors;
+                for track in [k.accent, k.border_control] {
+                    let r = ratio(rgb8(k.on_accent), rgb8(track));
+                    assert!(r >= SIGN_MIN, "{name}, {accent:06x?}: {r:.2}");
+                }
+            }
+        }
+    }
+
+    /// White on the fill of what joins, and on that of a mention count.
+    #[test]
+    fn white_reads_on_the_fills_of_buttons_and_counts() {
+        for (name, t) in themes() {
+            let k = t.colors;
+            for fill in [k.success_fill, k.success_fill_hover(), k.danger_fill] {
+                let r = ratio(rgb8(k.on_fill), rgb8(fill));
+                assert!(r >= TEXT_MIN, "{name}: {r:.2}");
+            }
         }
     }
 

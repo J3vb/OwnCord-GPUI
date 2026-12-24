@@ -390,11 +390,11 @@ pub fn top_bar(
     let badge = active
         .as_ref()
         .map_or(ConnectionBadge::Offline, |e| e.badge);
-    let dot = match badge {
+    let dot = c.sign(match badge {
         ConnectionBadge::Connected => c.green,
         ConnectionBadge::Offline | ConnectionBadge::Ended => c.text_faint,
         _ => c.yellow,
-    };
+    });
     let tabs = server_tabs(shell, window, cx);
     let narrow = ServerShell::fold(window) == Fold::Narrow;
     // The column shows the other person beside a 1:1 direct message.
