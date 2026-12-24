@@ -113,7 +113,7 @@ impl Found {
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
             && self.notify.servers.is_empty()
-            && self.volumes.servers.is_empty()
+            && self.volumes == PeerVolumeFile::default()
             && self.trusted_sites.is_empty()
             && self.games == GamesFile::default()
             && self.themes.themes.is_empty()
@@ -479,7 +479,7 @@ impl ImportTarget {
                 report.issues.push(part);
             }
         }
-        if !found.volumes.servers.is_empty() {
+        if found.volumes != PeerVolumeFile::default() {
             if !self.volumes_blocked {
                 report.settings += self.volumes.import(&found.volumes);
             } else if !report.issues.contains(&part) {

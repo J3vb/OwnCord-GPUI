@@ -44,9 +44,9 @@ use owncord_transport::TransportError;
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
     DeviceStatus, DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret,
-    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, PeerSecurity, PeerTrust,
-    TEST_IDENTITY_PUBLIC, TalkGate, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, PeerSecurity, PeerTrust, SharedSound,
+    SoundSource, TEST_IDENTITY_PUBLIC, TalkGate, VoiceDirective, VoiceEngine, VoiceError,
+    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -3255,6 +3255,14 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     connected(&h, sid).await;
     let volume = owncord_voice_api::PeerVolume::new(40);
     h.set_peer_volume(sid, uid(8), volume).unwrap();
+    // So does how loud their music plays; a screen's sound does not.
+    let of = |sound| SoundSource {
+        user: uid(8),
+        sound,
+    };
+    let quiet = owncord_voice_api::PeerVolume::new(15).into();
+    h.set_shared_sound(sid, of(SharedSound::Music), quiet);
+    h.set_shared_sound(sid, of(SharedSound::Stream), quiet);
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
     assert_eq!(
@@ -3267,6 +3275,9 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     connected(&h, sid).await;
     let sound = |muted| owncord_client::PeerSound { volume, muted };
     assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    assert_eq!(h.shared_sound(sid, of(SharedSound::Music)), quiet);
+    let saved = store.server("a.example.org");
+    assert_eq!(saved.music(uid(8)), quiet);
     // A mute on this device plays nothing and keeps the volume.
     h.set_peer_muted(sid, uid(8), true).unwrap();
     assert_eq!(h.peer_sound(sid, uid(8)), sound(true));
@@ -3294,6 +3305,7 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     };
     let file = owncord_persist::PeerVolumeFile {
         servers: [("a.example.org".to_owned(), vec![theirs])].into(),
+        ..Default::default()
     };
     assert_eq!(store.import(&file), 1);
     h.peer_volumes_imported();

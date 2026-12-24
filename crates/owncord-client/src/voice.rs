@@ -1913,6 +1913,7 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.send_volumes(&mut st, owner);
+            self.sync_heard(&mut st, owner);
         }
         self.release(st);
     }

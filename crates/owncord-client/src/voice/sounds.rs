@@ -33,9 +33,10 @@ pub(super) struct HeldSounds {
     sharing: BTreeMap<SharedSound, Shared>,
     /// Whose music they listen to.
     listening: Option<UserId>,
-    /// How loud each sound plays that is not at the default, by server key
-    /// (user ids are per server), while the app runs.
-    volumes: HashMap<(Arc<str>, SoundSource), PeerSound>,
+    /// How loud each screen's sound plays that is not at the default, by
+    /// server key (user ids are per server), while the app runs. How loud
+    /// music plays is saved.
+    screens: HashMap<(Arc<str>, UserId), PeerSound>,
     /// What the engine was last told to play.
     heard: Vec<(SoundSource, PeerVolume)>,
     /// The call is joined again after it was lost with the connection.
@@ -90,9 +91,19 @@ impl HeldSounds {
 }
 
 impl State {
-    /// The key of the server `session` is on.
-    fn server(&self, session: SessionId) -> Option<Arc<str>> {
-        self.sessions.get(&session).map(|s| s.volumes.key())
+    /// How `source` on `session`'s server plays.
+    fn plays(&self, session: SessionId, source: SoundSource) -> PeerSound {
+        let Some(saved) = self.sessions.get(&session).map(|s| &s.volumes) else {
+            return PeerSound::DEFAULT;
+        };
+        match source.sound {
+            SharedSound::Music => saved.music(source.user),
+            SharedSound::Stream => {
+                let of = (saved.key(), source.user);
+                let sound = self.sounds.screens.get(&of).copied();
+                sound.unwrap_or(PeerSound::DEFAULT)
+            }
+        }
     }
 }
 
@@ -142,16 +153,22 @@ impl VoiceOrchestrator {
     }
 
     /// Changes how a shared sound of somebody on `session`'s server plays,
-    /// in the held call and later ones, until the app ends.
+    /// in the held call and later ones; for a screen until the app ends.
     pub fn set_shared_sound(&self, session: SessionId, source: SoundSource, sound: PeerSound) {
         let mut st = self.lock();
-        let Some(server) = st.server(session) else {
+        let Some(saved) = st.sessions.get(&session).map(|s| &s.volumes) else {
             return;
         };
-        if sound == PeerSound::DEFAULT {
-            st.sounds.volumes.remove(&(server, source));
-        } else {
-            st.sounds.volumes.insert((server, source), sound);
+        match source.sound {
+            SharedSound::Music => saved.set_music(source.user, sound),
+            SharedSound::Stream => {
+                let of = (saved.key(), source.user);
+                if sound == PeerSound::DEFAULT {
+                    st.sounds.screens.remove(&of);
+                } else {
+                    st.sounds.screens.insert(of, sound);
+                }
+            }
         }
         if let Some(owner) = st.held {
             self.sync_heard(&mut st, owner);
@@ -161,26 +178,21 @@ impl VoiceOrchestrator {
 
     /// How a shared sound of somebody on `session`'s server plays.
     pub fn shared_sound(&self, session: SessionId, source: SoundSource) -> PeerSound {
-        let st = self.lock();
-        let sound = st
-            .server(session)
-            .and_then(|server| st.sounds.volumes.get(&(server, source)).copied());
-        sound.unwrap_or(PeerSound::DEFAULT)
+        self.lock().plays(session, source)
     }
 
     /// Hands the engine what the user hears, when that changed.
     pub(super) fn sync_heard(&self, st: &mut State, owner: VoiceOwner) {
-        let Some(server) = st.server(owner.session_id) else {
+        if !st.sessions.contains_key(&owner.session_id) {
             return;
-        };
+        }
         let screens = st.watching.iter().map(|user| (*user, SharedSound::Stream));
         let music = st.sounds.listening.map(|user| (user, SharedSound::Music));
         let heard: Vec<_> = screens
             .chain(music)
             .map(|(user, sound)| {
                 let source = SoundSource { user, sound };
-                let plays = st.sounds.volumes.get(&(server.clone(), source));
-                (source, plays.map_or(PeerVolume::DEFAULT, |p| p.heard()))
+                (source, st.plays(owner.session_id, source).heard())
             })
             .collect();
         if st.sounds.heard != heard {
