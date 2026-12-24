@@ -21,7 +21,7 @@ async fn a_member_that_misses_the_new_key_holds_its_media_until_it_comes() {
     let mine = announce_of(ME, &h.next(a).await.1);
     let all = [1, ME, 3];
     holder.handle(Input::Roster(all.map(uid).to_vec()));
-    holder.handle(Input::Announce(mine.clone()));
+    holder.handle(Input::Announce(mine));
     let mut third = Holder::at(3).announce();
     third.user = uid(3);
     let mut events = vec![
@@ -58,13 +58,19 @@ async fn a_member_that_misses_the_new_key_holds_its_media_until_it_comes() {
     h.settle().await;
     let held = |hold| Log::Hold { room: 1, hold };
     assert!(!h.script.log().contains(&held(true)), "it asked again");
+    let asked = loop {
+        let (what, kind) = h.next(a).await;
+        if what == "announce" {
+            break announce_of(ME, &kind);
+        }
+    };
     tokio::time::advance(RETRY_OFFER_WAIT).await;
     h.settle().await;
     assert_eq!(h.script.log().last(), Some(&held(true)));
     let seen = h.outputs(a).await;
     assert!(seen.contains(&"connected:false".to_owned()), "{seen:?}");
 
-    holder.handle(Input::Announce(mine));
+    holder.handle(Input::Announce(asked));
     for o in holder.take_offers() {
         h.submit(signal(a, VoiceInboundEvent::Offer(o)));
     }

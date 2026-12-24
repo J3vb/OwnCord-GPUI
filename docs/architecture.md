@@ -1476,6 +1476,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The staged-switch timer (about 2 s) and the rotation timer belong to the join
   attempt and die with it. Invariant (tested): every join attempt uses a new
   ephemeral key, so a late offer meant for a previous call cannot decrypt.
+  A member whose holder sends no new key after somebody left asks with a new
+  one as well.
 - Interop: golden vectors per PR; live calls against the current client
   (`tests/interop`, D-58) on path-filtered PRs and nightly, and as a required
   manual check for voice PRs.

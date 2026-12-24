@@ -14,13 +14,13 @@ fn a_member_without_a_new_key_after_a_leave_stops_sending() {
     for p in [&holder, &FakePeer::new(3)] {
         c.m.handle(t0(), Input::Announce(p.announce(true, true)));
     }
-    let offer = |epoch, slot, stage| {
+    let offer = |to, epoch, slot, stage| {
         let key = RoomKey::generate().unwrap();
         let placement = Placement { slot, stage };
-        Input::Offer(holder.offer(uid(2), &own, &key, epoch, OfferVersion::V3, placement))
+        Input::Offer(holder.offer(uid(2), to, &key, epoch, OfferVersion::V3, placement))
     };
     let mut now = t0();
-    c.m.handle(now, offer(1, KeySlot::Zero, false));
+    c.m.handle(now, offer(&own, 1, KeySlot::Zero, false));
     c.m.handle(now, Input::PeerLeft(uid(3)));
     now += RESUME_CONFIRM_WAIT;
     let out = c.m.handle(now, Input::Tick);
@@ -33,15 +33,58 @@ fn a_member_without_a_new_key_after_a_leave_stops_sending() {
     now += FIRST_OFFER_WAIT;
     let out = c.m.handle(now, Input::Tick);
     assert!(announces(&out).len() == 1 && !unsecured(&out));
+    let own = as_peer_announce(uid(2), announces(&out)[0]);
     c.m.handle(now, Input::Resumed);
     assert!(!c.m.is_secured());
 
     // The new key is sent with at once, not after the old one.
-    let out = c.m.handle(now, offer(2, KeySlot::One, true));
+    let out = c.m.handle(now, offer(&own, 2, KeySlot::One, true));
     assert!(secured(&out));
     assert!(matches!(set_keys(&out)[..], [(KeySlot::One, _, true)]));
     let out = c.m.handle(now + FIRST_OFFER_WAIT, Input::Tick);
     assert!(announces(&out).is_empty() && !unsecured(&out));
+}
+
+/// The key this member has, handed to it once more, is no answer to a leave
+/// unless it comes for the new ephemeral key this member asks with.
+#[test]
+fn after_a_leave_only_an_answer_confirms_the_same_key() {
+    let unsecured = |out: &[Action]| out.iter().any(|a| matches!(a, Action::Unsecured));
+    for answered in [false, true] {
+        let (mut c, own) = joined_member(2, &[1, 2, 3]);
+        let holder = FakePeer::new(1);
+        for p in [&holder, &FakePeer::new(3)] {
+            c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+        }
+        let key = RoomKey::generate().unwrap();
+        let offer = |to: &PeerAnnounce| {
+            holder.offer(uid(2), to, &key, 1, OfferVersion::V3, Placement::LEGACY)
+        };
+        let first = offer(&own);
+        c.m.handle(t0(), Input::Offer(first.clone()));
+        c.m.handle(t0(), Input::PeerLeft(uid(3)));
+        c.m.handle(t0(), Input::Offer(first.clone()));
+
+        let asked = t0() + RESUME_CONFIRM_WAIT;
+        let out = c.m.handle(asked, Input::Tick);
+        let anew = as_peer_announce(uid(2), announces(&out)[0]);
+        assert_ne!(anew.public_key, own.public_key);
+        let out = c.m.handle(asked, Input::Offer(first));
+        assert_eq!(refused(&out), [E2eeFailure::BadFormat]);
+        if answered {
+            c.m.handle(asked, Input::Offer(offer(&anew)));
+        }
+        let out = c.m.handle(asked + RETRY_OFFER_WAIT, Input::Tick);
+        assert_eq!(unsecured(&out), !answered);
+        assert_eq!(c.m.is_secured(), answered);
+        // It asks with that one until it has an answer.
+        for again in announces(&out) {
+            assert_eq!(as_peer_announce(uid(2), again).public_key, anew.public_key);
+        }
+        let out =
+            c.m.handle(asked + RETRY_OFFER_WAIT, Input::Offer(offer(&anew)));
+        assert!(refused(&out).is_empty() && c.m.is_secured());
+    }
 }
 
 /// However often this client resumes, and whoever leaves next: it asks 5 s
@@ -93,7 +136,7 @@ fn a_resume_alone_never_stops_sending() {
 /// for, or sending stops as for any member.
 #[test]
 fn a_holder_that_stands_down_after_a_leave_waits_for_the_new_key() {
-    let (mut c, own) = joined_holder(2, &[2, 3, 4]);
+    let (mut c, _) = joined_holder(2, &[2, 3, 4]);
     let lower = FakePeer::new(1);
     for id in [3, 4] {
         c.m.handle(
@@ -113,6 +156,7 @@ fn a_holder_that_stands_down_after_a_leave_waits_for_the_new_key() {
     let stopped = asked + RETRY_OFFER_WAIT;
     let out = c.m.handle(stopped, Input::Tick);
     assert!(out.iter().any(|a| matches!(a, Action::Unsecured)));
+    let own = as_peer_announce(uid(2), announces(&out)[0]);
     let key = RoomKey::generate().unwrap();
     let offer = lower.offer(uid(2), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
     let out = c.m.handle(stopped, Input::Offer(offer));

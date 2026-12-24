@@ -164,9 +164,11 @@ the engine's, as it needs state.
   that moment; who announced earlier gets it when the roster shows them.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
-- After somebody with the key left, a member asks the same way after 5 s.
-  Another 5 s without an offer end its sending (`Unsecured`); it goes on
-  asking every 10 s, and the next key is used at once (`Secured`). The time
+- After somebody with the key left, a member asks after 5 s, with a new
+  ephemeral key. Another 5 s without an offer end its sending
+  (`Unsecured`); it goes on asking every 10 s, and the next key is used at
+  once (`Secured`). A new key ends the wait at once; the key the member has
+  already ends it only when it comes for that new ephemeral key. The time
   runs from the first leave: a resume does not move it. A holder that stands
   down with a key still to make for a leave waits the same way.
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
