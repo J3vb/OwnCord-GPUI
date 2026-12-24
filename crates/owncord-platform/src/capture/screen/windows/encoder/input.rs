@@ -13,7 +13,7 @@ use crate::media_foundation::buffer;
 
 /// What is encoded.
 #[derive(Clone)]
-pub(in crate::screen::windows) enum Input {
+pub(in crate::capture::screen::windows) enum Input {
     /// A picture on the card.
     Picture(Rc<Picture>),
     /// NV12 in memory, for the software encoder the tests use.

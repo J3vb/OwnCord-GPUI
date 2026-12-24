@@ -12,7 +12,7 @@ use super::super::gpu::Gpu;
 use crate::media_foundation::{Functions, taken};
 
 /// `VEN_10DE` as the number the card gives.
-pub(in crate::screen::windows) fn vendor_id(text: &str) -> Option<u32> {
+pub(in crate::capture::screen::windows) fn vendor_id(text: &str) -> Option<u32> {
     let digits = text.trim().to_ascii_uppercase();
     u32::from_str_radix(digits.strip_prefix("VEN_")?, 16).ok()
 }

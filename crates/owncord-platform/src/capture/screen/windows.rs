@@ -274,7 +274,7 @@ pub(super) fn desktop_picks() -> Option<SourceId> {
     None
 }
 
-pub(in crate::screen) use previews::{previews, previews_show};
+pub(in crate::capture::screen) use previews::{previews, previews_show};
 
 pub(super) fn spawn(
     request: Request,

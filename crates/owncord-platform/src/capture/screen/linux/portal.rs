@@ -36,7 +36,7 @@ const FIRST: Duration = Duration::from_secs(5);
 static APP: OnceLock<String> = OnceLock::new();
 
 /// The name of this app's desktop file, for the desktop's question.
-pub(in crate::screen) fn name_app(id: &str) {
+pub(in crate::capture::screen) fn name_app(id: &str) {
     APP.get_or_init(|| id.to_owned());
 }
 

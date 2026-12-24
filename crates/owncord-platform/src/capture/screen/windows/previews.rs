@@ -40,7 +40,7 @@ struct Waiting {
     until: Instant,
 }
 
-pub(in crate::screen) fn previews(
+pub(in crate::capture::screen) fn previews(
     sources: &[SourceId],
     at_least: Size,
     each: &mut dyn FnMut(usize, Preview) -> bool,
@@ -98,7 +98,7 @@ pub(in crate::screen) fn previews(
 }
 
 /// Whether a yellow frame shows around a source while it is captured.
-pub(in crate::screen) fn previews_show() -> bool {
+pub(in crate::capture::screen) fn previews_show() -> bool {
     let (class, property) = (
         h!("Windows.Graphics.Capture.GraphicsCaptureSession"),
         h!("IsBorderRequired"),

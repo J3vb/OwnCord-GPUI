@@ -49,7 +49,7 @@ enum Bytes {
     Sent(Vec<u8>),
 }
 
-pub(in crate::screen::linux) struct Capture {
+pub(in crate::capture::screen::linux) struct Capture {
     server: Server,
     of: Of,
     /// `None` while a window is minimised.
@@ -67,7 +67,7 @@ pub(in crate::screen::linux) struct Capture {
 }
 
 impl Capture {
-    pub(in crate::screen::linux) fn start(
+    pub(in crate::capture::screen::linux) fn start(
         source: SourceId,
         cursor: bool,
         fps: u32,
