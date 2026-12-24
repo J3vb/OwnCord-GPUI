@@ -398,6 +398,27 @@ async fn who_was_there_is_told_once_a_join() {
     h.finish().await;
 }
 
+/// Whoever left the channel since the user joined it, in whatever way, is
+/// news when the join lists them again; that somebody left makes no news of
+/// the others.
+#[tokio::test(start_paused = true)]
+async fn who_left_since_the_join_is_not_listed_in_silence() {
+    let forgotten = vec![state(ME, 11), group_open(VOICE)];
+    for way in [vec![leave(99, VOICE)], vec![state(99, 11)], forgotten] {
+        let mut h = Harness::connected(256).await;
+        h.burst(&[state(99, VOICE)]).await;
+        h.join(VOICE);
+        h.settle().await;
+        let list = |user| roster(VOICE, &[row(user, VOICE)]);
+        assert!(!h.burst(&[list(99)]).await);
+        way.iter().for_each(|text| h.server.inject_wrong(text));
+        assert!(!h.burst(&[list(2)]).await, "{way:?}");
+        assert!(!h.others()[1].contains(&(VOICE, 99)), "{way:?}");
+        assert!(h.burst(&[list(99)]).await, "{way:?}");
+        h.finish().await;
+    }
+}
+
 /// A new connection lists everybody again: only who was not there before it
 /// counts as a join.
 #[tokio::test(start_paused = true)]

@@ -87,6 +87,50 @@ fn after_a_leave_only_an_answer_confirms_the_same_key() {
     }
 }
 
+/// A key this member had before another holder gave it a new one does not
+/// come back, whoever left or not. Made for the ephemeral key this member asks
+/// with after a leave, it is what its sender goes by now, and counts.
+#[test]
+fn a_key_from_an_earlier_holder_comes_back_only_as_an_answer() {
+    for left in [None, Some(9), Some(1)] {
+        let (mut c, own) = joined_member(3, &[2, 3, 9]);
+        let (first, second) = (FakePeer::new(2), FakePeer::new(1));
+        for p in [&first, &FakePeer::new(9)] {
+            c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+        }
+        let [old, new] = [(); 2].map(|()| RoomKey::generate().unwrap());
+        let offer = |from: &FakePeer, to: &PeerAnnounce, key: &RoomKey| {
+            Input::Offer(from.offer(uid(3), to, key, 1, OfferVersion::V3, Placement::LEGACY))
+        };
+        let recorded = offer(&first, &own, &old);
+        c.m.handle(t0(), recorded.clone());
+        c.m.handle(t0(), Input::PeerJoined(uid(1)));
+        c.m.handle(t0(), Input::Announce(second.announce(true, true)));
+        let out = c.m.handle(t0(), offer(&second, &own, &new));
+        assert_eq!(set_keys(&out)[0].1, material(&new));
+        if let Some(left) = left {
+            c.m.handle(t0(), Input::PeerLeft(uid(left)));
+        }
+
+        let out = c.m.handle(t0(), recorded);
+        assert_eq!(refused(&out), [E2eeFailure::EpochRollback]);
+        assert!(set_keys(&out).is_empty());
+        let asked = t0() + RESUME_CONFIRM_WAIT;
+        let out = c.m.handle(asked, Input::Tick);
+        assert_eq!(announces(&out).len(), usize::from(left.is_some()));
+        let anew = announces(&out).first().map(|a| as_peer_announce(uid(3), a));
+        let out = c.m.handle(asked + RETRY_OFFER_WAIT, Input::Tick);
+        let unsecured = out.iter().any(|a| matches!(a, Action::Unsecured));
+        assert_eq!(unsecured, left.is_some());
+        if let Some(anew) = anew {
+            let out =
+                c.m.handle(asked + RETRY_OFFER_WAIT, offer(&first, &anew, &old));
+            assert_eq!(set_keys(&out)[0].1, material(&old));
+            assert!(c.m.is_secured());
+        }
+    }
+}
+
 /// However often this client resumes, and whoever leaves next: it asks 5 s
 /// after the first leave and stops sending 5 s later.
 #[test]

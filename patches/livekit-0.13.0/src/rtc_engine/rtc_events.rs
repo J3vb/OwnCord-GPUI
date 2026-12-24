@@ -203,12 +203,20 @@ pub fn forward_dc_events(dc: &mut DataChannel, kind: DataPacketKind, rtc_emitter
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{
+        sync::{
+            atomic::{AtomicU16, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
 
     use futures_util::StreamExt;
     use libwebrtc::{
-        audio_source::native::NativeAudioSource, audio_stream::native::NativeAudioStream,
-        peer_connection_factory::native::PeerConnectionFactoryExt, prelude::*,
+        audio_source::native::NativeAudioSource,
+        audio_stream::native::NativeAudioStream,
+        native::frame_cryptor::{EncryptionAlgorithm, FrameCryptor},
+        peer_connection_factory::native::PeerConnectionFactoryExt,
     };
     use livekit_protocol::{data_packet::Value, DataPacket};
     use prost::Message;
@@ -243,75 +251,252 @@ mod tests {
         server.set_remote_description(answer).await.unwrap();
     }
 
+    const RATE: u32 = 48_000;
+    /// Louder than what is left of anything but the tone.
+    const LOUD: u16 = 5_000;
+
+    /// A server and a client that takes tracks as the room's does, over a connection that is up.
+    struct Pair {
+        server: PeerConnection,
+        client: PeerConnection,
+        transport: PeerTransport,
+        events: RtcEvents,
+        tones: Vec<tokio::task::JoinHandle<()>>,
+        // Outlives the connections.
+        runtime: Arc<LkRuntime>,
+    }
+
+    impl Drop for Pair {
+        fn drop(&mut self) {
+            self.tones.iter().for_each(|tone| tone.abort());
+            self.server.close();
+            self.client.close();
+        }
+    }
+
+    impl Pair {
+        async fn connected(e2ee: E2eeManager) -> Self {
+            let runtime = LkRuntime::instance();
+            let factory = runtime.pc_factory();
+            let server = factory.create_peer_connection(config()).unwrap();
+            let client = factory.create_peer_connection(config()).unwrap();
+            let mut transport =
+                PeerTransport::new(client.clone(), proto::SignalTarget::Subscriber, false);
+            let (events_tx, events) = mpsc::unbounded_channel();
+            forward_pc_events(&mut transport, events_tx, Some(e2ee));
+            let _channel = server.create_data_channel(LOSSY_DC_LABEL, DataChannelInit::default());
+            negotiate(&server, &client).await;
+            while client.connection_state() != PeerConnectionState::Connected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Self { server, client, transport, events, tones: Vec::new(), runtime }
+        }
+
+        /// A new section in which the server sends a tone from the next negotiation on.
+        fn add_tone(&mut self) -> RtpTransceiver {
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
+            let track = self.runtime.pc_factory().create_audio_track("tone", source.clone());
+            let init = RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec!["PA_1|TR_1".into()],
+                send_encodings: Vec::new(),
+            };
+            let transceiver = self.server.add_transceiver(track.into(), init).unwrap();
+            self.tones.push(tokio::spawn(async move {
+                let mut every = tokio::time::interval(Duration::from_millis(10));
+                loop {
+                    every.tick().await;
+                    let mut frame = AudioFrame::new(RATE, 1, RATE / 100);
+                    for (n, sample) in frame.data.to_mut().iter_mut().enumerate() {
+                        *sample = if n / 48 % 2 == 0 { 12_000 } else { -12_000 };
+                    }
+                    source.capture_frame(&frame).await.unwrap();
+                }
+            }));
+            transceiver
+        }
+
+        /// The next track that arrives at the client.
+        async fn track(&mut self) -> (RtcAudioTrack, Option<ReceiverCryptor>) {
+            loop {
+                if let Some(RtcEvent::Track { track, cryptor, .. }) = self.events.recv().await {
+                    let MediaStreamTrack::Audio(track) = track else { panic!("no sound") };
+                    return (track, cryptor);
+                }
+            }
+        }
+    }
+
+    /// Keeps the loudest sample a track has played since it was last taken.
+    fn listen(track: RtcAudioTrack) -> Arc<AtomicU16> {
+        let loudest = Arc::new(AtomicU16::new(0));
+        let mut sound = NativeAudioStream::new(track, RATE as i32, 1);
+        let heard = loudest.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = sound.next().await {
+                let peak = frame.data.iter().map(|s| s.unsigned_abs()).max();
+                heard.fetch_max(peak.unwrap_or(0), Ordering::Relaxed);
+            }
+        });
+        loudest
+    }
+
     /// The loudest sample of a second of a track that is sent plain over a connection that is
     /// up already, taken half a second after it arrived.
     async fn loudest_of_plain_sound(e2ee: E2eeManager) -> u16 {
-        const RATE: u32 = 48_000;
-        // Outlives all that is made below.
-        let runtime = LkRuntime::instance();
-        let factory = runtime.pc_factory();
-        let server = factory.create_peer_connection(config()).unwrap();
-        let client = factory.create_peer_connection(config()).unwrap();
-        let mut transport =
-            PeerTransport::new(client.clone(), proto::SignalTarget::Subscriber, false);
-        let (events_tx, mut events) = mpsc::unbounded_channel();
-        forward_pc_events(&mut transport, events_tx, Some(e2ee));
-        let _channel = server.create_data_channel(LOSSY_DC_LABEL, DataChannelInit::default());
-        negotiate(&server, &client).await;
-        while client.connection_state() != PeerConnectionState::Connected {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut pair = Pair::connected(e2ee).await;
+        pair.add_tone();
+        negotiate(&pair.server, &pair.client).await;
+        let (track, _) = pair.track().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let loudest = listen(track);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        loudest.load(Ordering::Relaxed)
+    }
+
+    /// The offers of a server that sends two tones: in the first both have a section, in the
+    /// others one section has the tones in turn. No packet names its section, so it goes by
+    /// its ssrc.
+    struct Offers {
+        both: String,
+        one: String,
+        mid: String,
+        ssrcs: [String; 2],
+    }
+
+    impl Offers {
+        fn new(offer: &str, mids: [&str; 2]) -> Self {
+            let without = |sdp: &str, drop: &[&str]| -> String {
+                let lines = sdp.split_inclusive('\n');
+                lines.filter(|line| !drop.iter().any(|part| line.contains(part))).collect()
+            };
+            let both = without(offer, &["rtp-hdrext:sdes:mid"]);
+            let sections = both.replace("\r\nm=", "\r\n\0m=");
+            let section = |mid: &str| {
+                let is_it = |section: &&str| section.contains(&format!("\r\na=mid:{mid}\r\n"));
+                sections.split('\0').find(is_it).unwrap()
+            };
+            let ssrcs = mids.map(|mid| {
+                let ssrc = section(mid).split_once("a=ssrc:").unwrap().1;
+                ssrc.split(' ').next().unwrap().to_owned()
+            });
+            let off = without(section(mids[1]), &["a=ssrc", "a=msid"]);
+            let one = both.replace(section(mids[1]), &off.replace("a=sendonly", "a=inactive"));
+            Self { both, one, mid: format!("a=mid:{}\r\n", mids[0]), ssrcs }
         }
 
-        let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
-        let track = factory.create_audio_track("tone", source.clone());
-        let init = RtpTransceiverInit {
-            direction: RtpTransceiverDirection::SendOnly,
-            stream_ids: vec!["PA_1|TR_1".into()],
-            send_encodings: Vec::new(),
-        };
-        server.add_transceiver(track.into(), init).unwrap();
-        let tone = tokio::spawn(async move {
-            let mut every = tokio::time::interval(Duration::from_millis(10));
-            loop {
-                every.tick().await;
-                let mut frame = AudioFrame::new(RATE, 1, RATE / 100);
-                for (n, sample) in frame.data.to_mut().iter_mut().enumerate() {
-                    *sample = if n / 48 % 2 == 0 { 12_000 } else { -12_000 };
-                }
-                source.capture_frame(&frame).await.unwrap();
+        /// The one section with the tone `at`, and with its mid or without.
+        fn with(&self, at: usize, named: bool) -> SessionDescription {
+            let [first, other] = [0, at].map(|at| format!("a=ssrc:{} ", self.ssrcs[at]));
+            let mut sdp = self.one.replace(&first, &other);
+            if !named {
+                sdp = sdp.replace(&self.mid, "");
             }
-        });
-        negotiate(&server, &client).await;
-        let rtc_track = loop {
-            if let Some(RtcEvent::Track { track, .. }) = events.recv().await {
-                break track;
-            }
-        };
-        tokio::time::sleep(Duration::from_millis(500)).await;
+            SessionDescription::parse(&sdp, SdpType::Offer).unwrap()
+        }
+    }
 
-        let MediaStreamTrack::Audio(rtc_track) = rtc_track else { panic!("no sound") };
-        let mut sound = NativeAudioStream::new(rtc_track, RATE as i32, 1);
-        let mut loudest = 0;
-        let _ = tokio::time::timeout(Duration::from_secs(1), async {
-            while let Some(frame) = sound.next().await {
-                let peak = frame.data.iter().map(|s| s.unsigned_abs()).max();
-                loudest = loudest.max(peak.unwrap_or(0));
-            }
-        })
-        .await;
-        tone.abort();
-        server.close();
-        client.close();
-        loudest
+    /// A client that receives a tone in one of many sections, and the offers to change it.
+    async fn receives_one_of_two(
+        e2ee: E2eeManager,
+        key: Option<&KeyProvider>,
+        more_sections: usize,
+    ) -> (Pair, Offers, RtcAudioTrack, Vec<FrameCryptor>) {
+        let mut pair = Pair::connected(e2ee).await;
+        let transceivers = [pair.add_tone(), pair.add_tone()];
+        let cryptors = transceivers.iter().zip(key.into_iter().cycle()).map(|(tone, key)| {
+            let cryptor = FrameCryptor::new_for_rtp_sender(
+                pair.runtime.pc_factory(),
+                String::new(),
+                EncryptionAlgorithm::AesGcm,
+                key.handle.clone(),
+                tone.sender(),
+            );
+            cryptor.set_enabled(true);
+            cryptor
+        });
+        let cryptors = cryptors.collect();
+        for _ in 0..more_sections {
+            let init = RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: Vec::new(),
+                send_encodings: Vec::new(),
+            };
+            pair.server.add_transceiver_for_media(MediaType::Audio, init).unwrap();
+        }
+        let offer = pair.server.create_offer(OfferOptions::default()).await.unwrap();
+        pair.server.set_local_description(offer.clone()).await.unwrap();
+        let mids = transceivers.each_ref().map(|tone| tone.mid().unwrap());
+        let offers = Offers::new(&offer.to_string(), mids.each_ref().map(String::as_str));
+        let both = SessionDescription::parse(&offers.both, SdpType::Offer).unwrap();
+        let answer = pair.transport.create_anwser(both, AnswerOptions::default()).await.unwrap();
+        pair.server.set_remote_description(answer).await.unwrap();
+        let (track, _) = pair.track().await;
+        pair.answer(offers.with(0, true)).await;
+        while pair.events.try_recv().is_ok() {}
+        (pair, offers, track, cryptors)
+    }
+
+    impl Pair {
+        /// The client takes an offer. The server need not know, as it sends on.
+        async fn answer(&self, offer: SessionDescription) {
+            self.transport.create_anwser(offer, AnswerOptions::default()).await.unwrap();
+        }
+    }
+
+    fn shared_key() -> (KeyProvider, E2eeOptions) {
+        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
+        let options = E2eeOptions {
+            encryption_type: EncryptionType::Gcm,
+            key_provider: key_provider.clone(),
+        };
+        (key_provider, options)
+    }
+
+    /// Nothing plain is heard when an offer gives a running section another ssrc, however long
+    /// the client takes for the offer, nor when that track is switched off meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_plain_sound_is_heard_when_a_section_gets_another_ssrc() {
+        let e2ee = E2eeManager::new(Some(shared_key().1), false);
+        let (pair, offers, track, _) = receives_one_of_two(e2ee, None, 60).await;
+        let loudest = listen(track.clone());
+        let mut heard = Vec::new();
+        for n in 1..=40 {
+            track.set_enabled(n % 10 != 0);
+            loudest.store(0, Ordering::Relaxed);
+            pair.answer(offers.with(n % 2, n % 3 != 0)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            heard.push(loudest.load(Ordering::Relaxed));
+        }
+        println!("loudest after each offer: {heard:?}");
+        assert!(heard.iter().all(|loudest| *loudest < 100), "heard {heard:?}");
+    }
+
+    /// The section plays on with the other ssrc, and the room gets its new cryptor.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn encrypted_sound_goes_on_when_a_section_gets_another_ssrc() {
+        let (key, options) = shared_key();
+        let e2ee = E2eeManager::new(Some(options), false);
+        let (mut pair, offers, track, _cryptors) = receives_one_of_two(e2ee, Some(&key), 0).await;
+        let loudest = listen(track);
+        for n in 0..4 {
+            // The first one changes nothing, so there is no track again.
+            pair.answer(offers.with(n % 2, true)).await;
+            let again = tokio::time::timeout(Duration::from_millis(200), pair.track()).await;
+            assert_eq!(again.is_ok_and(|(_, cryptor)| cryptor.is_some()), n > 0, "offer {n}");
+            loudest.store(0, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let heard = loudest.load(Ordering::Relaxed);
+            assert!(heard > LOUD, "offer {n}: heard {heard}");
+        }
     }
 
     /// A track is closed from its first packet, however late the room sees it.
     #[tokio::test(flavor = "multi_thread")]
     async fn no_plain_sound_is_heard_with_e2ee_options() {
-        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
-        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
+        let options = shared_key().1;
         let without = loudest_of_plain_sound(E2eeManager::new(None, false)).await;
-        assert!(without > 5_000, "the tone does not come through: {without}");
+        assert!(without > LOUD, "the tone does not come through: {without}");
         for _ in 0..3 {
             let with = loudest_of_plain_sound(E2eeManager::new(Some(options.clone()), false)).await;
             println!("loudest {with} of {without}");

@@ -9,8 +9,8 @@ use owncord_crypto::{OfferVersion, Placement, WrappedOffer};
 use owncord_voice_api::{E2eeFailure, KeyRole, OutboundSignal, PeerOffer};
 
 use super::{
-    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Room, Wait,
-    digest, lowest_id, stand_down,
+    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Wait, digest,
+    keep, lowest_id, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
@@ -51,8 +51,12 @@ impl<K: KeySource> E2eeMachine<K> {
                 return;
             }
         };
+        let key = digest(&opened.room_key);
+        let has_it = j.room.as_ref().is_some_and(|room| digest(&room.key) == key);
+        // Every new key is one that nobody had: no holder goes back to one.
         if peer.high_water.is_some_and(|hw| opened.epoch < hw)
-            || j.made.contains(&digest(&opened.room_key))
+            || j.made.contains(&key)
+            || (!has_it && j.had.contains(&key))
         {
             out.push(Action::Refused {
                 from,
@@ -63,9 +67,11 @@ impl<K: KeySource> E2eeMachine<K> {
         peer.high_water = Some(opened.epoch);
         // After a leave the key this member has counts again only when the
         // holder says so now: an offer of it may be from before the leave.
-        let has_it = |room: &Room| digest(&room.key) == digest(&opened.room_key);
-        if j.left && !j.asked_anew && j.room.as_ref().is_some_and(has_it) {
+        if j.left && !j.asked_anew && has_it {
             return;
+        }
+        if !j.had.contains(&key) {
+            keep(&mut j.had, key);
         }
         let placement = if j.room.is_none() {
             Placement {
@@ -110,9 +116,10 @@ impl<K: KeySource> E2eeMachine<K> {
             j.sent.pop_front();
         }
         while j.sent.len() < OFFER_BUDGET {
-            // Only to somebody the roster shows; else once it does.
-            let shown = j.queue.iter().position(|q| j.roster.contains(&q.target));
-            let Some(q) = shown.and_then(|i| j.queue.remove(i)) else {
+            // Only to somebody the roster shows, once their time has come.
+            let from = |user| j.roster.get(user).copied();
+            let due = (j.queue.iter()).position(|q| from(&q.target).is_some_and(|at| at <= now));
+            let Some(q) = due.and_then(|i| j.queue.remove(i)) else {
                 break;
             };
             if j.role != KeyRole::Holder {

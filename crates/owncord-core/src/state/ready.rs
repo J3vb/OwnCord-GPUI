@@ -140,11 +140,11 @@ impl DomainState {
         self.capabilities = capabilities;
         let voice: BTreeMap<UserId, VoiceStateRow> =
             voice.iter().map(|v| (v.user_id, v.clone())).collect();
-        let voice_changed = voice != self.voice;
+        let voice_changed = voice != *self.voice;
         for row in voice.values() {
             self.note_voice_join(row);
         }
-        self.voice = voice;
+        *self.voice.edit() = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;

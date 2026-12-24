@@ -100,8 +100,8 @@ fn step(
     arrives: bool,
 ) -> Step {
     match wanted {
-        // Paused, not unsubscribed: the SDK never reports a track again
-        // that was unsubscribed once (G-643).
+        // Paused, not unsubscribed: a track that was unsubscribed once may
+        // not be reported again (G-643).
         None if arrives => Step::Draw(None),
         None => Step::Leave,
         Some(_) if encryption != EncryptionType::Gcm => Step::Refuse,

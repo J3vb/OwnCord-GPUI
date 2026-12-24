@@ -1,7 +1,7 @@
 //! What one join attempt holds (its peers, its room key, what is still
 //! queued or waited for) and the small rules over it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use owncord_proto::UserId;
 use owncord_voice_api::{KeyRole, OutboundSignal, PeerAnnounce, PeerSecurity};
 
 use super::slots::Slots;
-use super::{MAX_PEERS, MAX_RETIRED_KEYS, RESUME_CONFIRM_WAIT};
+use super::{MAX_KEPT_KEYS, MAX_PEERS, MAX_RETIRED_KEYS, RESUME_CONFIRM_WAIT, SHOWN_BEFORE_KEY};
 
 pub(super) struct Peer {
     pub(super) verified: VerifiedPeer,
@@ -53,13 +53,17 @@ pub(super) struct Join {
     pub(super) announce: OutboundSignal,
     pub(super) role: KeyRole,
     pub(super) snapshot_seen: bool,
-    pub(super) roster: BTreeSet<UserId>,
+    /// The others in the call, each with the time from which the key may go
+    /// to them.
+    pub(super) roster: BTreeMap<UserId, Instant>,
     pub(super) announces: BTreeMap<UserId, PeerAnnounce>,
     pub(super) trust: BTreeMap<UserId, PeerSecurity>,
     pub(super) peers: BTreeMap<UserId, Peer>,
     pub(super) retired: VecDeque<(UserId, Arc<str>)>,
     /// Digests of the room keys made in this join.
     pub(super) made: VecDeque<String>,
+    /// Digests of the room keys that came for `ephemeral`, the last one last.
+    pub(super) had: VecDeque<String>,
     pub(super) room: Option<Room>,
     pub(super) serial: u64,
     /// Somebody who has the key in `room` left: a holder makes a new one, a
@@ -88,7 +92,7 @@ pub(super) fn replaced_or_new(j: &Join, user: UserId, a: &PeerAnnounce) -> bool 
 
 /// The lowest id of the roster, the verified announcers and `me`.
 pub(super) fn lowest_id(j: &Join, me: UserId) -> UserId {
-    [j.roster.first(), j.peers.keys().next(), Some(&me)]
+    [j.roster.keys().next(), j.peers.keys().next(), Some(&me)]
         .into_iter()
         .flatten()
         .min()
@@ -127,6 +131,14 @@ pub(super) fn digest(key: &RoomKey) -> String {
     owncord_crypto::sha256_hex(&key.frame_key_material())
 }
 
+/// Adds to the digests kept in [`Join::made`] or [`Join::had`].
+pub(super) fn keep(digests: &mut VecDeque<String>, digest: String) {
+    if digests.len() >= MAX_KEPT_KEYS {
+        digests.pop_front();
+    }
+    digests.push_back(digest);
+}
+
 pub(super) fn enqueue(j: &mut Join, target: UserId, staged: bool) {
     j.queue.retain(|q| q.target != target);
     j.queue.push_back(Queued {
@@ -143,9 +155,17 @@ pub(super) fn retire(j: &mut Join, user: UserId, key: Arc<str>) {
     j.retired.push_back((user, key));
 }
 
-/// Keeps the lowest ids, so the holder is still derived correctly.
-pub(super) fn cap_roster(roster: &mut BTreeSet<UserId>) {
-    while roster.len() > MAX_PEERS {
-        roster.pop_last();
+/// Lists `user` at `now`. Who is there when this user joins may have the key
+/// at once, who comes later once the roster showed them for a moment.
+pub(super) fn list(j: &mut Join, user: UserId, now: Instant) {
+    let from = if j.snapshot_seen {
+        now + SHOWN_BEFORE_KEY
+    } else {
+        now
+    };
+    j.roster.entry(user).or_insert(from);
+    // Keeps the lowest ids, so the holder is still derived correctly.
+    while j.roster.len() > MAX_PEERS {
+        j.roster.pop_last();
     }
 }

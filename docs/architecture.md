@@ -1358,7 +1358,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_leave` broadcast for the user in the held channel (one that
     belongs to an earlier stay in it is ignored). The user's own
     `voice_state` for another channel, with no join outstanding and not
-    within 5 s of a resume, ends it as a call moved to another device.
+    within 5 s of a resume, ends it as a call moved to another device. A
+    switch can overtake such a row: one for a channel the user was in before
+    is passed over until the `voice_leave` there, 10 s at most.
   - Core reads who is in a channel from a `voice_roster` only between the
     `voice_token` and the `voice_config` of a join; after a resume the frame
     brings keys and watch sets.
@@ -1439,9 +1441,10 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Roster events reach the machine in order through `VoiceInbound`: the roster
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
-  never missed across a reconnect. After every frame core also compares its
-  roster with what it signalled so far and signals the difference, so the
-  machine and the screen always have the same people in the call.
+  never missed across a reconnect. After every frame that changed it core also
+  compares its roster with what it signalled so far and signals the
+  difference, so the machine and the screen always have the same people in the
+  call.
 - A peer's announce without its own `identity_public_key` reaches the engine
   with the member's published key (the protocol's verify rule), and again
   when that key changes; a key the announce carries is never replaced

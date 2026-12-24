@@ -2423,20 +2423,19 @@ impl VoiceOrchestrator {
                 after_restart,
                 complete,
             } => {
+                // Without `complete`, the entry that could not be read may be
+                // the user's own: the call goes on, with the others listed.
+                let listed = |c| (roster.iter()).any(|r| r.user_id == me && r.channel_id == c);
+                let kept = held_here.filter(|o| !after_restart && (!complete || listed(o.channel)));
                 if let Some(s) = st.sessions.get_mut(&session) {
                     s.server_left = None;
                     // A new socket: no older `voice_leave` comes any more.
-                    s.stays.clear();
+                    (s.stays).retain(|stay| kept.is_some_and(|o| o.request_id == stay.request));
                     s.spare = None;
                 }
-                // Without `complete`, the entry that could not be read may be
-                // the user's own: the call goes on, with the others listed.
                 if let Some(owner) = held_here
                     && !after_restart
-                    && complete
-                    && !roster
-                        .iter()
-                        .any(|r| r.user_id == me && r.channel_id == owner.channel)
+                    && kept.is_none()
                 {
                     // The server no longer has the call.
                     let elsewhere = roster.iter().any(|r| r.user_id == me);
@@ -2846,7 +2845,8 @@ impl VoiceOrchestrator {
     /// The user's own `row` came after the server let the held call go, or
     /// names another channel: the account is in a call on another device, so
     /// this one is over. (For a switch the server sends the token before the
-    /// row, and what it sends again after a resume may be old.)
+    /// row, what it sends again after a resume may be old, and so is a row of
+    /// the channel just left until the `voice_leave` there.)
     fn on_other_device(
         &self,
         st: &mut State,
@@ -2857,10 +2857,13 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get(&session) else {
             return false;
         };
+        let now = Instant::now();
         let goes_on = if st.lost.is_some() {
             s.outstanding.is_some_and(|o| o.channel == row.channel_id)
         } else {
-            row.channel_id == owner.channel || s.outstanding.is_some() || s.replays(Instant::now())
+            (row.channel_id == owner.channel || s.outstanding.is_some() || s.replays(now))
+                || (s.stays.iter().filter(|stay| stay.channel == row.channel_id))
+                    .any(|stay| stay.expires.is_some_and(|at| at > now))
         };
         if s.me != Some(row.user_id) || goes_on {
             return false;

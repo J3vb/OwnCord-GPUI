@@ -158,10 +158,15 @@ the engine's, as it needs state.
   moved off, or that left with it, is retired against replay.
 - Offers: layout by the peer's capabilities, v3 required from a peer that
   announced `bound_offers`, a per-peer epoch mark (equal allowed, reset by
-  a new ephemeral key). Outgoing offers queue one per peer and are wrapped
+  a new ephemeral key). Of the keys that came for this client's ephemeral
+  key only the last one counts when it comes again, whoever sends it; digests
+  of the others, and of the keys made here, are kept to know them (1,024
+  each). Outgoing offers queue one per peer and are wrapped
   when the pacing budget allows, so a queued offer always carries the
-  current key or is dropped. One goes only to somebody the roster shows at
-  that moment; who announced earlier gets it when the roster shows them.
+  current key or is dropped. One goes only to somebody the roster shows, and
+  to who comes into the running call once it showed them for 500 ms
+  (`SHOWN_BEFORE_KEY`, D-504); a leave starts that over. Who is there when
+  this user joins gets it at once.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
 - After somebody with the key left, a member asks after 5 s, with a new
@@ -300,8 +305,8 @@ the engine's, as it needs state.
   happen to two sizes, so 300 ms after the last change every track's settings
   are sent once more (G-641).
 - A source that arrived once stays subscribed until its publication ends:
-  closing its last view only pauses it. The SDK does not report a track
-  again that was unsubscribed and asked for anew (G-643).
+  closing its last view only pauses it. A track that was unsubscribed and
+  asked for anew may not be reported again (G-643).
 - A track that arrives is shown only when its publication is encrypted with
   the call's scheme and the SDK has a cryptor for it, as for microphones.
 - One reader task per track moves decoded frames from the SDK's queue (one
@@ -482,7 +487,9 @@ the engine's, as it needs state.
   `RoomSignal::E2ee`, are logged when they report a failure, and reach the
   audio side as `MediaEvent::E2eeState`, from the subscription of the track
   on. The cryptor itself is there before the track's first packet (D-501), so
-  what a jitter buffer holds until its reader starts was decrypted too.
+  what a jitter buffer holds until its reader starts was decrypted too. That
+  goes for a section of the media connection that gets another ssrc as well:
+  its track ends and comes again (`TrackUnsubscribed`, `TrackSubscribed`).
   `AudioIo::media_event` does nothing
   by default; `SystemAudio` ignores it. Neither signal is a call output or
   changes the call: they are diagnostics for tests and, later, a stats view.
@@ -672,7 +679,9 @@ the engine's, as it needs state.
 - The view looks only at the newest roster of a batch, so the change also
   counts who came into each channel (`RosterCounts::joins_in`): one who is
   gone again by then is still heard as a join, and so is one who came while
-  the connection was away. Who was there when the user joined does not count.
+  the connection was away. Who was there when the user joined does not count;
+  who left since the token (`RosterDue::left`) and is listed again does. The
+  channel the user is in keeps its own count, however many channels are joined.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation
   comes from the call's own session.
