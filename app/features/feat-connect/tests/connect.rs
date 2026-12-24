@@ -265,13 +265,13 @@ impl ConnectBackend for Shared {
                 .unwrap_or(ServerHealth::Untrusted),
         )
     }
-    fn set_auto_login(&self, key: &str, on: bool) -> bool {
+    fn set_auto_login(&self, key: &str, on: bool, _cx: &mut App) -> Task<bool> {
         let mut servers = self.0.servers.borrow_mut();
         let Some(s) = servers.iter_mut().find(|s| s.key == key) else {
-            return false;
+            return Task::ready(false);
         };
         s.auto_login = on && s.remembered.is_some();
-        s.auto_login
+        Task::ready(s.auto_login)
     }
     fn launch_servers(&self) -> Vec<String> {
         let servers = self.0.servers.borrow();
@@ -342,6 +342,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         accounts: Vec::new(),
         unremoved: Vec::new(),
         remembered: None,
+        session_only: false,
         auto_login: false,
         external_content: None,
         own_name: String::new(),
@@ -867,6 +868,14 @@ fn saved_servers_show_their_health(cx: &mut TestAppContext) {
     assert_eq!(line(&mut vcx, "work").as_deref(), Some("Having problems"));
 }
 
+/// A server somebody signed in to on this PC, with nothing kept.
+fn known(key: &str, name: &str, username: &str) -> SavedServer {
+    SavedServer {
+        accounts: owncord_client::types::UserId::new(7).into_iter().collect(),
+        ..saved(key, name, username)
+    }
+}
+
 fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedServer {
     SavedServer {
         remembered: owncord_client::types::UserId::new(7),
@@ -876,14 +885,13 @@ fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedS
 }
 
 /// UI-01: a server with a remembered password signs in with an empty
-/// password field, the tick boxes follow the server, and Auto connect
-/// ticks Remember password while clearing Remember clears Auto connect.
+/// password field, and the tick boxes follow the server.
 #[gpui::test]
 fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
     fake.servers.borrow_mut().extend([
         remembered("home", "Home", "alice", false),
-        saved("work", "Work", "bob"),
+        known("work", "Work", "bob"),
     ]);
     fake.replies.borrow_mut().push_back(Ok(connected()));
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
@@ -910,16 +918,6 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
         (false, false)
     );
     assert!(!vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
-    vcx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            v.set_auto_login(true, cx);
-            v.set_remember(false, cx);
-        })
-    });
-    assert_eq!(
-        vcx.read_entity(&view, |v, _| v.login_choices()),
-        (false, false)
-    );
 }
 
 /// Edge case: the session's first deltas come before its server tab. The
@@ -1039,6 +1037,7 @@ fn a_typed_password_wins_and_the_menu_turns_auto_connect_off(cx: &mut TestAppCon
         "a typed password wins"
     );
     vcx.update(|_, cx| view.update(cx, |v, cx| v.set_server_auto_login("home", false, cx)));
+    vcx.run_until_parked();
     assert!(!fake.servers.borrow()[0].auto_login);
     assert_eq!(
         vcx.read_entity(&view, |v, _| v.login_choices()),
@@ -2497,6 +2496,8 @@ mod certificate;
 mod code_step;
 #[path = "connect/form.rs"]
 mod form;
+#[path = "connect/login_choices.rs"]
+mod login_choices;
 #[path = "connect/refusals.rs"]
 mod refusals;
 #[path = "connect/server_list.rs"]

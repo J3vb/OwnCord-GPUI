@@ -603,6 +603,27 @@ impl SignInFlow {
         }
     }
 
+    /// Puts the token of `user` that was to last this run only into the
+    /// keychain. Returns whether it is there.
+    pub async fn keep_session(&self, key: &str, user: UserId) -> bool {
+        let id = (key.to_owned(), user);
+        let held = self.session_tokens().get(&id).cloned();
+        let (Some(token), Some(keychain)) = (held, self.opened_keychain().await) else {
+            return false;
+        };
+        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
+            return false;
+        };
+        if let Err(e) = keychain.set(&account, token).await {
+            tracing::warn!(error = %e, "the session could not be kept");
+            // A write that is only late must not stay behind.
+            keychain.delete(&account).await.ok();
+            return false;
+        }
+        self.session_tokens().remove(&id);
+        true
+    }
+
     /// Files the token of the sign-in of `user` that just connected: it is
     /// held for this run unless the keychain has it, which is what comes
     /// back. A sign-in held for this run that it replaces is ended.
@@ -1443,6 +1464,32 @@ mod tests {
         let once = ("s:443".to_owned(), "token-once".to_owned());
         assert_eq!(*ended.lock().unwrap(), [once]);
         assert!(keychain.get(&entry(kept)).await.unwrap().is_some());
+    }
+
+    /// The sign-in of this run is kept after all: quitting leaves it, and
+    /// the next start finds it. No password is written with it.
+    #[tokio::test]
+    async fn a_session_of_this_run_can_be_kept() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = || {
+            let pins = Arc::new(PinStore::new(None));
+            SignInFlow::new(pins, Some(keychain.clone()), AddrPolicy::default())
+        };
+        let (run, user) = (flow(), UserId::new(1).unwrap());
+        let target = run.target("s").unwrap();
+        let key = target.key().as_str();
+        let token = KeychainAccount::new(AccountKind::Token, user, key).unwrap();
+        assert!(!run.keep_session(key, user).await, "nothing to keep");
+        run.file_token(key, user, "token".into(), false, false, async |_| ())
+            .await;
+        assert!(keychain.get(&token).await.unwrap().is_none());
+        assert!(run.keep_session(key, user).await);
+        run.end_run_sessions_with(|_, _| async { panic!("the kept one goes on") })
+            .await;
+        let next = flow().unasked_session(&target, user, "alice".into()).await;
+        assert_eq!(next.unwrap().token.expose_secret(), "token");
+        let password = flow().saved_password(key, user).await;
+        assert!(matches!(password, SavedPassword::Missing));
     }
 
     /// A server removed after a restart: its stored sign-ins end there too,

@@ -898,6 +898,7 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
         accounts: Vec::new(),
         unremoved: Vec::new(),
         remembered: None,
+        session_only: false,
         auto_login: false,
         external_content: None,
         own_name: String::new(),

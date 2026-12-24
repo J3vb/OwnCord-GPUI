@@ -93,7 +93,7 @@ keys! {
     ErrorKeychain =
         "The system keyring did not answer. Unlock it and try again, or type your password.";
     /// A session to come back to is over and no password is saved.
-    ErrorSignInAgain = "Type your password to sign in again.";
+    ErrorSignInAgain = "Your sign-in here has ended. Type your password to sign in again.";
     /// The form names a server that is open with another account.
     ErrorOpenAsAnother =
         "{server} is open as {user}. Log out there first to sign in with another account.";
@@ -315,6 +315,9 @@ keys! {
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved =
         "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
+    /// Auto connect was ticked and the session could not be kept.
+    SessionNotKept =
+        "This PC could not keep you signed in to {server}. You will need your password at the next start.";
     /// The system keychain did not open.
     NoKeychain =
         "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";

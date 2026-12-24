@@ -49,6 +49,7 @@ use certificate_question::CertificateQuestion;
 
 mod certificate_question;
 mod code_step;
+mod login_choices;
 mod way_back;
 
 actions!(
@@ -93,9 +94,10 @@ pub struct ConnectView {
     looked_up: String,
     servers: Vec<SavedServer>,
     selected: Option<String>,
-    /// The Remember password and Auto connect tick boxes.
-    remember: bool,
-    auto_login: bool,
+    /// The Remember password and Auto connect tick boxes, and whether the
+    /// user set them for the server in the form.
+    boxes: KeepChoice,
+    boxes_chosen: bool,
     /// Where a remembered sign-in is kept, once asked, and that question.
     store: Option<SecretStore>,
     store_asked: Option<Task<()>>,
@@ -212,10 +214,13 @@ impl ConnectView {
             looked_up: String::new(),
             servers,
             selected: None,
-            remember: false,
+            boxes: KeepChoice {
+                remember: false,
+                auto_login: true,
+            },
+            boxes_chosen: false,
             store: None,
             store_asked: None,
-            auto_login: false,
             notices,
             step: None,
             question: CertificateQuestion::default(),
@@ -497,9 +502,8 @@ impl ConnectView {
         self.host.set_value(server.address.clone(), window, cx);
         self.username.set_value(server.username.clone(), window, cx);
         self.password.clear_password(window, cx);
-        self.remember = server.remembered.is_some();
-        self.auto_login = server.auto_login;
-        self.check_store(cx);
+        self.boxes_chosen = false;
+        self.follow_server(Some(&server), cx);
         if server.username.is_empty() {
             self.username.focus(window, cx);
         } else {
@@ -666,18 +670,23 @@ impl ConnectView {
         let key = server_key_of(&host);
         let saved = (self.servers.iter())
             .find(|s| key.as_ref().is_some_and(|k| k.as_str() == s.key))
-            .filter(|s| self.selected.as_deref() != Some(s.key.as_str()));
-        if let Some(server) = saved.cloned() {
-            let username = self.username.value(cx);
-            if username.trim().is_empty() {
-                self.username.set_value(server.username.clone(), window, cx);
+            .cloned();
+        match saved {
+            Some(server) if self.selected.as_deref() != Some(server.key.as_str()) => {
+                let username = self.username.value(cx);
+                if username.trim().is_empty() {
+                    self.username.set_value(server.username.clone(), window, cx);
+                }
+                self.follow_server(Some(&server), cx);
+                self.selected = Some(server.key);
+                cx.notify();
             }
-            // A box the user ticked already stays.
-            self.remember |= server.remembered.is_some();
-            self.auto_login |= server.auto_login;
-            self.check_store(cx);
-            self.selected = Some(server.key);
-            cx.notify();
+            None if key.is_some() => {
+                self.follow_server(None, cx);
+                self.selected = None;
+                cx.notify();
+            }
+            _ => {}
         }
         if host.trim() != self.question.address.as_ref() {
             self.ask_certificate(window, cx);
@@ -686,24 +695,11 @@ impl ConnectView {
         }
     }
 
-    /// The Remember password and Auto connect tick boxes (tests).
-    pub fn login_choices(&self) -> (bool, bool) {
-        (self.remember, self.auto_login)
-    }
-
-    /// Ticks or clears Remember password; clearing it clears Auto connect.
-    pub fn set_remember(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.remember = on;
-        self.auto_login &= on;
-        self.check_store(cx);
-        cx.notify();
-    }
-
     /// Once something is to be remembered: asks where that is kept, until
     /// there is a place for it.
     fn check_store(&mut self, cx: &mut Context<Self>) {
         let known = self.store.is_some_and(|s| s != SecretStore::Nowhere);
-        if self.remember && !known && self.store_asked.is_none() {
+        if self.keeps_something() && !known && self.store_asked.is_none() {
             let answer = self.backend.secret_store(cx);
             self.take_store(answer, false, cx);
         }
@@ -735,27 +731,6 @@ impl ConnectView {
         }));
     }
 
-    /// Ticks or clears Auto connect; ticking it ticks Remember password.
-    pub fn set_auto_login(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.auto_login = on;
-        self.remember |= on;
-        self.check_store(cx);
-        cx.notify();
-    }
-
-    /// Turns Auto connect on or off for a saved server (row menu).
-    pub fn set_server_auto_login(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
-        let now = self.backend.set_auto_login(key, on);
-        // Another server may have lost it.
-        self.servers = self.backend.saved_servers();
-        if self.selected.as_deref() == Some(key) {
-            self.auto_login = now;
-            self.remember |= now;
-            self.check_store(cx);
-        }
-        cx.notify();
-    }
-
     /// Whether a sign-in now would use the saved password: the field is
     /// empty and the form still names the picked server and its account.
     pub fn uses_saved_password(&self, cx: &App) -> bool {
@@ -766,7 +741,7 @@ impl ConnectView {
         else {
             return false;
         };
-        server.remembered.is_some()
+        server.password_of().is_some()
             && self.password.value(cx).is_empty()
             && self.host.value(cx).trim() == server.address.trim()
             && self.username.value(cx).trim() == server.username
@@ -1079,25 +1054,6 @@ impl ConnectView {
         }
     }
 
-    /// What the two boxes on the form say, for a dialog that sends to
-    /// `address`: nothing when the form is about another server.
-    pub(crate) fn keep_choice_for(&self, address: &str, cx: &App) -> KeepChoice {
-        let form = server_key_of(&self.host.value(cx));
-        if form.is_some() && form == server_key_of(address) {
-            self.keep_choice()
-        } else {
-            KeepChoice::default()
-        }
-    }
-
-    /// What the two boxes on the form say.
-    fn keep_choice(&self) -> KeepChoice {
-        KeepChoice {
-            remember: self.remember,
-            auto_login: self.remember && self.auto_login,
-        }
-    }
-
     /// Sends the account recovery form.
     pub(crate) fn recover(
         &mut self,
@@ -1151,7 +1107,14 @@ impl ConnectView {
         if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
             return;
         }
-        let keep = self.keep_choice();
+        // Enter in the address field sends the form before that is left.
+        let saved = (self.servers.iter())
+            .find(|s| key.as_ref().is_some_and(|k| k.as_str() == s.key))
+            .cloned();
+        if saved.as_ref().map(|s| &s.key) != self.selected.as_ref() {
+            self.follow_server(saved.as_ref(), cx);
+        }
+        let keep = self.boxes;
         let password = self.password.value(cx);
         let use_saved = self.uses_saved_password(cx);
         // The saved password counts as filled in for the form's check.
@@ -1469,6 +1432,9 @@ impl ConnectView {
         self.password.clear_password(window, cx);
         self.servers = self.backend.saved_servers();
         self.selected = Some(info.server.to_string());
+        self.boxes_chosen = false;
+        let server = self.servers.iter().find(|s| *s.key == *info.server);
+        self.follow_server(server.cloned().as_ref(), cx);
         self.code.set_value("", window, cx);
         apply_signed_in(info, &self.models, &self.servers, cx);
     }
@@ -1784,9 +1750,7 @@ impl ConnectView {
                 )
                 .disabled(self.flow.is_busy())
                 .with_menu(
-                    server
-                        .remembered
-                        .is_some()
+                    self.can_auto_connect(&server.key, cx)
                         .then(|| {
                             let label = if auto_on {
                                 Key::ServersAutoLoginOff
@@ -2042,8 +2006,23 @@ impl ConnectView {
 
     fn login_choices_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
-        let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let saved = self.uses_saved_password(cx);
+        let me = cx.entity().downgrade();
+        let tick = |id: &'static str, label, on, set: fn(&mut Self, bool, &mut Context<Self>)| {
+            let me = me.clone();
+            let tick =
+                CheckBox::new(id, Text::new(label))
+                    .checked(on)
+                    .on_change(move |on, _, cx| {
+                        me.update(cx, |v, cx| {
+                            if !v.flow.is_busy() {
+                                set(v, on, cx);
+                            }
+                        })
+                        .ok();
+                    });
+            div().debug_selector(move || id.into()).child(tick)
+        };
         div()
             .flex()
             .flex_col()
@@ -2063,34 +2042,24 @@ impl ConnectView {
                     .flex()
                     .gap(t.space.s4)
                     .when(busy, |d| d.opacity(0.5))
-                    .child(
-                        CheckBox::new("remember-password", Text::new(Key::RememberPassword))
-                            .checked(self.remember)
-                            .on_change(move |on, _, cx| {
-                                if let Some(v) = me1.upgrade() {
-                                    v.update(cx, |v, cx| {
-                                        if !v.flow.is_busy() {
-                                            v.set_remember(on, cx);
-                                        }
-                                    });
-                                }
-                            }),
-                    )
-                    .child(
-                        CheckBox::new("auto-connect", Text::new(Key::AutoConnect))
-                            .checked(self.auto_login)
-                            .on_change(move |on, _, cx| {
-                                if let Some(v) = me2.upgrade() {
-                                    v.update(cx, |v, cx| {
-                                        if !v.flow.is_busy() {
-                                            v.set_auto_login(on, cx);
-                                        }
-                                    });
-                                }
-                            }),
-                    ),
+                    .child(tick(
+                        "remember-password",
+                        Key::RememberPassword,
+                        self.boxes.remember,
+                        Self::set_remember,
+                    ))
+                    .child(tick(
+                        "auto-connect",
+                        Key::AutoConnect,
+                        self.boxes.auto_login,
+                        Self::set_auto_login,
+                    )),
             )
-            .children(self.remember.then(|| self.store_note(cx)).flatten())
+            .children(
+                self.keeps_something()
+                    .then(|| self.store_note(cx))
+                    .flatten(),
+            )
     }
 
     /// Under the tick boxes while something is to be remembered and there
@@ -2143,7 +2112,7 @@ impl ConnectView {
                                 Text::new(Key::NoStoreForget),
                             )
                             .on_click(move |_, cx| {
-                                forget.update(cx, |v, cx| v.set_remember(false, cx)).ok();
+                                forget.update(cx, |v, cx| v.keep_nothing(cx)).ok();
                             }),
                         ),
                     )

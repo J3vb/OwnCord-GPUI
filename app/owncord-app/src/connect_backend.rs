@@ -455,8 +455,10 @@ impl ConnectBackend for ClientConnect {
         Ok(now)
     }
 
-    fn set_auto_login(&self, key: &str, on: bool) -> bool {
-        self.profiles.set_auto_login(key, on).unwrap_or(false)
+    fn set_auto_login(&self, key: &str, on: bool, cx: &mut App) -> gpui::Task<bool> {
+        let task = spawn_tokio(cx, self.sign_ins.set_auto_login(key, on));
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(false) })
     }
 
     fn launch_servers(&self) -> Vec<String> {
@@ -599,6 +601,8 @@ mod tests {
     };
 
     use super::*;
+
+    mod auto_connect;
 
     type StepResult = Result<BackendStep, StepFailure>;
 
@@ -948,7 +952,7 @@ mod tests {
                         server: "chat.example:443".to_owned(),
                         user: UserId::new(7),
                         user_name: None,
-                        token_saved: false,
+                        token_saved: remembered,
                         last_channel: None,
                         drafts: Vec::new(),
                         waiting,
@@ -973,6 +977,16 @@ mod tests {
             let mut run_only = self.run_only.lock().unwrap();
             run_only.push((key.to_owned(), user.get()));
             Box::pin(std::future::ready(()))
+        }
+
+        fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+            let mut run_only = self.run_only.lock().unwrap();
+            let held = run_only
+                .iter()
+                .position(|t| *t == (key.to_owned(), user.get()));
+            Box::pin(std::future::ready(
+                held.map(|at| run_only.remove(at)).is_some(),
+            ))
         }
 
         fn end_run_sessions(&self) -> StepFuture<'_, ()> {
@@ -1066,6 +1080,11 @@ mod tests {
     }
 
     fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
+        setup_with(cx, steps, ProfileStore::new(None))
+    }
+
+    /// The app with these saved servers.
+    fn setup_with(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
         // Real runtime threads wake test tasks: allowed once parking is.
         cx.executor().allow_parking();
         let slot = RuntimeSlot::build().unwrap();
@@ -1076,7 +1095,7 @@ mod tests {
             Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
         };
         cx.update(|cx| Tokio::init(cx, slot));
-        let profiles = Arc::new(ProfileStore::new(None));
+        let profiles = Arc::new(profiles);
         let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _, profiles);
         Setup {
             backend,
@@ -2589,6 +2608,7 @@ mod tests {
             accounts: Vec::new(),
             unremoved: Vec::new(),
             remembered: None,
+            session_only: false,
             auto_login: false,
             external_content: None,
             own_name: String::new(),

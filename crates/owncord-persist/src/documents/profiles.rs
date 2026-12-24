@@ -41,11 +41,16 @@ pub struct ProfileEntry {
     /// tried again at the next start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unremoved: Vec<i64>,
-    /// The account whose password the keychain remembers for this server
-    /// (Remember password), if any. The password itself is never here.
+    /// The account whose sign-in the keychain keeps for this server, if any:
+    /// its session, and its password (Remember password) unless
+    /// `session_only`. Neither is ever here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remembered: Option<i64>,
-    /// Sign in with the remembered password at launch (Auto connect).
+    /// Only the session of `remembered` is kept (Auto connect without
+    /// Remember password). Absent in files of before, which kept both.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_only: bool,
+    /// Sign in with what is kept at launch (Auto connect).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_login: bool,
     /// Content from other sites on this server (UI-21): `"auto"`, `"ask"`,
@@ -154,6 +159,7 @@ mod tests {
             accounts: vec![7],
             unremoved: vec![8],
             remembered: Some(7),
+            session_only: true,
             auto_login: true,
             external_content: Some("ask".into()),
             own_name: "Friends".into(),

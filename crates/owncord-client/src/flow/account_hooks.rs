@@ -38,7 +38,7 @@ impl SignIns {
 
 impl Hooks {
     fn remembered(&self) -> bool {
-        self.sign_ins.remembers(&self.account)
+        self.sign_ins.remembers_password(&self.account)
     }
 
     async fn follow_password(&self, new: SecretString) {

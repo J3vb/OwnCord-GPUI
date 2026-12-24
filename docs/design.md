@@ -40,7 +40,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   the bottom.
 - Right: the OC gradient monogram (the current client's logo), OwnCord, the
   tagline, then server address, username, password, Remember password, Auto
-  connect, Sign in (accent), the register and account-recovery links.
+  connect, Sign in (accent), the register and account-recovery links. At a new
+  server Auto connect is ticked and Remember password is not (D-537).
 - Picking a row fills the form; a row with a remembered password signs in at
   once. Removing a server confirms first and never touches the account on the
   server.

@@ -60,9 +60,13 @@ pub struct SavedServer {
     pub accounts: Vec<UserId>,
     /// Accounts whose sign-in is still to be removed from the keychain.
     pub unremoved: Vec<UserId>,
-    /// The account whose password the keychain remembers here, if any.
+    /// The account whose sign-in the keychain keeps here, if any: its
+    /// session, and its password unless `session_only`.
     pub remembered: Option<UserId>,
-    /// Sign in with the remembered password at launch.
+    /// Only the session of `remembered` is kept, for Auto connect without
+    /// Remember password.
+    pub session_only: bool,
+    /// Sign in with what is kept at launch.
     pub auto_login: bool,
     /// Content from other sites on this server; `None` until the user
     /// chooses.
@@ -88,12 +92,19 @@ impl SavedServer {
             accounts: Vec::new(),
             unremoved: Vec::new(),
             remembered: None,
+            session_only: false,
             auto_login: false,
             external_content: None,
             own_name: String::new(),
             icon: None,
             epoch: None,
         }
+    }
+
+    /// The account whose password is remembered here, if any.
+    #[must_use]
+    pub fn password_of(&self) -> Option<UserId> {
+        self.remembered.filter(|_| !self.session_only)
     }
 
     /// The name the user gave the server, if any.
@@ -128,6 +139,7 @@ impl From<ProfileEntry> for SavedServer {
             accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
             unremoved: e.unremoved.into_iter().filter_map(UserId::new).collect(),
             remembered: e.remembered.and_then(UserId::new),
+            session_only: e.session_only,
             auto_login: e.auto_login && e.remembered.and_then(UserId::new).is_some(),
             external_content: e
                 .external_content
@@ -151,6 +163,7 @@ impl From<&SavedServer> for ProfileEntry {
             accounts: s.accounts.iter().map(|u| u.get()).collect(),
             unremoved: s.unremoved.iter().map(|u| u.get()).collect(),
             remembered: s.remembered.map(UserId::get),
+            session_only: s.session_only,
             auto_login: s.auto_login,
             external_content: s.external_content.map(|c| c.as_str().to_owned()),
             own_name: s.own_name.clone(),
@@ -462,6 +475,31 @@ impl ProfileStore {
         remembered: Option<UserId>,
         auto_login: bool,
     ) -> Result<Option<UserId>, ProfileError> {
+        self.keep_login(key, remembered, false, auto_login)
+    }
+
+    /// Keeps only the session of `user` for the server `key`, not the
+    /// password: Auto connect is on, and the session goes with it
+    /// ([`Self::set_auto_login`]). Returns what [`Self::set_login`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn set_session_login(
+        &self,
+        key: &str,
+        user: UserId,
+    ) -> Result<Option<UserId>, ProfileError> {
+        self.keep_login(key, Some(user), true, true)
+    }
+
+    fn keep_login(
+        &self,
+        key: &str,
+        remembered: Option<UserId>,
+        session_only: bool,
+        auto_login: bool,
+    ) -> Result<Option<UserId>, ProfileError> {
         let mut before = None;
         self.update(|list| {
             let entry = list
@@ -470,6 +508,7 @@ impl ProfileStore {
                 .ok_or(ProfileError::Invalid)?;
             before = entry.remembered;
             entry.remembered = remembered;
+            entry.session_only = session_only;
             entry.auto_login = auto_login && remembered.is_some();
             Ok(())
         })?;
@@ -518,14 +557,16 @@ impl ProfileStore {
             entry.accounts.retain(|a| *a != user);
             if entry.remembered == Some(user) {
                 entry.remembered = None;
+                entry.session_only = false;
                 entry.auto_login = false;
             }
             Ok(())
         })
     }
 
-    /// Turns Auto connect on or off for the server `key`; on needs a
-    /// remembered password. Returns whether it is on now.
+    /// Turns Auto connect on or off for the server `key`; on needs a kept
+    /// sign-in. Off, a session kept without its password is not kept any
+    /// more. Returns whether it is on now.
     ///
     /// # Errors
     ///
@@ -538,6 +579,10 @@ impl ProfileStore {
                 .find(|e| e.key == key)
                 .ok_or(ProfileError::Invalid)?;
             entry.auto_login = on && entry.remembered.is_some();
+            if entry.session_only && !on {
+                entry.remembered = None;
+                entry.session_only = false;
+            }
             now = entry.auto_login;
             Ok(())
         })?;
@@ -699,6 +744,7 @@ impl ProfileStore {
                         accounts: Vec::new(),
                         unremoved: Vec::new(),
                         remembered: None,
+                        session_only: false,
                         auto_login: false,
                         external_content: None,
                         own_name: String::new(),
@@ -766,6 +812,7 @@ mod tests {
             accounts: vec![UserId::new(9).unwrap()],
             unremoved: Vec::new(),
             remembered: UserId::new(9),
+            session_only: false,
             auto_login: true,
             external_content: Some(ExternalChoice::Auto),
             own_name: String::new(),
@@ -1035,6 +1082,28 @@ mod tests {
         assert_eq!(file.servers[0].remembered, Some(2));
         let back = ProfileStore::from_file(file, None).list();
         assert_eq!(back[0].remembered, Some(b));
+        assert_eq!(back[0].password_of(), Some(b));
+    }
+
+    /// Auto connect without Remember password keeps the session alone, and
+    /// only as long as it is on.
+    #[test]
+    fn auto_login_keeps_a_session_without_its_password() {
+        let store = ProfileStore::new(None);
+        let a = UserId::new(1).unwrap();
+        store.remember("s", "s", "alice", Some(a), 0).unwrap();
+        assert_eq!(store.set_session_login("s", a), Ok(None));
+        let file = ProfileStore::to_file(&store.list());
+        let back = ProfileStore::from_file(file, None);
+        assert_eq!(back.auto_logins()[0].remembered, Some(a));
+        assert_eq!(back.auto_logins()[0].password_of(), None);
+
+        assert_eq!(back.set_auto_login("s", false), Ok(false));
+        assert_eq!(back.list()[0].remembered, None);
+        store.set_login("s", Some(a), true).unwrap();
+        assert_eq!(store.list()[0].password_of(), Some(a));
+        store.set_auto_login("s", false).unwrap();
+        assert_eq!(store.list()[0].password_of(), Some(a), "its own box");
     }
 
     #[test]
