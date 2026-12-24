@@ -170,6 +170,8 @@ struct Script {
     slow_driver: Mutex<Option<Duration>>,
     not_ready: AtomicBool,
     refuse_keys: AtomicBool,
+    /// The SDK panics when it gets a key.
+    keys_panic: AtomicBool,
     rooms: AtomicU64,
     plans: Mutex<VecDeque<Plan>>,
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
@@ -366,6 +368,7 @@ struct FakeRoom {
 
 impl MediaRoom for FakeRoom {
     fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
+        assert!(!self.script.keys_panic.load(Ordering::SeqCst), "sdk failure");
         self.script.push(Log::SetKey {
             room: self.room,
             slot,
@@ -1365,6 +1368,23 @@ mod flows {
         );
         assert_eq!(took, Duration::from_secs(1 + 2 + 4));
         assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
+    }
+
+    /// The tries are over, so nothing keeps the channel: it can be joined.
+    #[tokio::test(start_paused = true)]
+    async fn a_channel_can_be_joined_again_after_its_tries() {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        for _ in 0..MAX_JOIN_TRIES {
+            h.script.plan(Plan::Fail);
+        }
+        h.start(a, KeyRole::Holder);
+        until_ended(&mut h, a).await;
+        h.start(b, KeyRole::Holder);
+        assert_eq!(
+            h.outputs(b).await,
+            ["connecting", "announce", "connected:true"]
+        );
     }
 
     /// Whoever ended the room, it is joined again: quickly at first, then

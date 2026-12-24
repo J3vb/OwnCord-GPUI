@@ -438,7 +438,7 @@ pub(super) struct EngineTask {
     audio: Arc<dyn AudioIo>,
     stop: CancellationToken,
     call: Option<Call>,
-    /// Whose call started last. It may have ended.
+    /// Whose call started last, to tell them of a failure. It may have ended.
     last: Option<VoiceOwner>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
@@ -517,12 +517,15 @@ impl EngineTask {
     /// Ends the call that a panic broke, with an error.
     async fn recover(&mut self) {
         tracing::error!(target: "owncord_voice", "the voice engine failed, the call ends");
-        // The same fault may show again, or have come up in one of these.
-        let ended = catch_unwind(AssertUnwindSafe(|| self.end())).is_ok();
-        if !ended && catch_unwind(AssertUnwindSafe(|| self.audio.end_call())).is_err() {
+        // The same fault may show again, or have come up in one of these. An
+        // end that broke half way has no call any more, but still its sound.
+        let ended = catch_unwind(AssertUnwindSafe(|| self.end()));
+        if !matches!(ended, Ok(Some(_)))
+            && catch_unwind(AssertUnwindSafe(|| self.audio.end_call())).is_err()
+        {
             tracing::error!(target: "owncord_voice", "the sound of the call did not end");
         }
-        if let Some(owner) = self.last {
+        if let Some(owner) = self.last.take() {
             self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                 .await;
         }
@@ -740,12 +743,12 @@ impl EngineTask {
         if self.current(&owner) {
             return;
         }
+        self.last = Some(owner);
         if let Some(old) = self.call.as_ref().map(|c| c.owner) {
             self.end();
             self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))
                 .await;
         }
-        self.last = Some(owner);
         self.select(devices);
         self.state(owner, EngineState::Connecting).await;
         let url = self
@@ -1083,10 +1086,13 @@ impl EngineTask {
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
             Done::Joined { id, place, result } => {
+                // It runs no more: a call that ends now waits for no join.
                 let current = self
                     .call
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id));
+                    .as_mut()
+                    .filter(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id))
+                    .map(|c| c.media = Media::Idle)
+                    .is_some();
                 if !current {
                     // A join of an ended call: close what it made.
                     self.closed(place);

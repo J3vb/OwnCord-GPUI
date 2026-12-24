@@ -69,6 +69,21 @@ async fn a_panic_ends_the_call_with_an_error_and_the_next_one_works() {
     h.engine.close().await;
 }
 
+/// The join is over by then, so nothing keeps its channel.
+#[tokio::test(start_paused = true)]
+async fn a_panic_while_a_room_is_taken_in_leaves_the_channel_free() {
+    let mut h = Harness::new();
+    let (a, b) = (owner(1), owner(2));
+    h.script.keys_panic.store(true, Ordering::SeqCst);
+    h.start(a, KeyRole::Holder);
+    assert_eq!(h.outputs(a).await, [&CONNECTED[..2], &ENDED[..]].concat());
+    h.script.keys_panic.store(false, Ordering::SeqCst);
+    h.start(b, KeyRole::Holder);
+    sleep(FAILURE_PAUSE).await;
+    assert_eq!(h.outputs(b).await, CONNECTED);
+    h.engine.close().await;
+}
+
 /// Edge case: the fault is in what ends a call.
 #[tokio::test(start_paused = true)]
 async fn a_panic_while_a_call_ends_is_told_too() {
