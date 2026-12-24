@@ -8,6 +8,19 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
+
 /// How long a question may take: a big core dump is read slowly.
 const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 /// The most text read from an answer.
@@ -29,76 +42,12 @@ impl SystemRecord {
     /// Asks the system. Blocking, up to a minute.
     #[must_use]
     pub fn read(pid: u32, seen: i64) -> Self {
-        read(pid, seen)
+        os::read(pid, seen)
     }
 }
 
 /// Seconds around the last sign of life that count as "then".
 pub const AROUND: i64 = 300;
-
-#[cfg(target_os = "linux")]
-fn read(pid: u32, seen: i64) -> SystemRecord {
-    let since = format!("@{}", seen - AROUND);
-    let until = format!("@{}", seen + AROUND);
-    let pid = pid.to_string();
-    let ask = |program: &str, args: &[&str]| {
-        let mut command = Command::new(program);
-        // A bundled library is ours, not the system program's.
-        command.env_remove("LD_LIBRARY_PATH").args(args);
-        answer(command)
-    };
-    SystemRecord {
-        // A pid comes back: only a dump from then.
-        core_dump: ask(
-            "coredumpctl",
-            &["info", "--no-pager", "--since", &since, &pid],
-        ),
-        // Not `-k`, which reads this boot only.
-        kernel: ask(
-            "journalctl",
-            &[
-                "_TRANSPORT=kernel",
-                "--no-pager",
-                "-o",
-                "cat",
-                "--since",
-                &since,
-                "--until",
-                &until,
-            ],
-        ),
-        event_log: String::new(),
-    }
-}
-
-#[cfg(windows)]
-fn read(_: u32, _: i64) -> SystemRecord {
-    use std::os::windows::process::CommandExt as _;
-    use std::path::PathBuf;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // The names of the sources are the same in every language of Windows.
-    const CRASHES: &str = "/q:*[System[(Provider[@Name='Application Error'] or \
-        Provider[@Name='Application Hang']) and (EventID=1000 or EventID=1002) \
-        and TimeCreated[timediff(@SystemTime) <= 2592000000]]]";
-    // By its full path, so nothing beside our program is run instead.
-    let Some(root) = std::env::var_os("SystemRoot") else {
-        return SystemRecord::default();
-    };
-    let mut command = Command::new(PathBuf::from(root).join(r"System32\wevtutil.exe"));
-    command
-        .args(["qe", "Application", CRASHES, "/f:xml", "/rd:true", "/c:100"])
-        .creation_flags(CREATE_NO_WINDOW);
-    SystemRecord {
-        event_log: answer(command),
-        ..SystemRecord::default()
-    }
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn read(_: u32, _: i64) -> SystemRecord {
-    SystemRecord::default()
-}
 
 /// The standard output of `command`; empty when it is not there, refuses or
 /// takes too long.

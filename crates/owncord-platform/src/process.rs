@@ -3,41 +3,22 @@
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as os;
+#[cfg(windows)]
+pub use windows::show_message;
+
 /// The memory this process uses, in MiB: what is in RAM on Linux, the
 /// private bytes on Windows. `None` when the system does not say.
 #[must_use]
 pub fn memory_mib() -> Option<u64> {
-    memory_bytes().map(|b| b / (1024 * 1024))
-}
-
-#[cfg(target_os = "linux")]
-fn memory_bytes() -> Option<u64> {
-    // Fields: total, resident, shared, ... in pages.
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    // SAFETY: sysconf reads one system constant and takes no pointers.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    pages.checked_mul(u64::try_from(page).ok()?)
-}
-
-#[cfg(windows)]
-fn memory_bytes() -> Option<u64> {
-    use windows_sys::Win32::System::ProcessStatus::{
-        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).ok()?;
-    counters.cb = size;
-    // SAFETY: returns a pseudo handle that needs no closing.
-    let me = unsafe { GetCurrentProcess() };
-    // SAFETY: counters is a live, writable PROCESS_MEMORY_COUNTERS and size
-    // is its size.
-    let ok = unsafe { GetProcessMemoryInfo(me, &raw mut counters, size) };
-    (ok != 0)
-        .then(|| u64::try_from(counters.PagefileUsage).ok())
-        .flatten()
+    os::memory_bytes().map(|b| b / (1024 * 1024))
 }
 
 /// From which size glibc takes a block straight from the system, and gives it
@@ -106,76 +87,6 @@ impl ErrorFile {
     }
 }
 
-/// Linux only: a Windows program without a console has no error output that
-/// a library's C runtime would follow.
-#[cfg(target_os = "linux")]
-impl ErrorFile {
-    /// Sends what this process and the libraries in it write to standard
-    /// error into a new file, unless a terminal shows it. Returns whether it
-    /// goes there now.
-    ///
-    /// # Errors
-    ///
-    /// When the file cannot be opened, kept to its owner or put in place.
-    pub fn start(&self) -> std::io::Result<bool> {
-        use std::io::IsTerminal as _;
-
-        if std::io::stderr().is_terminal() {
-            return Ok(false);
-        }
-        self.next()?;
-        Ok(true)
-    }
-
-    /// Goes on in a new file when the one in use is too large. Call it now
-    /// and then after [`Self::start`] returned true.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::start`].
-    pub fn check_size(&self) -> std::io::Result<()> {
-        use std::os::fd::AsFd as _;
-
-        // Asks the file that is written, not its name: a user may have
-        // deleted that.
-        let written = std::fs::File::from(std::io::stderr().as_fd().try_clone_to_owned()?);
-        if written.metadata()?.len() > self.max {
-            self.next()?;
-        }
-        Ok(())
-    }
-
-    fn next(&self) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd as _;
-
-        let file = self.open_next()?;
-        // SAFETY: both are open descriptors of this process; dup2 replaces
-        // standard error in one step and `file` closes only its own number.
-        if unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    fn open_next(&self) -> std::io::Result<std::fs::File> {
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        let full = std::fs::metadata(&self.path).is_ok_and(|m| m.len() > 0);
-        let moved = !full || std::fs::rename(&self.path, &self.older).is_ok();
-        // Appends: programs started from here write to it too.
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)?;
-        crate::restrict_to_owner(&self.path)?;
-        if !moved {
-            file.set_len(0)?;
-        }
-        Ok(file)
-    }
-}
-
 /// See the Linux one; here the error output stays as it is.
 #[cfg(not(target_os = "linux"))]
 impl ErrorFile {
@@ -207,33 +118,6 @@ pub fn can_open_files() -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("xdg-open").is_file()))
-}
-
-/// Shows `text` under `title` in a plain system message and waits until it
-/// is closed. For the moments when the app has no window of its own.
-#[cfg(windows)]
-pub fn show_message(title: &str, text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
-    };
-
-    let wide = |s: &str| -> Vec<u16> {
-        s.encode_utf16()
-            .filter(|c| *c != 0)
-            .chain(std::iter::once(0))
-            .collect()
-    };
-    let (title, text) = (wide(title), wide(text));
-    // SAFETY: both strings end in a zero and live until the call returns;
-    // no owner window is given.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        );
-    }
 }
 
 /// Shows `text` under `title` with the desktop's own message tool, and

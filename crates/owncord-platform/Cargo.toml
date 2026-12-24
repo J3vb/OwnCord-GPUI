@@ -17,7 +17,7 @@ tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", 
 tracing.workspace = true
 
 # One real keychain backend per target (KEY-1, D-16); a target without one
-# does not compile (src/keychain/system.rs).
+# does not compile (src/keychain.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 # Secret Service over pure-Rust D-Bus (no libdbus, no OpenSSL), its own
 # async-io executor so blocking-pool calls never need a tokio context.
@@ -50,10 +50,10 @@ libc.workspace = true
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 # The per-user URL handler key (scheme.rs).
 windows-registry = "=0.6.1"
-# WinRT toasts (notify/windows.rs) and the process app id; the version GPUI
-# already builds.
 # The Windows tray (tray/windows.rs); Linux uses ksni directly (G-263).
 tray-icon = { version = "=0.28.0", default-features = false }
+# WinRT toasts (notify/windows.rs) and the process app id; the version GPUI
+# already builds.
 windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Foundation", "Foundation_Metadata", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Ole", "Win32_System_Performance", "Wdk_System_SystemServices", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
 # YouTube's player (player/windows.rs, D-455): the bindings of WebView2, at the
 # version our patched gpui_platform_windows uses.

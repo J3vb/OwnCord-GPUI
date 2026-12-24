@@ -20,9 +20,9 @@ mod rules;
 mod windows;
 
 #[cfg(target_os = "linux")]
-use linux as backend;
+use linux as os;
 #[cfg(windows)]
-use windows as backend;
+use windows as os;
 
 /// Samples a second, for each channel.
 pub const RATE: u32 = 48_000;
@@ -134,13 +134,13 @@ pub enum Event<'a> {
 /// Whether this system can give one app's sound. Blocks for a moment.
 #[must_use]
 pub fn available() -> bool {
-    backend::available()
+    os::available()
 }
 
 /// The apps that have the sound output open, without this one: those that
 /// play first, then by name. Blocks while the system is asked.
 pub fn apps() -> Result<Vec<App>, SoundProblem> {
-    let mut apps = backend::apps()?;
+    let mut apps = os::apps()?;
     in_order(&mut apps);
     Ok(apps)
 }
@@ -212,7 +212,7 @@ impl Capture {
         let thread = std::thread::Builder::new()
             .name("oc-app-sound".into())
             .spawn(move || {
-                if let Err(problem) = backend::run(&target, &theirs, &mut sink) {
+                if let Err(problem) = os::run(&target, &theirs, &mut sink) {
                     sink(Event::Ended(problem));
                 }
             })

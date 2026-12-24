@@ -26,15 +26,15 @@ mod pace;
 #[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod rules;
 #[cfg(target_os = "linux")]
-use linux as backend;
+use linux as os;
 #[cfg(not(any(windows, target_os = "linux")))]
 mod unsupported;
 #[cfg(not(any(windows, target_os = "linux")))]
-use unsupported as backend;
+use unsupported as os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows as backend;
+use windows as os;
 
 /// A picture size in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +257,7 @@ pub enum Event<'a> {
 /// file. Only Wayland desktops show it, in their dialog.
 pub fn name_app(id: &str) {
     #[cfg(target_os = "linux")]
-    backend::name_app(id);
+    os::name_app(id);
     #[cfg(not(target_os = "linux"))]
     let _ = id;
 }
@@ -265,13 +265,13 @@ pub fn name_app(id: &str) {
 /// Where the desktop's own dialog picks what is shared (Wayland), the source
 /// that opens it, another one each time; `None` where [`sources`] lists them.
 pub fn desktop_picks() -> Option<SourceId> {
-    backend::desktop_picks()
+    os::desktop_picks()
 }
 
 /// The screens, then the windows from front to back, without this app's own;
 /// none where the desktop picks. Blocks while the system is asked.
 pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
-    backend::sources()
+    os::sources()
 }
 
 /// A small picture of a source, for the user to pick from.
@@ -308,13 +308,13 @@ pub fn previews(
     each: &mut dyn FnMut(usize, Preview) -> bool,
     wanted: &dyn Fn() -> bool,
 ) -> Result<(), ScreenProblem> {
-    backend::previews(sources, at_least, each, wanted)
+    os::previews(sources, at_least, each, wanted)
 }
 
 /// Whether the user sees that small pictures are taken: before Windows 11 a
 /// yellow frame shows around each source meanwhile.
 pub fn previews_show() -> bool {
-    backend::previews_show()
+    os::previews_show()
 }
 
 /// Where a share's thread tells what happens.
@@ -441,7 +441,7 @@ impl Share {
         sink: impl FnMut(Event<'_>) + Send + 'static,
     ) -> Result<Self, ScreenProblem> {
         let link = Arc::new(Link::new());
-        let thread = backend::spawn(request, Arc::clone(&link), Box::new(sink))?;
+        let thread = os::spawn(request, Arc::clone(&link), Box::new(sink))?;
         Ok(Self {
             link,
             thread: Some(thread),

@@ -19,32 +19,23 @@
 
 use std::time::Duration;
 
-/// Longest wait for one D-Bus answer.
 #[cfg(target_os = "linux")]
-const CALL_TIMEOUT: Duration = Duration::from_millis(500);
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 
 /// Time since the last keyboard or mouse input on the system, or `None`
 /// when the OS cannot say.
 pub async fn system_idle() -> Option<Duration> {
-    platform_idle().await
-}
-
-#[cfg(windows)]
-async fn platform_idle() -> Option<Duration> {
-    use windows_sys::Win32::System::SystemInformation::GetTickCount;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-
-    let mut info = LASTINPUTINFO {
-        cbSize: u32::try_from(std::mem::size_of::<LASTINPUTINFO>()).ok()?,
-        dwTime: 0,
-    };
-    // SAFETY: `info` is a live, correctly sized LASTINPUTINFO for the call.
-    if unsafe { GetLastInputInfo(&raw mut info) } == 0 {
-        return None;
-    }
-    // SAFETY: GetTickCount takes no arguments and cannot fail.
-    let now = unsafe { GetTickCount() };
-    Some(Duration::from_millis(ticks_since(now, info.dwTime)))
+    os::platform_idle().await
 }
 
 /// Milliseconds between two `GetTickCount` readings, which wrap every 49.7
@@ -54,59 +45,6 @@ async fn platform_idle() -> Option<Duration> {
 fn ticks_since(now: u32, last_input: u32) -> u64 {
     let d = now.wrapping_sub(last_input);
     if d > u32::MAX / 2 { 0 } else { u64::from(d) }
-}
-
-#[cfg(target_os = "linux")]
-async fn platform_idle() -> Option<Duration> {
-    let conn = tokio::time::timeout(CALL_TIMEOUT, zbus::Connection::session())
-        .await
-        .ok()?
-        .ok()?;
-    let mutter = call_ms(
-        &conn,
-        "org.gnome.Mutter.IdleMonitor",
-        "/org/gnome/Mutter/IdleMonitor/Core",
-        "org.gnome.Mutter.IdleMonitor",
-        "GetIdletime",
-    )
-    .await;
-    let ms = match mutter {
-        Some(ms) => Some(ms),
-        None => {
-            call_ms(
-                &conn,
-                "org.freedesktop.ScreenSaver",
-                "/org/freedesktop/ScreenSaver",
-                "org.freedesktop.ScreenSaver",
-                "GetSessionIdleTime",
-            )
-            .await
-        }
-    };
-    ms.map(Duration::from_millis)
-}
-
-/// One method call answering a millisecond count (`t` from Mutter, `u`
-/// from the ScreenSaver interface).
-#[cfg(target_os = "linux")]
-async fn call_ms(
-    conn: &zbus::Connection,
-    service: &str,
-    path: &str,
-    interface: &str,
-    method: &str,
-) -> Option<u64> {
-    let call = conn.call_method(Some(service), path, Some(interface), method, &());
-    let reply = tokio::time::timeout(CALL_TIMEOUT, call).await.ok()?.ok()?;
-    let body = reply.body();
-    body.deserialize::<u64>()
-        .ok()
-        .or_else(|| body.deserialize::<u32>().ok().map(u64::from))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-async fn platform_idle() -> Option<Duration> {
-    None
 }
 
 #[cfg(test)]

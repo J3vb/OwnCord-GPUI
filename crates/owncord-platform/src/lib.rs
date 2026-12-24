@@ -22,22 +22,16 @@
 pub mod app_sound;
 pub mod autostart;
 pub mod camera;
-#[cfg(windows)]
-mod com;
 pub mod crash;
-#[cfg(target_os = "linux")]
-mod desktop_file;
 pub mod global_keys;
 pub mod graphics;
-#[cfg(target_os = "linux")]
-mod gst;
 pub mod idle;
 pub mod install;
 pub mod instance;
 pub mod keychain;
 pub mod launchers;
-#[cfg(windows)]
-mod media_foundation;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod notify;
 pub mod perms;
 pub mod player;
@@ -51,6 +45,13 @@ pub mod taskbar;
 pub mod tray;
 pub mod web_mark;
 pub mod window;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+use self::linux::{desktop_file, gst};
+#[cfg(windows)]
+use self::windows::{com, media_foundation};
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

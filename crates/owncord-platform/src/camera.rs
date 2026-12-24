@@ -12,11 +12,11 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-use linux as backend;
+use linux as os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows as backend;
+use windows as os;
 
 /// One camera, colour cameras first in a listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,13 +149,13 @@ impl<'a> CameraFrame<'a> {
 
 /// The cameras connected now. Blocks while the system is asked.
 pub fn cameras() -> Result<Vec<CameraDevice>, CameraError> {
-    let mut found = backend::cameras()?;
+    let mut found = os::cameras()?;
     found.sort_by_key(|c| c.infrared);
     Ok(found)
 }
 
 /// An open camera.
-pub struct Camera(backend::Reader);
+pub struct Camera(os::Reader);
 
 impl std::fmt::Debug for Camera {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -168,7 +168,7 @@ impl Camera {
     pub fn open(request: &CameraRequest) -> Result<Self, CameraError> {
         let listed = cameras()?;
         let id = choose(&listed, request.device.as_deref()).ok_or(CameraError::NoCamera)?;
-        backend::Reader::open(id, request).map(Self)
+        os::Reader::open(id, request).map(Self)
     }
 
     /// Hands the next picture to `take`, waiting for it `wait` at most.
