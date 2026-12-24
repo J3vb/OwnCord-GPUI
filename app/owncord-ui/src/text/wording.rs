@@ -1,10 +1,10 @@
 //! Checks every text against the rules for words (D-548).
 
 use super::{
-    Key, age, calls, channels, composer, connect, diagnostics, dms, forums, forward, games,
-    invites, keybinds, manage, media, members, messages, moderation, music, people, polls, profile,
-    search, servers, settings, share, shell, standing, streamer, themes, updates, video, voice,
-    voice_keys_trust, voice_messages, watching,
+    Key, age, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
+    forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
+    polls, profile, search, servers, settings, share, shell, standing, streamer, themes, updates,
+    video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
@@ -15,6 +15,7 @@ const AREAS: &[&[Key]] = &[
     channels::ALL,
     composer::ALL,
     connect::ALL,
+    device_sign_in::ALL,
     diagnostics::ALL,
     dms::ALL,
     forums::ALL,
@@ -84,6 +85,8 @@ const LONG_NAMES: &[&str] = &[
 /// button, a switch) and what they name. The name is written as it stands
 /// there, so a new name there has to come here too.
 const SAYS: &[(Key, &[Key])] = &[
+    (Key::AddPhoneNotYours, &[Key::AddPhoneRefuse]),
+    (Key::QrSignInSteps, &[Key::Settings, Key::TabAccount]),
     (
         Key::AccessTextSizeDesc,
         &[Key::Settings, Key::TabAppearance],
