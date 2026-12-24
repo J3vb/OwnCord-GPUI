@@ -13,7 +13,7 @@
 "app/features/feat-chat/src/views/create_poll.rs" = 600
 "app/features/feat-chat/src/views/direct.rs" = 800
 "app/features/feat-chat/src/views/dm_bar.rs" = 600
-"app/features/feat-chat/src/views/dm_requests.rs" = 750
+"app/features/feat-chat/src/views/dm_requests.rs" = 700
 "app/features/feat-chat/src/views/edit_channel.rs" = 900
 "app/features/feat-chat/src/views/forward.rs" = 600
 "app/features/feat-chat/src/views/gif_picker.rs" = 650

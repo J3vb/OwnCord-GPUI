@@ -63,11 +63,7 @@ fn main() -> ExitCode {
     if let Some(reason) = bad_directive {
         tracing::warn!(%reason, "ignoring {}; using the default level", logging::LOG_ENV);
     }
-    tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
-        os = std::env::consts::OS,
-        "owncord-native starting"
-    );
+    log_start();
     if let Some(e) = errors {
         tracing::warn!(error = %e, "what other libraries report is not kept");
     }
@@ -122,6 +118,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The first line of a run: which app on which system.
+fn log_start() {
+    let system = os::System::read();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        system = system.version.as_str(),
+        desktop = system.desktop,
+        window_system = system.window_system,
+        "owncord-native starting"
+    );
 }
 
 /// Whether there is a desktop to open a window on.

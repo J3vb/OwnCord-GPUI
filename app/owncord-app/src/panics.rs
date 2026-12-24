@@ -1,5 +1,6 @@
 //! The panic hook (DIAG-2, architecture 6.4): a panic leaves its thread, its
-//! place and its reason in the log, also where nobody sees the error output.
+//! place, its reason and the calls it came through in the log, also where
+//! nobody sees the error output.
 
 use std::io::{IsTerminal as _, stderr};
 use std::panic::{set_hook, take_hook};
@@ -7,6 +8,7 @@ use std::sync::OnceLock;
 use std::thread;
 
 use owncord_client::last_run::RunWatch;
+use owncord_client::platform::stack;
 
 use crate::logging::FLUSH;
 
@@ -28,14 +30,15 @@ pub fn install() {
         let name = me.name().unwrap_or("unnamed");
         let at = info.location().map(ToString::to_string).unwrap_or_default();
         let why = reason(info.payload_as_str().unwrap_or("no reason given"));
-        tracing::error!(thread = name, at, "panic: {why}");
+        let stack = stack::calls();
+        tracing::error!(thread = name, at, stack, "panic: {why}");
         if stderr().is_terminal() || !tracing::dispatcher::has_been_set() {
             before(info);
         }
         // The app may end here.
         if name == "main" {
             if let Some(run) = RUN.get() {
-                run.panicked(&format!("{why} at {at}"));
+                run.panicked(&format!("{why} at {at}"), &stack);
             }
             #[expect(
                 clippy::disallowed_methods,

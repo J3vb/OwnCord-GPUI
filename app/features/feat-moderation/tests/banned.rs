@@ -28,7 +28,8 @@ use owncord_viewmodel::{Right, TimeZone, ViewModels, fixtures};
 struct Around(Arc<FakeMembers>);
 
 impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         None
     }
 
@@ -38,7 +39,8 @@ impl StandingActions for Around {
 }
 
 impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+    fn members(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0) as Arc<dyn MemberApi>)
     }
 }

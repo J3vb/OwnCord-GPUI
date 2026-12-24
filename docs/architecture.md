@@ -273,7 +273,8 @@ Enforcement:
 7. `rules/checks`, run by `scripts/check-rules.sh`: which crate may use which
    part of the client, where a secret comes out of its wrapper, how an HTTP
    client is built, who may use the web view (D-456), no address given to
-   `img()` (IMG-7), no text on screen outside the text table (D-552).
+   `img()` (IMG-7), no text on screen outside the text table (D-552), no method
+   that ignores which server it is asked for (D-558).
 8. `cargo xtask check-manifests`: exact pins, test features only in
    `[dev-dependencies]`, and lists that have to say the same in two files.
 9. `cargo xtask check-docs`: an id, a link and a path that a document or a
@@ -981,8 +982,11 @@ handshake" state.
   `overflow-checks = true`, `panic = "unwind"` (needed to contain decoder
   panics with `catch_unwind` at the image pool boundary).
 - The panic hook (installed first in `main`) records thread, location, message
-  and backtrace to the crash log, flushes, then defers to the default hook.
-  Secrets are `Secret<T>`, so a panic message cannot contain one.
+  and up to 32 calls of the stack in the log, flushes, then defers to the
+  default hook. A call is a file and an offset, which the symbols beside a
+  release turn into a line (D-365). One on the GPUI thread goes into the run's
+  file as well, for the report. Secrets are `Secret<T>`, so a panic message
+  cannot contain one, and the hook cuts off the value some messages end with.
 - A panic while a session reads one frame ends the connection as one that
   cannot be read. The next one starts from the full state, and the screen is
   told all of it: half of a change may have reached the state. A panic anywhere
@@ -1190,13 +1194,16 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   tokens or full signal URLs, full invite codes, keys, message content, search
   text, clipboard, other users' IP addresses.
 - **LOG-2** Allowed: event kinds, ids, sizes, durations, error kinds, hosts,
-  public fingerprints, type names, close codes.
+  public fingerprints, type names, close codes, the system's version, the
+  desktop, the graphics card, and offsets in a program's file.
 - **LOG-3** Redaction by type: secret- and content-bearing types have
   hand-written `Debug`.
 - **LOG-4** Peer strings logged escaped and truncated.
 - **LOG-5** Release level `info`; one facade (`tracing`); the `log` output of
   LiveKit and libwebrtc is bridged into `tracing` with those targets capped at
   `warn` (the signal URL carries the access token).
+- **LOG-6** A lost connection, a failed request and a reply that cannot be read
+  are one line each, with the reason and without ids, names or text (D-557).
 - **UPD-1..6** Section 13.
 - **SUP-1..7** Committed lockfile and `--locked`; pinned toolchain;
   `cargo-deny` per PR; exact pins for GPUI, gpui-kit and LiveKit; libwebrtc
@@ -1759,11 +1766,13 @@ speaker and camera choices stay behind.
 | --- | --- | --- |
 | Unit | `cargo nextest`, tokio paused time for every timer | every PR, both OS |
 | Property | `proptest` (addresses, envelopes, markup, seq handling, delta merge vs unmerged, backoff bounds, pin store model) | PR (256 cases), nightly (10k) |
+| Settling | Random walks on the fake server (messages, marks, DMs, another device, cuts, restarts), then the session that stayed next to a fresh sign-in of the same account (`owncord-core/tests/settles.rs`) | PR (30 fixed seeds), nightly (2,000 new ones) |
 | Concurrency | `loom` for the mailbox (the accumulator has a property test); fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
-| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
+| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262); at the end of a scenario each device still connected is compared with a fresh sign-in (`harness/settled.rs`) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
+| Wired | The app's own actions over a running client, with a fake server and a fake voice engine; a guard names an action no test calls (`app/owncord-app/tests/wired/`, D-558) | every PR |
 | UI | `#[gpui::test]`: wiring, keyboard paths, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
 | Fuzz | markup, server frames, pictures, voice clips, pages of other sites, themes, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
@@ -1804,8 +1813,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   (D-400); one shared setup, and a build cache saved only from `main` for the
   jobs a PR waits for (D-551); each job that needs libwebrtc downloads it and
   checks its SHA-256. The nightly run has the property tests with 10,000 cases,
-  the real-server scenarios at the pinned commit and at OwnCord's `dev` head,
-  advisories against an unlocked lockfile, fuzzing and the measurements. Voice
+  2,000 new walks (`settles.rs`), the real-server scenarios at the pinned commit
+  and at OwnCord's `dev` head, advisories against an unlocked lockfile, fuzzing
+  and the measurements. Voice
   interop is its own workflow (`interop.yml`); packaging and the update
   rehearsal are `packages.yml` (weekly and on PRs that touch them). A red run on
   main or on a schedule opens an issue.

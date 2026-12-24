@@ -18,12 +18,13 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
 use owncord_ui::streamer;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, Toast, ToastKind, UserText,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, Text,
+    TextField, Theme, Toast, ToastKind, UserText,
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
 use super::categories::create_item;
+use super::questions;
 use super::server_buttons::open_admin_panel;
 use super::server_folders::place_rows;
 use super::shell::ServerShell;
@@ -280,17 +281,11 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let body = vec![
-            Text::new(Key::LogOutBody).arg("server", self.server_name(session, cx)),
-            Text::new(Key::LogOutForgets),
-        ];
         let shell = cx.entity().downgrade();
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "log-out",
-            Text::new(Key::LogOut),
-            body,
-            Text::new(Key::LogOut),
+            Question::log_out(self.server_name(session, cx)),
             ButtonKind::Danger,
             move |_, cx| {
                 shell
@@ -320,9 +315,7 @@ impl ServerShell {
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "remove-server",
-            Text::new(Key::ServersRemoveTitle),
-            vec![Text::new(Key::ServersRemoveBody).arg("name", name)],
-            Text::new(Key::ServersRemoveConfirm),
+            questions::remove_server(name),
             ButtonKind::Danger,
             move |_, cx| {
                 shell

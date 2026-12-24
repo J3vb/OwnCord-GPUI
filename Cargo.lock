@@ -7020,11 +7020,13 @@ dependencies = [
  "owncord-transport",
  "proptest",
  "secrecy",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]
@@ -7106,6 +7108,7 @@ name = "owncord-platform"
 version = "0.1.0"
 dependencies = [
  "ashpd 0.13.13",
+ "backtrace",
  "crash-handler",
  "futures-util",
  "gstreamer",
@@ -7235,6 +7238,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "webpki-roots",
 ]

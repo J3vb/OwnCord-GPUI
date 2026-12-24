@@ -88,17 +88,17 @@ impl State {
     }
 
     pub(super) fn push_seq(&mut self, conn: u64, seq: u64, kind: &str, payload: &Value) {
-        let skip = std::mem::take(&mut self.script.skip_cseq);
-        if skip {
+        let Some(c) = self.conns.get_mut(&conn) else {
+            return;
+        };
+        let gap = std::mem::take(&mut c.gap);
+        if gap {
             // A frame the server could not deliver: the next resume of this
             // connection takes the full `ready` (protocol.md "Delivery
             // guarantee").
             self.script.force_full = true;
         }
-        let Some(c) = self.conns.get_mut(&conn) else {
-            return;
-        };
-        c.cseq += if skip { 2 } else { 1 };
+        c.cseq += if gap { 2 } else { 1 };
         let cseq = c.cseq;
         self.send_text(
             conn,
@@ -107,10 +107,11 @@ impl State {
     }
 
     /// Sequences, stores and sends a frame; `channel` limits live delivery
-    /// to connections focused on it.
+    /// to connections focused on it, unless it is a DM.
     pub(super) fn broadcast(&mut self, kind: &str, payload: Value, channel: Option<i64>) {
         check(kind, &payload);
-        self.store_and_send(kind, payload, channel);
+        let focused = channel.filter(|c| !self.is_dm(*c));
+        self.store_and_send(kind, payload, focused);
     }
 
     pub(super) fn store_and_send(&mut self, kind: &str, payload: Value, channel: Option<i64>) {

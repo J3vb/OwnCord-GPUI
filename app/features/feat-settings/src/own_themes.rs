@@ -247,9 +247,7 @@ impl OwnThemes {
         ConfirmDialog::ask(
             &self.overlay,
             "own-theme-delete",
-            Text::new(Key::ThemeDeleteTitle).arg("name", theme.name.clone()),
-            vec![Text::new(Key::ThemeDeleteBody)],
-            Text::new(Key::ThemeDelete),
+            crate::questions::delete_theme(theme.name.clone()),
             ButtonKind::Danger,
             move |_, cx| {
                 if let Some(desk) = &desk {

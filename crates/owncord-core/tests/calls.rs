@@ -330,7 +330,7 @@ async fn a_ring_the_server_refuses_until_the_request_is_accepted_marks_the_dm() 
     })
     .await;
     // A message from them says they accepted.
-    server.post_dm(dm, ALICE, "hi");
+    server.post(dm, ALICE, "hi");
     h.until("mark gone", |h| h.calls().waiting.is_empty()).await;
     drop(alice);
     h.finish().await;

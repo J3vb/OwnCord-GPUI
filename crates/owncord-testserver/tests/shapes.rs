@@ -95,7 +95,7 @@ async fn the_fake_sends_what_the_real_server_sends() {
 
     let dm = server.add_dm(9, 1);
     server.announce_dm(dm);
-    server.post_dm(dm, 9, "psst");
+    server.post(dm, 9, "psst");
     server.add_dm_request(ALICE, 11, "hi, a question");
     let request = server.add_dm_request(ALICE, 12, "hi");
     let alone = server.add_group(ALICE, &[ALICE], "Just me");

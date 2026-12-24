@@ -28,8 +28,8 @@ use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
-    TextField, Theme, ThemeTokens, UserText, retention_text,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question,
+    SliderField, Text, TextField, Theme, ThemeTokens, UserText, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -50,6 +50,7 @@ use crate::privacy::PrivacyState;
 use crate::privacy_page::PrivacyPage;
 use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
+use crate::questions;
 use crate::search::{self, marked};
 use crate::standing::Standing;
 use crate::trusted_servers::TrustedServersList;
@@ -486,9 +487,7 @@ impl SettingsWindow {
             Hold::Secret => ConfirmDialog::ask(
                 &self.overlay,
                 "settings-secret",
-                Text::new(Key::AccountSecretTitle),
-                vec![Text::new(Key::AccountSecretBody)],
-                Text::new(Key::AccountSecretClose),
+                questions::drop_secret(),
                 ButtonKind::Danger,
                 move |window, cx| {
                     me.update(cx, |s, cx| {
@@ -519,9 +518,7 @@ impl SettingsWindow {
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "settings-unsaved",
-            Text::new(Key::UnsavedTitle),
-            vec![Text::new(what)],
-            Text::new(Key::Discard),
+            questions::discard_edits(what),
             ButtonKind::Danger,
             move |window, cx| {
                 me.update(cx, |s, cx| {
@@ -803,12 +800,7 @@ impl SettingsWindow {
         ConfirmDialog::ask(
             &self.overlay,
             "settings-log-out",
-            Text::new(Key::LogOut),
-            vec![
-                Text::new(Key::LogOutBody).arg("server", server),
-                Text::new(Key::LogOutForgets),
-            ],
-            Text::new(Key::LogOut),
+            Question::log_out(server),
             ButtonKind::Danger,
             move |_, cx| {
                 me.update(cx, |s, cx| {

@@ -183,8 +183,8 @@ async fn a_channel_is_marked_read_from_its_menu() {
 async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
     let server = FakeServer::new();
     server.add_account(A, 7, "me");
-    let dm = server.add_dm(9, 5);
-    let id = server.post_dm(dm, 9, "hi");
+    let dm = server.add_dm(9, 4);
+    let id = server.post(dm, 9, "hi");
     let (_client, h, sid) = connect(&server).await;
     let mut view = DeltaView::default();
     view_until(&h, &mut view, "badge", |v| {
@@ -492,7 +492,7 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     h.navigate(popup);
     view_until(&h, &mut view, "loaded", fresh).await;
     // A sequenced frame, so that the server resumes by replay.
-    server.post_dm(dm, 9, "hi");
+    server.post(dm, 9, "hi");
     view_until(&h, &mut view, "first", |v| {
         v.windows[&WindowKey(cid(dm))].len() == 1
     })
@@ -507,7 +507,7 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     })
     .await;
     h.navigate(popup);
-    let id = server.post_dm(dm, 9, "are you there");
+    let id = server.post(dm, 9, "are you there");
     until("resumed", || server.auth_count() == 2).await;
     view_until(&h, &mut view, "read", |v| {
         fresh(v)

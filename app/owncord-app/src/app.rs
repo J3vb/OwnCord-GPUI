@@ -12,7 +12,7 @@ use feat_settings::{
 };
 use gpui::{App, AppContext as _, Entity, Size, Task, WindowOptions, px, size};
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
-use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
+use owncord_client::event_log::{CallPhase, Event, EventLog};
 use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::settings::registry as setting;
@@ -218,9 +218,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         crate::time_format::follow(&times, handle.settings(), os::region(), cx);
         crate::text_images::follow(handle.settings(), models.downgrade(), cx);
         crate::streamer::start(handle.settings(), &models, cx);
-        let about = (handle.clone(), logs.dir.clone());
+        let about = (handle.clone(), Arc::clone(&persistence.profiles));
+        let dir = logs.dir.clone();
         owncord_services::init_support(
-            Rc::new(move |tests| crate::settings::report_parts(&about.0, about.1.clone(), tests)),
+            Rc::new(move |tests| {
+                crate::settings::report_parts(&about.0, &about.1, dir.clone(), tests)
+            }),
             left.flatten(),
             cx,
         );
@@ -259,10 +262,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::self_voice::keep(
             handle.settings(),
             &models,
-            move |control| match control {
-                owncord_viewmodel::VoiceControl::Mute(on) => voice_client.set_voice_muted(on),
-                owncord_viewmodel::VoiceControl::Deafen(on) => voice_client.set_voice_deafened(on),
-            },
+            move |control| crate::chat::control_voice(&voice_client, control),
             cx,
         ));
         watchers.push(crate::sounds::install(
@@ -532,26 +532,18 @@ fn publish_navigation(
 
 /// Writes a session's connection changes into the logs.
 struct LinkNotes {
-    events: Arc<EventLog>,
-    session: u64,
-    last: Option<Link>,
+    client: ClientHandle,
+    session: SessionId,
+    last: Option<Event>,
 }
 
 impl LinkNotes {
-    fn new(events: Arc<EventLog>, session: SessionId) -> Self {
-        Self {
-            events,
-            session: session.get(),
-            last: None,
-        }
-    }
-
     fn note(&mut self, state: &ConnectionState) {
-        let link = Link::of(state);
-        if self.last.replace(link) != Some(link) {
-            let session = self.session;
-            tracing::info!(session, ?link, "server connection");
-            self.events.record(Event::Server { session, link });
+        let dropped = self.client.last_drop(self.session);
+        let event = Event::server(self.session.get(), state, dropped);
+        if self.last.replace(event) != Some(event) {
+            tracing::info!(?event, "server connection");
+            self.client.event_log().record(event);
         }
     }
 }
@@ -582,7 +574,11 @@ fn watch_state(
         return;
     };
     let first = rx.borrow().clone();
-    let mut noted = LinkNotes::new(client.event_log(), session);
+    let mut noted = LinkNotes {
+        client: client.clone(),
+        session,
+        last: None,
+    };
     noted.note(&first);
     servers.update(cx, |s, cx| {
         if s.set_state(session, &first) {
@@ -892,6 +888,7 @@ fn open_shell(
         cx.new(|cx| {
             crate::appearance::follow_os(window, cx);
             crate::health::follow_window(window, cx);
+            crate::drawing::follow_window(window, cx);
             crate::window_place::follow(&m, window, cx);
             crate::platform::watch_focus(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)

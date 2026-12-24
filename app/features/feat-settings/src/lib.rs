@@ -30,6 +30,7 @@ pub mod privacy;
 mod privacy_page;
 pub mod profile;
 mod profile_page;
+mod questions;
 pub mod release_notes;
 pub mod search;
 mod share;

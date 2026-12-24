@@ -8,13 +8,14 @@ struct EmojiServer;
 impl owncord_client::images::MediaFetch for EmojiServer {
     fn fetch(
         &self,
-        _: SessionId,
+        session: SessionId,
         path: String,
         _: u64,
     ) -> owncord_client::images::BoxFuture<
         '_,
         Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
     > {
+        assert_eq!(session, super::session());
         // A 1 x 1 GIF.
         const GIF: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
         Box::pin(async move {

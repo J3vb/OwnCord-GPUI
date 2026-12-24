@@ -364,3 +364,16 @@ fn a_member_holds_each_role_once_and_a_server_so_many() {
         .collect();
     assert_eq!(ids, [7, 8]);
 }
+
+#[test]
+fn a_top_role_is_written_the_same_after_an_update() {
+    let mut m = Members::new();
+    m.apply_ready(ready(&[wire_member(1, "a", "online")], &[]));
+    let update = MemberUpdate {
+        user_id: uid(1),
+        role: "Moderator".into(),
+        role_ids: vec![],
+    };
+    m.apply_role_updates(&[update]);
+    assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
+}

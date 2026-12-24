@@ -18,7 +18,7 @@ use feat_settings::account::Hold;
 use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use owncord_client::account::AccountError;
-use owncord_viewmodel::{SettingsTab, ViewModels};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 struct Page {
     view: Entity<SettingsWindow>,
@@ -419,6 +419,7 @@ fn front(
     models: &Entity<ViewModels>,
     session: owncord_client::types::SessionId,
 ) {
+    fixtures::shows(session);
     vcx.update(|_, cx| {
         let servers = models.read(cx).servers.clone();
         servers.update(cx, |s, cx| {
