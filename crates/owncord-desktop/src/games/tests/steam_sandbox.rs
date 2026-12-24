@@ -2,9 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::libraries::{Libraries, linux_steam_roots, linux_steam_sandboxes, read_steam_sandboxed};
-use super::tests::{TempDir, acf, norm, proc_at, write};
-use super::*;
+use super::super::find::pick;
+use super::super::libraries::Libraries;
+use super::super::steam::{linux_steam_roots, linux_steam_sandboxes, read_steam_sandboxed};
+use super::super::*;
+use super::{TempDir, acf, norm, proc_at, write};
 
 const FLATPAK: &str = ".var/app/com.valvesoftware.Steam/.local/share/Steam";
 

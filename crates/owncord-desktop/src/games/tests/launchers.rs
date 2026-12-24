@@ -2,21 +2,24 @@ use std::path::{Path, PathBuf};
 
 use owncord_platform::launchers::RegKey;
 
-use super::launchers::{
+#[cfg(target_os = "linux")]
+use super::super::find::pick;
+use super::super::launchers::{
     battlenet_games, game_dirs, gog_games, heroic_roots, read_heroic, read_heroic_gog,
     read_legendary,
 };
-use super::libraries::{GameDir, Libraries};
-#[cfg(target_os = "linux")]
-use super::tests::proc_at;
-use super::tests::{TempDir, write};
-#[cfg(target_os = "linux")]
-use super::wine::read_prefix;
-use super::wine::{
+use super::super::libraries::{GameDir, Libraries};
+use super::super::lutris::{
     LutrisConfig, is_launcher_exe, is_launcher_name, lutris_dirs, lutris_games,
-    parse_lutris_config, parse_system_reg, prefix_candidates, read_lutris,
+    parse_lutris_config, read_lutris,
 };
-use super::*;
+#[cfg(target_os = "linux")]
+use super::super::wine::read_prefix;
+use super::super::wine::{parse_system_reg, prefix_candidates};
+use super::super::*;
+#[cfg(target_os = "linux")]
+use super::proc_at;
+use super::{TempDir, write};
 
 fn dirs(games: &[GameDir]) -> Vec<(String, GameSource, String)> {
     games
@@ -535,7 +538,7 @@ const BNET_REG: &str = "WINE REGISTRY Version 2\n\
 \"gameName\"=\"The Witcher 3\"\n\
 \"path\"=\"C:\\\\GOG Games\\\\Witcher 3\"\n";
 
-// Reading a Wine prefix is Linux-only (`launchers.rs` calls `wine::read_linux`
+// Reading a Wine prefix is Linux-only (`launchers.rs` calls `read_linux`
 // under `cfg(target_os = "linux")`); on Windows a temp path already has a
 // drive letter and canonicalizes to a second spelling, so these fixtures are
 // Linux paths by design.
@@ -684,7 +687,7 @@ fn truncated_files_yield_nothing_while_the_other_readers_still_load() {
         &BNET_REG[..BNET_REG.find("\"InstallLocation\"").unwrap() + 15],
     );
     assert!(read_legendary(&heroic.join("legendaryConfig/legendary/installed.json")).is_empty());
-    let games = super::wine::read_linux(home, &heroic_roots(Some(home), None));
+    let games = super::super::launchers::read_linux(home, &heroic_roots(Some(home), None));
     let mut all = read_heroic(&heroic);
     all.extend(games);
     // Celeste (Epic prefix), Hades II (Lutris) and the Heroic GOG games load;
