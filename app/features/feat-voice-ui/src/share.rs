@@ -163,6 +163,7 @@ const SAME_CLICK: Duration = Duration::from_millis(400);
 pub fn problem_text(problem: ScreenShareProblem) -> Text {
     Text::new(match problem {
         ScreenShareProblem::Unsupported => Key::ShareUnsupported,
+        ScreenShareProblem::NoPipeWirePart => Key::ShareNoPipeWirePart,
         ScreenShareProblem::Gone => Key::ShareGone,
         ScreenShareProblem::NotAllowed => Key::ShareNotAllowed,
         ScreenShareProblem::NotSent => Key::ShareNotSent,
@@ -525,6 +526,20 @@ impl Render for AboveButtons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_package_is_named_and_a_system_without_sharing_has_none() {
+        let text = |p| problem_text(p).resolve().to_string();
+        let missing = text(ScreenShareProblem::NoPipeWirePart);
+        for package in [
+            "gstreamer1.0-pipewire",
+            "pipewire-gstreamer",
+            "gst-plugin-pipewire",
+        ] {
+            assert!(missing.contains(package), "{missing}");
+        }
+        assert!(!text(ScreenShareProblem::Unsupported).contains("nstall"));
+    }
 
     #[test]
     fn the_settings_choose_what_the_picker_starts_with() {

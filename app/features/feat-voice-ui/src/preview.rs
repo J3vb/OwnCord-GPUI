@@ -62,16 +62,22 @@ pub struct CameraPreview {
 
 /// The words for why there is no camera.
 pub fn problem_text(problem: CameraProblem) -> Text {
-    Text::new(match problem {
+    Text::new(problem_key(problem, cfg!(target_os = "linux")))
+}
+
+/// On Linux the parts are packages, which the user can install.
+fn problem_key(problem: CameraProblem, linux: bool) -> Key {
+    match problem {
         CameraProblem::NoCamera => Key::CameraNoCamera,
         CameraProblem::Denied => Key::CameraDenied,
         CameraProblem::Busy => Key::CameraBusy,
+        CameraProblem::Unsupported if linux => Key::CameraUnsupportedLinux,
         CameraProblem::Unsupported => Key::CameraUnsupported,
         CameraProblem::Stopped => Key::CameraStopped,
         CameraProblem::NotAllowed => Key::CameraNotAllowed,
         CameraProblem::NotSent => Key::CameraNotSent,
         _ => Key::CameraFailed,
-    })
+    }
 }
 
 impl CameraPreview {
@@ -419,5 +425,22 @@ impl Render for PreviewSlot {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let here = self.preview.read(cx).place() == Some(self.place);
         div().children(here.then(|| self.preview.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_linux_the_packages_for_the_camera_are_named() {
+        let text = |linux| {
+            let key = problem_key(CameraProblem::Unsupported, linux);
+            Text::new(key).resolve().to_string()
+        };
+        for system in ["Ubuntu/Debian", "Fedora", "Arch"] {
+            assert!(text(true).contains(system) && !text(false).contains(system));
+        }
+        assert!(text(true).contains("gst-plugins-good"));
     }
 }

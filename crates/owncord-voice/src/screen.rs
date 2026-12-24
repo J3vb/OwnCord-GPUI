@@ -176,6 +176,7 @@ fn shareable(source: system::Source) -> ShareableScreen {
 pub(crate) fn problem(problem: ScreenProblem) -> ScreenShareProblem {
     match problem {
         ScreenProblem::Unsupported => ScreenShareProblem::Unsupported,
+        ScreenProblem::NoPipeWirePart => ScreenShareProblem::NoPipeWirePart,
         ScreenProblem::Gone => ScreenShareProblem::Gone,
         ScreenProblem::Declined => ScreenShareProblem::Declined,
         _ => ScreenShareProblem::Failed,

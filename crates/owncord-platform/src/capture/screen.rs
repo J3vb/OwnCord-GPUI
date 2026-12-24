@@ -94,6 +94,9 @@ pub enum ScreenProblem {
     /// This system cannot capture its screen this way.
     #[error("the system cannot capture its screen")]
     Unsupported,
+    /// On Linux: GStreamer has no part that reads PipeWire.
+    #[error("the part of GStreamer that reads PipeWire is missing")]
+    NoPipeWirePart,
     /// The window was closed or the screen unplugged.
     #[error("the screen or window is gone")]
     Gone,
