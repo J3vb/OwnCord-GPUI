@@ -92,7 +92,10 @@ fn page(video: &str) -> Option<String> {
 }
 
 /// Whether a link followed in the player may go to the user's browser.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only Windows has a player")
+)]
 fn leads_to_youtube(link: &str) -> bool {
     let Some(rest) = link.strip_prefix("https://") else {
         return false;

@@ -216,7 +216,7 @@ mod tests {
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
         Some(c) => c,
-        None => unreachable!(),
+        None => panic!(),
     });
     const SPAM: i64 = 9;
 

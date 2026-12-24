@@ -29,7 +29,7 @@ impl std::fmt::Debug for Key {
 /// Declares catalog keys: `Name = "English text";`, each with its doc comment.
 macro_rules! keys {
     ($($(#[$meta:meta])* $name:ident = $english:literal;)*) => {
-        #[allow(non_upper_case_globals)]
+        #[expect(non_upper_case_globals, reason = "a key reads as a name")]
         impl crate::text::Key {
             $($(#[$meta])* pub const $name: Self = Self {
                 name: stringify!($name),

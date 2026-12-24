@@ -1241,7 +1241,7 @@ fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
@@ -1643,7 +1643,7 @@ mod tests {
 
     /// A name that breaks a rule never reaches the server.
     #[tokio::test]
-    #[allow(clippy::disallowed_methods, reason = "G-070")]
+    #[expect(clippy::disallowed_methods, reason = "G-070")]
     async fn a_new_username_is_checked_before_anything_is_sent() {
         let flow = SignInFlow::in_memory();
         let target = flow.target("127.0.0.1:1").unwrap();
