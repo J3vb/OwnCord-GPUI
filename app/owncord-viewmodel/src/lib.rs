@@ -19,17 +19,13 @@ mod direct;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod forums;
-pub mod invites;
-pub mod layout;
 mod media;
 pub mod models;
 pub mod navigator;
 mod people;
 pub mod search;
-pub mod server_list;
-pub mod settings_tab;
+mod servers;
 pub mod sign_ins;
-pub mod tab_order;
 pub mod time;
 pub mod time_formats;
 
@@ -49,6 +45,7 @@ pub use people::groups as member_groups;
 pub use people::members as member_list;
 pub use people::profile;
 pub use search::suggest as search_suggest;
+pub use servers::invites;
 
 pub use call::chimes::{CallView, VoiceSounds};
 pub use call::controls::{Moderation, OwnMic, SelfVoice, Talk, VoiceControl};
@@ -87,7 +84,6 @@ pub use direct::view::{DirectTab, DmView};
 pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
-pub use layout::{FoldedRow, Layout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{
     AccumulatorSource, Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
@@ -104,10 +100,13 @@ pub use search::{
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
     plain_line, remove_filter,
 };
-pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
-pub use settings_tab::{SettingsGroup, SettingsTab};
+pub use servers::layout::{FoldedRow, Layout};
+pub use servers::list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
+pub use servers::settings_tab::{SettingsGroup, SettingsTab};
+pub use servers::tab_order::{
+    FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged,
+};
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
-pub use tab_order::{FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_next_day, until_tomorrow,

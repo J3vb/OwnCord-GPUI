@@ -14,7 +14,7 @@ use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channels::tree::GroupKey;
 use crate::conversation::emoji_catalog::{RecentEmoji, SkinTone};
-use crate::tab_order::{TabEdit, edited};
+use crate::servers::tab_order::{TabEdit, edited};
 
 /// The saved layout of every server.
 #[derive(Default)]

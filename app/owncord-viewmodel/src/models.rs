@@ -29,12 +29,12 @@ use crate::conversation::window::MessageWindow;
 use crate::direct::messages::DirectMessages;
 use crate::direct::requests::DmRequests;
 use crate::forums::view::ForumChoices;
-use crate::layout::Layout;
 use crate::navigator::Navigator;
 use crate::people::blocks::Blocks;
 use crate::people::members::MemberList;
 use crate::people::moderation::ModerationSignals;
-use crate::server_list::ServerList;
+use crate::servers::layout::Layout;
+use crate::servers::list::ServerList;
 use crate::time_formats::TimeFormats;
 
 mod apply;
