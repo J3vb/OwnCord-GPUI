@@ -131,6 +131,10 @@ pub struct NoticeWords {
     pub streamer_title: String,
     /// The body in streamer mode.
     pub streamer_body: String,
+    /// The body of a call's notice in streamer mode.
+    pub streamer_call: String,
+    /// The same for a call that was missed.
+    pub streamer_missed_call: String,
     /// "{name} (BOT)": a webhook's byline, marked as the message row marks it.
     pub webhook_tagged: String,
     /// "Webhook", the byline of a webhook whose name is empty.
@@ -158,6 +162,8 @@ impl Default for NoticeWords {
             attachment_other: "sent {count} attachments".into(),
             streamer_title: "OwnCord".into(),
             streamer_body: "New message".into(),
+            streamer_call: "Incoming call".into(),
+            streamer_missed_call: "Missed call".into(),
             webhook_tagged: "{name} (BOT)".into(),
             webhook_unknown: "Webhook".into(),
             calling: "{name} is calling you".into(),
@@ -308,23 +314,29 @@ impl NoticeWords {
 
     /// Builds the notice of a call in the DM of `target`, treated as
     /// [`Self::notice`] treats a message's: `name` rings, or rang when it
-    /// was `missed`.
+    /// was `missed`. In streamer mode it names nobody and no server.
     pub fn call(
         &self,
         name: &str,
         missed: bool,
         server_label: Option<&str>,
+        streamer: bool,
         target: NoticeTarget,
     ) -> Notice {
-        let template = if missed {
-            &self.missed_call
+        let (template, streamer_body) = if missed {
+            (&self.missed_call, &self.streamer_missed_call)
         } else {
-            &self.calling
+            (&self.calling, &self.streamer_call)
         };
-        let title = fill(template, &[("name", &clean(name))]);
-        let title = match server_label {
-            Some(server) => format!("{title} \u{b7} {}", clean(server)),
-            None => title,
+        let (title, body) = if streamer {
+            (self.streamer_title.clone(), streamer_body)
+        } else {
+            let title = fill(template, &[("name", &clean(name))]);
+            let title = match server_label {
+                Some(server) => format!("{title} \u{b7} {}", clean(server)),
+                None => title,
+            };
+            (title, &self.voice_call)
         };
         Notice {
             tag: NoticeTag {
@@ -334,7 +346,7 @@ impl NoticeWords {
             },
             target,
             title: cut(&title, MAX_TITLE_CHARS),
-            body: self.voice_call.clone(),
+            body: body.clone(),
         }
     }
 }
@@ -684,6 +696,22 @@ mod tests {
         assert_eq!(n.tag.channel, ChannelId::new(4).unwrap());
     }
 
+    #[test]
+    fn streamer_mode_names_no_caller() {
+        let said = |missed, streamer| {
+            let n = NoticeWords::default().call("Ana", missed, Some("Home"), streamer, target());
+            assert!(n.tag.call);
+            (n.title, n.body)
+        };
+        let pair = |title: &str, body: &str| (title.to_owned(), body.to_owned());
+        assert_eq!(
+            said(false, false),
+            pair("Ana is calling you \u{b7} Home", "Voice call")
+        );
+        assert_eq!(said(false, true), pair("OwnCord", "Incoming call"));
+        assert_eq!(said(true, true), pair("OwnCord", "Missed call"));
+    }
+
     fn body_of(text: &str) -> String {
         let names = |id: UserId| (id.get() == 5).then(|| "Ana".to_owned());
         plain_body(&owncord_text::parse(text), "Spoiler", &names)
@@ -778,7 +806,7 @@ mod tests {
         };
         let key = tag_key(&tag);
         assert_eq!(&*key, format!("{}\u{1f}{}", t.server, t.channel.get()));
-        let call = NoticeWords::default().call("Ana", false, None, t.clone());
+        let call = NoticeWords::default().call("Ana", false, None, false, t.clone());
         assert_ne!(
             tag_key(&call.tag),
             key,

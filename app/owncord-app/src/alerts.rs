@@ -63,6 +63,8 @@ pub fn notice_words() -> NoticeWords {
         attachment_other: raw(Key::NoticeAttachmentOther),
         streamer_title: raw(Key::NoticeStreamerTitle),
         streamer_body: raw(Key::NoticeStreamerBody),
+        streamer_call: raw(Key::NoticeStreamerCall),
+        streamer_missed_call: raw(Key::NoticeStreamerMissedCall),
         webhook_tagged: raw(Key::NoticeWebhookTagged),
         webhook_unknown: raw(Key::NoticeWebhookUnknown),
         calling: raw(Key::NoticeCalling),
