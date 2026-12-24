@@ -18,7 +18,7 @@ mod common;
 
 use std::time::Duration;
 
-use owncord_client::{CallStatus, VoiceNotice};
+use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
 use owncord_core::ConnectionState;
 use owncord_proto::{ChannelId, UserId, WsErrorCode};
 use owncord_testserver::FakeServer;
@@ -30,7 +30,7 @@ use owncord_voice_api::{
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use common::{A, emit, held, owner, server, settle, start, until};
+use common::{A, emit, held_call, owner, server, settle, start, until};
 
 async fn screen(engine: &FakeVoiceEngine, owner: VoiceOwner, state: ScreenShareState) {
     emit(engine, owner, VoiceOutputKind::ScreenShare(state)).await;
@@ -115,10 +115,10 @@ fn told(server: &FakeServer) -> Vec<bool> {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_once_the_screen_is_sent() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.share_screen(Some(SHARE), true);
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     assert_eq!(asked(&engine, call), [], "a call starts without it");
     h.share_screen(Some(SHARE), true);
     assert_eq!(asked(&engine, call), on());
@@ -156,10 +156,10 @@ async fn the_server_is_told_once_the_screen_is_sent() {
 #[tokio::test(start_paused = true)]
 async fn a_refused_screen_goes_off_with_its_sound() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     assert_eq!(asked(&engine, call), on());
@@ -186,10 +186,10 @@ async fn a_refused_screen_goes_off_with_its_sound() {
 #[tokio::test(start_paused = true)]
 async fn a_refusal_without_an_id_is_for_what_was_turned_on() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     emit(&engine, call, VoiceOutputKind::Camera(CameraState::On)).await;
     h.share_screen(Some(SHARE), false);
     screen(&engine, call, ScreenShareState::On).await;
@@ -211,10 +211,10 @@ async fn a_refusal_without_an_id_is_for_what_was_turned_on() {
 #[tokio::test(start_paused = true)]
 async fn a_screen_that_ends_by_itself_takes_its_sound_along() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     assert_eq!(asked(&engine, call), on());
@@ -250,9 +250,9 @@ async fn a_screen_that_ends_by_itself_takes_its_sound_along() {
 #[tokio::test(start_paused = true)]
 async fn the_screen_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     server.restart_notice(2, 1_000);
@@ -277,9 +277,9 @@ async fn the_screen_is_back_after_a_lost_call_only() {
 #[tokio::test(start_paused = true)]
 async fn a_screen_stopped_while_the_call_is_lost_stays_off() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     server.script(|s| s.hold_voice_joins = true);
@@ -307,9 +307,9 @@ async fn a_screen_stopped_while_the_call_is_lost_stays_off() {
 #[tokio::test(start_paused = true)]
 async fn the_engine_knows_whether_somebody_watches() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let watched = || {
         let of = |d| match d {
             VoiceDirective::ScreenWatched { owner, watched } if owner == call => Some(watched),
@@ -351,9 +351,9 @@ async fn the_engine_knows_whether_somebody_watches() {
 #[tokio::test(start_paused = true)]
 async fn who_watches_is_kept_over_a_short_drop() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     let frame = async |kind: &str, payload: Value| tell(&server, kind, payload).await;
     two_others_join(&server).await;
     h.share_screen(Some(SHARE), false);
@@ -396,10 +396,10 @@ async fn who_watches_is_kept_over_a_short_drop() {
 #[tokio::test(start_paused = true)]
 async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     let whole = ScreenShare {

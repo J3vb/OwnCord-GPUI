@@ -18,14 +18,14 @@ use gpui::{
     AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, px, size,
 };
-use owncord_app::call_keys;
-use owncord_app::shell::AppShell;
+use owncord_app::voice::ring_keys;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{
     AnsweredCall, CallStatus, CallsView, ChannelId, ConnectionState, DeltaGroup, DeltaKind,
     OutgoingCall, PeerTrust, Rev, RingPhase, SessionId, UserId,
 };
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 const DM: i64 = 100;
 
@@ -46,7 +46,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let sent = Rc::clone(&chat);
     let models = cx.update(|cx| {
         feat_chat::actions::bind_keys(cx);
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(1), 12, cx);
         let dms = vec![
             fixtures::dm(DM, "ann", 2, "hello"),
@@ -59,7 +59,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let card = cx.update(|cx| {
         feat_chat::register(&mut registry, models.clone(), chat.clone(), None, cx);
         let card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
-        call_keys::start(card.clone(), models.clone(), cx).detach();
+        ring_keys::start(card.clone(), models.clone(), cx).detach();
         card
     });
     let (m, registry) = (models.clone(), Rc::new(registry));

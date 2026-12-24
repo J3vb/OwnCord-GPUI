@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: A web view fetches on its own, so there is one, YouTube's player, and only the app opens it (D-456).
 files: ["app/**", "crates/**", "tests/**"]
-ignores: ["crates/owncord-platform/src/shell/player/**", "app/owncord-app/src/youtube.rs"]
+ignores: ["crates/owncord-platform/src/shell/player/**", "app/owncord-app/src/desktop/youtube.rs"]
 rule:
   any:
     - { kind: identifier, regex: "^webview2_com(_sys)?$" }

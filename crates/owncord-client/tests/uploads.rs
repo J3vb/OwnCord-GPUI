@@ -15,6 +15,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, ch, connected, params, until};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,21 +28,15 @@ use owncord_client::uploads::{
 };
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind};
 use owncord_core::{
-    ConnectionState, DeltaView, FailReason, HistoryQuery, MessageRow, OutboxError, RowState,
-    SessionCommand, SessionConfig, VisiblePanes, WindowKey,
+    DeltaView, FailReason, HistoryQuery, MessageRow, OutboxError, RowState, SessionCommand,
+    VisiblePanes, WindowKey,
 };
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, UploadFault};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
-use secrecy::SecretString;
 use tokio::time::Instant;
 
-const A: &str = "device-a";
 const MINUTE: u64 = 60_000;
-
-fn ch(n: i64) -> ChannelId {
-    ChannelId::new(n).unwrap()
-}
 
 fn policy() -> UploadPolicy {
     UploadPolicy {
@@ -55,14 +52,6 @@ fn file(name: &str) -> UploadFile {
     UploadFile {
         name: name.into(),
         data: UploadData::Bytes(Arc::from(&b"0123456789"[..])),
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -167,11 +156,7 @@ impl Rig {
     }
 
     async fn connected(&self) {
-        let st = self.h.connection_state(self.sid).unwrap();
-        until("connected", || {
-            matches!(*st.borrow(), ConnectionState::Connected { .. })
-        })
-        .await;
+        connected(&self.h, self.sid).await;
     }
 }
 
@@ -183,34 +168,13 @@ async fn connect(
 ) -> SessionId {
     let sid = h
         .connect(ConnectParams {
-            profile: format!("fake/{A}"),
-            token: SecretString::from(A),
             connector: Arc::clone(net) as _,
-            history: server.history(),
-            dms: server.dms(),
-            assets: server.assets(),
-            warm: None,
-            search: server.search(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            uploads: server.uploads(),
-            config: SessionConfig::default(),
             clock: Arc::new(clock.clone()),
-            identity_public_key: None,
-            first_sign_in: false,
-            leave_owed: false,
-            account: None,
-            server: None,
-            media: None,
+            ..params(server, A)
         })
         .await
         .unwrap();
-    let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
+    connected(h, sid).await;
     h.navigate(VisiblePanes {
         session_id: Some(sid),
         main_channel: Some(ch(1)),

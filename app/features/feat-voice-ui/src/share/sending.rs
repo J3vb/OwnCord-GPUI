@@ -14,7 +14,7 @@ use owncord_viewmodel::ViewModels;
 
 use super::words;
 use crate::CallActions;
-use crate::stream_info::bitrate_text;
+use crate::view::stream_info::bitrate_text;
 
 /// The line. What it says is read only while it is drawn.
 pub(super) struct Sending {

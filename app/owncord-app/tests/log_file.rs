@@ -3,8 +3,8 @@
 //! because the log and the panic hook belong to the whole process.
 
 use gpui::{AppContext as _, TestAppContext};
-use owncord_app::logging::{LogSettings, init};
-use owncord_app::panics;
+use owncord_app::process::logging::{LogSettings, init};
+use owncord_app::process::panics;
 
 /// Runs `work`, which panics, on a thread named `name`.
 fn falls_over(name: &str, work: impl FnOnce() + Send + 'static) {

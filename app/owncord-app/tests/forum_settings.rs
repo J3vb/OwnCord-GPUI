@@ -18,7 +18,7 @@ use feat_forums::ForumActions;
 use gpui::{
     App, AppContext as _, Modifiers, MouseButton, Task, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::SettingsStore;
 use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::types::{
@@ -27,7 +27,7 @@ use owncord_client::types::{
 };
 use owncord_client::uploads::PostFiles;
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::fixtures;
 use tokio::sync::mpsc;
 
 /// The channel that is a forum.
@@ -121,7 +121,7 @@ fn edit_channel_holds_the_settings_of_a_forum(cx: &mut TestAppContext) {
     let forums = Forums::default();
     let saved = Rc::clone(&forums.saved);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(), 12, cx);
         fixtures::manage_channels(&m, sid(), cx);
         let mut channels = fixtures::channels().to_vec();
@@ -142,7 +142,7 @@ fn edit_channel_holds_the_settings_of_a_forum(cx: &mut TestAppContext) {
     });
     let mut registry = DestinationRegistry::new();
     cx.update(|cx| {
-        let parts = owncord_app::forums::parts(&models, Rc::new(forums), cx);
+        let parts = owncord_app::actions::forums::parts(&models, Rc::new(forums), cx);
         let chat = Rc::new(common::Chat::default());
         feat_chat::register_with_content(&mut registry, models.clone(), chat, None, parts, cx);
     });

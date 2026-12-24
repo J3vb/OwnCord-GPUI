@@ -9,15 +9,18 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/recorder.rs"]
+mod recorder;
+
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts::{self, drain_at, poll_at, timer_armed, tracked_sessions};
-use owncord_app::notifications;
+use owncord_app::follow::notifications;
 use owncord_client::notify::Level;
-use owncord_client::platform::{Notice, NoticeTag, Notifier};
+use owncord_client::platform::Notice;
 use owncord_client::types::{
     AlertSink as _, ChannelId, ChannelRow, DeltaGroup, DeltaKind, HistoryEdge, LiveAlert,
     MemberRow, NotificationLevel, PresenceRow, Rev, RoleId, RoleRow, ServerPolicies, SessionId,
@@ -26,26 +29,8 @@ use owncord_client::types::{
 use owncord_client::{AlertQueue, NotifyChoices, SettingValue, SettingsStore, settings::registry};
 use owncord_testutil::nap;
 use owncord_ui::{ToastKind, toast};
-use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<Notice>>, Mutex<Vec<Arc<str>>>);
-
-impl Recorder {
-    fn notices(&self) -> Vec<Notice> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl Notifier for Recorder {
-    fn show(&self, notice: Notice) {
-        self.0.lock().unwrap().push(notice);
-    }
-    fn withdraw(&self, _tag: &NoticeTag) {}
-    fn withdraw_server(&self, server: &Arc<str>) {
-        self.1.lock().unwrap().push(Arc::clone(server));
-    }
-}
+use owncord_viewmodel::{NotifyLevels, ViewModels, fixtures};
+use recorder::Recorder;
 
 fn session(n: u64) -> SessionId {
     SessionId::new(n).unwrap()
@@ -84,7 +69,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let sink = Arc::clone(&recorder);
     let models = cx.update(|cx| {
         alerts::install(sink, cx);
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 5, cx);
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| {
@@ -127,6 +112,10 @@ fn rise(channel: i64) -> LiveAlert {
 }
 
 impl Rig {
+    fn notices(&self) -> Vec<Notice> {
+        self.recorder.notices.lock().unwrap().clone()
+    }
+
     fn offer(&self, s: u64, alert: LiveAlert, cx: &mut TestAppContext) {
         self.queue.offer(session(s), alert);
         cx.update(|cx| drain_at(&self.queue, &self.models, self.t0, cx));
@@ -155,11 +144,11 @@ impl Rig {
 
     /// Whether a message in `channel` alerts; `id` also spaces them out.
     fn alerts(&self, channel: i64, id: i64, cx: &mut TestAppContext) -> bool {
-        let before = self.recorder.notices().len();
+        let before = self.notices().len();
         self.queue.offer(session(1), chat(channel, id, FOX));
         let at = self.t0 + Duration::from_secs(60) * u32::try_from(id).unwrap();
         cx.update(|cx| drain_at(&self.queue, &self.models, at, cx));
-        self.recorder.notices().len() > before
+        self.notices().len() > before
     }
 
     fn apply(&self, s: u64, kind: DeltaKind, cx: &mut TestAppContext) {
@@ -181,7 +170,7 @@ impl Rig {
 
     /// The servers whose notices were taken back.
     fn taken_back(&self) -> Vec<String> {
-        let servers = self.recorder.1.lock().unwrap();
+        let servers = self.recorder.servers.lock().unwrap();
         servers.iter().map(ToString::to_string).collect()
     }
 
@@ -200,21 +189,21 @@ fn a_message_in_the_channel_being_read_does_not_notify(cx: &mut TestAppContext) 
     let rig = rig(cx);
     rig.look_at(true, true, cx);
     rig.offer(1, chat(GENERAL, 6, FOX), cx);
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
 
     // Focused on another channel: the popup is left to the chime.
     rig.offer(1, chat(GAMES, 7, FOX), cx);
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
 
     // Scrolled up a little, the same conversation is still being read.
     rig.look_at(true, false, cx);
     rig.offer(1, chat(GENERAL, 8, FOX), cx);
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
 
     // Deep in history after a jump, the newest messages are not loaded.
     rig.newer_edge(GENERAL, HistoryEdge::More, cx);
     rig.offer(1, chat(GENERAL, 9, FOX), cx);
-    assert_eq!(rig.recorder.notices().len(), 1);
+    assert_eq!(rig.notices().len(), 1);
 }
 
 #[gpui::test]
@@ -222,7 +211,7 @@ fn a_message_elsewhere_while_unfocused_notifies_once(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.look_at(false, true, cx);
     rig.offer(1, chat(GAMES, 9, FOX), cx);
-    let notices = rig.recorder.notices();
+    let notices = rig.notices();
     assert_eq!(notices.len(), 1);
     let n = &notices[0];
     assert_eq!(n.title, "fox in #games");
@@ -248,7 +237,7 @@ fn a_popup_says_its_tokens_in_words(cx: &mut TestAppContext) {
     Arc::make_mut(&mut msg).content = "<@2> <@&1> <@999> <@&999> <t:0:d>".into();
     rig.offer(1, LiveAlert::Message(msg), cx);
     assert_eq!(
-        rig.recorder.notices()[0].body,
+        rig.notices()[0].body,
         "@fox @Owner @unknown-user @deleted-role 1970-01-01"
     );
 }
@@ -257,7 +246,7 @@ fn a_popup_says_its_tokens_in_words(cx: &mut TestAppContext) {
 fn the_readers_own_message_does_not_notify(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.offer(1, chat(GAMES, 9, 1), cx);
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
 }
 
 #[gpui::test]
@@ -275,7 +264,7 @@ fn a_message_on_another_signed_in_server_is_titled_with_the_channel_fallback(
     });
     // Channel 2 is `games` in the live session's tree, not in this one's.
     rig.offer(2, chat(GAMES, 40, FOX), cx);
-    let notices = rig.recorder.notices();
+    let notices = rig.notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "fox_u in #Channel 2 \u{b7} Other");
     assert_eq!(notices[0].target.session, session(2));
@@ -308,12 +297,7 @@ fn each_signed_in_server_has_its_own_names_and_levels(cx: &mut TestAppContext) {
     rig.apply(2, DeltaKind::ChannelTreeChanged { channels }, cx);
     rig.offer(2, chat(GAMES, 40, FOX), cx);
     rig.offer(1, chat(GAMES, 41, FOX), cx);
-    let titles: Vec<String> = rig
-        .recorder
-        .notices()
-        .into_iter()
-        .map(|n| n.title)
-        .collect();
+    let titles: Vec<String> = rig.notices().into_iter().map(|n| n.title).collect();
     assert_eq!(titles.len(), 2);
     assert!(titles[0].contains("#music"), "{titles:?}");
     assert!(titles[1].contains("#games"), "{titles:?}");
@@ -323,7 +307,7 @@ fn each_signed_in_server_has_its_own_names_and_levels(cx: &mut TestAppContext) {
         cx,
     );
     rig.offer(2, chat(GAMES, 42, FOX), cx);
-    assert_eq!(rig.recorder.notices().len(), 2);
+    assert_eq!(rig.notices().len(), 2);
     assert!(rig.alerts(GAMES, 43, cx), "only that server is quiet");
 }
 
@@ -355,7 +339,7 @@ fn a_dm_alerts_at_every_level_under_its_own_name(cx: &mut TestAppContext) {
     assert!(!rig.alerts(GAMES, 9, cx));
     assert!(rig.alerts(DM, 10, cx));
     rig.offer(2, chat(DM, 11, FOX), cx);
-    let notices = rig.recorder.notices();
+    let notices = rig.notices();
     assert_eq!(notices.len(), 2);
     assert!(notices[0].title.starts_with("fox"), "{}", notices[0].title);
     assert!(
@@ -387,7 +371,7 @@ fn a_thread_alerts_as_its_parent_does(cx: &mut TestAppContext) {
         cx,
     );
     assert!(rig.alerts(THREAD, 10, cx));
-    let title = rig.recorder.notices()[0].title.clone();
+    let title = rig.notices()[0].title.clone();
     assert!(title.contains("games") && title.contains("plan"), "{title}");
     rig.levels(|l, cx| l.mute(SERVER, channel(GAMES), None, cx), cx);
     assert!(!rig.alerts(THREAD, 11, cx));
@@ -495,11 +479,11 @@ fn a_pending_mention_rise_alerts_when_it_comes_due(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.look_at(false, true, cx);
     rig.offer(1, rise(GAMES), cx);
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
     assert_eq!(tracked_sessions_of(cx), 1);
     assert!(cx.update(|cx| timer_armed(cx)));
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(4), cx));
-    let notices = rig.recorder.notices();
+    let notices = rig.notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "You were mentioned in #games");
     assert!(!cx.update(|cx| timer_armed(cx)), "nothing left to wait for");
@@ -511,7 +495,7 @@ fn a_session_that_ends_takes_its_notices_back(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.look_at(false, true, cx);
     rig.offer(1, chat(GAMES, 9, FOX), cx);
-    assert_eq!(rig.recorder.notices().len(), 1);
+    assert_eq!(rig.notices().len(), 1);
     assert!(rig.taken_back().is_empty());
 
     rig.end(1, cx);
@@ -549,7 +533,7 @@ fn a_session_that_ends_with_a_pending_rise_never_alerts(cx: &mut TestAppContext)
     rig.end(1, cx);
     // The timer fires before anything drained.
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(4), cx));
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
     assert_eq!(tracked_sessions_of(cx), 0);
     assert!(!cx.update(|cx| timer_armed(cx)));
 
@@ -557,7 +541,7 @@ fn a_session_that_ends_with_a_pending_rise_never_alerts(cx: &mut TestAppContext)
     rig.offer(1, chat(GAMES, 50, FOX), cx);
     rig.offer(1, rise(GAMES), cx);
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(8), cx));
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
     assert_eq!(tracked_sessions_of(cx), 0);
 }
 
@@ -569,10 +553,10 @@ fn a_rise_polled_early_alerts_at_the_next_poll(cx: &mut TestAppContext) {
     rig.look_at(false, true, cx);
     rig.offer(1, rise(GAMES), cx);
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(1), cx));
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
     assert!(cx.update(|cx| timer_armed(cx)));
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(4), cx));
-    assert_eq!(rig.recorder.notices().len(), 1);
+    assert_eq!(rig.notices().len(), 1);
 }
 
 /// Another session's members never name someone in this one, with the same
@@ -598,7 +582,7 @@ fn another_sessions_member_list_is_not_asked(cx: &mut TestAppContext) {
         });
     });
     rig.offer(1, chat(GAMES, 9, FOX), cx);
-    let notices = rig.recorder.notices();
+    let notices = rig.notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "fox in #games");
 }
@@ -617,7 +601,7 @@ fn a_chat_that_nobody_can_see_still_alerts(cx: &mut TestAppContext) {
     let navigator = rig.models.read_with(cx, |m, _| m.navigator.clone());
     navigator.update(cx, |n, _| n.set_chat_hidden(true));
     rig.offer(1, chat(GENERAL, 40, FOX), cx);
-    assert_eq!(rig.recorder.notices().len(), 1, "chat turned off");
+    assert_eq!(rig.notices().len(), 1, "chat turned off");
 
     navigator.update(cx, |n, _| {
         n.set_chat_hidden(false);
@@ -633,7 +617,7 @@ fn a_chat_that_nobody_can_see_still_alerts(cx: &mut TestAppContext) {
     .unwrap();
     let activity = LiveAlert::Activity(vec![entry].into());
     rig.offer(1, activity, cx);
-    assert_eq!(rig.recorder.notices().len(), 2, "covered by Settings");
+    assert_eq!(rig.notices().len(), 2, "covered by Settings");
 }
 
 #[gpui::test]
@@ -670,7 +654,7 @@ fn a_refused_custom_status_says_why(cx: &mut TestAppContext) {
         let toast = cx.update(|cx| toast::shown(cx).pop().unwrap());
         assert_eq!((toast.kind, &*toast.message), (ToastKind::Error, text));
     }
-    assert!(rig.recorder.notices().is_empty());
+    assert!(rig.notices().is_empty());
 }
 
 #[path = "alerts/places.rs"]

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use feat_chat::ChatActions as _;
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::chat::ClientChat;
-use owncord_app::connect_backend::ClientConnect;
+use owncord_app::actions::chat::ClientChat;
+use owncord_app::actions::connect::ClientConnect;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::test_support::{signed_in_as, steps_without_store};
 use owncord_client::types::{ChannelId, ConnectionState, SecretString, SessionId, UserId};
@@ -94,7 +94,11 @@ fn a_join_asks_for_a_place_for_the_key_and_goes_on(cx: &mut TestAppContext) {
         let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         let connect =
             ClientConnect::with_steps(handle.clone(), steps, Arc::new(ProfileStore::new(None)));
-        let chat = ClientChat(handle.clone(), connect, models.downgrade());
+        let chat = ClientChat {
+            client: handle.clone(),
+            connect,
+            models: models.downgrade(),
+        };
         (models, chat)
     });
     let channel = ChannelId::new(10).unwrap();

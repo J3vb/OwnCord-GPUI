@@ -17,8 +17,8 @@ use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
-use owncord_app::app::install_quit;
-use owncord_app::platform::{MainWindow, window_closed};
+use owncord_app::app::quit::install_quit;
+use owncord_app::window::main::{opened, window_closed};
 use owncord_bridge::{Quit, QuitPhase, RuntimeSlot, Tokio};
 use owncord_client::test_support::SlowAccount;
 use owncord_client::types::{ConnectionState, SecretString, UserId};
@@ -133,7 +133,7 @@ fn closing_the_app_finishes_a_sign_out_first(cx: &mut TestAppContext) {
     // A window of the call does not keep the app without its main window.
     let main = cx.add_window(|_, _| gpui::Empty);
     let _call = cx.add_window(|_, _| gpui::Empty);
-    cx.update(|cx| MainWindow::opened(Some(main.into()), cx));
+    cx.update(|cx| opened(Some(main.into()), cx));
     main.update(cx, |_, window, _| window.remove_window())
         .unwrap();
     cx.update(|cx| window_closed(cx, main.window_id()));

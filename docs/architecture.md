@@ -162,7 +162,7 @@ crates/                    no crate here depends on GPUI
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: the message mix and the memory and tick counters of measurements
 app/                       GPUI and gpui-kit live only here
-  owncord-bridge/          L4  tokio runtime global, spawn bridge, event pump, mailbox
+  owncord-bridge/          L4  tokio runtime global, spawn bridge, event pump
   owncord-viewmodel/       L4  GPUI entities per domain, fed by deltas; Navigator/VisiblePanes
   owncord-ui/              L4  gpui-kit facade, theme, UI text, shared components
   owncord-services/        L4  what every feature shares and that fetches or saves (D-449)
@@ -307,9 +307,19 @@ crate supports gpui 0.3) and is small and heavily tested.
 
 - `Tokio::init(cx, slot)`: stores the `RuntimeSlot` in a GPUI `Global`. The
   runtime is built in `main` before GPUI starts.
+  `Tokio::for_tests(cx)` (feature `test-support`) puts the test's own executor
+  in its place.
 - `spawn_tokio(cx, fut) -> gpui::Task<Result<T, Cancelled>>`: spawns on tokio,
   awaits the `JoinHandle` on the GPUI background executor, aborts the tokio
   task when the GPUI `Task` is dropped.
+- `ask(cx, lost, call) -> gpui::Task<Result<T, E>>`: `spawn_tokio` for a call
+  that answers with a `Result`; `lost` is the answer when none came because
+  the runtime ended.
+- `run(cx, work) -> gpui::Task<()>`: the same for work without an answer.
+- `follow(rx, cx, each) -> gpui::Task<()>`: calls `each` on the foreground with
+  the newest value after every change of a `watch` channel.
+  `owncord_services::follow_settings` does it for a group of the settings and
+  starts with the values now.
 - `EventPump`: one per client. The tokio side writes into a coalescing
   `DeltaAccumulator` (section 4.4) and sets a wake flag; the foreground loop
   awaits the wake, swaps the accumulator out in O(1), applies it to entities
@@ -317,12 +327,8 @@ crate supports gpui 0.3) and is small and heavily tested.
   accumulator never blocks a producer. Per-turn work is capped (2 ms or 2,000
   deltas) and is split **only at source-event boundaries**, so a `ready` diff
   is never half-applied. Bursty sources are rate-floored to one apply per 8 ms.
-- `Mailbox<K, V>`: a slot map for **media-rate signals only** (video frames,
-  audio levels, voice stats). Protocol: the producer stores the value, then
-  sets the dirty flag, then wakes a foreground task that notifies the owning
-  entity; the consumer clears the flag, then takes the value. This order never
-  loses the last value of a burst. Model-checked with `loom`. Nothing that
-  comes from the server rides a mailbox.
+- Pictures do not go through the bridge: each `VideoView` of
+  `owncord-voice-api` holds the newest one until it is drawn (section 9.6).
 - Commands go the other way as methods on `ClientHandle` that do a bounded
   `try_send` and return `Result<RequestId, Busy>` at once; the UI shows a busy
   state instead of queueing without bound.
@@ -353,7 +359,7 @@ queue for anything fed by the network, a device or a peer.
   Dropping the owner cancels the task. No detached `tokio::spawn` (review rule).
 - Identities, from widest to narrowest:
   - `SessionId`: one per sign-in to a (server, account), a process-wide
-    generation counter. Every `Delta`, request result, mailbox key and
+    generation counter. Every `Delta`, request result and
     `VoiceOutput` carries it; the UI and the client router drop anything whose
     `SessionId` is not live.
   - `AttemptId`: one per connection attempt within a session. Terminal outcomes
@@ -689,8 +695,8 @@ are scrolled to the bottom) to the client over a `watch`. Core derives from
 - notification suppression for visible panes while the window is focused.
 
 The view models are GPUI entities, one per domain slice. `ViewModels` in
-`app/owncord-viewmodel/src/router.rs` lists them and routes each delta group to
-the ones it changes, which alone notify.
+`app/owncord-viewmodel/src/models.rs` lists them; `models/apply.rs` routes each
+delta group to the ones it changes, which alone notify.
 
 Chatty signals live in their own small entities. Where one also holds quiet
 state, the sidebar, the member list and the messages follow a `Revision` of
@@ -1782,7 +1788,7 @@ and their folded groups; their unsent text comes at the first sign-in (D-180).
 | Unit | `cargo nextest`, tokio paused time for every timer | every PR, both OS |
 | Property | `proptest` (addresses, envelopes, markup, seq handling, delta merge vs unmerged, backoff bounds, pin store model) | PR (256 cases), nightly (10k) |
 | Settling | Random walks on the fake server (messages, marks, DMs, another device, cuts, restarts), then the session that stayed next to a fresh sign-in of the same account (`owncord-core/tests/settles.rs`) | PR (30 fixed seeds), nightly (2,000 new ones) |
-| Concurrency | `loom` for the mailbox (the accumulator has a property test); fake-server interleaving tests | every PR |
+| Concurrency | A property test for the accumulator; fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
 | Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262); at the end of a scenario each device still connected is compared with a fresh sign-in (`harness/settled.rs`) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |

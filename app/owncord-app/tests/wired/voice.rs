@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{App, KeyDownEvent, Keystroke, TestAppContext};
-use owncord_app::platform::ReopenMain;
+use owncord_app::window::main::reopen_with;
 use owncord_client::KeyChange;
 use owncord_client::test_support::{VoiceDirective, VoiceOutput, VoiceOutputKind};
 use owncord_client::types::{
@@ -150,8 +150,8 @@ fn the_users_own_switches_reach_the_engine(cx: &mut TestAppContext) {
         deafened(false),
     );
 
-    let _keys =
-        (rig.cx).update(|cx| owncord_app::voice_keys::start(rig.client.clone(), &rig.models, cx));
+    let _keys = (rig.cx)
+        .update(|cx| owncord_app::voice::shortcuts::start(rig.client.clone(), &rig.models, cx));
     let press = KeyDownEvent {
         keystroke: Keystroke::parse("ctrl-shift-m").unwrap(),
         is_held: false,
@@ -307,7 +307,7 @@ fn what_can_be_shared_is_the_engines_answer(cx: &mut TestAppContext) {
     let opened = Rc::new(Cell::new(0));
     let count = Rc::clone(&opened);
     rig.cx.update(|cx| {
-        cx.set_global(ReopenMain(Rc::new(move |_| count.set(count.get() + 1))));
+        reopen_with(Rc::new(move |_| count.set(count.get() + 1)), cx);
         call.show_main_window(cx);
         rig.people.show_main_window(cx);
     });

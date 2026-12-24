@@ -45,7 +45,7 @@ use owncord_client::types::{
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
-use owncord_viewmodel::{NotifyLevels, SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{NotifyLevels, SettingsTab, ViewModels, fixtures};
 
 /// How long each fake preview sounds.
 pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
@@ -441,7 +441,7 @@ pub fn open_on(cx: &mut TestAppContext, tab: Option<SettingsTab>) -> Opened {
     owncord_ui::testing::init(cx);
     cx.update(feat_settings::actions::bind_keys);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         m.read(cx).servers.clone().update(cx, |list, _| {
             let key = list.active().map(|e| e.key.clone()).unwrap();

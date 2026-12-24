@@ -12,8 +12,8 @@ mod actions;
 pub mod card;
 mod home;
 mod layer;
-pub mod menu;
-pub mod note;
+mod menu;
+mod note;
 
 use std::rc::Rc;
 
@@ -27,7 +27,7 @@ pub use layer::Profiles;
 
 /// Starts the profiles and lets every screen open them. The view belongs
 /// over the main window's content.
-pub fn start(
+pub fn init(
     models: Entity<ViewModels>,
     actions: Rc<dyn ProfileActions>,
     cx: &mut App,

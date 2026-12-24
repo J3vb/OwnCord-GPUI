@@ -2526,6 +2526,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "gpui",
+ "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2918,17 +2919,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generator"
-version = "0.8.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa83ebf2cebe8c974e052e120d354ccfd167556e0530602579f1ade5c2fae4b9"
-dependencies = [
- "libc",
- "log",
- "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -5700,19 +5690,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "loom"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1611ddbf89dc6ae42cfbd51fc207836140130257646eab8d6d2fb16577db2d2"
-dependencies = [
- "cfg-if",
- "generator",
- "scoped-tls",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "loop9"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7003,7 +6980,6 @@ name = "owncord-bridge"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "loom",
  "tokio",
  "tracing",
 ]
@@ -10486,7 +10462,6 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "sharded-slab",
- "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",

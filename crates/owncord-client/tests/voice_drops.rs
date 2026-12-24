@@ -26,7 +26,7 @@ mod refused_mute;
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::{CallStatus, Client, ClientHandle, ConnectParams, VoiceNotice};
+use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
 use owncord_core::{ConnectionState, VoiceSignal};
 use owncord_proto::payloads::CallEnd;
 use owncord_proto::{ChannelId, SessionId, WsErrorCode};
@@ -59,7 +59,7 @@ impl Setup {
     /// Signed in, in no call.
     async fn new() -> Self {
         let server = common::server();
-        let (client, engine) = common::start();
+        let (client, engine) = common::start(ClientTimings::default());
         let h = client.handle();
         let clock = ManualClock::new(1_800_000_000_000);
         let conn = MemConnector::new(server.clone());
@@ -153,7 +153,7 @@ async fn sign_in(
         profile: profile.to_owned(),
         connector: Arc::new(conn.clone()),
         clock: Arc::new(clock.clone()),
-        ..common::params(server)
+        ..common::params(server, A)
     };
     common::sign_in(params, h).await
 }

@@ -5,7 +5,7 @@ use owncord_ui::text::{Key, Text};
 use owncord_ui::timestamp_text;
 use owncord_viewmodel::now_unix;
 
-use super::ModelView;
+use super::view::ModelView;
 
 /// What `token` reads as; `None` when its own text says it.
 pub(super) fn text(view: &ModelView<'_>, token: &RunKind) -> Option<String> {

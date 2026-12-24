@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui::{App, Entity};
 use owncord_client::settings::registry;
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
+use owncord_services::follow_settings;
 use owncord_viewmodel::{ForumChoices, ForumLayout, ViewModels};
 
 use crate::ForumActions;
@@ -19,18 +20,10 @@ fn choices(values: &GroupValues) -> ForumChoices {
 
 /// Keeps the view model's choices as the settings have them.
 pub(crate) fn follow_choices(store: &SettingsStore, models: &Entity<ViewModels>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::TextImages);
-    let first = choices(&rx.borrow());
-    models.update(cx, |m, cx| m.set_forum_choices(first, cx));
     let models = models.downgrade();
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            let now = choices(&rx.borrow_and_update());
-            let gone = models.update(cx, |m, cx| m.set_forum_choices(now, cx));
-            if gone.is_err() {
-                return;
-            }
-        }
+    follow_settings(store, SettingGroup::TextImages, cx, move |values, cx| {
+        let now = choices(&values);
+        models.update(cx, |m, cx| m.set_forum_choices(now, cx)).ok();
     })
     .detach();
 }

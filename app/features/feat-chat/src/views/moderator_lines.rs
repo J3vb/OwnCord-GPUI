@@ -20,7 +20,7 @@ use gpui::{
 use owncord_client::types::{CallAction, ChannelId, SessionId, UserId, VoiceStateRow};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, ModerationState, ViewModels, VoiceModeration};
+use owncord_viewmodel::{ConnectionBadge, Moderation, ViewModels, VoiceModeration};
 
 use crate::ChatActions;
 
@@ -35,7 +35,7 @@ pub(super) enum VoiceAct {
 
 impl VoiceAct {
     /// Its icon and words for somebody who is as `now` says.
-    pub(super) fn face(self, now: ModerationState) -> (IconName, Key) {
+    pub(super) fn face(self, now: Moderation) -> (IconName, Key) {
         match self {
             Self::Mute if now.muted => (IconName::Mic, Key::ModeratorUnmute),
             Self::Mute => (IconName::MicOff, Key::ModeratorMute),
@@ -47,12 +47,7 @@ impl VoiceAct {
 
     /// What it does to `user` in `channel`, who was as `now` says when it
     /// was drawn.
-    pub(super) fn action(
-        self,
-        channel: ChannelId,
-        user: UserId,
-        now: ModerationState,
-    ) -> CallAction {
+    pub(super) fn action(self, channel: ChannelId, user: UserId, now: Moderation) -> CallAction {
         match self {
             Self::Mute => CallAction::Mute {
                 channel,
@@ -227,7 +222,7 @@ impl ModeratorLines {
     fn act(
         &self,
         act: VoiceAct,
-        now: ModerationState,
+        now: Moderation,
         color: Hsla,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {

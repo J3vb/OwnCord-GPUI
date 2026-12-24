@@ -15,26 +15,21 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{connected, params, uid, until};
 use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, DmError};
-use owncord_core::{
-    ConnectionState, DeltaView, DmRow, InboxState, RequestDecision, RequestRow, SessionConfig,
-    VisiblePanes,
-};
-use owncord_proto::{ChannelId, DmRequestId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_core::{DeltaView, DmRow, InboxState, RequestDecision, RequestRow, VisiblePanes};
+use owncord_proto::{ChannelId, DmRequestId, SessionId};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
-use secrecy::SecretString;
 use tokio::time::Instant;
 
 /// The recipient of every request below.
 const ME: i64 = 7;
-
-fn uid(n: i64) -> UserId {
-    UserId::new(n).unwrap()
-}
 
 fn rid(n: i64) -> DmRequestId {
     DmRequestId::new(n).unwrap()
@@ -62,34 +57,13 @@ impl User {
         let h = client.handle();
         let sid = h
             .connect(ConnectParams {
-                profile: format!("fake/{token}"),
-                token: SecretString::from(token),
-                connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history_for(id),
                 dms: server.dms_for(id),
-                assets: server.assets(),
-                warm: None,
-                search: server.search(),
-                profile_source: server.profile(),
-                privacy_source: server.privacy(),
-                channels_source: server.channel_routes(),
-                uploads: server.uploads(),
-                config: SessionConfig::default(),
-                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-                identity_public_key: None,
-                first_sign_in: false,
-                leave_owed: false,
-                account: None,
-                server: None,
-                media: None,
+                ..params(server, &token)
             })
             .await
             .unwrap();
-        let st = h.connection_state(sid).unwrap();
-        until("connected", || {
-            matches!(*st.borrow(), ConnectionState::Connected { .. })
-        })
-        .await;
+        connected(&h, sid).await;
         Self {
             _client: client,
             h,
@@ -147,14 +121,6 @@ impl User {
             v.dm_requests.iter().map(|r| r.id.get()).collect::<Vec<_>>() == want
         })
         .await;
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 

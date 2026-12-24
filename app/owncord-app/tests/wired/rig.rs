@@ -16,13 +16,13 @@ use feat_profiles::ProfileActions;
 use feat_settings::SettingsActions;
 use feat_voice_ui::CallActions;
 use gpui::{App, AppContext as _, Entity, Subscription, Task, TestAppContext};
-use owncord_app::call::ClientCall;
-use owncord_app::chat::ClientChat;
-use owncord_app::connect_backend::ClientConnect;
-use owncord_app::forums::ClientForums;
-use owncord_app::logging::Logs;
-use owncord_app::moderation::ClientModeration;
-use owncord_app::settings::ClientSettings;
+use owncord_app::actions::call::ClientCall;
+use owncord_app::actions::chat::ClientChat;
+use owncord_app::actions::connect::ClientConnect;
+use owncord_app::actions::forums::ClientForums;
+use owncord_app::actions::moderation::ClientModeration;
+use owncord_app::actions::settings::ClientSettings;
+use owncord_app::process::logging::Logs;
 use owncord_bridge::{RuntimeSlot, Tokio, Wake};
 use owncord_client::persistence::Persistence;
 use owncord_client::profiles::ProfileStore;
@@ -153,10 +153,19 @@ impl Rig {
         let profiles = Arc::new(ProfileStore::new(None));
         let steps = Arc::new(local_sign_in(Arc::clone(&persistence.pins)));
         let connect = ClientConnect::with_steps(client.clone(), steps, Arc::clone(&profiles));
-        let chat = ClientChat(client.clone(), connect.clone(), weak.clone());
+        let chat = ClientChat {
+            client: client.clone(),
+            connect: connect.clone(),
+            models: weak.clone(),
+        };
         let mut logs = Logs::default();
         logs.dir = Some(folder.0.clone());
-        let settings = ClientSettings(client.clone(), connect.clone(), weak.clone(), logs.clone());
+        let settings = ClientSettings {
+            client: client.clone(),
+            connect: connect.clone(),
+            models: weak.clone(),
+            logs: logs.clone(),
+        };
         let rig = Self {
             cx: cx.clone(),
             server,
@@ -166,8 +175,14 @@ impl Rig {
             models,
             profiles,
             people: Rc::new(chat.clone()),
-            forums: Rc::new(ClientForums(client.clone(), chat.clone())),
-            call: Rc::new(ClientCall(client.clone(), chat.clone())),
+            forums: Rc::new(ClientForums {
+                client: client.clone(),
+                chat: chat.clone(),
+            }),
+            call: Rc::new(ClientCall {
+                client: client.clone(),
+                chat: chat.clone(),
+            }),
             mods: ClientModeration::over(&client, weak.clone()),
             settings: Rc::new(settings),
             logs,

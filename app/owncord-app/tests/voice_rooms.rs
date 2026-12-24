@@ -21,7 +21,7 @@ use gpui::{
     VisualTestContext, point, px,
 };
 use owncord_client::types::{CallAction, ChannelId, ConnectionState, SessionId, UserId};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const LOUNGE: &str = "voice-room-10";
 const GAMES: &str = "voice-room-11";
@@ -49,7 +49,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let chat = Rc::new(common::Chat::default());
     let models = cx.update(|cx| {
         feat_chat::actions::bind_keys(cx);
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(), 12, cx);
         fixtures::set_rooms(&m, sid(), 65, cx);
         fixtures::call(&m, sid(), Duration::ZERO, cx);

@@ -24,7 +24,8 @@ use gpui::{
     AnyWindowHandle, App, AsyncApp, Entity, FrameEvent, FrameTimingCollector, Keystroke,
     MouseMoveEvent, PlatformInput, point, px, size,
 };
-use owncord_app::{RunConfig, Started, metrics};
+use owncord_app::process::metrics;
+use owncord_app::{RunConfig, Started};
 use owncord_client::CallStatus;
 use owncord_client::types::{
     ChannelId, DeltaGroup, DeltaKind, MessageRow, PresenceRow, Rev, SessionId, UserId, UserStatus,

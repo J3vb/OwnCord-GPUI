@@ -614,7 +614,7 @@ the engine's, as it needs state.
 
 ## App wiring (D-59)
 
-- At start, inside the runtime, `owncord-app` (`app.rs`, `voice.rs`) opens
+- At start, inside the runtime, `owncord-app` (`app.rs`, `voice/engine.rs`) opens
   `Persistence`, registers the LiveKit signalling clients over its
   certificate `PinStore` with the sign-in flow's options and address
   policy (`owncord_client::register_voice_signalling`, which answers

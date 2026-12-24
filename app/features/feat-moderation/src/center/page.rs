@@ -12,7 +12,8 @@ use owncord_client::types::SessionId;
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{Right, ViewModels};
 
-use crate::{ModerationActions, ModerationCenter};
+use super::{Closed, ModerationCenter};
+use crate::ModerationActions;
 
 /// The place in one shell.
 pub struct CenterPage {
@@ -100,7 +101,7 @@ impl CenterPage {
         );
         self.open = center.map(|center| {
             center.update(cx, |c, cx| c.focus(window, cx));
-            let closed = cx.subscribe(&center, move |_, _, _: &crate::Closed, cx| {
+            let closed = cx.subscribe(&center, move |_, _, _: &Closed, cx| {
                 navigator.update(cx, |n, cx| {
                     if n.close_moderation() {
                         cx.notify();

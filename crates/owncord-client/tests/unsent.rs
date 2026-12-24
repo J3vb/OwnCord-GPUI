@@ -12,6 +12,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{ch, params};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,13 +24,12 @@ use owncord_client::{
     WarmFile,
 };
 use owncord_core::{
-    ConnectionState, DeltaView, FailReason, MessageKey, RowState, SessionConfig, VisiblePanes,
-    WindowKey,
+    ConnectionState, DeltaView, FailReason, MessageKey, RowState, VisiblePanes, WindowKey,
 };
 use owncord_persist::AppPaths;
 use owncord_platform::{Keychain, KeyringBackend};
-use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_proto::{ClientMessageId, SessionId, UserId};
+use owncord_testserver::FakeServer;
 use owncord_transport::TransportError;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
@@ -56,10 +58,6 @@ impl Drop for Scratch {
     }
 }
 
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
-}
-
 /// One run of the app.
 struct Run {
     client: Client,
@@ -80,22 +78,6 @@ impl Run {
         let sid = h
             .connect(ConnectParams {
                 profile: "fake/me".into(),
-                token: SecretString::from(TOKEN),
-                connector: Arc::new(MemConnector::new(server.clone())),
-                history: server.history(),
-                dms: server.dms(),
-                assets: server.assets(),
-                warm: None,
-                search: server.search(),
-                profile_source: server.profile(),
-                privacy_source: server.privacy(),
-                channels_source: server.channel_routes(),
-                uploads: server.uploads(),
-                config: SessionConfig::default(),
-                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-                identity_public_key: None,
-                first_sign_in: false,
-                leave_owed: false,
                 account: Some(AccountData {
                     api: Arc::new(NoLogout),
                     keychain: keychain.clone(),
@@ -105,8 +87,7 @@ impl Run {
                     blobs: None,
                     warm: Some(warm),
                 }),
-                server: None,
-                media: None,
+                ..params(server, TOKEN)
             })
             .await
             .unwrap();

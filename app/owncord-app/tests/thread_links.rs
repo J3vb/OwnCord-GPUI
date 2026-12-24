@@ -13,8 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::platform::{JumpTo, apply, watch_pending_links};
-use owncord_app::thread_links::ReadThread;
+use owncord_app::desktop::apply;
+use owncord_app::desktop::links::{set_jump, watch_pending_links};
+use owncord_app::desktop::thread_links::ReadThread;
 use owncord_client::platform::{PlatformEvent, deep_link};
 use owncord_client::types::{
     ChannelId, DeltaGroup, DeltaKind, JumpLanding, MessageId, Rev, SessionId, ThreadRow,
@@ -55,9 +56,12 @@ fn started(landing: JumpLanding, cx: &mut TestAppContext) -> Rig {
     let answer = Rc::clone(&landing);
     let models = cx.update(|cx| {
         let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-        cx.set_global(JumpTo(Rc::new(move |_, channel, message, _| {
-            jumped.borrow_mut().push((channel, message));
-        })));
+        set_jump(
+            Rc::new(move |_, channel, message, _| {
+                jumped.borrow_mut().push((channel, message));
+            }),
+            cx,
+        );
         cx.set_global(ReadThread(Rc::new(move |_, thread, _| {
             asked.borrow_mut().push(thread);
             gpui::Task::ready(answer.get())

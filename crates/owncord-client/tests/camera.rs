@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::settings::{SettingValue, registry};
-use owncord_client::{CallStatus, VoiceNotice};
+use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
 use owncord_proto::{ChannelId, UserId, WsErrorCode};
 use owncord_testserver::FakeServer;
 use owncord_voice_api::{
@@ -31,7 +31,7 @@ use owncord_voice_api::{
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use common::{A, emit, held, owner, server, settle, start, until};
+use common::{A, emit, held_call, owner, server, settle, start, until};
 
 async fn camera(engine: &FakeVoiceEngine, owner: VoiceOwner, state: CameraState) {
     emit(engine, owner, VoiceOutputKind::Camera(state)).await;
@@ -74,10 +74,10 @@ fn refuse(server: &FakeServer, frame: &Value, code: &str) {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_once_the_camera_is_sent() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.set_voice_camera(true);
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     assert!(asked(&engine, call).is_empty(), "a call starts without it");
     h.set_voice_camera(true);
     assert_eq!(asked(&engine, call), [true]);
@@ -103,9 +103,9 @@ async fn the_server_is_told_once_the_camera_is_sent() {
 #[tokio::test(start_paused = true)]
 async fn many_changes_end_with_the_last() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let started = Instant::now();
     for _ in 0..3 {
         camera(&engine, call, CameraState::On).await;
@@ -124,10 +124,10 @@ async fn many_changes_end_with_the_last() {
 #[tokio::test(start_paused = true)]
 async fn a_refused_camera_goes_off() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.set_voice_camera(true);
     camera(&engine, call, CameraState::On).await;
     refuse(&server, &frames(&server)[0], "VIDEO_LIMIT");
@@ -191,7 +191,7 @@ async fn a_refused_camera_goes_off() {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_whose_screens_are_watched() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let watched = |server: &FakeServer| -> Vec<Value> {
         let frames = server.client_frames_of(A, "voice_watch");
@@ -200,7 +200,7 @@ async fn the_server_is_told_whose_screens_are_watched() {
     };
     let users = |ids: &[i64]| ids.iter().map(|i| UserId::new(*i).unwrap()).collect();
     h.set_voice_watching(users(&[3]));
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     settle().await;
     assert!(watched(&server).is_empty(), "not in a call");
 
@@ -231,9 +231,9 @@ async fn the_server_is_told_whose_screens_are_watched() {
 #[tokio::test(start_paused = true)]
 async fn the_camera_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.set_voice_camera(true);
     camera(&engine, call, CameraState::On).await;
     server.restart_notice(2, 1_000);
@@ -258,9 +258,9 @@ async fn the_camera_is_back_after_a_lost_call_only() {
 #[tokio::test(start_paused = true)]
 async fn a_camera_stopped_while_the_call_is_lost_stays_off() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.set_voice_camera(true);
     camera(&engine, call, CameraState::On).await;
     server.script(|s| s.hold_voice_joins = true);
@@ -288,9 +288,9 @@ async fn a_camera_stopped_while_the_call_is_lost_stays_off() {
 #[tokio::test(start_paused = true)]
 async fn the_video_limit_reaches_the_call() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     assert!(caps(&engine, call).is_empty(), "no limit");
     let limit = |bps: u64| {
         server.broadcast("video_bitrate_cap", json!({"max_video_bitrate": bps}));
@@ -314,10 +314,10 @@ async fn the_video_limit_reaches_the_call() {
 #[tokio::test(start_paused = true)]
 async fn camera_problems_and_settings_pass_through() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let busy = VoiceError::Camera(CameraProblem::Busy);
     emit(&engine, call, VoiceOutputKind::Error(busy)).await;
     assert_eq!(
@@ -351,10 +351,10 @@ async fn camera_problems_and_settings_pass_through() {
 #[tokio::test(start_paused = true)]
 async fn a_camera_that_does_not_work_is_not_the_chosen_one_any_more() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let settings = h.settings();
     let pick = |id: &str| {
         let value = SettingValue::Text(Arc::from(id));

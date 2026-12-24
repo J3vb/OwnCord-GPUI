@@ -159,7 +159,7 @@ fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAp
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     fixtures::shows(session());
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     cx.update(|cx| {
         let nav = models.read(cx).navigator.clone();
         nav.update(cx, |n, _| n.open_server(session()));
@@ -337,7 +337,7 @@ fn folded_lists_close_when_the_chat_is_used(cx: &mut TestAppContext) {
 fn the_first_channel_leaves_a_folded_list_open(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     cx.update(|cx| {
         let nav = models.read(cx).navigator.clone();
         nav.update(cx, |n, _| n.open_server(session()));

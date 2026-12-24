@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use feat_chat::ChatActions;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::ViewModels;
 
